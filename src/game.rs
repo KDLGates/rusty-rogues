@@ -116,7 +116,7 @@ impl Kind {
             Kind::Skeleton => Stats { name: "skeleton", sprite: ts::SKELETON, hp: 15, atk: (3, 6), move_delay: 0.36, attack_delay: 0.9, windup: 0.38, sight: 9, xp: 5, min_depth: 3, weight: 3 },
             Kind::Gloamwing => Stats { name: "gloamwing", sprite: ts::GLOAMWING, hp: 12, atk: (3, 6), move_delay: 0.15, attack_delay: 0.8, windup: 0.2, sight: 10, xp: 6, min_depth: 6, weight: 3 },
             Kind::Cragback => Stats { name: "cragback", sprite: ts::CRAGBACK, hp: 28, atk: (5, 9), move_delay: 0.5, attack_delay: 1.2, windup: 0.5, sight: 6, xp: 10, min_depth: 8, weight: 2 },
-            Kind::Warden => Stats { name: "Warden", sprite: ts::WARDEN, hp: 140, atk: (7, 12), move_delay: 0.42, attack_delay: 1.0, windup: 0.55, sight: 10, xp: 40, min_depth: i32::MAX, weight: 0 },
+            Kind::Warden => Stats { name: "Warden", sprite: ts::WARDEN, hp: 160, atk: (7, 13), move_delay: 0.42, attack_delay: 1.0, windup: 0.55, sight: 10, xp: 40, min_depth: i32::MAX, weight: 0 },
         };
         s
     }
