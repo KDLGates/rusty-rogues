@@ -21,8 +21,9 @@ A small real-time roguelike prototype built on [macroquad](https://macroquad.rs)
   fell. Only the Warden recovers, returning to its post while you're away.
 - **Tileset graphics**: a 16x16 pixel-art sheet generated on first run and cached.
 - **Miniature look**: a tilt-shift lens keeps a band around you sharp and blurs towards the top
-  and bottom of the screen, bright light glows, and figures, trees and walls cast shadows, so
-  the dungeon reads like a model on a table. Turn it off in Esc → Options → Tilt-shift.
+  and bottom of the screen, the ground tilts slightly away as if seen from an angle, bright
+  light glows, and figures, trees and walls cast shadows, so the dungeon reads like a model on
+  a table. Turn it off in Esc → Options → Tilt-shift.
 - **The Warden**: a boss standing over the stair at depth 5, the last of the crypts. Lay it to rest to go deeper
   and recover the clapper of the abbey's silent bell, then climb the town's bell tower and ring
   the great bell in its belfry for the run's ending beat.
@@ -105,7 +106,7 @@ and update it when the canon changes.
 | `src/talk.rs` | Dialogue and shop windows |
 | `src/menu.rs` | Esc menu and view settings |
 | `src/render.rs` | World and HUD drawing |
-| `src/post.rs` | Tilt-shift lens: blur, glow and colour applied to the drawn world |
+| `src/post.rs` | Tilt-shift lens: blur, tilt, glow and colour applied to the drawn world |
 | `src/fov.rs` | Recursive shadowcasting |
 | `src/tileset.rs` | Procedural tileset and its cache |
 | `src/sounds.rs` | Sound catalog: every effect and ambience loop, and its file name |

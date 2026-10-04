@@ -6,7 +6,7 @@ use crate::game::{
 use crate::lore;
 use crate::map::{Theme, Tile};
 use crate::menu::Settings;
-use crate::post::{Lens, Post};
+use crate::post::{self, Lens, Post};
 use crate::tileset::{self as ts, TILE, Tileset};
 use crate::townsfolk::{Milestone, Slot};
 use macroquad::prelude::*;
@@ -16,13 +16,24 @@ struct View {
     origin: Vec2,
     tpx: f32,
     zoom: f32,
+    /// The lens's ground tilt, for things drawn over the lens that must line up
+    /// with the tilted world; the world itself is drawn flat and tilted after.
+    tilt: f32,
 }
 
 impl View {
     fn at(&self, p: Vec2) -> Vec2 {
-        (self.origin + p * self.tpx).round()
+        let flat = self.origin + p * self.tpx;
+        if self.tilt == 0.0 {
+            flat.round()
+        } else {
+            post::project(flat, vec2(screen_width(), screen_height()), self.tilt).round()
+        }
     }
 }
+
+/// How far the ground leans away from the camera under the lens.
+const TILT: f32 = 0.22;
 
 /// How a theme looks: the colour cast of its materials, how dark it is beyond
 /// the torch, and what hangs in the air. The deeper themes are darker, colder
@@ -149,7 +160,8 @@ pub fn draw(g: &Game, tiles: &Tileset, settings: &Settings, post: &mut Post) {
     } else {
         Vec2::ZERO
     };
-    let view = View { origin: (screen * 0.5 - (g.camera + 0.5) * tpx + shake).round(), tpx, zoom: settings.zoom };
+    let origin = (screen * 0.5 - (g.camera + 0.5) * tpx + shake).round();
+    let view = View { origin, tpx, zoom: settings.zoom, tilt: 0.0 };
 
     draw_terrain(g, tiles, &view, &pal);
     draw_trees(g, tiles, &view, &pal);
@@ -160,17 +172,20 @@ pub fn draw(g: &Game, tiles: &Tileset, settings: &Settings, post: &mut Post) {
     draw_motes(g, &view, &pal);
     draw_level_up_halo(g, &view);
     draw_particles(g, &view);
+    let tilt = if settings.tilt_shift { TILT } else { 0.0 };
+    // Words and bars are drawn over the lens, at the world's tilted positions.
+    let over = View { tilt, ..view };
     if settings.tilt_shift {
         // Focus on the player's feet; the band and blur scale with the window.
         let h = screen_height();
-        let focus = view.at(g.player().draw + vec2(0.5, 0.8)).y;
-        post.finish(&Lens { focus, band: 0.07, ramp: 0.34, blur: h * 0.016, bloom: 1.1 });
+        let focus = over.at(g.player().draw + vec2(0.5, 0.8)).y;
+        post.finish(&Lens { focus, band: 0.07, ramp: 0.34, blur: h * 0.007, bloom: 1.1, tilt });
     }
     // Words and bars stay sharp whatever the lens does.
-    draw_sign(g, &view);
-    draw_name_tags(g, &view);
-    draw_health_bars(g, &view);
-    draw_floating_text(g, &view);
+    draw_sign(g, &over);
+    draw_name_tags(g, &over);
+    draw_health_bars(g, &over);
+    draw_floating_text(g, &over);
     draw_vignette(pal.vignette);
     draw_hud(g);
     draw_boss_bar(g);
@@ -226,14 +241,21 @@ fn tile_sprites(g: &Game, p: IVec2) -> (usize, Option<usize>) {
     }
 }
 
+/// Whether the tile at `p` has been explored and is of a kind that `is` accepts.
+fn seen(g: &Game, p: IVec2, is: impl Fn(Tile) -> bool) -> bool {
+    g.map.in_bounds(p) && g.map.explored[g.map.idx(p)] && is(g.map.tile(p))
+}
+
 fn tile_sprite(g: &Game, p: IVec2) -> usize {
     let map = &g.map;
     let v = map.variant[map.idx(p)] as usize;
     let cave = map.theme.is_cave();
     match map.tile(p) {
         Tile::Wall => {
-            // Walls with open space below show their front face.
-            let face = map.tile(p + ivec2(0, 1)) != Tile::Wall;
+            // Walls with open space below show their front face, but only once
+            // that space has been seen: otherwise walls bordering the dark would
+            // show faces or tops by what lies unseen beyond them.
+            let face = seen(g, p + ivec2(0, 1), |t| t != Tile::Wall);
             match (cave, face) {
                 (false, false) => ts::WALL_TOP_BRICK,
                 (false, true) => ts::WALL_FACE_BRICK,
@@ -255,10 +277,12 @@ fn tile_sprite(g: &Game, p: IVec2) -> usize {
 
 fn draw_terrain(g: &Game, tiles: &Tileset, v: &View, pal: &Palette) {
     let map = &g.map;
-    let x0 = ((-v.origin.x / v.tpx).floor() as i32).max(0);
-    let y0 = ((-v.origin.y / v.tpx).floor() as i32).max(0);
-    let x1 = (((screen_width() - v.origin.x) / v.tpx).ceil() as i32).min(map.w - 1);
-    let y1 = (((screen_height() - v.origin.y) / v.tpx).ceil() as i32).min(map.h - 1);
+    // Cover the lens's margin too, which the tilt pulls into view.
+    let pad = vec2(screen_width(), screen_height()) * post::MARGIN;
+    let x0 = (((-pad.x - v.origin.x) / v.tpx).floor() as i32).max(0);
+    let y0 = (((-pad.y - v.origin.y) / v.tpx).floor() as i32).max(0);
+    let x1 = (((screen_width() + pad.x - v.origin.x) / v.tpx).ceil() as i32).min(map.w - 1);
+    let y1 = (((screen_height() + pad.y - v.origin.y) / v.tpx).ceil() as i32).min(map.h - 1);
     for y in y0..=y1 {
         for x in x0..=x1 {
             let p = ivec2(x, y);
@@ -299,7 +323,8 @@ fn draw_trees(g: &Game, tiles: &Tileset, v: &View, pal: &Palette) {
         .map(|i| map.pos(i))
         .filter(|p| {
             let s = v.at(p.as_vec2());
-            s.x > -2.0 * v.tpx && s.y > -2.0 * v.tpx && s.x < screen_width() + v.tpx && s.y < screen_height() + v.tpx
+            let pad = vec2(screen_width(), screen_height()) * post::MARGIN + 2.0 * v.tpx;
+            s.x > -pad.x && s.y > -pad.y && s.x < screen_width() + pad.x && s.y < screen_height() + pad.y
         })
         .collect();
     for &p in &trees {
@@ -319,13 +344,14 @@ fn draw_wall_edges(g: &Game, p: IVec2, s: Vec2, v: &View, tint: Color, pal: &Pal
     let edge = pal.edge;
     let c = Color::new(edge.r * tint.r, edge.g * tint.g, edge.b * tint.b, 1.0);
     let t = v.zoom;
-    if g.map.tile(p + ivec2(0, -1)).walkable() {
+    let open = |d: IVec2| seen(g, p + d, Tile::walkable);
+    if open(ivec2(0, -1)) {
         draw_rectangle(s.x, s.y, v.tpx, t, c);
     }
-    if g.map.tile(p + ivec2(-1, 0)).walkable() {
+    if open(ivec2(-1, 0)) {
         draw_rectangle(s.x, s.y, t, v.tpx, c);
     }
-    if g.map.tile(p + ivec2(1, 0)).walkable() {
+    if open(ivec2(1, 0)) {
         draw_rectangle(s.x + v.tpx - t, s.y, t, v.tpx, c);
     }
 }
@@ -458,7 +484,7 @@ fn draw_sign(g: &Game, v: &View) {
     let sign = &g.sign;
     let fade = ((g.time - g.level_start) / 1.2).clamp(0.0, 1.0);
     let min = v.at(sign.min.as_vec2());
-    let size = sign.size.as_vec2() * v.tpx;
+    let size = v.at((sign.min + sign.size).as_vec2()) - min;
     if fade <= 0.0 || min.x > screen_width() || min.y > screen_height() || min.x + size.x < 0.0 || min.y + size.y < 0.0
     {
         return;
@@ -940,6 +966,26 @@ fn draw_death(g: &Game) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A wall only shows its front face once the open ground below it has been
+    /// seen, so unexplored space can't be read from the walls around it.
+    #[test]
+    fn wall_faces_wait_for_the_ground_below_to_be_seen() {
+        let mut g = Game::new(7);
+        g.descend();
+        let map = &g.map;
+        let wall = (0..map.tiles.len())
+            .map(|i| map.pos(i))
+            .find(|&p| map.tile(p) == Tile::Wall && map.tile(p + ivec2(0, 1)).walkable())
+            .expect("a level has walls over open ground");
+        let below = g.map.idx(wall + ivec2(0, 1));
+        g.map.explored[below] = false;
+        let top = tile_sprite(&g, wall);
+        assert!(top == ts::WALL_TOP_BRICK || top == ts::WALL_TOP_ROCK, "a face over unseen ground");
+        g.map.explored[below] = true;
+        let face = tile_sprite(&g, wall);
+        assert!(face == ts::WALL_FACE_BRICK || face == ts::WALL_FACE_ROCK, "no face over seen ground");
+    }
 
     /// Below ground, shadows fall away from the player's lantern; in town the
     /// moon throws them all the same way.
