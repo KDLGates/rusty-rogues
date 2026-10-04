@@ -57,9 +57,9 @@ const GOLD_DROP: f32 = 0.5;
 pub const WARDEN_DEPTH: i32 = map::LAST_CRYPT;
 /// The Warden's chain: seconds it swings the chain overhead before casting it,
 /// how many tiles it reaches, and how long until it can cast again.
-pub const CHAIN_WINDUP: f32 = 0.9;
+pub const CHAIN_WINDUP: f32 = 0.4;
 const CHAIN_REACH: i32 = 5;
-const CHAIN_COOLDOWN: f32 = 6.0;
+const CHAIN_COOLDOWN: f32 = 3.5;
 /// The chain hits for this fraction (1 / n) of a normal blow.
 const CHAIN_SHARE: i32 = 3;
 /// Seconds the player reels after being dragged in by the chain.
