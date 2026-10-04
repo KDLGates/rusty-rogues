@@ -272,7 +272,7 @@ fn draw_terrain(g: &Game, tiles: &Tileset, v: &View, pal: &Palette) {
             } else {
                 draw_wall_shade(g, p, s, v);
                 if map.tiles[i] == Tile::Floor {
-                    draw_decor(g, p, s, v, tint, map.visible[i]);
+                    draw_decor(g, p, s, v, tiles, tint, map.visible[i]);
                 }
             }
         }
@@ -341,58 +341,34 @@ fn draw_wall_shade(g: &Game, p: IVec2, s: Vec2, v: &View) {
     }
 }
 
-/// Small things lying on the floor, drawn in texels: scattered bones in the
-/// crypts (heaped in the ossuary), and in the Black Hollows, cracks that glow
-/// from below whether or not the torch is near.
-fn draw_decor(g: &Game, p: IVec2, s: Vec2, v: &View, tint: Color, visible: bool) {
+/// Small things lying on the floor: scattered bones in the crypts (heaped in
+/// the ossuary), and in the Black Hollows, cracks that glow from below whether
+/// or not the torch is near. Each is a sprite nudged a little off centre.
+fn draw_decor(g: &Game, p: IVec2, s: Vec2, v: &View, tiles: &Tileset, tint: Color, visible: bool) {
     let h = hash(p, 0x0DD5);
-    let texel = |x: f32, y: f32, c: Color| draw_rectangle(s.x + x * v.zoom, s.y + y * v.zoom, v.zoom, v.zoom, c);
+    // One sheet pixel is half a world unit; shift by up to one of them each way,
+    // which keeps every sprite inside its own tile.
+    let nudge = |bits: u32| (((h >> bits) % 3) as f32 - 1.0) * 0.5 * v.zoom;
+    let (x, y) = (s.x + nudge(8), s.y + nudge(11));
+    let flip = (h >> 6).is_multiple_of(2);
     let bone_odds = match g.map.theme {
         Theme::Crypt => 40,
         Theme::Ossuary => 5,
         _ => 0,
     };
     if bone_odds > 0 && h.is_multiple_of(bone_odds) {
-        let lit = |c: Color| Color::new(c.r * tint.r, c.g * tint.g, c.b * tint.b, 1.0);
-        let (bone, dark) = (lit(Color::from_rgba(196, 188, 164, 255)), lit(Color::from_rgba(92, 86, 74, 255)));
-        let (ox, oy) = ((h >> 8) % 3, (h >> 10) % 3);
-        let (ox, oy) = (ox as f32, oy as f32 + 1.0);
-        if (h >> 4).is_multiple_of(3) {
-            // A skull.
-            for (x, y) in
-                [(1.0, 0.0), (2.0, 0.0), (3.0, 0.0), (0.0, 1.0), (4.0, 1.0), (0.0, 2.0), (2.0, 2.0), (4.0, 2.0)]
-            {
-                texel(ox + x, oy + y, bone);
-            }
-            for (x, y) in [(1.0, 1.0), (3.0, 1.0), (1.0, 3.0), (3.0, 3.0)] {
-                texel(ox + x, oy + y, dark);
-            }
-            texel(ox + 2.0, oy + 1.0, bone);
-            texel(ox + 2.0, oy + 3.0, bone);
-        } else {
-            // A long bone with knobbed ends, lying one way or the other.
-            let flip = (h >> 6).is_multiple_of(2);
-            let at = |x: f32, y: f32| if flip { (x, y) } else { (y, x) };
-            for k in 1..5 {
-                let (x, y) = at(ox + k as f32, oy + 2.0);
-                texel(x, y, bone);
-            }
-            for (x, y) in [(0.0, 1.0), (0.0, 3.0), (5.0, 1.0), (5.0, 3.0)] {
-                let (x, y) = at(ox + x, oy + y);
-                texel(x, y, bone);
-            }
-        }
+        let sprite = match (h >> 4) % 3 {
+            0 => ts::SKULL,
+            1 => ts::BONE,
+            _ => ts::BONE_SLANT,
+        };
+        tiles.draw(sprite, x, y, v.zoom, tint, flip);
     }
     if g.map.theme == Theme::BlackHollows && h.is_multiple_of(11) {
-        // Glowing cracks: they light themselves, so they show even out of the
-        // torch's reach, pulsing slowly.
+        // The cracks light themselves, pulsing slowly.
         let pulse = 0.55 + 0.45 * (g.time * 1.3 + (h % 97) as f32).sin();
         let a = if visible { pulse } else { pulse * 0.4 };
-        let glow = Color::new(0.95, 0.38, 0.12, a);
-        let flip = (h >> 5).is_multiple_of(2);
-        for (x, y) in [(1.0, 2.0), (2.0, 3.0), (3.0, 3.0), (4.0, 4.0), (5.0, 4.0), (6.0, 5.0), (3.0, 4.0)] {
-            texel(if flip { 7.0 - x } else { x }, y, glow);
-        }
+        tiles.draw(ts::CRACK, x, y, v.zoom, Color::new(1.0, 1.0, 1.0, a), flip);
     }
 }
 
@@ -636,6 +612,9 @@ fn draw_actors(g: &Game, tiles: &Tileset, v: &View) {
         tiles.draw(a.kind.stats().sprite, s.x, s.y, v.zoom, tint, a.flip);
         if i == 0 && !g.dead {
             draw_lantern_glow(g, s, a.flip, v);
+            if let Some(t) = g.drink_progress() {
+                draw_drinking(tiles, s, a.flip, t, tint, v);
+            }
         }
     }
 }
@@ -670,6 +649,32 @@ fn draw_lantern_glow(g: &Game, s: Vec2, flip: bool, v: &View) {
     for (radius, alpha) in [(6.0, 0.1), (3.5, 0.16)] {
         draw_circle(cx, cy, radius * texel * flicker, Color::new(1.0, 0.8, 0.4, alpha));
     }
+}
+
+/// The potion being drunk: raised to the hood, tipped back as it goes down,
+/// then lowered empty, with a bar showing how long the player is tied up.
+fn draw_drinking(tiles: &Tileset, s: Vec2, flip: bool, t: f32, tint: Color, v: &View) {
+    let texel = v.tpx / 16.0;
+    // Raise over the first fifth, tip back through the middle, lower at the end.
+    let lift = (t / 0.2).min(1.0).min((1.0 - t) / 0.12);
+    let tip = ((t - 0.15) / 0.65).clamp(0.0, 1.0);
+    let tip = (tip * tip * (3.0 - 2.0 * tip)).min(lift);
+    // Held in front of the hood: from the chest up to where a mouth would be,
+    // with a little swallow bob as it tips.
+    let gulp = (t * 22.0).sin().max(0.0) * tip * (1.0 - tip) * 2.0;
+    let (cx, cy) = (11.5 - lift * 1.5, 12.0 - lift * 5.5 + gulp);
+    let cx = if flip { 16.0 - cx } else { cx };
+    let size = v.tpx * 0.5;
+    let center = vec2(s.x + cx * texel, s.y + cy * texel);
+    // The neck tips in toward the face: up to well past level.
+    let angle = if flip { tip * 1.7 } else { -tip * 1.7 };
+    let corner = (center - size * 0.5).round();
+    tiles.draw_turned(ts::POTION, corner.x, corner.y, v.zoom * 0.5, tint, flip, angle);
+    let w = v.tpx * 0.75;
+    let h = v.zoom.max(2.0);
+    let (x, y) = (s.x + (v.tpx - w) * 0.5, s.y - h * 1.5);
+    draw_rectangle(x, y, w, h, Color::new(0.1, 0.0, 0.0, 0.8));
+    draw_rectangle(x, y, w * t, h, Color::new(0.84, 0.22, 0.22, 1.0));
 }
 
 /// Golden rings that swell outward from the player just after a level-up.

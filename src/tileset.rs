@@ -52,7 +52,12 @@ pub const CRAGBACK: usize = 38;
 pub const BELL: usize = 39; // The great bell and its rope, drawn over floor.
 pub const WELL: usize = 40; // The old well with a rope down it, drawn over grass.
 pub const ROPE: usize = 41; // The rope to town, hanging from a shaft, drawn over floor.
-const COUNT: usize = 42;
+// Floor decor, drawn over floor: crypt bones, and the Black Hollows' glowing cracks.
+pub const SKULL: usize = 42;
+pub const BONE: usize = 43;
+pub const BONE_SLANT: usize = 44;
+pub const CRACK: usize = 45;
+const COUNT: usize = 46;
 
 pub const CUSTOM_PATH: &str = "assets/tileset.png";
 pub const CACHE_DIR: &str = "cache";
@@ -124,6 +129,12 @@ impl Tileset {
     }
 
     pub fn draw(&self, idx: usize, x: f32, y: f32, scale: f32, tint: Color, flip_x: bool) {
+        self.draw_turned(idx, x, y, scale, tint, flip_x, 0.0);
+    }
+
+    /// Draws a sprite turned clockwise by `rotation` radians about its centre.
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_turned(&self, idx: usize, x: f32, y: f32, scale: f32, tint: Color, flip_x: bool, rotation: f32) {
         draw_texture_ex(
             &self.texture,
             x,
@@ -133,6 +144,7 @@ impl Tileset {
                 dest_size: Some(vec2(TILE * scale, TILE * scale)),
                 source: Some(self.source(idx)),
                 flip_x,
+                rotation,
                 ..Default::default()
             },
         );
@@ -229,7 +241,7 @@ const ART: [(usize, [&str; 8]); 0] = [];
 /// The 16x16 sprites, drawn in `hi_palette` with dark outlines. Creatures and
 /// people face right.
 #[rustfmt::skip]
-const HI: [(usize, [&str; 16]); 25] = [
+const HI: [(usize, [&str; 16]); 29] = [
     // Steps down into the dark.
     (STAIRS, [
         "dddddddddddddddd",
@@ -697,6 +709,82 @@ const HI: [(usize, [&str; 16]); 25] = [
         "....kNk.kNk.....",
         "...kNNk.kNNk....",
     ]),
+    // A skull lying on the floor.
+    (SKULL, [
+        "................",
+        "................",
+        "................",
+        "................",
+        "......kkkk......",
+        "....kkeeeekk....",
+        "...keeeeeeeek...",
+        "...keeeeeeeBk...",
+        "...kekkeekkBk...",
+        "...kekkeekkBk...",
+        "...keeekkeeBk...",
+        "....kBeeeeBk....",
+        ".....keBeBk.....",
+        ".....kkkkkk.....",
+        "................",
+        "................",
+    ]),
+    // A long bone with knobbed ends.
+    (BONE, [
+        "................",
+        "................",
+        "................",
+        "................",
+        "................",
+        "...kk......kk...",
+        "..keek....keek..",
+        "..keeekkkkeeBk..",
+        "...keeeeeeeBk...",
+        "...keeeeeeBBk...",
+        "..keeBkkkkeBBk..",
+        "..kBBk....kBBk..",
+        "...kk......kk...",
+        "................",
+        "................",
+        "................",
+    ]),
+    // The same bone lying aslant.
+    (BONE_SLANT, [
+        "................",
+        "..........kk....",
+        ".........keek...",
+        ".........keeek..",
+        ".........keeeek.",
+        "........keBkeBk.",
+        ".......keBk.kk..",
+        "......keBk......",
+        ".....keBk.......",
+        "..kkkeBk........",
+        ".keeeBk.........",
+        ".keeBBk.........",
+        "..keBk..........",
+        "...kBk..........",
+        "....k...........",
+        "................",
+    ]),
+    // A crack glowing from below. It lights itself; see `render::draw_decor`.
+    (CRACK, [
+        "................",
+        "................",
+        "................",
+        "................",
+        "........ccx.....",
+        ".......cxx......",
+        ".ccx..cx........",
+        ".xxcccx.........",
+        "...xxxcx...cx...",
+        "......cx...cx...",
+        "......xccccx....",
+        ".......xxxxccx..",
+        "...........xxcx.",
+        ".............x..",
+        "................",
+        "................",
+    ]),
 ];
 
 fn wood_floor(img: &mut Image, cell: usize, rng: &mut Rng) {
@@ -952,6 +1040,10 @@ fn hi_palette(ch: char) -> Option<Color> {
         'u' => rgb(176, 168, 190), // Gloamwing fur.
         'X' => rgb(196, 246, 236), // The Warden's eyes.
         'K' => rgb(50, 46, 56),    // Stone shell.
+        'e' => rgb(214, 204, 176), // Old bone.
+        'B' => rgb(150, 138, 112),
+        'c' => rgb(255, 214, 140), // Glowing crack.
+        'x' => rgb(236, 100, 38),
         _ => return None,
     })
 }

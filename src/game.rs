@@ -20,6 +20,11 @@ const STARTING_GOLD: i32 = 35;
 pub const TEXT_LIFE: f32 = 0.9;
 const MAX_MESSAGES: usize = 6;
 const WATER_SLOWDOWN: f32 = 1.8;
+/// Each level costs this much XP times the current level.
+const XP_PER_LEVEL: i32 = 16;
+/// What a level-up adds: max health, and both ends of the attack roll.
+const LEVEL_HP: i32 = 12;
+const LEVEL_ATK: i32 = 2;
 /// Sparks in the ring that bursts from the player on a level-up.
 const LEVEL_UP_SPARKS: usize = 16;
 /// Seconds the level-up halo and HUD glow last.
@@ -28,6 +33,9 @@ pub const LEVEL_UP_GLOW: f32 = 1.4;
 const KNOCKBACK_STAGGER: f32 = 0.25;
 /// How fast a knocked-back actor slides to its new tile, in tiles per second.
 const KNOCKBACK_SPEED: f32 = 14.0;
+/// Seconds it takes to drink a potion, during which the player can do nothing
+/// else. The potion heals as the last of it goes down.
+pub const DRINK_TIME: f32 = 1.0;
 /// Extra recovery after a monster's blow whiffs: the opening a dodge earns.
 const WHIFF_RECOVERY: f32 = 0.4;
 /// One in this many of a level's monsters spawn within `GUARD_RANGE` steps of the stairs down.
@@ -121,7 +129,7 @@ impl Kind {
             Kind::Skeleton => Stats { name: "skeleton", sprite: ts::SKELETON, hp: 15, atk: (3, 6), move_delay: 0.36, attack_delay: 0.9, windup: 0.38, sight: 9, xp: 5, min_depth: 3, weight: 3 },
             Kind::Gloamwing => Stats { name: "gloamwing", sprite: ts::GLOAMWING, hp: 12, atk: (3, 6), move_delay: 0.15, attack_delay: 0.8, windup: 0.2, sight: 10, xp: 6, min_depth: 6, weight: 3 },
             Kind::Cragback => Stats { name: "cragback", sprite: ts::CRAGBACK, hp: 28, atk: (5, 9), move_delay: 0.5, attack_delay: 1.2, windup: 0.5, sight: 6, xp: 10, min_depth: 8, weight: 2 },
-            Kind::Warden => Stats { name: "Warden", sprite: ts::WARDEN, hp: 140, atk: (7, 12), move_delay: 0.42, attack_delay: 1.0, windup: 0.55, sight: 10, xp: 40, min_depth: i32::MAX, weight: 0 },
+            Kind::Warden => Stats { name: "Warden", sprite: ts::WARDEN, hp: 160, atk: (7, 13), move_delay: 0.42, attack_delay: 1.0, windup: 0.55, sight: 10, xp: 40, min_depth: i32::MAX, weight: 0 },
         };
         s
     }
@@ -473,6 +481,8 @@ pub struct Game {
     pub xp: i32,
     pub gold: i32,
     pub potions: i32,
+    /// Seconds left of drinking a potion; the player is helpless until it runs out.
+    pub drinking: f32,
     pub kills: i32,
     pub dead: bool,
     pub time: f32,
@@ -538,6 +548,7 @@ impl Game {
             xp: 0,
             gold: STARTING_GOLD,
             potions: 1,
+            drinking: 0.0,
             kills: 0,
             dead: false,
             time: 0.0,
@@ -571,7 +582,7 @@ impl Game {
     }
 
     pub fn xp_next(&self) -> i32 {
-        self.level * 8
+        self.level * XP_PER_LEVEL
     }
 
     /// How strongly the last level-up still shows, from 1 as it happens down to 0.
@@ -928,6 +939,13 @@ impl Game {
             }
         }
 
+        if self.drinking > 0.0 {
+            self.drinking = (self.drinking - dt).max(0.0);
+            if self.drinking <= 0.0 {
+                self.finish_drink();
+            }
+            return;
+        }
         if input.quaff {
             self.quaff();
         }
@@ -961,6 +979,7 @@ impl Game {
         }
     }
 
+    /// Starts drinking a potion. It heals once it's down, `DRINK_TIME` later.
     fn quaff(&mut self) {
         let p = &self.actors[0];
         if self.potions == 0 {
@@ -968,16 +987,26 @@ impl Game {
         } else if p.hp >= p.max_hp {
             self.log("You are already at full health.", GRAY);
         } else {
-            let heal = (p.max_hp * 2 / 5).max(8).min(p.max_hp - p.hp);
-            let at = p.draw;
             self.potions -= 1;
+            self.drinking = DRINK_TIME;
+            self.stride = None;
             self.sound(Sfx::Drink);
-            self.actors[0].hp += heal;
-            self.actors[0].cooldown = 0.3;
-            self.float_text(at, format!("+{heal}"), GREEN);
-            self.burst(at, Color::from_rgba(214, 56, 56, 255), 10);
-            self.log(format!("You drink a potion and recover {heal} HP."), GREEN);
         }
+    }
+
+    fn finish_drink(&mut self) {
+        let p = &self.actors[0];
+        let heal = (p.max_hp * 2 / 5).max(8).min(p.max_hp - p.hp);
+        let at = p.draw;
+        self.actors[0].hp += heal;
+        self.float_text(at, format!("+{heal}"), GREEN);
+        self.burst(at, Color::from_rgba(214, 56, 56, 255), 10);
+        self.log(format!("You drink a potion and recover {heal} HP."), GREEN);
+    }
+
+    /// How far through drinking a potion the player is, from 0 to 1, or None if not drinking.
+    pub fn drink_progress(&self) -> Option<f32> {
+        (self.drinking > 0.0 && !self.dead).then(|| 1.0 - self.drinking / DRINK_TIME)
     }
 
     fn on_player_moved(&mut self) {
@@ -1359,9 +1388,9 @@ impl Game {
             self.xp -= self.xp_next();
             self.level += 1;
             let p = &mut self.actors[0];
-            p.max_hp += 6;
+            p.max_hp += LEVEL_HP;
             p.hp = p.max_hp;
-            p.atk = (p.atk.0 + 1, p.atk.1 + 1);
+            p.atk = (p.atk.0 + LEVEL_ATK, p.atk.1 + LEVEL_ATK);
             let at = p.draw;
             self.float_text(at - vec2(0.0, 0.4), format!("LEVEL {}", self.level), GOLD);
             // An even ring of rising sparks; no dice, so it leaves the run's rolls alone.
@@ -1373,7 +1402,7 @@ impl Game {
             self.level_up_at = Some(self.time);
             self.shake = self.shake.max(0.12);
             self.sound(Sfx::LevelUp);
-            self.log(format!("You reach level {}! +6 health, +1 attack.", self.level), GOLD);
+            self.log(format!("You reach level {}! +{LEVEL_HP} health, +{LEVEL_ATK} attack.", self.level), GOLD);
         }
     }
 
@@ -1662,6 +1691,40 @@ mod tests {
             g.update(DT, &Input::default());
         }
         assert!(g.actors[0].hp < g.actors[0].max_hp, "the wound-up blow should land");
+    }
+
+    #[test]
+    fn drinking_a_potion_takes_a_second_and_leaves_you_helpless() {
+        let mut g = duel(Kind::Slime, 2);
+        g.actors.truncate(1);
+        g.potions = 2;
+        g.actors[0].hp = 5;
+        let p = g.actors[0].pos;
+        let dir = DIRS8
+            .into_iter()
+            .find(|&d| g.map.can_step(p, d) && g.occupant(p + d).is_none())
+            .expect("somewhere to step");
+        g.update(DT, &Input { quaff: true, ..Default::default() });
+        assert_eq!(g.potions, 1, "the potion is spent when drinking starts");
+        assert_eq!(g.actors[0].hp, 5, "it doesn't heal until it's down");
+
+        // Mid-drink, moving, drinking again and taking the stairs all do nothing.
+        let busy = Input { dir, quaff: true, descend: true, ..Default::default() };
+        for _ in 0..(DRINK_TIME / DT) as usize - 3 {
+            g.update(DT, &busy);
+        }
+        assert_eq!(g.actors[0].pos, p, "can't move while drinking");
+        assert_eq!(g.potions, 1, "can't start another potion");
+        assert_eq!(g.actors[0].hp, 5);
+        assert!(g.drink_progress().is_some_and(|t| t > 0.9));
+
+        for _ in 0..6 {
+            g.update(DT, &Input::default());
+        }
+        assert!(g.drink_progress().is_none());
+        assert!(g.actors[0].hp > 5, "the potion heals once it's down");
+        g.update(DT, &Input { dir, ..Default::default() });
+        assert_ne!(g.actors[0].pos, p, "free to move again");
     }
 
     #[test]
