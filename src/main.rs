@@ -6,6 +6,7 @@ mod map;
 mod menu;
 mod render;
 mod rng;
+mod sound_file;
 mod sounds;
 mod talk;
 mod tileset;

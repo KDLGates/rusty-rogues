@@ -3,7 +3,7 @@
 //! logic can request sounds without touching the audio device; `audio.rs` does
 //! the playback.
 //!
-//! A sound named `hit` loads `hit.ogg` (or `.wav`), plus any numbered takes
+//! A sound named `hit` loads `hit.wav` (or `.mp3` or `.ogg`), plus any numbered takes
 //! `hit_1` to `hit_9`; one take is picked at random each time it plays. Missing
 //! files are simply silent. `resources/audio.md` has a generation prompt for
 //! every sound listed here, which a test enforces.
@@ -135,67 +135,9 @@ impl Ambience {
     }
 }
 
-/// Checks a sound file's header before handing it to the decoder, which panics
-/// on anything that isn't mono or stereo PCM WAV or Ogg Vorbis.
-pub fn check_header(bytes: &[u8]) -> Result<(), String> {
-    let find =
-        |needle: &[u8], limit: usize| bytes[..bytes.len().min(limit)].windows(needle.len()).position(|w| w == needle);
-    let channels = if bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WAVE") {
-        let at = find(b"fmt ", 256).ok_or("WAV file without a format chunk")?;
-        let field = |offset: usize| {
-            bytes
-                .get(at + offset..at + offset + 2)
-                .map(|b| u16::from_le_bytes([b[0], b[1]]))
-                .ok_or("truncated WAV header")
-        };
-        // 1 = integer PCM, 3 = float PCM, 0xFFFE = extensible (PCM in practice).
-        if !matches!(field(8)?, 1 | 3 | 0xFFFE) {
-            return Err("compressed WAV; export uncompressed PCM instead".into());
-        }
-        field(10)?
-    } else if bytes.starts_with(b"OggS") {
-        let at = find(b"\x01vorbis", 512).ok_or("Ogg file that isn't Vorbis (Opus isn't supported)")?;
-        *bytes.get(at + 11).ok_or("truncated Ogg header")? as u16
-    } else {
-        return Err("not a WAV or Ogg Vorbis file (MP3 isn't supported; convert it)".into());
-    };
-    match channels {
-        1 | 2 => Ok(()),
-        n => Err(format!("{n} audio channels; only mono or stereo is supported")),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn wav(format: u16, channels: u16) -> Vec<u8> {
-        let mut b = b"RIFF\0\0\0\0WAVEfmt \x10\0\0\0".to_vec();
-        b.extend(format.to_le_bytes());
-        b.extend(channels.to_le_bytes());
-        b.extend([0; 12]);
-        b
-    }
-
-    fn ogg(channels: u8) -> Vec<u8> {
-        let mut b = b"OggS".to_vec();
-        b.extend([0; 24]);
-        b.extend(b"\x01vorbis\0\0\0\0");
-        b.push(channels);
-        b
-    }
-
-    #[test]
-    fn headers_are_checked_before_decoding() {
-        assert!(check_header(&wav(1, 1)).is_ok());
-        assert!(check_header(&wav(3, 2)).is_ok());
-        assert!(check_header(&wav(1, 6)).is_err(), "5.1 surround");
-        assert!(check_header(&wav(2, 2)).is_err(), "ADPCM");
-        assert!(check_header(&ogg(2)).is_ok());
-        assert!(check_header(&ogg(6)).is_err());
-        assert!(check_header(b"ID3\x04 an mp3").is_err());
-        assert!(check_header(b"").is_err());
-    }
 
     #[test]
     fn file_names_are_unique() {

@@ -10,6 +10,7 @@ publish = false
 
 [dependencies]
 macroquad = { version = "0.4", features = ["audio"] }
+symphonia = { version = "0.6", default-features = false, features = ["mp3", "wav", "pcm", "ogg", "vorbis"] }
 
 # Keep debug builds playable: optimize dependencies, lightly optimize our code.
 [profile.dev]
