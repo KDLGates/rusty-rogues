@@ -19,6 +19,8 @@ const STARTING_GOLD: i32 = 35;
 pub const TEXT_LIFE: f32 = 0.9;
 const MAX_MESSAGES: usize = 6;
 const WATER_SLOWDOWN: f32 = 1.8;
+/// The crypt level where the Warden stands over the stair down.
+pub const WARDEN_DEPTH: i32 = 7;
 
 /// Level-sign font sizes and line heights, in tiles (shared with the renderer).
 pub const SIGN_TITLE: f32 = 1.0;
@@ -53,6 +55,8 @@ pub enum Kind {
     Slime,
     Goblin,
     Skeleton,
+    /// The boss of the deep crypt. Never spawned at random: see `Game::populate`.
+    Warden,
 }
 
 const MONSTERS: [Kind; 4] = [Kind::Rat, Kind::Slime, Kind::Goblin, Kind::Skeleton];
@@ -81,6 +85,7 @@ impl Kind {
             Kind::Slime => Stats { name: "slime", sprite: ts::SLIME, hp: 10, atk: (2, 3), move_delay: 0.55, attack_delay: 1.0, sight: 5, xp: 2, min_depth: 1, weight: 3 },
             Kind::Goblin => Stats { name: "goblin", sprite: ts::GOBLIN, hp: 9, atk: (2, 4), move_delay: 0.3, attack_delay: 0.75, sight: 8, xp: 3, min_depth: 2, weight: 3 },
             Kind::Skeleton => Stats { name: "skeleton", sprite: ts::SKELETON, hp: 15, atk: (3, 6), move_delay: 0.36, attack_delay: 0.9, sight: 9, xp: 5, min_depth: 3, weight: 3 },
+            Kind::Warden => Stats { name: "Warden", sprite: ts::WARDEN, hp: 140, atk: (7, 12), move_delay: 0.42, attack_delay: 1.0, sight: 10, xp: 40, min_depth: i32::MAX, weight: 0 },
         };
         s
     }
@@ -90,6 +95,7 @@ impl Kind {
             Kind::Slime => Sfx::SlimeDeath,
             Kind::Goblin => Sfx::GoblinDeath,
             Kind::Skeleton => Sfx::SkeletonDeath,
+            Kind::Warden => Sfx::WardenDeath,
             Kind::Rat | Kind::Player => Sfx::RatDeath,
         }
     }
@@ -97,7 +103,7 @@ impl Kind {
     fn blood(self) -> Color {
         match self {
             Kind::Slime => Color::from_rgba(100, 200, 90, 255),
-            Kind::Skeleton => Color::from_rgba(230, 230, 220, 255),
+            Kind::Skeleton | Kind::Warden => Color::from_rgba(230, 230, 220, 255),
             _ => Color::from_rgba(190, 30, 40, 255),
         }
     }
@@ -156,6 +162,8 @@ impl Actor {
 pub enum ItemKind {
     Potion,
     Gold(i32),
+    /// The clapper of the abbey's great bell, dropped by the Warden.
+    Clapper,
 }
 
 pub struct Item {
@@ -292,8 +300,7 @@ pub struct Sign {
 }
 
 impl Sign {
-    fn place(map: &Map, depth: i32) -> Self {
-        let lines = lore::level_sign(depth, map.theme.name());
+    fn place(map: &Map, lines: Vec<String>) -> Self {
         let full = Self::fit(map, lines.clone());
         if !full.covers_floor(map) {
             return full;
@@ -403,7 +410,7 @@ pub struct Game {
     pub armor: u8,
     pub deepest: i32,
     pub town_visits: u32,
-    /// Story events reached. Nothing in play grants these yet.
+    /// Story events reached: laying the Warden to rest, then taking up the clapper it drops.
     pub milestones: Vec<Milestone>,
     /// The town is regenerated from this seed on every visit so it stays the same.
     town_seed: u64,
@@ -416,7 +423,7 @@ impl Game {
         let map = map::generate(0, &mut Rng::new(town_seed));
         let player = Actor::new(Kind::Player, map.start, 1);
         let camera = map.start.as_vec2();
-        let sign = Sign::place(&map, 0);
+        let sign = Sign::place(&map, lore::level_sign(0, map.theme.name()));
         let mut game = Self {
             rng,
             map,
@@ -555,7 +562,12 @@ impl Game {
         if depth > 0 {
             self.populate();
         }
-        self.sign = Sign::place(&self.map, depth);
+        let lines = if self.warden_alive() {
+            lore::WARDEN_SIGN.iter().map(|l| l.to_string()).collect()
+        } else {
+            lore::level_sign(depth, self.map.theme.name())
+        };
+        self.sign = Sign::place(&self.map, lines);
         self.level_start = self.time;
         self.refresh_view();
     }
@@ -571,8 +583,30 @@ impl Game {
         if self.depth == 0 { TOWN_LIGHT } else { FOV_RADIUS }
     }
 
+    fn has(&self, m: Milestone) -> bool {
+        self.milestones.contains(&m)
+    }
+
+    fn reach(&mut self, m: Milestone) {
+        if !self.has(m) {
+            self.milestones.push(m);
+        }
+    }
+
+    pub fn warden_alive(&self) -> bool {
+        self.actors.iter().any(|a| a.alive && a.kind == Kind::Warden)
+    }
+
     fn populate(&mut self) {
         let dist = self.map.distances(self.map.start);
+        if self.depth == WARDEN_DEPTH && !self.has(Milestone::WardenLaidToRest) {
+            // The Warden keeps the door: it stands beside the stair down.
+            let exit = self.map.exit;
+            let beside = DIRS8.into_iter().map(|d| exit + d).find(|&p| {
+                self.map.tile(p).walkable() && self.map.tile(p) != Tile::StairsUp && dist[self.map.idx(p)] != i32::MAX
+            });
+            self.actors.push(Actor::new(Kind::Warden, beside.unwrap_or(exit), self.depth));
+        }
         let monsters = (4 + self.depth * 2).min(30);
         for _ in 0..monsters {
             if let Some(p) = self.free_tile(&dist, 7) {
@@ -646,6 +680,10 @@ impl Game {
         }
         if input.descend {
             match self.map.tile(pos) {
+                Tile::Stairs if self.warden_alive() => {
+                    self.sound(Sfx::Denied);
+                    self.log("The Warden keeps this stair. It will not let you pass.", RED);
+                }
                 Tile::Stairs => return self.descend(),
                 Tile::StairsUp => return self.ascend(),
                 _ => self.log("There are no stairs here.", GRAY),
@@ -701,6 +739,11 @@ impl Game {
                     self.gold += n;
                     self.sound(Sfx::Coin);
                     self.float_text(pos.as_vec2(), format!("+{n}g"), GOLD);
+                }
+                ItemKind::Clapper => {
+                    self.reach(Milestone::BellClapperFound);
+                    self.sound(Sfx::Clapper);
+                    self.log("You take up the clapper of the great bell. Brother Edric will want to see it.", GOLD);
                 }
             }
         }
@@ -968,7 +1011,13 @@ impl Game {
         self.burst(at, kind.blood(), 16);
 
         let roll = self.rng.f32();
-        if roll < 0.12 {
+        if kind == Kind::Warden {
+            self.reach(Milestone::WardenLaidToRest);
+            self.shake = 0.4;
+            self.items.push(Item { kind: ItemKind::Clapper, pos });
+            self.items.push(Item { kind: ItemKind::Gold(30 + self.depth * 3), pos });
+            self.log("The Warden is laid to rest. Something heavy and iron falls from its robes.", GOLD);
+        } else if roll < 0.12 {
             self.items.push(Item { kind: ItemKind::Potion, pos });
         } else if roll < 0.5 {
             let amount = self.rng.range(1, 4) + self.depth;
@@ -1014,7 +1063,8 @@ impl Game {
                 a.lost = 0.0;
             } else if a.alert {
                 a.lost += dt;
-                a.alert = a.lost < 5.0;
+                // Once roused, the Warden never lets the trail go.
+                a.alert = a.lost < 5.0 || a.kind == Kind::Warden;
             }
             let (alert, ready, at) = (a.alert, a.cooldown <= 0.0, a.draw);
             if noticed {
@@ -1036,7 +1086,8 @@ impl Game {
                 }
                 self.actors[i].cooldown = 0.2; // Blocked; try again shortly.
             } else {
-                if self.rng.chance(0.6) {
+                // The Warden stands its post until roused; the rest wander.
+                if self.actors[i].kind != Kind::Warden && self.rng.chance(0.6) {
                     let dir = DIRS8[self.rng.range(0, 8) as usize];
                     self.try_act(i, dir);
                 }
@@ -1314,6 +1365,79 @@ mod tests {
             g.attack(1, 0);
             assert_eq!(before - g.actors[0].hp, 1);
         }
+    }
+
+    /// A fresh game at the Warden's level, and the Warden's index.
+    fn warden_level(seed: u64) -> (Game, usize) {
+        let mut g = Game::new(seed);
+        for _ in 0..WARDEN_DEPTH {
+            g.descend();
+        }
+        let w = g.actors.iter().position(|a| a.kind == Kind::Warden).expect("the Warden is here");
+        (g, w)
+    }
+
+    #[test]
+    fn the_warden_keeps_the_stair_down() {
+        for seed in 0..8 {
+            let (mut g, w) = warden_level(seed);
+            assert_eq!(g.actors.iter().filter(|a| a.kind == Kind::Warden).count(), 1);
+            assert_eq!((g.actors[w].pos - g.map.exit).abs().max_element(), 1, "seed {seed}: Warden not by the stair");
+            assert_eq!(g.sign.lines[0], lore::WARDEN_SIGN[0]);
+
+            // It holds its post while unroused, and the stair won't take you past it.
+            let post = g.actors[w].pos;
+            for _ in 0..(3.0 / DT) as usize {
+                g.update(DT, &Input::default());
+            }
+            if !g.actors[w].alert {
+                assert_eq!(g.actors[w].pos, post, "seed {seed}: Warden wandered off");
+            }
+            g.actors[0].pos = g.map.exit;
+            g.sounds.clear();
+            g.update(DT, &Input { descend: true, ..Default::default() });
+            assert_eq!(g.depth, WARDEN_DEPTH, "seed {seed}: descended past the Warden");
+            assert!(g.sounds.iter().any(|&(s, _)| s == Sfx::Denied));
+        }
+        let mut g = Game::new(1);
+        for _ in 0..WARDEN_DEPTH - 1 {
+            g.descend();
+            assert!(!g.warden_alive(), "the Warden only appears at depth {WARDEN_DEPTH}");
+        }
+    }
+
+    #[test]
+    fn laying_the_warden_to_rest_drops_the_clapper() {
+        let (mut g, w) = warden_level(3);
+        let at = g.actors[w].pos;
+        g.actors[w].hp = 1;
+        g.attack(0, w);
+        assert!(!g.warden_alive());
+        assert!(g.milestones.contains(&Milestone::WardenLaidToRest));
+        assert!(g.items.iter().any(|it| it.kind == ItemKind::Clapper && it.pos == at));
+
+        g.actors.retain(|a| a.alive);
+        g.actors[0].pos = at;
+        g.on_player_moved();
+        assert!(g.milestones.contains(&Milestone::BellClapperFound));
+        assert!(!g.items.iter().any(|it| it.kind == ItemKind::Clapper));
+
+        // The way down opens, and the Warden doesn't rise again.
+        g.actors[0].pos = g.map.exit;
+        g.update(DT, &Input { descend: true, ..Default::default() });
+        assert_eq!(g.depth, WARDEN_DEPTH + 1);
+        g.enter_level(WARDEN_DEPTH, false);
+        assert!(!g.warden_alive());
+
+        // Back in town, Brother Edric asks for the clapper.
+        g.ascend();
+        let edric = g.npcs.iter().position(|n| n.person().name == "Brother Edric").unwrap();
+        g.talk_to(edric);
+        let talk = g.talk.as_ref().unwrap();
+        assert!(matches!(
+            talk.person().topics[talk.topic].when,
+            townsfolk::When::Milestone(Milestone::BellClapperFound)
+        ));
     }
 
     /// Signs should float over darkness on the opening screen, clear of the
