@@ -70,7 +70,8 @@ impl Tileset {
         if let Some(img) = read_sheet(CUSTOM_PATH) {
             return Self::from_image(img, Source::Custom);
         }
-        if let Some(img) = read_sheet(CACHE_PATH) {
+        if let Some(mut img) = read_sheet(CACHE_PATH) {
+            draw_sprites(&mut img);
             return Self::from_image(img, Source::Cached);
         }
         Self::generate()
@@ -179,10 +180,24 @@ pub fn build_image(seed: u64) -> Image {
         }
     }
 
-    for (cell, rows) in ART {
-        sprite(&mut img, cell, &rows);
-    }
+    draw_sprites(&mut img);
     img
+}
+
+/// Draws the hand-made sprites over their (blank) cells. Sprites aren't seeded,
+/// so this is also reapplied to cached sheets to pick up art changes.
+fn draw_sprites(img: &mut Image) {
+    for (cell, rows) in ART {
+        sprite(img, cell, &rows, palette);
+    }
+    for (cell, rows) in FOLK {
+        for y in 0..T {
+            for x in 0..T {
+                put(img, cell, x, y, BLANK);
+            }
+        }
+        sprite(img, cell, &rows, folk_palette);
+    }
 }
 
 fn tint_cell(img: &mut Image, cell: usize, cast: [f32; 3]) {
@@ -197,7 +212,7 @@ fn tint_cell(img: &mut Image, cell: usize, cast: [f32; 3]) {
 }
 
 #[rustfmt::skip]
-const ART: [(usize, [&str; 8]); 18] = [
+const ART: [(usize, [&str; 8]); 12] = [
     (STAIRS, [
         "dddddddd",
         "wwwwwwwd",
@@ -207,16 +222,6 @@ const ART: [(usize, [&str; 8]); 18] = [
         "ddwwwkkd",
         "ddgggkkd",
         "dddkkkkd",
-    ]),
-    (PLAYER, [
-        "..nnnn..",
-        ".nppppn.",
-        "..pkpk..",
-        "..pppp.g",
-        ".bbbbbbg",
-        "p.bbbb.n",
-        "..BBBB..",
-        "..n..n..",
     ]),
     (RAT, [
         "........",
@@ -308,56 +313,6 @@ const ART: [(usize, [&str; 8]); 18] = [
         "..n..n..",
         ".kn..nk.",
     ]),
-    (SHOPKEEPER, [
-        "..nnnn..",
-        "..pppp..",
-        "..kppk..",
-        "..nnnn..",
-        ".owwwwo.",
-        "p.wwww.p",
-        "..wwww..",
-        "..n..n..",
-    ]),
-    (ELDER, [
-        "...pp...",
-        "..pppp..",
-        "..kppk..",
-        "..wwww..",
-        ".dwwwwd.",
-        "p.dddd.p",
-        ".dddddd.",
-        ".dddddd.",
-    ]),
-    (VILLAGER, [
-        ".yyyyyy.",
-        "..pppp..",
-        "..kppk..",
-        "..pppp..",
-        ".GGGGGG.",
-        "p.GGGG.p",
-        "..nnnn..",
-        "..n..n..",
-    ]),
-    (CHILD, [
-        "........",
-        "........",
-        ".n.nn.n.",
-        "..pppp..",
-        "..kppk..",
-        "..rrrr..",
-        ".prrrrp.",
-        "..p..p..",
-    ]),
-    (GUARD, [
-        "..gggg..",
-        ".gggggg.",
-        "..pkpk..",
-        "..pppp..",
-        ".grrrrg.",
-        "p.rrrr.p",
-        "..gggg..",
-        "..d..d..",
-    ]),
     (SWORD, [
         "......gw",
         ".....gwg",
@@ -377,6 +332,81 @@ const ART: [(usize, [&str; 8]); 18] = [
         ".nnnnnn.",
         ".nnnnnn.",
         "..nnnn..",
+    ]),
+];
+
+/// The lamplighter and the people of Hollowmere, drawn with their own palette
+/// (`folk_palette`) so each has a signature colour and silhouette. All face right.
+#[rustfmt::skip]
+const FOLK: [(usize, [&str; 8]); 6] = [
+    // The lamplighter: hooded cloak, amber scarf, and the lamp-hook held up
+    // with its lantern hanging from the tip.
+    (PLAYER, [
+        ".hhhh.nn",
+        "hhhhhhnm",
+        "hpkpkhnL",
+        "hhppphnL",
+        ".aaaaanm",
+        "hHHaHpn.",
+        "hHHHHHn.",
+        ".k..k.n.",
+    ]),
+    // Mara: red kerchief, plum dress, white apron, coin purse at the hip.
+    (SHOPKEEPER, [
+        "..rrrr..",
+        ".rrrrrr.",
+        "rNpkpkN.",
+        ".Npppp..",
+        ".Nvvvvv.",
+        "pvwwwwvp",
+        ".vwwwwvy",
+        ".vvvvvv.",
+    ]),
+    // Brother Edric: tonsured, white-bearded, in a long habit with a rope belt,
+    // carrying the order's records.
+    (ELDER, [
+        "..pppp..",
+        ".gppppg.",
+        ".gpkpkg.",
+        "..gwwg..",
+        ".NNwRRN.",
+        "pNttRRp.",
+        ".NnNNnN.",
+        "NNNNNNNN",
+    ]),
+    // Pell: broad straw hat, rosy cheeks, a stalk of wheat, blue overalls.
+    (VILLAGER, [
+        "..snns..",
+        "ssssssss",
+        "..pkpk..",
+        "..PppPs.",
+        ".wbwwbw.",
+        "p.bbbb.p",
+        "..bbbb..",
+        "..n..n..",
+    ]),
+    // Wren: small, copper-haired, holding up something shiny.
+    (CHILD, [
+        "........",
+        "...C...w",
+        "..CCCC.y",
+        ".CpkpkCp",
+        "..PppPT.",
+        ".TTTTT..",
+        "p.TTnT..",
+        "..k..k..",
+    ]),
+    // Captain Hask: steel helm, eyepatch, handlebar moustache, red watch coat
+    // with brass epaulettes.
+    (GUARD, [
+        "..gggg..",
+        ".gwgggg.",
+        ".wkkpkw.",
+        "..wwww..",
+        "yrrrrrry",
+        "p.ryrr.p",
+        "..dddd..",
+        "..k..k..",
     ]),
 ];
 
@@ -544,12 +574,77 @@ fn palette(ch: char) -> Option<Color> {
     })
 }
 
-fn sprite(img: &mut Image, cell: usize, rows: &[&str; 8]) {
+/// Colours for `FOLK`: skin, hair and clothing tones, plus the lantern.
+fn folk_palette(ch: char) -> Option<Color> {
+    Some(match ch {
+        'k' => rgb(20, 16, 24),
+        'w' => rgb(236, 232, 220),
+        'g' => rgb(150, 152, 162),
+        'd' => rgb(84, 84, 96),
+        'p' => rgb(240, 190, 150),
+        'P' => rgb(232, 140, 120), // Rosy cheeks.
+        'n' => rgb(132, 88, 52),
+        'N' => rgb(82, 54, 40),
+        't' => rgb(196, 168, 110), // Rope.
+        's' => rgb(226, 196, 112), // Straw.
+        'r' => rgb(200, 52, 48),
+        'R' => rgb(150, 40, 44), // Book binding.
+        'y' => rgb(240, 196, 70),
+        'v' => rgb(116, 56, 104),
+        'b' => rgb(64, 104, 190),
+        'C' => rgb(196, 96, 44), // Copper hair.
+        'T' => rgb(56, 128, 116),
+        'h' => rgb(36, 56, 70), // Hood and cloak.
+        'H' => rgb(60, 96, 112),
+        'a' => rgb(232, 146, 52), // Amber scarf.
+        'm' => rgb(150, 112, 56), // Lantern frame.
+        'L' => rgb(255, 230, 130),
+        _ => return None,
+    })
+}
+
+fn sprite(img: &mut Image, cell: usize, rows: &[&str; 8], palette: fn(char) -> Option<Color>) {
     for (y, row) in rows.iter().enumerate() {
         for (x, ch) in row.chars().enumerate() {
             if let Some(c) = palette(ch) {
                 put(img, cell, x as u32, y as u32, c);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sprites_are_eight_wide_and_use_known_colours() {
+        type Table = &'static [(usize, [&'static str; 8])];
+        type Palette = fn(char) -> Option<Color>;
+        let tables: [(Table, Palette); 2] = [(&ART, palette), (&FOLK, folk_palette)];
+        for (table, pal) in tables {
+            for (cell, rows) in table {
+                for row in rows {
+                    assert_eq!(row.chars().count(), 8, "cell {cell}: {row:?}");
+                    for ch in row.chars().filter(|&c| c != '.') {
+                        assert!(pal(ch).is_some(), "cell {cell}: unknown colour {ch:?}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn cached_sheets_pick_up_new_character_art() {
+        // An old sheet with garbage in the player's cell gets the current art.
+        let mut img = build_image(1);
+        let fresh = img.clone();
+        for y in 0..T {
+            for x in 0..T {
+                put(&mut img, PLAYER, x, y, RED);
+            }
+        }
+        draw_sprites(&mut img);
+        assert_eq!(img.bytes, fresh.bytes);
     }
 }
