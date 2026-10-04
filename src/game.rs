@@ -30,10 +30,19 @@ const GLYPH_W: f32 = 0.55;
 /// The opening screen at default zoom (1280x800 at 32px tiles), in tiles relative
 /// to the player, and the HUD panels within it that signs should avoid.
 const SIGN_VIEW: Rect = Rect { x: -20.0, y: -12.5, w: 40.0, h: 25.0 };
-const SIGN_KEEP_OUT: [Rect; 3] = [
+/// Signs keep this far (in tiles) inside the screen edges, so no glyph is clipped.
+const SIGN_MARGIN: f32 = 0.5;
+const SIGN_SAFE: Rect = Rect::new(
+    SIGN_VIEW.x + SIGN_MARGIN,
+    SIGN_VIEW.y + SIGN_MARGIN,
+    SIGN_VIEW.w - 2.0 * SIGN_MARGIN,
+    SIGN_VIEW.h - 2.0 * SIGN_MARGIN,
+);
+const SIGN_KEEP_OUT: [Rect; 4] = [
     Rect { x: -20.0, y: -12.5, w: 9.5, h: 4.75 }, // Stats panel, top left.
     Rect { x: 12.5, y: -12.5, w: 7.5, h: 5.25 },  // Minimap, top right.
     Rect { x: -20.0, y: 8.0, w: 14.0, h: 4.5 },   // Message log, bottom left.
+    Rect { x: 1.5, y: 11.5, w: 18.5, h: 1.0 },    // Controls hint, bottom right.
 ];
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -293,7 +302,7 @@ impl Sign {
         let height = SIGN_TITLE * SIGN_TITLE_LINE + (lines.len() - 1) as f32 * SIGN_BODY * SIGN_BODY_LINE;
         // One tile of margin on every side.
         let size = ivec2(width.ceil() as i32 + 2, height.ceil() as i32 + 2);
-        Self { min: map.find_void(map.start, size, SIGN_VIEW, &SIGN_KEEP_OUT), size, lines }
+        Self { min: map.find_void(map.start, size, SIGN_SAFE, &SIGN_KEEP_OUT), size, lines }
     }
 
     /// Whether any open ground lies under the text (margins excluded).
@@ -1222,8 +1231,9 @@ mod tests {
     }
 
     /// Signs should float over darkness on the opening screen, clear of the
-    /// HUD. Open caverns occasionally leave no such spot, so allow a few
-    /// fallbacks, but never off screen or under the HUD.
+    /// HUD (including the controls hint along the bottom, which seed 7's depth-2
+    /// sign used to land on). Open caverns occasionally leave no such spot, so
+    /// allow a few fallbacks, but never off screen, at its edge, or under the HUD.
     #[test]
     fn level_signs_float_in_the_void_near_the_start() {
         let (mut total, mut over_floor) = (0, 0);
@@ -1240,8 +1250,8 @@ mod tests {
                     (sign.size.x - 2) as f32,
                     (sign.size.y - 2) as f32,
                 );
-                let on_screen = SIGN_VIEW.intersect(text).is_some_and(|r| r.w * r.h >= text.w * text.h - 0.01);
-                assert!(on_screen, "seed {seed} depth {}: sign off screen ({text:?})", g.depth);
+                let on_screen = SIGN_SAFE.intersect(text).is_some_and(|r| r.w * r.h >= text.w * text.h - 0.01);
+                assert!(on_screen, "seed {seed} depth {}: sign off screen or at its edge ({text:?})", g.depth);
                 for hud in SIGN_KEEP_OUT {
                     assert!(
                         hud.intersect(text).is_none_or(|r| r.w * r.h < 1.0),
