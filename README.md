@@ -19,6 +19,9 @@ A small real-time roguelike prototype built on [macroquad](https://macroquad.rs)
   it as you left it: the same layout, the dead still dead, wounds unhealed and loot where it
   fell. Only the Warden recovers, returning to its post while you're away.
 - **Tileset graphics**: a 16x16 pixel-art sheet generated on first run and cached.
+- **Miniature look**: a tilt-shift lens keeps a band around you sharp and blurs towards the top
+  and bottom of the screen, bright light glows, and figures, trees and walls cast shadows, so
+  the dungeon reads like a model on a table. Turn it off in Esc → Options → Tilt-shift.
 - **The Warden**: a boss standing over the stair at depth 5, the last of the crypts. Lay it to rest to go deeper
   and recover the clapper of the abbey's silent bell, then ring the great bell in the town's
   bell tower for the run's ending beat.
@@ -44,9 +47,9 @@ cargo run --release
 | Esc | Menu: resume, how to play, controls, options, developer, new run, quit |
 
 Command-line flags: `--seed <n>` (reproducible run), `--depth <n>` (start n levels down),
-`--export-tileset`, and for development, `--screenshot <file.png>` (render briefly, save a frame,
-exit), `--warden` (stand in the Warden's hall), `--menu <main|help|controls|options|dev>`,
-`--talk <n>` and `--shop`.
+`--flat` (start with the tilt-shift lens off), `--export-tileset`, and for development,
+`--screenshot <file.png>` (render briefly, save a frame, exit), `--warden` (stand in the Warden's
+hall), `--menu <main|help|controls|options|dev>`, `--talk <n>` and `--shop`.
 
 ## Assets
 
@@ -100,6 +103,7 @@ and update it when the canon changes.
 | `src/talk.rs` | Dialogue and shop windows |
 | `src/menu.rs` | Esc menu and view settings |
 | `src/render.rs` | World and HUD drawing |
+| `src/post.rs` | Tilt-shift lens: blur, glow and colour applied to the drawn world |
 | `src/fov.rs` | Recursive shadowcasting |
 | `src/tileset.rs` | Procedural tileset and its cache |
 | `src/sounds.rs` | Sound catalog: every effect and ambience loop, and its file name |

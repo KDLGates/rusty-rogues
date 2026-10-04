@@ -16,6 +16,8 @@ pub struct Settings {
     pub zoom: f32,
     pub minimap: bool,
     pub screen_shake: bool,
+    /// The miniature lens: tilt-shift blur, glow and richer colour.
+    pub tilt_shift: bool,
     pub fullscreen: bool,
     /// Volumes from 0 to 1, in steps of 0.1.
     pub master: f32,
@@ -29,6 +31,7 @@ impl Default for Settings {
             zoom: crate::tileset::DEFAULT_ZOOM,
             minimap: true,
             screen_shake: true,
+            tilt_shift: true,
             fullscreen: false,
             master: 0.8,
             effects: 0.8,
@@ -262,7 +265,7 @@ impl Menu {
             self.back_to_main();
             return Action::None;
         }
-        const BACK: usize = 7;
+        const BACK: usize = 8;
         self.navigate(keys, BACK + 1);
 
         let on_off = |b: bool| Some(if b { "On" } else { "Off" }.to_string());
@@ -274,6 +277,7 @@ impl Menu {
             ("Ambience volume".to_string(), percent(s.ambience)),
             ("Minimap".to_string(), on_off(s.minimap)),
             ("Screen shake".to_string(), on_off(s.screen_shake)),
+            ("Tilt-shift".to_string(), on_off(s.tilt_shift)),
             ("Fullscreen".to_string(), on_off(s.fullscreen)),
             ("Back".to_string(), None),
         ];
@@ -300,9 +304,10 @@ impl Menu {
                 let next = if step != 0 { *volume + step as f32 * 0.1 } else { (*volume + 0.1) % 1.05 };
                 *volume = (next.clamp(0.0, 1.0) * 10.0).round() / 10.0;
             }
-            4..=6 if step != 0 || activated.is_some() => match self.selected {
+            4..=7 if step != 0 || activated.is_some() => match self.selected {
                 4 => s.minimap = !s.minimap,
                 5 => s.screen_shake = !s.screen_shake,
+                6 => s.tilt_shift = !s.tilt_shift,
                 _ => s.toggle_fullscreen(),
             },
             BACK if activated.is_some() => self.back_to_main(),

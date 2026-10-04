@@ -6,6 +6,7 @@ use crate::game::{
 use crate::lore;
 use crate::map::{Theme, Tile};
 use crate::menu::Settings;
+use crate::post::{Lens, Post};
 use crate::tileset::{self as ts, TILE, Tileset};
 use crate::townsfolk::Slot;
 use macroquad::prelude::*;
@@ -135,8 +136,11 @@ fn hash(p: IVec2, salt: u32) -> u32 {
     h ^ (h >> 12)
 }
 
-pub fn draw(g: &Game, tiles: &Tileset, settings: &Settings) {
+pub fn draw(g: &Game, tiles: &Tileset, settings: &Settings, post: &mut Post) {
     let pal = palette(g.map.theme);
+    if settings.tilt_shift {
+        post.begin();
+    }
     clear_background(pal.background);
     let tpx = TILE * settings.zoom;
     let screen = vec2(screen_width(), screen_height());
@@ -148,14 +152,25 @@ pub fn draw(g: &Game, tiles: &Tileset, settings: &Settings) {
     let view = View { origin: (screen * 0.5 - (g.camera + 0.5) * tpx + shake).round(), tpx, zoom: settings.zoom };
 
     draw_terrain(g, tiles, &view, &pal);
-    draw_sign(g, &view);
+    draw_trees(g, tiles, &view, &pal);
     draw_items(g, tiles, &view);
     draw_townsfolk(g, tiles, &view);
     draw_chains(g, &view);
     draw_actors(g, tiles, &view);
     draw_motes(g, &view, &pal);
     draw_level_up_halo(g, &view);
-    draw_effects(g, &view);
+    draw_particles(g, &view);
+    if settings.tilt_shift {
+        // Focus on the player's feet; the band and blur scale with the window.
+        let h = screen_height();
+        let focus = view.at(g.player().draw + vec2(0.5, 0.8)).y;
+        post.finish(&Lens { focus, band: 0.07, ramp: 0.34, blur: h * 0.016, bloom: 1.1 });
+    }
+    // Words and bars stay sharp whatever the lens does.
+    draw_sign(g, &view);
+    draw_name_tags(g, &view);
+    draw_health_bars(g, &view);
+    draw_floating_text(g, &view);
     draw_vignette(pal.vignette);
     draw_hud(g);
     draw_boss_bar(g);
@@ -250,15 +265,43 @@ fn draw_terrain(g: &Game, tiles: &Tileset, v: &View, pal: &Palette) {
             let s = v.at(p.as_vec2());
             let (base, overlay) = tile_sprites(g, p);
             tiles.draw(base, s.x, s.y, v.zoom, cast(tint, material(map.tiles[i])(pal)), false);
-            if let Some(top) = overlay {
+            if let Some(top) = overlay
+                && map.tiles[i] != Tile::Tree
+            {
                 tiles.draw(top, s.x, s.y, v.zoom, tint, false);
             }
             if map.tiles[i] == Tile::Wall {
                 draw_wall_edges(g, p, s, v, tint, pal);
-            } else if map.tiles[i] == Tile::Floor {
-                draw_decor(g, p, s, v, tiles, tint, map.visible[i]);
+            } else {
+                draw_wall_shade(g, p, s, v);
+                if map.tiles[i] == Tile::Floor {
+                    draw_decor(g, p, s, v, tiles, tint, map.visible[i]);
+                }
             }
         }
+    }
+}
+
+/// Trees stand up off the ground: their shadows go down first, then the trees
+/// over them, so a row of trees shades the grass behind it rather than itself.
+fn draw_trees(g: &Game, tiles: &Tileset, v: &View, pal: &Palette) {
+    let map = &g.map;
+    let trees: Vec<IVec2> = (0..map.tiles.len())
+        .filter(|&i| map.tiles[i] == Tile::Tree && map.explored[i])
+        .map(|i| map.pos(i))
+        .filter(|p| {
+            let s = v.at(p.as_vec2());
+            s.x > -2.0 * v.tpx && s.y > -2.0 * v.tpx && s.x < screen_width() + v.tpx && s.y < screen_height() + v.tpx
+        })
+        .collect();
+    for &p in &trees {
+        draw_shadow(g, tiles, ts::TREE, p.as_vec2(), false, false, v);
+    }
+    for &p in &trees {
+        let i = map.idx(p);
+        let tint = if map.visible[i] { torch_in(pal, light(g, p.as_vec2())) } else { pal.remembered };
+        let s = v.at(p.as_vec2());
+        tiles.draw(ts::TREE, s.x, s.y, v.zoom, tint, false);
     }
 }
 
@@ -276,6 +319,28 @@ fn draw_wall_edges(g: &Game, p: IVec2, s: Vec2, v: &View, tint: Color, pal: &Pal
     }
     if g.map.tile(p + ivec2(1, 0)).walkable() {
         draw_rectangle(s.x + v.tpx - t, s.y, t, v.tpx, c);
+    }
+}
+
+/// Gives walls height: a soft shadow falls from a wall face onto the ground
+/// below it, and ground hugging a wall's side darkens into the corner.
+fn draw_wall_shade(g: &Game, p: IVec2, s: Vec2, v: &View) {
+    let wall = |d: IVec2| g.map.tile(p + d) == Tile::Wall;
+    let shade = |a: f32| Color::new(0.0, 0.0, 0.0, a);
+    let t = v.zoom;
+    if wall(ivec2(0, -1)) {
+        // Strongest against the face, fading over most of a tile.
+        for k in 0..12 {
+            draw_rectangle(s.x, s.y + k as f32 * t, v.tpx, t, shade(0.6 * (1.0 - k as f32 / 12.0).powi(2)));
+        }
+    }
+    for (side, x) in [(-1, 0.0), (1, 1.0)] {
+        if wall(ivec2(side, 0)) {
+            for k in 0..4 {
+                let dx = if x == 0.0 { k as f32 * t } else { v.tpx - (k + 1) as f32 * t };
+                draw_rectangle(s.x + dx, s.y, t, v.tpx, shade(0.3 * (1.0 - k as f32 / 4.0)));
+            }
+        }
     }
 }
 
@@ -445,27 +510,65 @@ fn draw_items(g: &Game, tiles: &Tileset, v: &View) {
     }
 }
 
-fn draw_shadow(s: Vec2, v: &View) {
-    draw_ellipse(
-        s.x + v.tpx * 0.5,
-        s.y + v.tpx * 0.92,
-        v.tpx * 0.32,
-        v.tpx * 0.1,
-        0.0,
-        Color::new(0.0, 0.0, 0.0, 0.35),
+/// The way a figure's shadow falls and how long it is, in tiles. In town the
+/// moon casts every shadow the same way; below, the player's lantern does, and
+/// the player's own falls away from the lantern hand.
+fn shadow_cast(g: &Game, p: Vec2, player: bool) -> Option<(Vec2, f32)> {
+    if g.depth == 0 {
+        return Some((vec2(0.45, 0.9).normalize(), 0.8));
+    }
+    let away = if player { vec2(if g.player().flip { 0.6 } else { -0.6 }, 0.5) } else { p - g.player().draw };
+    let dist = away.length();
+    (dist > 0.05).then(|| (away / dist, (0.45 + dist * 0.1).min(0.9)))
+}
+
+/// A figure's shadow: a dark pool at its feet, and its silhouette laid flat on
+/// the ground, cast away from the light and longer the further it stands.
+fn draw_shadow(g: &Game, tiles: &Tileset, sprite: usize, at: Vec2, flip: bool, player: bool, v: &View) {
+    let s = v.at(at);
+    let feet = vec2(s.x + v.tpx * 0.5, s.y + v.tpx * 0.92);
+    draw_ellipse(feet.x, feet.y, v.tpx * 0.32, v.tpx * 0.1, 0.0, Color::new(0.0, 0.0, 0.0, 0.35));
+    let Some((dir, length)) = shadow_cast(g, at, player) else { return };
+    let alpha = if g.depth == 0 { 0.4 } else { 0.4 * (light(g, at) - palette(g.map.theme).ambient).clamp(0.4, 1.0) };
+    // Flipped upside down so the feet meet, squashed flat, then swung round the
+    // feet to point away from the light.
+    let (w, h) = (v.tpx, v.tpx * length);
+    draw_texture_ex(
+        &tiles.texture,
+        feet.x - w * 0.5,
+        feet.y,
+        Color::new(0.0, 0.0, 0.0, alpha),
+        DrawTextureParams {
+            dest_size: Some(vec2(w, h)),
+            source: Some(tiles.source(sprite)),
+            rotation: (-dir.x).atan2(dir.y),
+            pivot: Some(feet),
+            flip_x: flip,
+            flip_y: true,
+        },
     );
 }
 
 /// Townsfolk, with name tags once the player is close.
 fn draw_townsfolk(g: &Game, tiles: &Tileset, v: &View) {
+    for n in &g.npcs {
+        if !g.map.is_visible(n.pos) {
+            continue;
+        }
+        let s = v.at(n.draw);
+        draw_shadow(g, tiles, n.person().sprite, n.draw, n.flip, false, v);
+        tiles.draw(n.person().sprite, s.x, s.y, v.zoom, torch(light(g, n.draw).max(0.7)), n.flip);
+    }
+}
+
+/// Townsfolk's names, once the player is close.
+fn draw_name_tags(g: &Game, v: &View) {
     let size = (v.zoom * 3.5).max(14.0);
     for n in &g.npcs {
         if !g.map.is_visible(n.pos) {
             continue;
         }
         let s = v.at(n.draw);
-        draw_shadow(s, v);
-        tiles.draw(n.person().sprite, s.x, s.y, v.zoom, torch(light(g, n.draw).max(0.7)), n.flip);
         let near = (n.draw - g.player().draw).length();
         if near < 4.5 {
             let alpha = ((4.5 - near) / 1.5).clamp(0.0, 1.0);
@@ -489,16 +592,10 @@ fn draw_actors(g: &Game, tiles: &Tileset, v: &View) {
             continue;
         }
         // A winding-up monster draws back from its target and glows hotter until it strikes.
-        let (windup, aim) = if a.windup > 0.0 {
-            (1.0 - a.windup / a.kind.stats().windup, a.windup_dir.as_vec2())
-        } else if a.chain > 0.0 {
-            let aim = a.chain_path.first().map_or(Vec2::ZERO, |p| (*p - a.pos).as_vec2());
-            (1.0 - a.chain / CHAIN_WINDUP, aim)
-        } else {
-            (0.0, Vec2::ZERO)
-        };
-        let s = v.at(a.draw + a.bump - aim * 0.2 * windup);
-        draw_shadow(s, v);
+        let (windup, aim) = windup_of(a);
+        let at = a.draw + a.bump - aim * 0.2 * windup;
+        let s = v.at(at);
+        draw_shadow(g, tiles, a.kind.stats().sprite, at, a.flip, i == 0, v);
         let tint = if a.flash > 0.0 {
             Color::new(1.0, 0.25, 0.25, 1.0)
         } else if windup > 0.0 {
@@ -522,14 +619,35 @@ fn draw_actors(g: &Game, tiles: &Tileset, v: &View) {
                 draw_drinking(tiles, s, a.flip, t, tint, v);
             }
         }
+    }
+}
 
-        if i != 0 && a.hp < a.max_hp {
-            let w = v.tpx * 0.75;
-            let h = v.zoom.max(2.0);
-            let (x, y) = (s.x + (v.tpx - w) * 0.5, s.y - h * 1.5);
-            draw_rectangle(x, y, w, h, Color::new(0.1, 0.0, 0.0, 0.8));
-            draw_rectangle(x, y, w * a.hp.max(0) as f32 / a.max_hp as f32, h, Color::new(0.9, 0.2, 0.2, 1.0));
+/// How far through its wind-up a monster is, from 0 to 1.
+fn windup_of(a: &crate::game::Actor) -> (f32, Vec2) {
+    if a.windup > 0.0 {
+        (1.0 - a.windup / a.kind.stats().windup, a.windup_dir.as_vec2())
+    } else if a.chain > 0.0 {
+        // Swinging a chain: it draws back from the line it is about to cast along.
+        let aim = a.chain_path.first().map_or(Vec2::ZERO, |p| (*p - a.pos).as_vec2());
+        (1.0 - a.chain / CHAIN_WINDUP, aim)
+    } else {
+        (0.0, Vec2::ZERO)
+    }
+}
+
+/// Health bars over wounded monsters (the Warden's is the boss bar).
+fn draw_health_bars(g: &Game, v: &View) {
+    for a in g.actors.iter().skip(1) {
+        if !g.map.is_visible(a.pos) || a.kind == Kind::Warden || a.hp >= a.max_hp {
+            continue;
         }
+        let (windup, aim) = windup_of(a);
+        let s = v.at(a.draw + a.bump - aim * 0.2 * windup);
+        let w = v.tpx * 0.75;
+        let h = v.zoom.max(2.0);
+        let (x, y) = (s.x + (v.tpx - w) * 0.5, s.y - h * 1.5);
+        draw_rectangle(x, y, w, h, Color::new(0.1, 0.0, 0.0, 0.8));
+        draw_rectangle(x, y, w * a.hp.max(0) as f32 / a.max_hp as f32, h, Color::new(0.9, 0.2, 0.2, 1.0));
     }
 }
 
@@ -617,13 +735,17 @@ fn mix(a: Color, b: Color, t: f32) -> Color {
     Color::new(a.r + (b.r - a.r) * t, a.g + (b.g - a.g) * t, a.b + (b.b - a.b) * t, a.a + (b.a - a.a) * t)
 }
 
-fn draw_effects(g: &Game, v: &View) {
+fn draw_particles(g: &Game, v: &View) {
     for p in &g.particles {
         let s = v.at(p.pos);
         let mut c = p.color;
         c.a = (p.life / 0.3).min(1.0);
         draw_rectangle(s.x, s.y, v.zoom, v.zoom, c);
     }
+}
+
+/// Damage numbers and other words floating up from the action.
+fn draw_floating_text(g: &Game, v: &View) {
     let size = (v.zoom * 5.0).max(16.0);
     for t in &g.texts {
         let s = v.at(t.pos);
@@ -798,6 +920,23 @@ fn draw_death(g: &Game) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Below ground, shadows fall away from the player's lantern; in town the
+    /// moon throws them all the same way.
+    #[test]
+    fn shadows_fall_away_from_the_light() {
+        let mut g = Game::new(7);
+        let moon = shadow_cast(&g, g.player().draw + vec2(3.0, -2.0), false).unwrap().0;
+        assert_eq!(moon, shadow_cast(&g, g.player().draw + vec2(-4.0, 1.0), false).unwrap().0);
+        g.descend();
+        let at = g.player().draw;
+        for off in [vec2(3.0, 0.0), vec2(-2.0, 1.0), vec2(0.5, -4.0)] {
+            let (dir, length) = shadow_cast(&g, at + off, false).unwrap();
+            assert!(dir.dot(off) > 0.0, "shadow at {off} falls towards the lantern");
+            assert!(length > 0.0 && length < 1.0);
+        }
+        assert!(shadow_cast(&g, at, false).is_none(), "the light's own spot has no direction");
+    }
 
     /// Each new band met on the way down is no brighter than the ones before
     /// it, and colour casts stay within what a tint can do.
