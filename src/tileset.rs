@@ -425,24 +425,26 @@ const HI: [(usize, [&str; 16]); 29] = [
         "................",
         "................",
     ]),
-    // A tall hooded figure in grave-wardens' grey, pale eyes in the shadow.
+    // A hulking jailer gone bad: a brimmed iron helm with pale eyes in its
+    // shadow, a sickly grey scowl, rust-eaten pauldrons over mail, a faded red
+    // tabard, a ring of keys at the belt and a shackle-chain hanging from one fist.
     (WARDEN, [
-        ".....kkkkkk.....",
-        "....kGGGGGGk....",
-        "...kGgGGGGgGk...",
-        "..kGgKKKKKKgGk..",
-        "..kGKKKKKKKKGk..",
-        "..kGKKXKKXKKGk..",
-        "..kGKKKKKKKKGk..",
-        ".kGGgKKKKKKgGGk.",
-        ".kGgGgGGGGgGgGk.",
-        "kGgGGgdGGdgGGgGk",
-        "kGgGGgdggdgGGgGk",
-        "kGgGgGdggdGgGgGk",
-        "kgGGgGdggdGgGGgk",
-        "kGGgGGdGGdGGgGGk",
-        "kGGGgGGddGGgGGGk",
-        ".kkkkkkkkkkkkkk.",
+        "....kkkkkkkk....",
+        "...kgWgggggGk...",
+        "..kkGGGGGGGGkk..",
+        ".kddddddddddddk.",
+        "...kKXKKKKXKk...",
+        "...kZUUZZUUZk...",
+        "....kUkkkkUk....",
+        ".kIIIJkUUkJIIIk.",
+        "kIJIJkRRRRkJIJIk",
+        "kJIkdgRrrRgdkJIk",
+        "kUkNNNNyNNNNkUUk",
+        ".kyYkgRRRRgdk.W.",
+        ".kYykdRrrRdgk.g.",
+        "....kNNk.kNNk.W.",
+        "....kNNk.kNNkWkW",
+        "...kkkk..kkkkWWW",
     ]),
     // The great bronze bell in its tower, with its rope hanging below.
     (BELL, [
@@ -1044,6 +1046,10 @@ fn hi_palette(ch: char) -> Option<Color> {
         'B' => rgb(150, 138, 112),
         'c' => rgb(255, 214, 140), // Glowing crack.
         'x' => rgb(236, 100, 38),
+        'I' => rgb(150, 78, 44), // Rusted iron.
+        'J' => rgb(98, 52, 36),
+        'U' => rgb(146, 154, 128), // Sickly grey skin.
+        'Z' => rgb(104, 112, 92),
         _ => return None,
     })
 }

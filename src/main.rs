@@ -62,6 +62,10 @@ async fn main() {
     for _ in 0..depth {
         game.descend();
     }
+    // `--warden`: stand in the Warden's hall, a few paces from the Warden.
+    if std::env::args().any(|a| a == "--warden") {
+        game.meet_warden();
+    }
     // `--talk <n>` / `--shop`: open a conversation with townsperson n, or Mara's shop.
     if let Some(who) = arg_value("--talk").and_then(|s| s.parse().ok()) {
         game.open_talk(who, false);

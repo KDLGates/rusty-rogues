@@ -1,6 +1,8 @@
 //! Drawing: world (terrain, items, actors, effects) and the HUD.
 
-use crate::game::{Game, ItemKind, Kind, SIGN_BODY, SIGN_BODY_LINE, SIGN_TITLE, SIGN_TITLE_LINE, TEXT_LIFE};
+use crate::game::{
+    CHAIN_WINDUP, Game, ItemKind, Kind, SIGN_BODY, SIGN_BODY_LINE, SIGN_TITLE, SIGN_TITLE_LINE, TEXT_LIFE,
+};
 use crate::lore;
 use crate::map::{Theme, Tile};
 use crate::menu::Settings;
@@ -153,6 +155,7 @@ pub fn draw(g: &Game, tiles: &Tileset, settings: &Settings, post: &mut Post) {
     draw_trees(g, tiles, &view, &pal);
     draw_items(g, tiles, &view);
     draw_townsfolk(g, tiles, &view);
+    draw_chains(g, &view);
     draw_actors(g, tiles, &view);
     draw_motes(g, &view, &pal);
     draw_level_up_halo(g, &view);
@@ -589,8 +592,8 @@ fn draw_actors(g: &Game, tiles: &Tileset, v: &View) {
             continue;
         }
         // A winding-up monster draws back from its target and glows hotter until it strikes.
-        let windup = windup_of(a);
-        let at = a.draw + a.bump - a.windup_dir.as_vec2() * 0.2 * windup;
+        let (windup, aim) = windup_of(a);
+        let at = a.draw + a.bump - aim * 0.2 * windup;
         let s = v.at(at);
         draw_shadow(g, tiles, a.kind.stats().sprite, at, a.flip, i == 0, v);
         let tint = if a.flash > 0.0 {
@@ -620,8 +623,16 @@ fn draw_actors(g: &Game, tiles: &Tileset, v: &View) {
 }
 
 /// How far through its wind-up a monster is, from 0 to 1.
-fn windup_of(a: &crate::game::Actor) -> f32 {
-    if a.windup > 0.0 { 1.0 - a.windup / a.kind.stats().windup } else { 0.0 }
+fn windup_of(a: &crate::game::Actor) -> (f32, Vec2) {
+    if a.windup > 0.0 {
+        (1.0 - a.windup / a.kind.stats().windup, a.windup_dir.as_vec2())
+    } else if a.chain > 0.0 {
+        // Swinging a chain: it draws back from the line it is about to cast along.
+        let aim = a.chain_path.first().map_or(Vec2::ZERO, |p| (*p - a.pos).as_vec2());
+        (1.0 - a.chain / CHAIN_WINDUP, aim)
+    } else {
+        (0.0, Vec2::ZERO)
+    }
 }
 
 /// Health bars over wounded monsters (the Warden's is the boss bar).
@@ -630,12 +641,37 @@ fn draw_health_bars(g: &Game, v: &View) {
         if !g.map.is_visible(a.pos) || a.kind == Kind::Warden || a.hp >= a.max_hp {
             continue;
         }
-        let s = v.at(a.draw + a.bump - a.windup_dir.as_vec2() * 0.2 * windup_of(a));
+        let (windup, aim) = windup_of(a);
+        let s = v.at(a.draw + a.bump - aim * 0.2 * windup);
         let w = v.tpx * 0.75;
         let h = v.zoom.max(2.0);
         let (x, y) = (s.x + (v.tpx - w) * 0.5, s.y - h * 1.5);
         draw_rectangle(x, y, w, h, Color::new(0.1, 0.0, 0.0, 0.8));
         draw_rectangle(x, y, w * a.hp.max(0) as f32 / a.max_hp as f32, h, Color::new(0.9, 0.2, 0.2, 1.0));
+    }
+}
+
+/// The line a chain is about to lash along, reddening as the cast comes, with
+/// the chain itself whirling over the caster's head.
+fn draw_chains(g: &Game, v: &View) {
+    for a in g.actors.iter().filter(|a| a.chain > 0.0 && g.map.is_visible(a.pos)) {
+        let t = 1.0 - a.chain / CHAIN_WINDUP;
+        let pulse = 0.5 + 0.5 * (g.time * 18.0).sin();
+        for p in &a.chain_path {
+            let s = v.at(p.as_vec2());
+            let inset = v.tpx * 0.08;
+            let c = Color::new(0.9, 0.2, 0.15, 0.22 + 0.25 * t + 0.1 * pulse);
+            draw_rectangle(s.x + inset, s.y + inset, v.tpx - inset * 2.0, v.tpx - inset * 2.0, c);
+        }
+        // Links circling overhead, faster as the cast nears.
+        let head = v.at(a.draw + a.bump) + vec2(v.tpx * 0.5, -v.tpx * 0.75);
+        let spin = g.time * (8.0 + 10.0 * t);
+        for n in 0..6 {
+            let angle = spin + n as f32 * std::f32::consts::TAU / 6.0;
+            let r = v.tpx * 0.55;
+            let at = head + vec2(angle.cos() * r, angle.sin() * r * 0.35);
+            draw_rectangle(at.x, at.y, v.zoom * 1.5, v.zoom * 1.5, Color::new(0.62, 0.6, 0.58, 1.0));
+        }
     }
 }
 

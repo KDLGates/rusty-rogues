@@ -47,8 +47,9 @@ cargo run --release
 | Esc | Menu: resume, how to play, controls, options, developer, new run, quit |
 
 Command-line flags: `--seed <n>` (reproducible run), `--depth <n>` (start n levels down),
-`--flat` (start with the tilt-shift lens off), `--export-tileset`, and for development, `--screenshot <file.png>` (render briefly, save a frame,
-exit), `--menu <main|help|controls|options|dev>`, `--talk <n>` and `--shop`.
+`--flat` (start with the tilt-shift lens off), `--export-tileset`, and for development,
+`--screenshot <file.png>` (render briefly, save a frame, exit), `--warden` (stand in the Warden's
+hall), `--menu <main|help|controls|options|dev>`, `--talk <n>` and `--shop`.
 
 ## Assets
 

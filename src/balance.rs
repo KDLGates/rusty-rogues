@@ -100,7 +100,16 @@ fn play(seed: u64, style: Style, policy: Policy) -> Outcome {
                     .filter(|&d| in_reach(&g, p + d) < in_reach(&g, p))
             })
             .flatten();
-        if let Some(d) = escape {
+        // Anyone can see a chain coming down its reddened path: step off it.
+        let chained = |at: IVec2| g.actors[1..].iter().any(|a| a.chain > 0.0 && a.chain_path.contains(&at));
+        let sidestep = chained(p)
+            .then(|| {
+                DIRS8.into_iter().find(|&d| g.map.can_step(p, d) && g.occupant(p + d).is_none() && !chained(p + d))
+            })
+            .flatten();
+        if let Some(d) = sidestep {
+            input.dir = d;
+        } else if let Some(d) = escape {
             input.dir = d;
         } else if style == Style::Clear
             && let Some(i) = adjacent
