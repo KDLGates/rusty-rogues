@@ -8,7 +8,7 @@ use crate::map::{Theme, Tile};
 use crate::menu::Settings;
 use crate::post::{self, Lens, Post};
 use crate::tileset::{self as ts, TILE, Tileset};
-use crate::townsfolk::Slot;
+use crate::townsfolk::{Milestone, Slot};
 use macroquad::prelude::*;
 
 /// Maps world positions (tile units) to screen pixels.
@@ -130,8 +130,8 @@ fn material(t: Tile) -> fn(&Palette) -> [f32; 3] {
         Tile::Wall => |p| p.wall,
         Tile::Grass | Tile::Tree | Tile::Well => |p| p.moss,
         Tile::Water => |p| p.water,
-        Tile::Floor | Tile::Stairs | Tile::StairsUp | Tile::Rope | Tile::BellRope => |p| p.floor,
-        Tile::Wood | Tile::Door => |_| PLAIN,
+        Tile::Floor | Tile::Stairs | Tile::StairsUp | Tile::Rope | Tile::TowerLadder => |p| p.floor,
+        Tile::Wood | Tile::Door | Tile::OpenDoor | Tile::BellRope | Tile::Bell | Tile::Hatch => |_| PLAIN,
     }
 }
 
@@ -228,9 +228,14 @@ fn tile_sprites(g: &Game, p: IVec2) -> (usize, Option<usize>) {
     match map.tile(p) {
         Tile::Tree => (ts::GRASS + v % 2, Some(ts::TREE)),
         Tile::Door => (ts::WOOD, Some(ts::DOOR)),
-        Tile::StairsUp => (floor, Some(ts::STAIRS_UP)),
+        Tile::OpenDoor => (ts::WOOD, Some(ts::OPEN_DOOR)),
+        Tile::StairsUp | Tile::TowerLadder => (floor, Some(ts::STAIRS_UP)),
         Tile::Rope => (floor, Some(ts::ROPE)),
-        Tile::BellRope => (floor, Some(ts::BELL)),
+        Tile::BellRope => (ts::WOOD, Some(ts::BELL_ROPE)),
+        // The bell shows its clapper only once it has been hung again.
+        Tile::Bell if g.has(Milestone::BellRung) => (ts::WOOD, Some(ts::BELL_RUNG)),
+        Tile::Bell => (ts::WOOD, Some(ts::BELL)),
+        Tile::Hatch => (ts::WOOD, Some(ts::HATCH)),
         Tile::Well => (ts::GRASS + v % 2, Some(ts::WELL)),
         _ => (tile_sprite(g, p), None),
     }
@@ -263,9 +268,9 @@ fn tile_sprite(g: &Game, p: IVec2) -> usize {
         Tile::Grass => ts::GRASS + v % 2,
         Tile::Water => ts::WATER + ((g.time * 2.0) as usize + v) % 2,
         Tile::Stairs => ts::STAIRS,
-        Tile::Wood | Tile::Door => ts::WOOD,
+        Tile::Wood | Tile::Door | Tile::OpenDoor | Tile::BellRope | Tile::Bell | Tile::Hatch => ts::WOOD,
         Tile::Tree => ts::GRASS + v % 2,
-        Tile::StairsUp | Tile::Rope | Tile::BellRope => ts::FLOOR_STONE + v,
+        Tile::StairsUp | Tile::Rope | Tile::TowerLadder => ts::FLOOR_STONE + v,
         Tile::Well => ts::GRASS + v % 2,
     }
 }
@@ -296,6 +301,9 @@ fn draw_terrain(g: &Game, tiles: &Tileset, v: &View, pal: &Palette) {
             }
             if map.tiles[i] == Tile::Wall {
                 draw_wall_edges(g, p, s, v, tint, pal);
+                if g.depth == 0 && !g.in_belfry() && p == map.shop_sign {
+                    tiles.draw(ts::SHOP_SIGN, s.x, s.y, v.zoom, tint, false);
+                }
             } else {
                 draw_wall_shade(g, p, s, v);
                 if map.tiles[i] == Tile::Floor {
@@ -575,15 +583,17 @@ fn draw_shadow(g: &Game, tiles: &Tileset, sprite: usize, at: Vec2, flip: bool, p
     );
 }
 
-/// Townsfolk, with name tags once the player is close.
+/// Townsfolk and passers-by.
 fn draw_townsfolk(g: &Game, tiles: &Tileset, v: &View) {
-    for n in &g.npcs {
-        if !g.map.is_visible(n.pos) {
+    let folk = g.npcs.iter().map(|n| (n.pos, n.draw, n.person().sprite, n.flip));
+    let walkers = g.walkers.iter().map(|w| (w.pos, w.draw, w.kind().sprite, w.flip));
+    for (pos, draw, sprite, flip) in folk.chain(walkers) {
+        if !g.map.is_visible(pos) {
             continue;
         }
-        let s = v.at(n.draw);
-        draw_shadow(g, tiles, n.person().sprite, n.draw, n.flip, false, v);
-        tiles.draw(n.person().sprite, s.x, s.y, v.zoom, torch(light(g, n.draw).max(0.7)), n.flip);
+        let s = v.at(draw);
+        draw_shadow(g, tiles, sprite, draw, flip, false, v);
+        tiles.draw(sprite, s.x, s.y, v.zoom, torch(light(g, draw).max(0.7)), flip);
     }
 }
 
@@ -811,8 +821,13 @@ fn draw_hud(g: &Game) {
     let xp = (g.xp as f32 / g.xp_next() as f32).max(glow);
     bar(24.0, 50.0, 256.0, 6.0, xp, Color::from_rgba(230, 190, 70, 255));
 
-    let place =
-        if g.depth == 0 { "Hollowmere".to_string() } else { format!("Depth {}  {}", g.depth, g.map.theme.name()) };
+    let place = if g.in_belfry() {
+        "Hollowmere  Belfry".to_string()
+    } else if g.depth == 0 {
+        "Hollowmere".to_string()
+    } else {
+        format!("Depth {}  {}", g.depth, g.map.theme.name())
+    };
     let bonus = g.gear_bonus(Slot::Weapon);
     let lines = [
         place,
@@ -872,11 +887,16 @@ fn draw_minimap(g: &Game) {
             Tile::Floor => Color::from_rgba(55, 50, 62, 255),
             Tile::Grass => Color::from_rgba(45, 75, 40, 255),
             Tile::Water => Color::from_rgba(40, 70, 130, 255),
-            Tile::Stairs | Tile::StairsUp | Tile::Rope | Tile::BellRope | Tile::Well => {
-                Color::from_rgba(250, 210, 80, 255)
-            }
+            Tile::Stairs
+            | Tile::StairsUp
+            | Tile::Rope
+            | Tile::BellRope
+            | Tile::Bell
+            | Tile::Well
+            | Tile::TowerLadder
+            | Tile::Hatch => Color::from_rgba(250, 210, 80, 255),
             Tile::Tree => Color::from_rgba(28, 52, 30, 255),
-            Tile::Wood | Tile::Door => Color::from_rgba(96, 70, 48, 255),
+            Tile::Wood | Tile::Door | Tile::OpenDoor => Color::from_rgba(96, 70, 48, 255),
         };
         if !map.visible[i] {
             c = Color::new(c.r * 0.6, c.g * 0.6, c.b * 0.6, 1.0);

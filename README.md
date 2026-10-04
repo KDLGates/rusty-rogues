@@ -6,7 +6,8 @@ A small real-time roguelike prototype built on [macroquad](https://macroquad.rs)
 
 - **Real-time, grid-based**: every creature acts on its own cooldown; nothing waits for your turn.
 - **Hollowmere**: the starting town, with five townsfolk whose dialogue changes as you
-  progress, plus Mara's shop with tiered weapons and armor. The ruined abbey's stair leads
+  progress (they keep to their spots, so they're easy to find), passers-by and Pell's sheep
+  going about their business, and Mara's shop with tiered weapons and armor. The ruined abbey's stair leads
   down. On every dungeon level a ladder climbs to the level above, and a rope beside it
   climbs straight back to town.
 - **Generated levels**: rooms-and-corridors crypts down to depth 5, then cellular-automata
@@ -24,8 +25,8 @@ A small real-time roguelike prototype built on [macroquad](https://macroquad.rs)
   light glows, and figures, trees and walls cast shadows, so the dungeon reads like a model on
   a table. Turn it off in Esc → Options → Tilt-shift.
 - **The Warden**: a boss standing over the stair at depth 5, the last of the crypts. Lay it to rest to go deeper
-  and recover the clapper of the abbey's silent bell, then ring the great bell in the town's
-  bell tower for the run's ending beat.
+  and recover the clapper of the abbey's silent bell, then climb the town's bell tower and ring
+  the great bell in its belfry for the run's ending beat.
 - Shadowcast field of view with torch lighting, monsters that notice and chase you, potions,
   gold, XP and levels, a minimap, and an Esc menu with help, controls and options.
 
@@ -50,7 +51,8 @@ cargo run --release
 Command-line flags: `--seed <n>` (reproducible run), `--depth <n>` (start n levels down),
 `--flat` (start with the tilt-shift lens off), `--export-tileset`, and for development,
 `--screenshot <file.png>` (render briefly, save a frame, exit), `--warden` (stand in the Warden's
-hall), `--menu <main|help|controls|options|dev>`, `--talk <n>` and `--shop`.
+hall), `--at <x>,<y>` (stand on that tile), `--belfry` (climb the bell tower),
+`--menu <main|help|controls|options|dev>`, `--talk <n>` and `--shop`.
 
 ## Assets
 

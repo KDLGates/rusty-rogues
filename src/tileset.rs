@@ -49,7 +49,7 @@ pub const WARDEN: usize = 35;
 pub const CLAPPER: usize = 36;
 pub const GLOAMWING: usize = 37;
 pub const CRAGBACK: usize = 38;
-pub const BELL: usize = 39; // The great bell and its rope, drawn over floor.
+pub const BELL: usize = 39; // The great bell, silent: no clapper hangs in it yet.
 pub const WELL: usize = 40; // The old well with a rope down it, drawn over grass.
 pub const ROPE: usize = 41; // The rope to town, hanging from a shaft, drawn over floor.
 // Floor decor, drawn over floor: crypt bones, and the Black Hollows' glowing cracks.
@@ -57,7 +57,17 @@ pub const SKULL: usize = 42;
 pub const BONE: usize = 43;
 pub const BONE_SLANT: usize = 44;
 pub const CRACK: usize = 45;
-const COUNT: usize = 46;
+// The village: the bell with its clapper hung, the bell's rope, the belfry
+// trapdoor, the shop's open door and sign, and the folk who pass through town.
+pub const BELL_RUNG: usize = 46;
+pub const BELL_ROPE: usize = 47;
+pub const HATCH: usize = 48;
+pub const OPEN_DOOR: usize = 49;
+pub const SHOP_SIGN: usize = 50;
+pub const WOODCUTTER: usize = 51;
+pub const WASHERWOMAN: usize = 52;
+pub const SHEEP: usize = 53;
+const COUNT: usize = 54;
 
 pub const CUSTOM_PATH: &str = "assets/tileset.png";
 pub const CACHE_DIR: &str = "cache";
@@ -241,7 +251,7 @@ const ART: [(usize, [&str; 8]); 0] = [];
 /// The 16x16 sprites, drawn in `hi_palette` with dark outlines. Creatures and
 /// people face right.
 #[rustfmt::skip]
-const HI: [(usize, [&str; 16]); 29] = [
+const HI: [(usize, [&str; 16]); 37] = [
     // Steps down into the dark.
     (STAIRS, [
         "dddddddddddddddd",
@@ -316,6 +326,45 @@ const HI: [(usize, [&str; 16]); 29] = [
         ".kMnnMnnMnnMnnk.",
         ".kMnnMnnMnnMnnk.",
         ".kkkkkkkkkkkkkk.",
+    ]),
+    // The shop's door, standing open: the leaf swung back against the jamb.
+    (OPEN_DOOR, [
+        "kkkkkkkkkkkkkkkk",
+        "kMnMkkkkkkkkkkkk",
+        "kMnMkNNNNNNNNNNN",
+        "kMnMkNNNNNNNNNNN",
+        "kMnMkN.N.N.N.N.N",
+        "kMyMk...........",
+        "kMnMk...........",
+        "kMnMk...........",
+        "kMyMk...........",
+        "kMnMk...........",
+        "kMnMk...........",
+        "kMnMk...........",
+        "kMnMk...........",
+        "kMnMk...........",
+        "kkkkk...........",
+        "kMnMk...........",
+    ]),
+    // Hollowmere Provisions' sign: a board with a potion painted on it,
+    // hung on chains from an iron bracket.
+    (SHOP_SIGN, [
+        "................",
+        "kkkkkkkkkkkkkk..",
+        "kGGGGGGGGGGGGGk.",
+        "kkkkkkkkkkkkkk..",
+        "...kGk...kGk....",
+        ".kkkkkkkkkkkkk..",
+        ".kNnnnnnnnnnNk..",
+        ".knnnnkiknnnnk..",
+        ".knnnnkiknnnnk..",
+        ".knnnkirrknnnk..",
+        ".knnkirrrrknnk..",
+        ".knnkrrrrRknnk..",
+        ".knnnkRRRknnnk..",
+        ".kNnnnkkknnnNk..",
+        ".kkkkkkkkkkkkk..",
+        "................",
     ]),
     (RAT, [
         "................",
@@ -446,10 +495,11 @@ const HI: [(usize, [&str; 16]); 29] = [
         "....kNNk.kNNkWkW",
         "...kkkk..kkkkWWW",
     ]),
-    // The great bronze bell in its tower, with its rope hanging below.
+    // The great bronze bell hanging from the belfry beam, silent: its mouth is empty.
     (BELL, [
-        ".......kk.......",
-        "......kNNk......",
+        "kkkkkkkkkkkkkkkk",
+        "kNNNNNNNNNNNNNNk",
+        "kkkkkkkGGkkkkkkk",
         ".....kkkkkk.....",
         "....kYyyyyAk....",
         "...kYyywyyyAk...",
@@ -459,11 +509,67 @@ const HI: [(usize, [&str; 16]); 29] = [
         "..kYyyyyyyyyAk..",
         ".kYyyyyyyyyyyAk.",
         "kAAAAAAAAAAAAAAk",
-        ".kkkkkkttkkkkkk.",
-        ".......tt.......",
-        ".......tt.......",
+        "kAkkkkkkkkkkkkAk",
+        ".kkkkkkkkkkkkkk.",
+        "..kkkkkkkkkkkk..",
+        "................",
+    ]),
+    // The same bell with its iron clapper hung again, hanging in its mouth.
+    (BELL_RUNG, [
+        "kkkkkkkkkkkkkkkk",
+        "kNNNNNNNNNNNNNNk",
+        "kkkkkkkGGkkkkkkk",
+        ".....kkkkkk.....",
+        "....kYyyyyAk....",
+        "...kYyywyyyAk...",
+        "...kYywyyyyAk...",
+        "...kYyyyyyyAk...",
+        "..kYyyyyyyyyAk..",
+        "..kYyyyyyyyyAk..",
+        ".kYyyyyyyyyyyAk.",
+        "kAAAAAAAAAAAAAAk",
+        "kAkkkkkWgkkkkkAk",
+        ".kkkkkkWgkkkkkk.",
+        "..kkkkWwWgkkkk..",
+        "......kggk......",
+    ]),
+    // The bell's rope, hanging from the bell above, with a woollen grip.
+    (BELL_ROPE, [
         "......kttk......",
-        "......kttk......",
+        "......kStk......",
+        "......ktSk......",
+        "......kStk......",
+        "......ktSk......",
+        ".....kkStkk.....",
+        ".....krrrrk.....",
+        ".....kwwwwk.....",
+        ".....krrrrk.....",
+        ".....kwwwwk.....",
+        ".....krrrrk.....",
+        ".....kkStkk.....",
+        "......ktSk......",
+        "......kStk......",
+        ".....kttttk.....",
+        "......kkkk......",
+    ]),
+    // The belfry trapdoor, its lid thrown back, with the ladder going down.
+    (HATCH, [
+        "..kkkkkkkkkkkk..",
+        "..kMnnMnnMnnMk..",
+        "..kMnnMnnMnyMk..",
+        "..kMnnMnnMnnMk..",
+        "..kkkkkkkkkkkk..",
+        "..kNNNNNNNNNNk..",
+        "..kNknkkkknkNk..",
+        "..kNknttttnkNk..",
+        "..kNknkkkknkNk..",
+        "..kNknkkkknkNk..",
+        "..kNknttttnkNk..",
+        "..kNknkkkknkNk..",
+        "..kNknkkkknkNk..",
+        "..kNknttttnkNk..",
+        "..kNNNNNNNNNNk..",
+        "..kkkkkkkkkkkk..",
     ]),
     // The rope to town, let down a shaft in the ceiling and coiled on the floor.
     (ROPE, [
@@ -710,6 +816,63 @@ const HI: [(usize, [&str; 16]); 29] = [
         "...kTTTTTTk.....",
         "....kNk.kNk.....",
         "...kNNk.kNNk....",
+    ]),
+    // A woodcutter: bald, brown-bearded, in a green jerkin, axe in hand.
+    (WOODCUTTER, [
+        "................",
+        ".....kkkkk......",
+        "....kpppppk.....",
+        "...kppppppPk....",
+        "...kpkppkppk....",
+        "...kNpppppNk.kkk",
+        "...kNNNNNNNkkGgk",
+        "....kNNNNNk.kGGk",
+        "...kFFEFFFFkknkk",
+        "..kFFFEFFFFFkn..",
+        "..kpkFEFFFkpkn..",
+        "....kFENNNNk.n..",
+        "....kFFFFFFk.n..",
+        "....kddkkddk.n..",
+        "....kNNk.kNNk...",
+        "...kkkkk.kkkkk..",
+    ]),
+    // A washerwoman: green headscarf, blue dress and apron, a basket of linen on her hip.
+    (WASHERWOMAN, [
+        "................",
+        ".....kkkkk......",
+        "....kfffffk.....",
+        "...kfFfffffk....",
+        "...kFpkppkpk....",
+        "...kFppppPpk....",
+        "....kkpqqpk.....",
+        "...kjjjjjjjk....",
+        "..kjjwwwwwjjk...",
+        "..kpjwwwwwjkkkk.",
+        "...kjwwwwwkSwwSk",
+        "...kjwwwwwkSsSSk",
+        "..kjjjjjjjjkkkk.",
+        "..kHjjjjjjjHk...",
+        "...kNk..kNk.....",
+        "..kkkk..kkkk....",
+    ]),
+    // One of Pell's sheep.
+    (SHEEP, [
+        "................",
+        "................",
+        "................",
+        "................",
+        "....kkkkkkk.....",
+        "...kwwWwwwwk....",
+        "..kwWwwwWwwwkkk.",
+        ".kwwwwwwwwwkdddk",
+        ".kWwwWwwwwwkdkdk",
+        ".kwwwwwWwwWkdddk",
+        ".kwWwwwwwwwkkdk.",
+        "..kwwWwwWwwk.k..",
+        "...kkkkkkkkk....",
+        "...kdk..kdk.....",
+        "...kdk..kdk.....",
+        "...kk...kk......",
     ]),
     // A skull lying on the floor.
     (SKULL, [

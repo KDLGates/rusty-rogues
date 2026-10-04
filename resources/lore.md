@@ -19,15 +19,19 @@ light underground, so in this world, light means safety.
 
 - **Hollowmere**: a small, dwindling village in a forest clearing. It has a cobbled
   north road to the abbey, a cross street, a few houses, a well, and a pond. It is lit
-  by lanterns and windows. Townsfolk speak of it fondly but know it is fading.
+  by lanterns and windows. Townsfolk speak of it fondly but know it is fading. The houses
+  keep their doors shut; only Mara's shop, Hollowmere Provisions, stands open, with a sign
+  painted with a potion hanging beside its door. Pell's sheep graze the meadow by the road
+  in, well away from the abbey.
 - **The abbey**: a roofless ruin north of town with crumbling walls and four standing
   pillars in the nave. Its stair down into the Underkeep is the only known entrance, until
   the lamplighter reaches the caverns.
 - **The old well**: a stone well beside the street. Once the lamplighter has gone down
   through the crypts into the caverns, they find the rope there climbs a narrow shaft that
   comes up in this well, which from then on is a way straight down to the caverns.
-- **The bell tower**: a small stone tower west of the ruin, still standing. The great bell
-  hangs in it, and its rope can be pulled from the floor.
+- **The bell tower**: a small stone tower west of the ruin, still standing. A ladder
+  climbs from its ground floor through a trapdoor into the belfry, where the great bell
+  hangs from a beam with its rope below it. Without its clapper the bell's mouth is empty.
 - **The Underkeep** is worked stone above and natural rock below: a run of crypt levels,
   then caverns all the way down. Each stretch is darker and less welcoming than the last.
   The wardens' records "end where the stonework does". By depth:
@@ -67,6 +71,11 @@ light underground, so in this world, light means safety.
 | Captain Hask | Retired watch captain | Gruff and fatherly; gives tactical advice in soldier's idiom. |
 | Pell | Farmer | Rambling and comic, but notices real omens (green lights, the well humming, iron-tasting water). Lost a sheep named Clover. |
 | Wren | Village child | Eager and fearless. Wants "something shiny"; believes rats hoard gold. |
+
+Besides these five, a few unnamed villagers go about their errands: a woodcutter and a
+washerwoman walk the streets, and pass a remark when the lamplighter gets in their way. They
+have no conversations of their own. The five above keep to their usual spots, so they can
+always be found.
 
 Dialogue changes with progress: **first visit** (welcome), **returning** (after going
 below), **deepest depth reached** (2, 5, 8 so far), then **story milestones**.
