@@ -226,8 +226,8 @@ pub const ALL: [Townsperson; 5] = [
             Topic {
                 when: When::Deepest(2),
                 greetings: &[
-                    "You've seen the caverns, then. The order's records end where the stonework does.",
-                    "The deep caves. Even the wardens feared them. Yet here you stand.",
+                    "You've walked the wardens' halls, then. Did the dead let you pass in peace?",
+                    "The burial halls. My order tended them for three hundred years, and now you walk them alone.",
                 ],
                 choices: &[choice("What was sealed away?", Goto::Node(0)), BYE],
                 nodes: &[Node {

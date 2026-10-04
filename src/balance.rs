@@ -182,8 +182,8 @@ fn median(depths: &[i32]) -> i32 {
     v[v.len() / 2]
 }
 
-/// The curve as tuned: clearing bots die around depth 13 and divers around
-/// depth 7. The bounds leave a few levels of slack for changes to combat feel.
+/// The curve as tuned: clearing bots die around depth 14, and divers at the
+/// Warden on depth 5. The bounds leave a few levels of slack for changes to combat feel.
 #[test]
 fn clearing_levels_pays_and_diving_falls_behind() {
     let (clear, dive) = (report(Style::Clear), report(Style::Dive));

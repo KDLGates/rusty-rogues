@@ -28,8 +28,8 @@ const WHIFF_RECOVERY: f32 = 0.4;
 /// One in this many of a level's monsters spawn within `GUARD_RANGE` steps of the stairs down.
 const GUARD_SHARE: i32 = 4;
 const GUARD_RANGE: i32 = 8;
-/// The crypt level where the Warden stands over the stair down.
-pub const WARDEN_DEPTH: i32 = 7;
+/// The last crypt level, where the Warden stands over the stair down to the caverns.
+pub const WARDEN_DEPTH: i32 = map::LAST_CRYPT;
 
 /// Level-sign font sizes and line heights, in tiles (shared with the renderer).
 pub const SIGN_TITLE: f32 = 1.0;
@@ -541,16 +541,37 @@ impl Game {
 
     // ---------------------------------------------------------------- levels
 
-    /// Takes the stairs down: from town, back to the deepest level reached.
+    /// Takes the stairs down: from town, the abbey stair leads back to the
+    /// deepest crypt level reached.
     pub fn descend(&mut self) {
-        let next = if self.depth == 0 { self.deepest.max(1) } else { self.depth + 1 };
+        let next = if self.depth == 0 { self.deepest.clamp(1, map::LAST_CRYPT) } else { self.depth + 1 };
+        let first_cave = next == map::LAST_CRYPT + 1 && !self.well_found();
         self.enter_level(next, false);
         self.sound(Sfx::Stairs);
         let theme = self.map.theme.name();
         self.log(format!("You descend to depth {next} - the {theme}."), GOLD);
+        if first_cave {
+            self.log("The rope here climbs a narrow shaft. It must come up in Hollowmere's old well.", SKYBLUE);
+        }
     }
 
-    /// Climbs the rope back to town, arriving at the foot of the abbey stair.
+    /// Whether the caverns have been reached through the crypts, which opens
+    /// the old well in town as a way straight down to them.
+    pub fn well_found(&self) -> bool {
+        self.deepest > map::LAST_CRYPT
+    }
+
+    /// Climbs down the old well, back to the deepest cavern level reached.
+    pub fn descend_well(&mut self) {
+        let next = self.deepest.max(map::LAST_CRYPT + 1);
+        self.enter_level(next, false);
+        self.sound(Sfx::Rope);
+        let theme = self.map.theme.name();
+        self.log(format!("You climb down the old well to depth {next} - the {theme}."), GOLD);
+    }
+
+    /// Climbs the rope back to town, arriving at the foot of the abbey stair,
+    /// or beside the old well when climbing up from the caverns.
     pub fn ascend(&mut self) {
         self.enter_level(0, true);
         self.sound(Sfx::Rope);
@@ -581,6 +602,7 @@ impl Game {
     }
 
     fn enter_level(&mut self, depth: i32, from_below: bool) {
+        let below = self.depth;
         self.depth = depth;
         self.deepest = self.deepest.max(depth);
         self.map = if depth == 0 {
@@ -591,8 +613,13 @@ impl Game {
         self.npcs.clear();
         if depth == 0 {
             self.town_visits += 1;
+            if self.well_found() {
+                let well = self.map.well;
+                self.map.set(well, Tile::Well);
+            }
             if from_below {
-                self.map.start = self.map.exit + ivec2(0, 1);
+                self.map.start =
+                    if below > map::LAST_CRYPT { self.map.well + ivec2(0, -1) } else { self.map.exit + ivec2(0, 1) };
             }
             self.spawn_townsfolk();
         }
@@ -765,6 +792,7 @@ impl Game {
                 Tile::Stairs => return self.descend(),
                 Tile::StairsUp => return self.ascend(),
                 Tile::BellRope => self.ring_bell(),
+                Tile::Well => return self.descend_well(),
                 _ => self.log("There are no stairs here.", GRAY),
             }
         }
@@ -839,6 +867,7 @@ impl Game {
                 self.log("The great bell's rope. Press [Space] to hang the clapper and ring it.", GOLD)
             }
             Tile::BellRope => self.log("The great bell of Hollowmere hangs silent above you. It has no clapper.", GRAY),
+            Tile::Well => self.log("A rope hangs down the old well to the caverns. Press [Space] to climb down.", GOLD),
             _ => {}
         }
     }
@@ -881,7 +910,7 @@ impl Game {
             let to = pos + d;
             let ok = self.map.can_step(pos, d)
                 && (to - home).abs().max_element() <= wander
-                && !matches!(self.map.tile(to), Tile::Door | Tile::Stairs | Tile::Water | Tile::BellRope)
+                && !matches!(self.map.tile(to), Tile::Door | Tile::Stairs | Tile::Water | Tile::BellRope | Tile::Well)
                 && self.occupant(to).is_none()
                 && self.npc_at(to).is_none();
             if ok {
@@ -1603,6 +1632,39 @@ mod tests {
         assert_eq!(g.player().pos, g.map.exit + ivec2(0, 1));
         g.descend();
         assert_eq!(g.depth, 2, "the abbey stair returns to the deepest level");
+    }
+
+    #[test]
+    fn the_well_opens_once_the_caverns_are_reached() {
+        let mut g = Game::new(3);
+        let well = g.map.well;
+        assert_eq!(g.map.tile(well), Tile::Water, "the well starts out as plain water");
+
+        // Climbing up from the crypts leaves it shut.
+        for _ in 0..map::LAST_CRYPT {
+            g.descend();
+        }
+        g.ascend();
+        assert_eq!(g.map.tile(well), Tile::Water, "the well opened before the caverns were reached");
+
+        // Reaching the caverns through the crypts finds the rope up the well.
+        g.descend();
+        assert_eq!(g.depth, map::LAST_CRYPT, "the abbey stair returns to the deepest crypt");
+        g.descend();
+        assert!(g.map.theme.is_cave() && g.well_found());
+        g.descend();
+        g.ascend();
+        assert_eq!(g.map.tile(well), Tile::Well);
+        assert_eq!(g.player().pos, well + ivec2(0, -1), "the rope from the caverns comes up by the well");
+
+        // The well leads back to the deepest cavern; the abbey stair to the last crypt.
+        g.actors[0].pos = well;
+        g.update(DT, &Input { descend: true, ..Default::default() });
+        assert_eq!(g.depth, map::LAST_CRYPT + 2);
+        g.ascend();
+        g.actors[0].pos = g.map.exit;
+        g.update(DT, &Input { descend: true, ..Default::default() });
+        assert_eq!(g.depth, map::LAST_CRYPT);
     }
 
     #[test]

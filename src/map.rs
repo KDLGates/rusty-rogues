@@ -1,16 +1,18 @@
 //! Tile map and level generation.
 //!
-//! Depth 0 is the town of Hollowmere, laid out by hand. Below it, worked stone
-//! (odd depths, rooms and corridors) alternates with natural caverns (even
-//! depths, cellular automata). Each band of depths has its own theme, and the
-//! themes get more cramped, flooded or open, and darker, the deeper they lie;
-//! see `Theme::for_depth`.
+//! Depth 0 is the town of Hollowmere, laid out by hand. Below it come the
+//! crypts, worked stone of rooms and corridors, down to `LAST_CRYPT`; beneath
+//! them lie natural caverns made by cellular automata. Each band of depths has
+//! its own theme, and the themes get more cramped, flooded or open, and darker,
+//! the deeper they lie; see `Theme::for_depth`.
 
 use crate::rng::Rng;
 use macroquad::prelude::{IVec2, Rect, ivec2, vec2};
 use std::collections::VecDeque;
 
 pub const MAP_W: i32 = 72;
+/// The deepest level of worked stone; every level below it is natural cave.
+pub const LAST_CRYPT: i32 = 5;
 pub const MAP_H: i32 = 48;
 
 /// Cardinal directions first, then diagonals.
@@ -41,6 +43,8 @@ pub enum Tile {
     Door,
     /// The rope of the abbey's great bell, in the town's bell tower.
     BellRope,
+    /// Hollowmere's old well, once a rope hangs down it to the caverns.
+    Well,
 }
 
 impl Tile {
@@ -58,16 +62,16 @@ pub enum Theme {
     Town,
     /// Depth 1: the abbey's cellars. Big pillared halls, still almost homely.
     Undercroft,
-    /// Depths 3 and 5: the wardens' burial halls, with niches cut into the walls.
+    /// Depths 2 and 3: the wardens' burial halls, with niches cut into the walls.
     Crypt,
-    /// Depths 2 and 4: the first natural rock, mossy and damp.
-    Caverns,
-    /// Depth 6: caves half under black water, which slows anyone wading.
-    DrownedCaves,
-    /// Odd depths from 7: the last of the stonework. Cramped bone rooms joined
-    /// by long winding passages.
+    /// Depths 4 and 5: the last of the stonework. Cramped bone rooms joined by
+    /// long winding passages.
     Ossuary,
-    /// Even depths from 8: vast open dark where nothing grows.
+    /// Depth 6: the first natural rock below the crypts, mossy and damp.
+    Caverns,
+    /// Depth 7: caves half under black water, which slows anyone wading.
+    DrownedCaves,
+    /// Depth 8 and below: vast open dark where nothing grows.
     BlackHollows,
 }
 
@@ -76,10 +80,10 @@ impl Theme {
         match depth {
             ..=0 => Theme::Town,
             1 => Theme::Undercroft,
-            2 | 4 => Theme::Caverns,
-            3 | 5 => Theme::Crypt,
-            6 => Theme::DrownedCaves,
-            d if d % 2 == 1 => Theme::Ossuary,
+            2..=3 => Theme::Crypt,
+            4..=LAST_CRYPT => Theme::Ossuary,
+            6 => Theme::Caverns,
+            7 => Theme::DrownedCaves,
             _ => Theme::BlackHollows,
         }
     }
@@ -119,6 +123,9 @@ pub struct Map {
     pub npc_spots: Vec<IVec2>,
     /// Town only: where the great bell's rope hangs in the bell tower.
     pub bell: IVec2,
+    /// Town only: the old well, which becomes a way down to the caverns once
+    /// they have been reached through the crypts (see `Game::enter_level`).
+    pub well: IVec2,
 }
 
 impl Map {
@@ -140,6 +147,7 @@ impl Map {
             exit: IVec2::ZERO,
             npc_spots: Vec::new(),
             bell: IVec2::ZERO,
+            well: IVec2::ZERO,
         }
     }
 
@@ -351,7 +359,8 @@ fn town(rng: &mut Rng) -> Map {
     building(&mut m, ivec2(39, 23), ivec2(47, 29), Tile::Wood, Some(ivec2(43, 23)));
     building(&mut m, ivec2(6, 24), ivec2(14, 30), Tile::Wood, Some(ivec2(10, 24)));
 
-    // The well and the pond.
+    // The well and the pond. The well is plain water until a rope is found in it.
+    m.well = ivec2(31, 23);
     for (x, y) in [(31, 23), (32, 23), (31, 24), (32, 24)] {
         m.set(ivec2(x, y), Tile::Water);
     }
@@ -751,11 +760,11 @@ mod tests {
         let themes: Vec<Theme> = (0..=10).map(Theme::for_depth).collect();
         use Theme::*;
         #[rustfmt::skip]
-        let expected = [Town, Undercroft, Caverns, Crypt, Caverns, Crypt, DrownedCaves, Ossuary, BlackHollows, Ossuary, BlackHollows];
+        let expected = [Town, Undercroft, Crypt, Crypt, Ossuary, Ossuary, Caverns, DrownedCaves, BlackHollows, BlackHollows, BlackHollows];
         assert_eq!(themes, expected);
         for depth in 1..=10 {
-            // Worked stone and natural rock still alternate.
-            assert_eq!(Theme::for_depth(depth).is_cave(), depth % 2 == 0);
+            // The crypts come first, then caves all the way down.
+            assert_eq!(Theme::for_depth(depth).is_cave(), depth > LAST_CRYPT);
             assert_eq!(generate(depth, &mut Rng::new(1)).theme, Theme::for_depth(depth));
         }
     }
@@ -771,7 +780,7 @@ mod tests {
                 .count();
             assert!(pillars >= 4, "seed {seed}: only {pillars} free-standing pillars");
 
-            let m = generate(7, &mut Rng::new(seed));
+            let m = generate(LAST_CRYPT, &mut Rng::new(seed));
             // A niche: open ground with rock on three sides.
             let niches = (0..m.tiles.len())
                 .map(|i| m.pos(i))
@@ -789,8 +798,8 @@ mod tests {
                 (0..10).map(|s| generate(depth, &mut Rng::new(s)).tiles.iter().filter(|&&x| x == t).count()).sum();
             n as f32 / total as f32
         };
-        assert!(share(6, Tile::Water) > 2.0 * share(2, Tile::Water), "drowned caves aren't much wetter");
-        assert!(share(8, Tile::Wall) < share(2, Tile::Wall), "the hollows aren't more open");
+        assert!(share(7, Tile::Water) > 2.0 * share(6, Tile::Water), "drowned caves aren't much wetter");
+        assert!(share(8, Tile::Wall) < share(6, Tile::Wall), "the hollows aren't more open");
     }
 
     #[test]
@@ -803,6 +812,8 @@ mod tests {
             assert_ne!(dist[m.idx(m.exit)], i32::MAX, "seed {seed}: abbey stair unreachable");
             assert!(m.tile(m.exit + ivec2(0, 1)).walkable(), "seed {seed}: no room below the stair");
             assert_eq!(m.tile(m.bell), Tile::BellRope);
+            assert_eq!(m.tile(m.well), Tile::Water, "seed {seed}: the well is plain water until found");
+            assert!(m.tile(m.well + ivec2(0, -1)).walkable(), "seed {seed}: no room beside the well");
             assert_ne!(dist[m.idx(m.bell)], i32::MAX, "seed {seed}: bell rope unreachable");
             for &p in &m.npc_spots {
                 assert_ne!(dist[m.idx(p)], i32::MAX, "seed {seed}: townsperson at {p} unreachable");

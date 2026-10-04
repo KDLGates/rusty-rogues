@@ -82,20 +82,20 @@ fn palette(theme: Theme) -> Palette {
             floor: PLAIN, wall: PLAIN, moss: PLAIN, water: PLAIN, vignette: 0.25, motes: Motes::Dust,
         },
         Theme::Caverns => Palette {
-            background: rgb(10, 9, 12), ambient: 0.25, torch: [1.0, 0.92, 0.8],
+            background: rgb(10, 9, 12), ambient: 0.16, torch: [1.0, 0.92, 0.8],
             remembered: Color::new(0.18, 0.16, 0.22, 1.0), edge: rgb(128, 102, 82),
             floor: PLAIN, wall: PLAIN, moss: PLAIN, water: PLAIN, vignette: 0.3, motes: Motes::Drips,
         },
         // Cold silt and murky water.
         Theme::DrownedCaves => Palette {
-            background: rgb(4, 9, 12), ambient: 0.16, torch: [0.95, 0.92, 0.82],
+            background: rgb(4, 9, 12), ambient: 0.12, torch: [0.95, 0.92, 0.82],
             remembered: Color::new(0.09, 0.15, 0.19, 1.0), edge: rgb(82, 112, 118),
             floor: [0.74, 0.94, 1.0], wall: [0.68, 0.88, 1.0], moss: [0.7, 1.0, 0.95], water: [0.55, 0.8, 0.7],
             vignette: 0.45, motes: Motes::Drips,
         },
         // Bone-pale floors between cold, greenish walls.
         Theme::Ossuary => Palette {
-            background: rgb(5, 8, 7), ambient: 0.13, torch: [0.95, 0.92, 0.84],
+            background: rgb(5, 8, 7), ambient: 0.19, torch: [0.95, 0.92, 0.84],
             remembered: Color::new(0.11, 0.15, 0.13, 1.0), edge: rgb(122, 138, 122),
             floor: [1.0, 0.98, 0.84], wall: [0.66, 0.82, 0.74], moss: PLAIN, water: [0.7, 0.9, 0.8],
             vignette: 0.55, motes: Motes::Dust,
@@ -114,7 +114,7 @@ fn palette(theme: Theme) -> Palette {
 fn material(t: Tile) -> fn(&Palette) -> [f32; 3] {
     match t {
         Tile::Wall => |p| p.wall,
-        Tile::Grass | Tile::Tree => |p| p.moss,
+        Tile::Grass | Tile::Tree | Tile::Well => |p| p.moss,
         Tile::Water => |p| p.water,
         Tile::Floor | Tile::Stairs | Tile::StairsUp | Tile::BellRope => |p| p.floor,
         Tile::Wood | Tile::Door => |_| PLAIN,
@@ -196,6 +196,7 @@ fn tile_sprites(g: &Game, p: IVec2) -> (usize, Option<usize>) {
         Tile::Door => (ts::WOOD, Some(ts::DOOR)),
         Tile::StairsUp => (floor, Some(ts::STAIRS_UP)),
         Tile::BellRope => (floor, Some(ts::BELL)),
+        Tile::Well => (ts::GRASS + v % 2, Some(ts::WELL)),
         _ => (tile_sprite(g, p), None),
     }
 }
@@ -223,6 +224,7 @@ fn tile_sprite(g: &Game, p: IVec2) -> usize {
         Tile::Wood | Tile::Door => ts::WOOD,
         Tile::Tree => ts::GRASS + v % 2,
         Tile::StairsUp | Tile::BellRope => ts::FLOOR_STONE + v,
+        Tile::Well => ts::GRASS + v % 2,
     }
 }
 
@@ -649,7 +651,7 @@ fn draw_minimap(g: &Game) {
             Tile::Floor => Color::from_rgba(55, 50, 62, 255),
             Tile::Grass => Color::from_rgba(45, 75, 40, 255),
             Tile::Water => Color::from_rgba(40, 70, 130, 255),
-            Tile::Stairs | Tile::StairsUp | Tile::BellRope => Color::from_rgba(250, 210, 80, 255),
+            Tile::Stairs | Tile::StairsUp | Tile::BellRope | Tile::Well => Color::from_rgba(250, 210, 80, 255),
             Tile::Tree => Color::from_rgba(28, 52, 30, 255),
             Tile::Wood | Tile::Door => Color::from_rgba(96, 70, 48, 255),
         };

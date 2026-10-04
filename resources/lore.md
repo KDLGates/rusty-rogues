@@ -21,30 +21,28 @@ light underground, so in this world, light means safety.
   north road to the abbey, a cross street, a few houses, a well, and a pond. It is lit
   by lanterns and windows. Townsfolk speak of it fondly but know it is fading.
 - **The abbey**: a roofless ruin north of town with crumbling walls and four standing
-  pillars in the nave. Its stair down into the Underkeep is the only known entrance.
+  pillars in the nave. Its stair down into the Underkeep is the only known entrance, until
+  the lamplighter reaches the caverns.
+- **The old well**: a stone well beside the street. Once the lamplighter has gone down
+  through the crypts into the caverns, they find the rope there climbs a narrow shaft that
+  comes up in this well, which from then on is a way straight down to the caverns.
 - **The bell tower**: a small stone tower west of the ruin, still standing. The great bell
   hangs in it, and its rope can be pulled from the floor.
-- **The Underkeep, upper levels (the Crypt)**: dressed stone, flagstone floors and
-  brick walls, built by the wardens. Rooms connected by corridors, some mossy, some
-  flooded.
-- **The Underkeep, deeper levels (the Caverns)**: natural rock, dirt floors, moss and
-  shallow pools. Crypts and caverns alternate as one descends; the wardens' records
-  "end where the stonework does".
-- **The Underkeep** is worked stone and natural rock in turn: crypts and caverns alternate
-  as one descends, and each stretch is darker and less welcoming than the last. The
-  wardens' records "end where the stonework does". By depth:
+- **The Underkeep** is worked stone above and natural rock below: a run of crypt levels,
+  then caverns all the way down. Each stretch is darker and less welcoming than the last.
+  The wardens' records "end where the stonework does". By depth:
   - **The Undercroft** (1): the abbey's cellars. Broad halls of warm sandstone held up by
     rows of pillars; the last place below that feels built for the living.
-  - **The Caverns** (2, 4): natural rock, dirt floors, moss and shallow pools.
-  - **The Crypt** (3, 5): the wardens' burial halls. Dressed stone, flagstone floors and
+  - **The Crypt** (2 and 3): the wardens' burial halls. Dressed stone, flagstone floors and
     brick walls, rooms joined by corridors, some mossy, some flooded. Burial niches are cut
     into the walls and stray bones lie on the floor.
-  - **The Drowned Caves** (6): caves half under black, cold water.
-  - **The Ossuary** (7 and every odd depth below): the last of the stonework. Cramped
-    rooms heaped with bones, joined by long crooked passages, and niches everywhere.
-    Nothing grows. It is the deepest the wardens built. (Open: whether this is where
-    "the Warden keeps the door".)
-  - **The Black Hollows** (8 and every even depth below): vast open dark of red-black
+  - **The Ossuary** (4 and 5): the last of the stonework. Cramped rooms heaped with bones,
+    joined by long crooked passages, and niches everywhere. Nothing grows. It is the
+    deepest the wardens built. (Open: whether this is where "the Warden keeps the door".)
+  - **The Caverns** (6): the first natural rock, below the last crypt. Dirt floors, moss
+    and shallow pools.
+  - **The Drowned Caves** (7): caves half under black, cold water.
+  - **The Black Hollows** (8 and every depth below): vast open dark of red-black
     rock where only pale fungus grows. Embers drift up out of cracks in the floor from
     somewhere deeper still. No map reaches this far. (Open: what burns below.)
 - **The ropes**: every landing below has a rope at the arrival point that climbs straight
@@ -83,7 +81,7 @@ below), **deepest depth reached** (2, 5, 8 so far), then **story milestones**.
 | Skeleton | Appears from depth 3. The wardens' risen charges. Hits hard. |
 | Gloamwing | Appears from depth 6. A big, pale cave bat from below the stonework. Bites and darts back out of reach, so it must be struck as it comes in. |
 | Cragback | Appears from depth 8. A slow, hulking crawler of the deep caverns whose stony shell turns 2 damage from every blow. Hits very hard. |
-| The Warden | Stands beside the stair down at depth 7: a tall hooded figure in grave-wardens' grey, with pale eyes in the shadow of its hood. It holds its post until roused, then never loses the trail. While it stands, it will not let the lamplighter take the stair. Laid to rest, it does not rise again, and the clapper of the great bell falls from its robes. (Open: what it was, why it held the clapper, and what lies beyond the door it kept.) |
+| The Warden | Stands beside the stair down at depth 5, the last of the crypts: a tall hooded figure in grave-wardens' grey, with pale eyes in the shadow of its hood. It holds its post until roused, then never loses the trail. While it stands, it will not let the lamplighter take the stair. Laid to rest, it does not rise again, and the clapper of the great bell falls from its robes. (Open: what it was, why it held the clapper, and what lies beyond the door it kept.) |
 
 Monsters grow tougher with depth, and some always keep watch near the stairs down. They notice the lamplighter by sight and lose the trail
 a few seconds after line of sight breaks. They never fight each other. Every creature draws
@@ -117,7 +115,7 @@ then (or a lucky heavy one) drives it back a pace. The Warden alone gives no gro
 ## Story milestones
 
 - **The Warden laid to rest**: the guardian of whatever the order sealed away, met at
-  depth 7. Mara, Hask and Pell celebrate.
+  depth 5. Mara, Hask and Pell celebrate.
 - **Bell clapper found**: the clapper of the great bell, a heavy iron weight the Warden
   drops. Edric asks for it to be brought to the tower; Wren thinks it's better than shiny.
 - **The bell rung**: the lamplighter hangs the clapper and rings the great bell in the
