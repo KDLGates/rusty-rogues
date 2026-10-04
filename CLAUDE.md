@@ -27,7 +27,8 @@ A real-time roguelike in Rust on macroquad. See README.md for features, controls
   only `audio.rs` and the main loop touch macroquad's audio. A new sound needs an `Sfx` or
   `Ambience` entry in `sounds.rs` and a prompt in `resources/audio.md` (a test enforces this).
   Files are used as downloaded; `sound_file.rs` decodes and cleans them up, so don't ask for
-  manual conversion or editing.
+  manual conversion or editing. `tools/generate_sounds.py` generates missing sounds via the
+  ElevenLabs API (key in `ELEVENLABS_API_KEY`; never write the key to a file).
 - Adding a tileset cell means appending a constant and bumping `COUNT` in `tileset.rs`. Caches
   and custom sheets of the old size are then ignored and regenerated automatically.
 - Formatting follows `rustfmt.toml` (120 columns). Hand-laid tables use `#[rustfmt::skip]`.
