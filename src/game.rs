@@ -456,6 +456,12 @@ pub struct Game {
     /// Ignore movement until the keys are released after a conversation, so
     /// a held direction doesn't immediately re-open it.
     hold_after_talk: bool,
+    /// Footfalls keep time with the walk rather than with tiles, so diagonal
+    /// steps (which take sqrt(2) as long) sound as brisk as straight ones. While
+    /// walking, `stride` holds the footfall sound and the time between footfalls,
+    /// and `footfall` counts down to the next one.
+    stride: Option<(Sfx, f32)>,
+    footfall: f32,
     /// Equipped gear tiers (0 = starting kit).
     pub weapon: u8,
     pub armor: u8,
@@ -504,6 +510,8 @@ impl Game {
             talk: None,
             sounds: Vec::new(),
             hold_after_talk: false,
+            stride: None,
+            footfall: 0.0,
             weapon: 0,
             armor: 0,
             deepest: 0,
@@ -617,6 +625,7 @@ impl Game {
             map::generate(depth, &mut self.rng)
         };
         self.npcs.clear();
+        self.stride = None;
         if depth == 0 {
             self.town_visits += 1;
             if self.well_found() {
@@ -781,6 +790,15 @@ impl Game {
         let p = &mut self.actors[0];
         p.cooldown = (p.cooldown - dt).max(0.0);
         let (pos, ready) = (p.pos, p.cooldown <= 0.0);
+        if let Some((sfx, pace)) = self.stride {
+            self.footfall -= dt;
+            // A footfall due partway through a step (a diagonal one) lands here;
+            // one due as the step ends waits for the next step to begin.
+            if !ready && self.footfall <= 0.0 {
+                self.sound(sfx);
+                self.footfall = pace;
+            }
+        }
 
         if input.quaff {
             self.quaff();
@@ -815,6 +833,9 @@ impl Game {
             if !self.try_act(0, dir) && dir.x != 0 && dir.y != 0 && !self.try_act(0, ivec2(dir.x, 0)) {
                 self.try_act(0, ivec2(0, dir.y));
             }
+        }
+        if self.actors[0].cooldown <= 0.0 {
+            self.stride = None;
         }
     }
 
@@ -1058,6 +1079,7 @@ impl Game {
         }
         if let Some(n) = self.npc_at(to) {
             if i == 0 {
+                self.stride = None;
                 self.talk_to(n);
                 self.actors[0].cooldown = 0.2;
                 return true;
@@ -1068,6 +1090,9 @@ impl Game {
         match self.occupant(to) {
             // Only the player and monsters fight each other; monsters don't infight.
             Some(j) if (i == 0) != (j == 0) => {
+                if i == 0 {
+                    self.stride = None;
+                }
                 self.actors[i].cooldown = stats.attack_delay;
                 self.attack(i, j);
                 true
@@ -1083,12 +1108,24 @@ impl Game {
                 self.actors[i].cooldown = delay;
                 self.actors[i].step_speed = length / delay;
                 if i == 0 {
-                    self.sound(if slow > 1.0 { Sfx::Splash } else { Sfx::Step });
+                    self.step_sound(if slow > 1.0 { Sfx::Splash } else { Sfx::Step }, stats.move_delay * slow);
                     self.on_player_moved();
                 }
                 true
             }
         }
+    }
+
+    /// The player starts a step taking `pace` seconds per tile walked straight.
+    /// Setting off from a standstill sounds a footfall at once; mid-walk, only
+    /// once the last one is `pace` behind. Like step cooldowns, the beat restarts
+    /// on the frame a footfall lands, so straight walking gets one per step.
+    fn step_sound(&mut self, sfx: Sfx, pace: f32) {
+        if self.stride.is_none() || self.footfall <= 0.0 {
+            self.sound(sfx);
+            self.footfall = pace;
+        }
+        self.stride = Some((sfx, pace));
     }
 
     fn attack(&mut self, a: usize, t: usize) {
@@ -1593,6 +1630,41 @@ mod tests {
         };
         let (straight, diagonal) = (speed(ivec2(1, 0)), speed(ivec2(1, 1)));
         assert!((straight - diagonal).abs() < 1e-4, "straight {straight} vs diagonal {diagonal} tiles/s");
+    }
+
+    #[test]
+    fn diagonal_walking_keeps_the_footstep_beat() {
+        let mut g = Game::new(11);
+        g.descend();
+        g.actors.truncate(1);
+        g.items.clear();
+        let start = ivec2(5, 5);
+        for y in 4..20 {
+            for x in 4..20 {
+                g.map.set(ivec2(x, y), Tile::Floor);
+            }
+        }
+        // Walks one way for 1.3 seconds, then stands still for as long, and
+        // returns the footfalls heard while walking.
+        let mut walk = |d: IVec2| {
+            g.actors[0].pos = start;
+            g.actors[0].cooldown = 0.0;
+            g.stride = None;
+            let mut heard = 0;
+            for frame in 0..156 {
+                g.sounds.clear();
+                let dir = if frame < 78 { d } else { IVec2::ZERO };
+                g.update(DT, &Input { dir, ..Default::default() });
+                let n = g.sounds.iter().filter(|&&(s, _)| s == Sfx::Step).count();
+                assert!(n <= 1, "footfalls bunched up walking {d}");
+                assert!(frame < 78 + 8 || n == 0, "footfall while standing still");
+                heard += n;
+            }
+            heard
+        };
+        let (straight, diagonal) = (walk(ivec2(1, 0)), walk(ivec2(1, 1)));
+        assert_eq!(straight, 10);
+        assert!(diagonal.abs_diff(straight) <= 1, "straight {straight} vs diagonal {diagonal} footfalls");
     }
 
     #[test]
