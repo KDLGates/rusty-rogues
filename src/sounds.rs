@@ -42,7 +42,7 @@ pub enum Sfx {
     Bell,
 }
 
-pub const ALL_SFX: [Sfx; 29] = [
+pub const ALL_SFX: [Sfx; 30] = [
     Sfx::Step,
     Sfx::Splash,
     Sfx::Swing,

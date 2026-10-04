@@ -116,7 +116,7 @@ fn material(t: Tile) -> fn(&Palette) -> [f32; 3] {
         Tile::Wall => |p| p.wall,
         Tile::Grass | Tile::Tree => |p| p.moss,
         Tile::Water => |p| p.water,
-        Tile::Floor | Tile::Stairs | Tile::StairsUp => |p| p.floor,
+        Tile::Floor | Tile::Stairs | Tile::StairsUp | Tile::BellRope => |p| p.floor,
         Tile::Wood | Tile::Door => |_| PLAIN,
     }
 }
