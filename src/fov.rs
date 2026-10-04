@@ -3,24 +3,25 @@
 use crate::map::Map;
 use macroquad::prelude::{IVec2, ivec2};
 
-const MULT: [[i32; 8]; 4] = [
-    [1, 0, 0, -1, -1, 0, 0, 1],
-    [0, 1, -1, 0, 0, -1, 1, 0],
-    [0, 1, 1, 0, 0, -1, -1, 0],
-    [1, 0, 0, 1, -1, 0, 0, -1],
+/// The eight octant transforms, as (xx, xy, yx, yy).
+#[rustfmt::skip]
+const OCTANTS: [[i32; 4]; 8] = [
+    [1, 0, 0, 1],
+    [0, 1, 1, 0],
+    [0, -1, 1, 0],
+    [-1, 0, 0, 1],
+    [-1, 0, 0, -1],
+    [0, -1, -1, 0],
+    [0, 1, -1, 0],
+    [1, 0, 0, -1],
 ];
 
 /// Recomputes `map.visible` from `origin` and marks newly seen tiles explored.
 pub fn compute(map: &mut Map, origin: IVec2, radius: i32) {
     map.visible.fill(false);
     mark(map, origin);
-    for oct in 0..8 {
-        let t = Transform {
-            xx: MULT[0][oct],
-            xy: MULT[1][oct],
-            yx: MULT[2][oct],
-            yy: MULT[3][oct],
-        };
+    for [xx, xy, yx, yy] in OCTANTS {
+        let t = Transform { xx, xy, yx, yy };
         cast(map, origin, radius, 1, 1.0, 0.0, t);
     }
 }

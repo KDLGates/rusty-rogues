@@ -1,7 +1,12 @@
 [package]
-name = "rust-roguelike"
+name = "rusty-rogues"
 version = "0.1.0"
 edition = "2024"
+description = "A small real-time roguelike with generated levels and tileset graphics"
+repository = "https://github.com/KDLGates/rusty-rogues"
+readme = "README.md"
+license = "MIT AND CC-BY-NC-ND-4.0"
+publish = false
 
 [dependencies]
 macroquad = "0.4"

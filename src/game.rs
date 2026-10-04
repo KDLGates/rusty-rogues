@@ -947,10 +947,10 @@ impl Game {
                 if to_player.abs().max_element() <= 1 && self.try_act(i, to_player) {
                     continue;
                 }
-                if let Some(step) = self.flow_step(pos) {
-                    if self.try_act(i, step) {
-                        continue;
-                    }
+                if let Some(step) = self.flow_step(pos)
+                    && self.try_act(i, step)
+                {
+                    continue;
                 }
                 self.actors[i].cooldown = 0.2; // Blocked; try again shortly.
             } else {
@@ -1215,7 +1215,11 @@ mod tests {
                 let on_screen = SIGN_VIEW.intersect(text).is_some_and(|r| r.w * r.h >= text.w * text.h - 0.01);
                 assert!(on_screen, "seed {seed} depth {}: sign off screen ({text:?})", g.depth);
                 for hud in SIGN_KEEP_OUT {
-                    assert!(hud.intersect(text).is_none_or(|r| r.w * r.h < 1.0), "seed {seed} depth {}: sign under HUD", g.depth);
+                    assert!(
+                        hud.intersect(text).is_none_or(|r| r.w * r.h < 1.0),
+                        "seed {seed} depth {}: sign under HUD",
+                        g.depth
+                    );
                 }
                 g.descend();
             }
