@@ -20,9 +20,14 @@ pub enum Sfx {
     SlimeDeath,
     GoblinDeath,
     SkeletonDeath,
+    GloamwingDeath,
+    CragbackDeath,
+    Deflect,
+    WardenDeath,
     Alert,
     Coin,
     PotionPickup,
+    Clapper,
     Drink,
     LevelUp,
     Stairs,
@@ -36,7 +41,7 @@ pub enum Sfx {
     Denied,
 }
 
-pub const ALL_SFX: [Sfx; 24] = [
+pub const ALL_SFX: [Sfx; 29] = [
     Sfx::Step,
     Sfx::Splash,
     Sfx::Swing,
@@ -47,9 +52,14 @@ pub const ALL_SFX: [Sfx; 24] = [
     Sfx::SlimeDeath,
     Sfx::GoblinDeath,
     Sfx::SkeletonDeath,
+    Sfx::GloamwingDeath,
+    Sfx::CragbackDeath,
+    Sfx::Deflect,
+    Sfx::WardenDeath,
     Sfx::Alert,
     Sfx::Coin,
     Sfx::PotionPickup,
+    Sfx::Clapper,
     Sfx::Drink,
     Sfx::LevelUp,
     Sfx::Stairs,
@@ -77,9 +87,14 @@ impl Sfx {
             Sfx::SlimeDeath => "death_slime",
             Sfx::GoblinDeath => "death_goblin",
             Sfx::SkeletonDeath => "death_skeleton",
+            Sfx::GloamwingDeath => "death_gloamwing",
+            Sfx::CragbackDeath => "death_cragback",
+            Sfx::Deflect => "deflect",
+            Sfx::WardenDeath => "death_warden",
             Sfx::Alert => "alert",
             Sfx::Coin => "coin",
             Sfx::PotionPickup => "potion_pickup",
+            Sfx::Clapper => "clapper",
             Sfx::Drink => "drink",
             Sfx::LevelUp => "level_up",
             Sfx::Stairs => "stairs",
@@ -100,13 +115,24 @@ impl Sfx {
             Sfx::Step | Sfx::MenuMove => 0.3,
             Sfx::Splash | Sfx::Talk | Sfx::MenuBack => 0.4,
             Sfx::Swing | Sfx::Coin | Sfx::PotionPickup | Sfx::Alert | Sfx::MenuConfirm | Sfx::Denied => 0.5,
-            Sfx::Hit | Sfx::Drink | Sfx::Stairs | Sfx::Rope | Sfx::Purchase => 0.6,
-            Sfx::RatDeath | Sfx::SlimeDeath | Sfx::GoblinDeath => 0.6,
+            Sfx::Hit | Sfx::Deflect | Sfx::Drink | Sfx::Stairs | Sfx::Rope | Sfx::Purchase => 0.6,
+            Sfx::RatDeath | Sfx::SlimeDeath | Sfx::GoblinDeath | Sfx::GloamwingDeath | Sfx::CragbackDeath => 0.6,
             // Bony clatter and sharp crits are spiky and level quieter, so they sit higher.
-            Sfx::SkeletonDeath => 0.9,
+            Sfx::SkeletonDeath | Sfx::WardenDeath => 0.9,
+            Sfx::Clapper => 0.7,
             Sfx::Hurt | Sfx::LevelUp => 0.75,
             Sfx::Crit => 1.0,
             Sfx::PlayerDeath => 0.9,
+        }
+    }
+
+    /// A sound to play instead while this one has no files yet, so a newly
+    /// catalogued sound isn't silent before it has been generated.
+    pub fn stand_in(self) -> Option<Sfx> {
+        match self {
+            Sfx::WardenDeath => Some(Sfx::SkeletonDeath),
+            Sfx::Clapper => Some(Sfx::Coin),
+            _ => None,
         }
     }
 }
@@ -150,6 +176,22 @@ mod tests {
         names.sort_unstable();
         names.dedup();
         assert_eq!(names.len(), count);
+    }
+
+    /// Every effect has a file in `assets/sounds/`, or a stand-in that does.
+    #[test]
+    fn every_effect_can_be_heard() {
+        let has_file = |name: &str| {
+            let stems = std::iter::once(name.to_string()).chain((1..=9).map(|n| format!("{name}_{n}")));
+            stems
+                .flat_map(|s| ["wav", "mp3", "ogg"].map(|e| format!("assets/sounds/{s}.{e}")))
+                .any(|p| std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(p).exists())
+        };
+        for sfx in ALL_SFX {
+            let heard = has_file(sfx.file()) || sfx.stand_in().is_some_and(|s| has_file(s.file()));
+            assert!(heard, "no file or stand-in file for `{}`", sfx.file());
+            assert!(sfx.stand_in().is_none_or(|s| s.stand_in().is_none()), "`{}` stands in for a stand-in", sfx.file());
+        }
     }
 
     #[test]

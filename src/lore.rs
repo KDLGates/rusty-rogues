@@ -19,7 +19,9 @@ pub const SETTING: &[&str] = &[
 pub const TUTORIAL: &[&str] = &[
     "Everything happens in real time: monsters don't wait for your move. Hold a direction to \
      walk, and walk into a monster to attack it. Every swing needs a moment to recover, so \
-     pick your fights, and use corridors to face one foe at a time.",
+     pick your fights, and use corridors to face one foe at a time. Monsters draw back and \
+     glow before they strike: step off your tile and the blow misses, and a hit while they \
+     recover drives them back a step.",
     "Your descent begins in Hollowmere. Walk into townsfolk to talk to them; Mara the \
      provisioner sells potions and better weapons and armor for the gold you bring back. The \
      stair in the ruined abbey leads down. Every level has a rope where you arrive that climbs \
@@ -57,6 +59,9 @@ const TIPS: &[[&str; 2]] = &[
     ["The deeper you go,", "the tougher they get."],
 ];
 
+/// The sign on the Warden's level, while the Warden still stands.
+pub const WARDEN_SIGN: &[&str] = &["THE WARDEN'S DOOR", "Something keeps the stair down", "It will not let you pass"];
+
 /// Lines painted into the void near the start of a level: a title, then a hint.
 pub fn level_sign(depth: i32, theme: &str) -> Vec<String> {
     let fixed: &[&str] = match depth {
@@ -73,6 +78,14 @@ pub fn level_sign(depth: i32, theme: &str) -> Vec<String> {
     if !fixed.is_empty() {
         return fixed.iter().map(|l| l.to_string()).collect();
     }
-    let tip = TIPS[(depth as usize - 2) % TIPS.len()];
-    vec![format!("DEPTH {depth}: THE {}", theme.to_uppercase()), tip[0].into(), tip[1].into()]
+    // The first level of each new band says what lies ahead; the rest give tips.
+    let hint = match depth {
+        2 => ["The dressed stone ends.", "Below it, only wet rock."],
+        3 => ["The wardens' dead lie here,", "and not all of them rest."],
+        6 => ["Black water fills the deep.", "It slows all who wade in."],
+        7 => ["Bones stacked to the roof.", "The last of the stonework."],
+        8 => ["No map reaches this far.", "Your torch is all there is."],
+        _ => TIPS[(depth as usize - 2) % TIPS.len()],
+    };
+    vec![format!("DEPTH {depth}: THE {}", theme.to_uppercase()), hint[0].into(), hint[1].into()]
 }
