@@ -252,7 +252,7 @@ fn draw_terrain(g: &Game, tiles: &Tileset, v: &View, pal: &Palette) {
             if map.tiles[i] == Tile::Wall {
                 draw_wall_edges(g, p, s, v, tint, pal);
             } else if map.tiles[i] == Tile::Floor {
-                draw_decor(g, p, s, v, tint, map.visible[i]);
+                draw_decor(g, p, s, v, tiles, tint, map.visible[i]);
             }
         }
     }
@@ -275,58 +275,34 @@ fn draw_wall_edges(g: &Game, p: IVec2, s: Vec2, v: &View, tint: Color, pal: &Pal
     }
 }
 
-/// Small things lying on the floor, drawn in texels: scattered bones in the
-/// crypts (heaped in the ossuary), and in the Black Hollows, cracks that glow
-/// from below whether or not the torch is near.
-fn draw_decor(g: &Game, p: IVec2, s: Vec2, v: &View, tint: Color, visible: bool) {
+/// Small things lying on the floor: scattered bones in the crypts (heaped in
+/// the ossuary), and in the Black Hollows, cracks that glow from below whether
+/// or not the torch is near. Each is a sprite nudged a little off centre.
+fn draw_decor(g: &Game, p: IVec2, s: Vec2, v: &View, tiles: &Tileset, tint: Color, visible: bool) {
     let h = hash(p, 0x0DD5);
-    let texel = |x: f32, y: f32, c: Color| draw_rectangle(s.x + x * v.zoom, s.y + y * v.zoom, v.zoom, v.zoom, c);
+    // One sheet pixel is half a world unit; shift by up to one of them each way,
+    // which keeps every sprite inside its own tile.
+    let nudge = |bits: u32| (((h >> bits) % 3) as f32 - 1.0) * 0.5 * v.zoom;
+    let (x, y) = (s.x + nudge(8), s.y + nudge(11));
+    let flip = (h >> 6).is_multiple_of(2);
     let bone_odds = match g.map.theme {
         Theme::Crypt => 40,
         Theme::Ossuary => 5,
         _ => 0,
     };
     if bone_odds > 0 && h.is_multiple_of(bone_odds) {
-        let lit = |c: Color| Color::new(c.r * tint.r, c.g * tint.g, c.b * tint.b, 1.0);
-        let (bone, dark) = (lit(Color::from_rgba(196, 188, 164, 255)), lit(Color::from_rgba(92, 86, 74, 255)));
-        let (ox, oy) = ((h >> 8) % 3, (h >> 10) % 3);
-        let (ox, oy) = (ox as f32, oy as f32 + 1.0);
-        if (h >> 4).is_multiple_of(3) {
-            // A skull.
-            for (x, y) in
-                [(1.0, 0.0), (2.0, 0.0), (3.0, 0.0), (0.0, 1.0), (4.0, 1.0), (0.0, 2.0), (2.0, 2.0), (4.0, 2.0)]
-            {
-                texel(ox + x, oy + y, bone);
-            }
-            for (x, y) in [(1.0, 1.0), (3.0, 1.0), (1.0, 3.0), (3.0, 3.0)] {
-                texel(ox + x, oy + y, dark);
-            }
-            texel(ox + 2.0, oy + 1.0, bone);
-            texel(ox + 2.0, oy + 3.0, bone);
-        } else {
-            // A long bone with knobbed ends, lying one way or the other.
-            let flip = (h >> 6).is_multiple_of(2);
-            let at = |x: f32, y: f32| if flip { (x, y) } else { (y, x) };
-            for k in 1..5 {
-                let (x, y) = at(ox + k as f32, oy + 2.0);
-                texel(x, y, bone);
-            }
-            for (x, y) in [(0.0, 1.0), (0.0, 3.0), (5.0, 1.0), (5.0, 3.0)] {
-                let (x, y) = at(ox + x, oy + y);
-                texel(x, y, bone);
-            }
-        }
+        let sprite = match (h >> 4) % 3 {
+            0 => ts::SKULL,
+            1 => ts::BONE,
+            _ => ts::BONE_SLANT,
+        };
+        tiles.draw(sprite, x, y, v.zoom, tint, flip);
     }
     if g.map.theme == Theme::BlackHollows && h.is_multiple_of(11) {
-        // Glowing cracks: they light themselves, so they show even out of the
-        // torch's reach, pulsing slowly.
+        // The cracks light themselves, pulsing slowly.
         let pulse = 0.55 + 0.45 * (g.time * 1.3 + (h % 97) as f32).sin();
         let a = if visible { pulse } else { pulse * 0.4 };
-        let glow = Color::new(0.95, 0.38, 0.12, a);
-        let flip = (h >> 5).is_multiple_of(2);
-        for (x, y) in [(1.0, 2.0), (2.0, 3.0), (3.0, 3.0), (4.0, 4.0), (5.0, 4.0), (6.0, 5.0), (3.0, 4.0)] {
-            texel(if flip { 7.0 - x } else { x }, y, glow);
-        }
+        tiles.draw(ts::CRACK, x, y, v.zoom, Color::new(1.0, 1.0, 1.0, a), flip);
     }
 }
 
