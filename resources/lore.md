@@ -62,6 +62,7 @@ below), **deepest depth reached** (2, 5, 8 so far), then **story milestones**.
 | Slime | Slow and tough; green ichor. |
 | Goblin | Appears from depth 2. Older things "crept up out of the deep". |
 | Skeleton | Appears from depth 3. The wardens' risen charges. Hits hard. |
+| The Warden | Stands beside the stair down at depth 7: a tall hooded figure in grave-wardens' grey, with pale eyes in the shadow of its hood. It holds its post until roused, then never loses the trail. While it stands, it will not let the lamplighter take the stair. Laid to rest, it does not rise again, and the clapper of the great bell falls from its robes. (Open: what it was, why it held the clapper, and what lies beyond the door it kept.) |
 
 Monsters grow tougher with depth. They notice the lamplighter by sight and lose the trail
 a few seconds after line of sight breaks. They never fight each other.
@@ -78,20 +79,21 @@ a few seconds after line of sight breaks. They never fight each other.
 ## Items and economy
 
 - **Gold** is found below and spent in town. The lamplighter starts with 35.
+- **The bell clapper** is carried, not sold or used. It is the one item that matters to the
+  story.
 - **Healing potions** restore 40% of health.
 - **Gear tiers** must be bought in order: Iron Sword (+2 damage) then Steel Sword (+4);
   Leather Armor (blocks 1) then Chainmail (blocks 2). The starting kit is a "lamp-hook"
   and "work clothes". Further tiers should continue the material ladder (for example
   silvered or warden-forged) and fit the setting.
 
-## Story milestones (planned, not yet in play)
+## Story milestones
 
-These are coded hooks that the townsfolk already react to:
-
-- **Bell clapper found**: the clapper of the great bell, recovered from below. Edric asks
-  for it to be brought to the tower.
-- **The Warden laid to rest**: the guardian of whatever the order sealed away. Mara and
-  Hask celebrate.
+- **The Warden laid to rest**: the guardian of whatever the order sealed away, met at
+  depth 7. Mara, Hask and Pell celebrate.
+- **Bell clapper found**: the clapper of the great bell, a heavy iron weight the Warden
+  drops. Edric asks for it to be brought to the tower; Wren thinks it's better than shiny.
+  (Open: what happens when it reaches the tower. Nothing in play takes it there yet.)
 
 ## Tone and style
 
