@@ -143,11 +143,22 @@ pub const ALL: [Townsperson; 5] = [
                     "Depth {deepest}? You've been further down than anyone in living memory. Let's get you properly armoured.",
                     "Folk are starting to tell stories about you, you know. Mostly true ones.",
                 ],
-                choices: &[SHOP, choice("Any rumours?", Goto::Node(0)), BYE],
-                nodes: &[Node {
-                    text: "Pell swears the well's been humming at night. Brother Edric says it's the bell, calling from below. I say buy chainmail.",
-                    choices: &[SHOP, BYE],
-                }],
+                choices: &[
+                    SHOP,
+                    choice("Any rumours?", Goto::Node(0)),
+                    choice("Anything finer than steel?", Goto::Node(1)),
+                    BYE,
+                ],
+                nodes: &[
+                    Node {
+                        text: "Pell swears the well's been humming at night. Brother Edric says it's the bell, calling from below. I say buy chainmail.",
+                        choices: &[SHOP, BYE],
+                    },
+                    Node {
+                        text: "A silvered blade, and plate made to the wardens' old pattern. Not cheap. Then again, neither are funerals.",
+                        choices: &[SHOP, BYE],
+                    },
+                ],
             },
             Topic {
                 when: When::Milestone(Milestone::WardenLaidToRest),
@@ -409,7 +420,7 @@ pub struct Gear {
     pub blurb: &'static str,
 }
 
-pub const GEAR: [Gear; 4] = [
+pub const GEAR: [Gear; 6] = [
     Gear { name: "Iron Sword", slot: Slot::Weapon, tier: 1, bonus: 2, price: 30, blurb: "Honest iron. +2 damage." },
     Gear {
         name: "Leather Armor",
@@ -434,6 +445,22 @@ pub const GEAR: [Gear; 4] = [
         bonus: 2,
         price: 90,
         blurb: "Riveted rings. Blocks 2 damage per hit.",
+    },
+    Gear {
+        name: "Silvered Sword",
+        slot: Slot::Weapon,
+        tier: 3,
+        bonus: 6,
+        price: 200,
+        blurb: "Silver-edged steel, bright by torchlight. +6 damage.",
+    },
+    Gear {
+        name: "Warden-forged Plate",
+        slot: Slot::Armor,
+        tier: 3,
+        bonus: 3,
+        price: 200,
+        blurb: "The grave-wardens' old pattern. Blocks 3 damage per hit.",
     },
 ];
 
