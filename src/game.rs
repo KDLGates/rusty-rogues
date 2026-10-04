@@ -557,8 +557,8 @@ impl Game {
     pub fn ambience(&self) -> Ambience {
         match self.map.theme {
             Theme::Town => Ambience::Town,
-            Theme::Crypt => Ambience::Crypt,
-            Theme::Caverns => Ambience::Caverns,
+            Theme::Undercroft | Theme::Crypt | Theme::Ossuary => Ambience::Crypt,
+            Theme::Caverns | Theme::DrownedCaves | Theme::BlackHollows => Ambience::Caverns,
         }
     }
 
@@ -1760,7 +1760,7 @@ mod tests {
         let (mut total, mut over_floor) = (0, 0);
         for seed in 0..20 {
             let mut g = Game::new(seed);
-            for _ in 0..6 {
+            for _ in 0..10 {
                 let (m, sign) = (&g.map, &g.sign);
                 total += 1;
                 over_floor += sign.covers_floor(m) as i32;
