@@ -69,6 +69,15 @@ async fn main() {
     // `--closet`: stand in the mouth of the first monster closet below.
     if std::env::args().any(|a| a == "--closet") {
         game.peek_into_closet();
+    // `--at <x>,<y>`: stand on that tile instead, e.g. by the shop at 11,20.
+    if let Some((x, y)) = arg_value("--at").as_deref().and_then(|s| s.split_once(','))
+        && let (Ok(x), Ok(y)) = (x.parse(), y.parse())
+    {
+        game.arrive(macroquad::prelude::ivec2(x, y));
+    }
+    // `--belfry`: climb the bell tower into the belfry.
+    if std::env::args().any(|a| a == "--belfry") {
+        game.climb_tower();
     }
     // `--talk <n>` / `--shop`: open a conversation with townsperson n, or Mara's shop.
     if let Some(who) = arg_value("--talk").and_then(|s| s.parse().ok()) {

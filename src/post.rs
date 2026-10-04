@@ -2,9 +2,26 @@
 //! screen through a shader that keeps a band around the player sharp and blurs
 //! towards the top and bottom (a tilt-shift, so the dungeon reads as a model on a
 //! table), lets bright light bleed into a soft glow, and lifts the colour a little.
-//! The HUD and text are drawn after, so they stay crisp.
+//! The ground is also tilted a little away from the camera, as if seen from an
+//! oblique angle: rows above the middle of the screen recede and rows below come
+//! closer. The HUD and text are drawn after, so they stay crisp; anything pinned
+//! to the world among them goes through `project` to land where the world was put.
 
 use macroquad::prelude::*;
+
+/// How far beyond each screen edge the world is drawn, as a fraction of the
+/// screen, so the tilt has something to pull in at the receding top corners.
+pub const MARGIN: f32 = 0.14;
+
+/// Where a point drawn at screen position `p` (pixels) ends up once the ground
+/// is tilted by `tilt`; the inverse of the lookup the shader does. The middle
+/// row of the screen is the hinge and stays put.
+pub fn project(p: Vec2, screen: Vec2, tilt: f32) -> Vec2 {
+    let c = screen * 0.5;
+    let dp = (p.y - c.y) / screen.y;
+    let dq = dp / (1.0 - tilt * dp);
+    vec2(c.x + (p.x - c.x) * (1.0 + tilt * dq), c.y + dq * screen.y)
+}
 
 /// How the lens is set up, in fractions of the screen height.
 pub struct Lens {
@@ -18,6 +35,9 @@ pub struct Lens {
     pub blur: f32,
     /// How strongly bright pixels glow.
     pub bloom: f32,
+    /// How far the ground leans away: 0 is straight down, and at 0.2 the top
+    /// edge of the screen shows a tenth more ground across than the middle.
+    pub tilt: f32,
 }
 
 pub struct Post {
@@ -42,7 +62,10 @@ const FRAGMENT: &str = r#"#version 100
 precision highp float;
 varying highp vec2 uv;
 uniform sampler2D Texture;
-uniform vec2 texel;
+uniform vec2 screen;
+uniform vec2 margin;
+uniform vec2 size;
+uniform float tilt;
 uniform float focus;
 uniform float band;
 uniform float ramp;
@@ -56,10 +79,18 @@ const float GOLDEN = 2.39996323;
 float luma(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }
 
 void main() {
+    // Where this screen pixel looks on the tilted ground: further rows are
+    // squeezed toward the middle, nearer ones spread out.
+    vec2 q = uv * screen;
+    vec2 mid = screen * 0.5;
+    float w = 1.0 / (1.0 + tilt * (q.y - mid.y) / screen.y);
+    vec2 st = (mid + (q - mid) * w + margin) / size;
+    vec2 texel = 1.0 / size;
+
     // How far out of focus this pixel is: zero inside the band, easing to one.
-    float t = smoothstep(band, band + ramp, abs(uv.y - focus));
+    float t = smoothstep(band, band + ramp, abs(q.y - focus) / screen.y);
     float radius = t * t * blur;
-    vec3 base = texture2D(Texture, uv).rgb;
+    vec3 base = texture2D(Texture, st).rgb;
 
     // A disc of taps on a golden-angle spiral: one set sized by the blur, one
     // wider set gathering light for the glow.
@@ -70,8 +101,8 @@ void main() {
         float r = sqrt(f / float(TAPS));
         vec2 dir = vec2(cos(f * GOLDEN), sin(f * GOLDEN)) * r;
         // In focus, every blur tap would land on this pixel anyway.
-        sum += radius < 0.25 ? base : texture2D(Texture, uv + dir * radius * texel).rgb;
-        vec3 g = texture2D(Texture, uv + dir * glow_radius * texel).rgb;
+        sum += radius < 0.25 ? base : texture2D(Texture, st + dir * radius * texel).rgb;
+        vec3 g = texture2D(Texture, st + dir * glow_radius * texel).rgb;
         glow += g * smoothstep(0.55, 0.95, luma(g)) * (1.0 - r * 0.5);
     }
     vec3 c = sum / float(TAPS + 1);
@@ -91,7 +122,10 @@ impl Post {
             ShaderSource::Glsl { vertex: VERTEX, fragment: FRAGMENT },
             MaterialParams {
                 uniforms: vec![
-                    UniformDesc::new("texel", UniformType::Float2),
+                    UniformDesc::new("screen", UniformType::Float2),
+                    UniformDesc::new("margin", UniformType::Float2),
+                    UniformDesc::new("size", UniformType::Float2),
+                    UniformDesc::new("tilt", UniformType::Float1),
                     UniformDesc::new("focus", UniformType::Float1),
                     UniformDesc::new("band", UniformType::Float1),
                     UniformDesc::new("ramp", UniformType::Float1),
@@ -106,9 +140,17 @@ impl Post {
         Self { material, target: None }
     }
 
-    /// Points drawing at the offscreen target, sized to the window.
+    /// The margin around the screen, in whole pixels.
+    fn margin() -> Vec2 {
+        (vec2(screen_width(), screen_height()) * MARGIN).round()
+    }
+
+    /// Points drawing at the offscreen target: the window plus a margin all round,
+    /// with screen coordinates unchanged.
     pub fn begin(&mut self) {
-        let (w, h) = (screen_width().max(1.0) as u32, screen_height().max(1.0) as u32);
+        let screen = vec2(screen_width().max(1.0), screen_height().max(1.0)).round();
+        let size = screen + Self::margin() * 2.0;
+        let (w, h) = (size.x as u32, size.y as u32);
         let stale =
             self.target.as_ref().is_none_or(|t| (t.texture.width() as u32, t.texture.height() as u32) != (w, h));
         if stale {
@@ -117,10 +159,9 @@ impl Post {
             self.target = Some(target);
         }
         let target = self.target.as_ref().expect("just made");
-        let (w, h) = (w as f32, h as f32);
         set_camera(&Camera2D {
-            zoom: vec2(2.0 / w, 2.0 / h),
-            target: vec2(w / 2.0, h / 2.0),
+            zoom: vec2(2.0 / size.x, 2.0 / size.y),
+            target: screen * 0.5,
             render_target: Some(target.clone()),
             ..Default::default()
         });
@@ -130,9 +171,12 @@ impl Post {
     pub fn finish(&self, lens: &Lens) {
         set_default_camera();
         let Some(target) = &self.target else { return };
-        let (w, h) = (target.texture.width(), target.texture.height());
-        self.material.set_uniform("texel", vec2(1.0 / w, 1.0 / h));
-        self.material.set_uniform("focus", lens.focus / h);
+        let (w, h) = (screen_width(), screen_height());
+        self.material.set_uniform("screen", vec2(w, h));
+        self.material.set_uniform("margin", Self::margin());
+        self.material.set_uniform("size", vec2(target.texture.width(), target.texture.height()));
+        self.material.set_uniform("tilt", lens.tilt);
+        self.material.set_uniform("focus", lens.focus);
         self.material.set_uniform("band", lens.band);
         self.material.set_uniform("ramp", lens.ramp);
         self.material.set_uniform("blur", lens.blur);
@@ -147,5 +191,25 @@ impl Post {
             DrawTextureParams { dest_size: Some(vec2(w, h)), ..Default::default() },
         );
         gl_use_default_material();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The middle row stays put, the far half of the screen shrinks toward the
+    /// middle and the near half spreads, and a flat tilt changes nothing.
+    #[test]
+    fn tilt_recedes_above_the_middle_and_nears_below() {
+        let screen = vec2(1280.0, 800.0);
+        let middle = vec2(1000.0, 400.0);
+        assert!((project(middle, screen, 0.2) - middle).length() < 1e-3);
+        let far = project(vec2(1000.0, 100.0), screen, 0.2);
+        assert!(far.x < 1000.0 && far.y > 100.0, "far ground should draw in: {far}");
+        let near = project(vec2(1000.0, 700.0), screen, 0.2);
+        assert!(near.x > 1000.0 && near.y > 700.0, "near ground should spread out: {near}");
+        let p = vec2(37.0, 611.0);
+        assert!((project(p, screen, 0.0) - p).length() < 1e-3);
     }
 }

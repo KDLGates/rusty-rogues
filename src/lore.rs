@@ -72,6 +72,9 @@ pub const ENDING: &[&str] = &[
 pub const WARDEN_SIGN: &[&str] = &["THE WARDEN'S DOOR", "Something keeps the stair down", "It will not let you pass"];
 
 /// Lines painted into the void near the start of a level: a title, then a hint.
+/// The sign on climbing into the belfry.
+pub const BELFRY_SIGN: [&str; 2] = ["THE BELFRY", "The great bell hangs here"];
+
 pub fn level_sign(depth: i32, theme: &str) -> Vec<String> {
     let fixed: &[&str] = match depth {
         ..=0 => &[

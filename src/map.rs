@@ -43,20 +43,29 @@ pub enum Tile {
     Tree,
     /// Wooden floorboards inside town buildings.
     Wood,
+    /// A shut door: it can be walked through but not seen through.
     Door,
-    /// The rope of the abbey's great bell, in the town's bell tower.
+    /// A door standing open, as the shop's does.
+    OpenDoor,
+    /// The rope of the abbey's great bell, hanging below it in the belfry.
     BellRope,
+    /// The great bell itself, hanging in the belfry. It can be seen past but not walked through.
+    Bell,
+    /// The ladder at the foot of the bell tower, up to the belfry.
+    TowerLadder,
+    /// The trapdoor in the belfry floor, back down the tower.
+    Hatch,
     /// Hollowmere's old well, once a rope hangs down it to the caverns.
     Well,
 }
 
 impl Tile {
     pub fn walkable(self) -> bool {
-        !matches!(self, Tile::Wall | Tile::Tree)
+        !matches!(self, Tile::Wall | Tile::Tree | Tile::Bell)
     }
 
     pub fn opaque(self) -> bool {
-        self == Tile::Wall
+        matches!(self, Tile::Wall | Tile::Door)
     }
 }
 
@@ -148,8 +157,16 @@ pub struct Map {
     pub rope: IVec2,
     /// Town only: home tiles for the townsfolk, in `townsfolk::ALL` order.
     pub npc_spots: Vec<IVec2>,
-    /// Town only: where the great bell's rope hangs in the bell tower.
+    /// Belfry only: where the great bell's rope hangs, below the bell.
     pub bell: IVec2,
+    /// Town only: the ladder at the foot of the bell tower, up to the belfry.
+    pub tower: IVec2,
+    /// Town only: the wall the shop's sign hangs from, beside its door.
+    pub shop_sign: IVec2,
+    /// Town only: spots in the street that passers-by walk between.
+    pub errands: Vec<IVec2>,
+    /// Town only: the middle of the meadow where Pell's sheep graze.
+    pub pasture: IVec2,
     /// Town only: the old well, which becomes a way down to the caverns once
     /// they have been reached through the crypts (see `Game::enter_level`).
     pub well: IVec2,
@@ -184,6 +201,10 @@ impl Map {
             rope: IVec2::ZERO,
             npc_spots: Vec::new(),
             bell: IVec2::ZERO,
+            tower: IVec2::ZERO,
+            shop_sign: IVec2::ZERO,
+            errands: Vec::new(),
+            pasture: IVec2::ZERO,
             well: IVec2::ZERO,
             hall: None,
             rooms: Vec::new(),
@@ -418,10 +439,11 @@ fn town(rng: &mut Rng) -> Map {
     m.exit = ivec2(28, 5);
     m.set(m.exit, Tile::Stairs);
 
-    // The bell tower, still standing west of the ruin, with the great bell's rope.
+    // The bell tower, still standing west of the ruin, with a ladder up to the
+    // belfry where the great bell hangs (see `belfry`).
     building(&mut m, ivec2(13, 3), ivec2(17, 8), Tile::Floor, Some(ivec2(15, 8)));
-    m.bell = ivec2(15, 5);
-    m.set(m.bell, Tile::BellRope);
+    m.tower = ivec2(15, 4);
+    m.set(m.tower, Tile::TowerLadder);
 
     // Cobbled lanes: the road north to the abbey and a street across town.
     for y in 10..h {
@@ -435,8 +457,11 @@ fn town(rng: &mut Rng) -> Map {
         }
     }
 
-    // Houses, each with a door onto the street.
+    // Houses, each with a door onto the street. The shop's stands open, with
+    // its sign hanging beside it.
     building(&mut m, ivec2(6, 13), ivec2(16, 18), Tile::Wood, Some(ivec2(11, 18))); // The shop.
+    m.set(ivec2(11, 18), Tile::OpenDoor);
+    m.shop_sign = ivec2(12, 18);
     building(&mut m, ivec2(39, 12), ivec2(47, 18), Tile::Wood, Some(ivec2(43, 18)));
     building(&mut m, ivec2(39, 23), ivec2(47, 29), Tile::Wood, Some(ivec2(43, 23)));
     building(&mut m, ivec2(6, 24), ivec2(14, 30), Tile::Wood, Some(ivec2(10, 24)));
@@ -473,7 +498,22 @@ fn town(rng: &mut Rng) -> Map {
         ivec2(44, 20), // Pell, on the street.
         ivec2(24, 26), // Wren, by the pond.
     ];
-    for p in m.npc_spots.clone() {
+    // Passers-by go between the house doors, the shop, the well, the pond and
+    // the abbey road; Pell's sheep graze the meadow by the road in, well away from the abbey.
+    m.errands = vec![
+        ivec2(11, 19),
+        ivec2(43, 19),
+        ivec2(43, 22),
+        ivec2(10, 22),
+        ivec2(30, 22),
+        ivec2(20, 23),
+        ivec2(27, 12),
+        ivec2(15, 9),
+        ivec2(50, 21),
+        ivec2(28, 31),
+    ];
+    m.pasture = ivec2(35, 29);
+    for p in m.npc_spots.iter().chain(&m.errands).copied().collect::<Vec<_>>() {
         if !m.tile(p).walkable() {
             m.set(p, Tile::Grass);
         }
@@ -492,6 +532,24 @@ fn town(rng: &mut Rng) -> Map {
     for v in m.variant.iter_mut() {
         *v = rng.range(0, 4) as u8;
     }
+    m
+}
+
+pub const BELFRY_W: i32 = 9;
+pub const BELFRY_H: i32 = 7;
+
+/// The top of the bell tower: a small plank floor with the great bell hanging
+/// from its beam, the bell's rope below it, and a trapdoor back down. It isn't
+/// part of the town map; `Game` swaps it in while the player is up here.
+pub fn belfry() -> Map {
+    let mut m = Map::filled_sized(BELFRY_W, BELFRY_H, Theme::Town);
+    building(&mut m, IVec2::ZERO, ivec2(BELFRY_W - 1, BELFRY_H - 1), Tile::Wood, None);
+    m.set(ivec2(4, 2), Tile::Bell);
+    m.bell = ivec2(4, 3);
+    m.set(m.bell, Tile::BellRope);
+    m.start = ivec2(4, 5);
+    m.set(m.start, Tile::Hatch);
+    m.explored.fill(true);
     m
 }
 
@@ -1178,17 +1236,34 @@ mod tests {
             let dist = m.distances(m.start);
             assert_ne!(dist[m.idx(m.exit)], i32::MAX, "seed {seed}: abbey stair unreachable");
             assert!(m.tile(m.exit + ivec2(0, 1)).walkable(), "seed {seed}: no room below the stair");
-            assert_eq!(m.tile(m.bell), Tile::BellRope);
+            assert_eq!(m.tile(m.tower), Tile::TowerLadder);
+            assert_eq!(m.tile(ivec2(11, 18)), Tile::OpenDoor, "seed {seed}: the shop door is shut");
+            assert_eq!(m.tile(m.shop_sign), Tile::Wall, "seed {seed}: the shop sign hangs in the air");
             assert_eq!(m.tile(m.well), Tile::Water, "seed {seed}: the well is plain water until found");
             assert!(m.tile(m.well + ivec2(0, -1)).walkable(), "seed {seed}: no room beside the well");
-            assert_ne!(dist[m.idx(m.bell)], i32::MAX, "seed {seed}: bell rope unreachable");
-            for &p in &m.npc_spots {
+            assert_ne!(dist[m.idx(m.tower)], i32::MAX, "seed {seed}: bell tower ladder unreachable");
+            for &p in m.npc_spots.iter().chain(&m.errands) {
                 assert_ne!(dist[m.idx(p)], i32::MAX, "seed {seed}: townsperson at {p} unreachable");
             }
             for (i, t) in m.tiles.iter().enumerate() {
                 assert!(!t.walkable() || dist[i] != i32::MAX, "seed {seed}: pocket at {:?}", m.pos(i));
             }
         }
+    }
+
+    #[test]
+    fn belfry_has_the_bell_over_its_rope_and_a_way_down() {
+        let m = belfry();
+        assert_eq!(m.tile(m.bell), Tile::BellRope);
+        assert_eq!(m.tile(m.bell + ivec2(0, -1)), Tile::Bell);
+        assert_eq!(m.tile(m.start), Tile::Hatch);
+        assert_ne!(m.distances(m.start)[m.idx(m.bell)], i32::MAX);
+    }
+
+    #[test]
+    fn doors_block_sight_unless_open() {
+        assert!(Tile::Door.opaque() && Tile::Door.walkable());
+        assert!(!Tile::OpenDoor.opaque() && Tile::OpenDoor.walkable());
     }
 
     #[test]
