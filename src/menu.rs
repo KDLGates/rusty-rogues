@@ -356,7 +356,7 @@ impl Menu {
     fn help_page(&mut self, keys: &Keys) -> Action {
         let pw = (screen_width() - 32.0).min(760.0);
         let inner = pw - 2.0 * PAD;
-        let sections = [("The Underkeep", lore::SETTING), ("Surviving", lore::TUTORIAL)];
+        let sections = [("The Underkeep", lore::SETTING), ("Surviving", lore::TUTORIAL), ("Credits", lore::CREDITS)];
 
         // Shrink the text until the page fits the window.
         let mut size = 20.0;

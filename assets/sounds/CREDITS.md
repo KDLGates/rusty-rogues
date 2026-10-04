@@ -1,12 +1,14 @@
 # Sound credits
 
-Every audio file in this folder, with where it came from. Add a row for each file when you
-add it.
+Sound effects and ambience created with **ElevenLabs** ([elevenlabs.io](https://elevenlabs.io)).
 
-The game uses AI-generated audio. Rights in this audio depend on the generating
-service's terms and on the law where you are; purely AI-generated material may not be
-protected by copyright. Record the plan or tier the file was made under, so its
-permitted uses (including commercial use) can be checked later.
+These files were generated on the ElevenLabs **free plan**, which permits **non-commercial use
+only** and requires attribution to elevenlabs.io. They may not be used commercially unless
+they're regenerated on a paid plan. Purely AI-generated audio may also not be protected by
+copyright.
 
-| File | Tool | Plan / terms | Date | Prompt (or "see audio.md") | Edits |
+Add a row for each file when you add it. "See audio.md" is enough for the prompt if you used
+the one in `resources/audio.md` unchanged.
+
+| File | Tool | Plan | Date | Prompt | Notes |
 | --- | --- | --- | --- | --- | --- |

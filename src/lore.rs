@@ -30,6 +30,9 @@ pub const TUTORIAL: &[&str] = &[
      Crypts and caverns alternate as you descend, and the monsters grow tougher on every floor.",
 ];
 
+/// Shown at the end of How to Play. ElevenLabs' free plan requires this attribution.
+pub const CREDITS: &[&str] = &["Sound effects and ambience created with ElevenLabs (elevenlabs.io)."];
+
 /// (keys, action) pairs for the control legend.
 pub const CONTROLS: &[(&str, &str)] = &[
     ("WASD / arrows / numpad", "Move (hold two keys for diagonals)"),

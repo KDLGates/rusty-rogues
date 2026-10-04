@@ -1,15 +1,18 @@
 //! Plays the sound catalog (`sounds.rs`) through macroquad's audio. Files load
-//! from `assets/sounds/` at startup (and on Developer → Reload sounds); any
-//! that are missing or unusable are skipped, and those sounds are silent.
+//! from `assets/sounds/` at startup (and on Developer → Reload sounds), are
+//! cleaned up by `sound_file::prepare`, and any that are missing or unusable
+//! are skipped, so those sounds are silent.
 
 use crate::menu::Settings;
-use crate::sounds::{ALL_SFX, Ambience, Sfx, check_header};
+use crate::sound_file::{self, Usage};
+use crate::sounds::{ALL_SFX, Ambience, Sfx};
 use macroquad::audio::{PlaySoundParams, Sound, load_sound_from_bytes, play_sound, set_sound_volume, stop_sound};
 use macroquad::rand::gen_range;
 use std::collections::HashMap;
 
 pub const SOUND_DIR: &str = "assets/sounds";
-const EXTENSIONS: [&str; 2] = ["ogg", "wav"];
+/// In order of preference when a sound exists in several formats.
+const EXTENSIONS: [&str; 3] = ["wav", "mp3", "ogg"];
 /// Seconds for ambience to crossfade when the kind of place changes.
 const FADE: f32 = 1.5;
 
@@ -27,13 +30,13 @@ impl Audio {
         let mut audio =
             Self { sfx: HashMap::new(), ambience: HashMap::new(), playing: HashMap::new(), problems: Vec::new() };
         for sfx in ALL_SFX {
-            let takes = audio.load_takes(sfx.file()).await;
+            let takes = audio.load_takes(sfx.file(), Usage::Effect).await;
             if !takes.is_empty() {
                 audio.sfx.insert(sfx, takes);
             }
         }
         for amb in Ambience::ALL {
-            if let Some(sound) = audio.load_takes(amb.file()).await.into_iter().next() {
+            if let Some(sound) = audio.load_takes(amb.file(), Usage::Loop).await.into_iter().next() {
                 audio.ambience.insert(amb, sound);
             }
         }
@@ -43,22 +46,22 @@ impl Audio {
         audio
     }
 
-    /// Loads `name` plus numbered takes `name_1` to `name_9`, as Ogg or WAV.
-    async fn load_takes(&mut self, name: &str) -> Vec<Sound> {
+    /// Loads `name` plus numbered takes `name_1` to `name_9`, in any supported format.
+    async fn load_takes(&mut self, name: &str, usage: Usage) -> Vec<Sound> {
         let stems = std::iter::once(name.to_string()).chain((1..=9).map(|n| format!("{name}_{n}")));
         let mut takes = Vec::new();
         for stem in stems {
             for ext in EXTENSIONS {
                 let path = format!("{SOUND_DIR}/{stem}.{ext}");
                 let Ok(bytes) = std::fs::read(&path) else { continue };
-                match check_header(&bytes) {
-                    Ok(()) => match load_sound_from_bytes(&bytes).await {
+                match sound_file::prepare(&bytes, ext, usage) {
+                    Ok(wav) => match load_sound_from_bytes(&wav).await {
                         Ok(sound) => takes.push(sound),
                         Err(e) => self.problems.push(format!("{path}: {e:?}")),
                     },
                     Err(why) => self.problems.push(format!("{path}: {why}")),
                 }
-                break; // Prefer .ogg when both exist.
+                break; // One file per take.
             }
         }
         takes

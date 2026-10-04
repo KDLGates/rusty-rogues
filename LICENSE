@@ -29,10 +29,11 @@ Rusty Rogues is licensed in two parts: one for the software and one for the crea
 
 3. Audio: see assets/sounds/CREDITS.md
 
-   Sound files in assets/sounds/ are generated with third-party AI audio tools,
-   and each is listed in assets/sounds/CREDITS.md with the tool and terms it was
-   made under. Part 2 applies to them only to the extent the copyright holder has
-   rights in them; their use is also subject to those tools' terms.
+   Sound files in assets/sounds/ are created with ElevenLabs (elevenlabs.io) on
+   its free plan, which permits non-commercial use only and requires attribution
+   to elevenlabs.io. Each file is listed in assets/sounds/CREDITS.md. Part 2
+   applies to them only to the extent the copyright holder has rights in them,
+   and they may not be used commercially under any part of this license.
 
 Where a file contains both kinds of material, each part is licensed as described
 above. The MIT License does not grant any rights to the creative content or to
