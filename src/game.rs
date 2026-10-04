@@ -5,8 +5,9 @@
 
 use crate::fov;
 use crate::lore;
-use crate::map::{self, DIRS8, Map, Tile};
+use crate::map::{self, DIRS8, Map, Theme, Tile};
 use crate::rng::Rng;
+use crate::sounds::{Ambience, Sfx};
 use crate::tileset as ts;
 use crate::townsfolk::{self, Choice, Goto, Milestone, Progress, Slot, Townsperson};
 use macroquad::prelude::*;
@@ -82,6 +83,15 @@ impl Kind {
             Kind::Skeleton => Stats { name: "skeleton", sprite: ts::SKELETON, hp: 15, atk: (3, 6), move_delay: 0.36, attack_delay: 0.9, sight: 9, xp: 5, min_depth: 3, weight: 3 },
         };
         s
+    }
+
+    fn death_sound(self) -> Sfx {
+        match self {
+            Kind::Slime => Sfx::SlimeDeath,
+            Kind::Goblin => Sfx::GoblinDeath,
+            Kind::Skeleton => Sfx::SkeletonDeath,
+            Kind::Rat | Kind::Player => Sfx::RatDeath,
+        }
     }
 
     fn blood(self) -> Color {
@@ -382,6 +392,9 @@ pub struct Game {
     /// Townsfolk; empty below ground.
     pub npcs: Vec<Npc>,
     pub talk: Option<Talk>,
+    /// Sounds requested this frame, with a gain (0 to 1). The game never plays
+    /// audio itself; the main loop drains this into the audio player.
+    pub sounds: Vec<(Sfx, f32)>,
     /// Ignore movement until the keys are released after a conversation, so
     /// a held direction doesn't immediately re-open it.
     hold_after_talk: bool,
@@ -428,6 +441,7 @@ impl Game {
             level_start: 0.0,
             npcs: Vec::new(),
             talk: None,
+            sounds: Vec::new(),
             hold_after_talk: false,
             weapon: 0,
             armor: 0,
@@ -475,6 +489,7 @@ impl Game {
     pub fn descend(&mut self) {
         let next = if self.depth == 0 { self.deepest.max(1) } else { self.depth + 1 };
         self.enter_level(next, false);
+        self.sound(Sfx::Stairs);
         let theme = self.map.theme.name();
         self.log(format!("You descend to depth {next} - the {theme}."), GOLD);
     }
@@ -482,7 +497,31 @@ impl Game {
     /// Climbs the rope back to town, arriving at the foot of the abbey stair.
     pub fn ascend(&mut self) {
         self.enter_level(0, true);
+        self.sound(Sfx::Rope);
         self.log("You climb the rope back up to Hollowmere.", GOLD);
+    }
+
+    /// The background loop for the current kind of place.
+    pub fn ambience(&self) -> Ambience {
+        match self.map.theme {
+            Theme::Town => Ambience::Town,
+            Theme::Crypt => Ambience::Crypt,
+            Theme::Caverns => Ambience::Caverns,
+        }
+    }
+
+    fn sound(&mut self, sfx: Sfx) {
+        self.sounds.push((sfx, 1.0));
+    }
+
+    /// A sound from somewhere on the map: heard only if that spot is in view,
+    /// and quieter with distance.
+    fn sound_at(&mut self, sfx: Sfx, at: IVec2) {
+        if self.map.is_visible(at) {
+            let dist = (at - self.actors[0].pos).as_vec2().length();
+            let gain = (1.0 - 0.6 * dist / self.light_radius() as f32).clamp(0.3, 1.0);
+            self.sounds.push((sfx, gain));
+        }
     }
 
     fn enter_level(&mut self, depth: i32, from_below: bool) {
@@ -635,6 +674,7 @@ impl Game {
             let heal = (p.max_hp * 2 / 5).max(8).min(p.max_hp - p.hp);
             let at = p.draw;
             self.potions -= 1;
+            self.sound(Sfx::Drink);
             self.actors[0].hp += heal;
             self.actors[0].cooldown = 0.3;
             self.float_text(at, format!("+{heal}"), GREEN);
@@ -654,10 +694,12 @@ impl Game {
             match self.items.swap_remove(i).kind {
                 ItemKind::Potion => {
                     self.potions += 1;
+                    self.sound(Sfx::PotionPickup);
                     self.log("You pick up a healing potion. [Q] to drink.", SKYBLUE);
                 }
                 ItemKind::Gold(n) => {
                     self.gold += n;
+                    self.sound(Sfx::Coin);
                     self.float_text(pos.as_vec2(), format!("+{n}g"), GOLD);
                 }
             }
@@ -727,6 +769,7 @@ impl Game {
         // Turn to face the player.
         self.npcs[n].flip = self.actors[0].pos.x < self.npcs[n].pos.x;
         self.talk = Some(Talk { who, topic, greeting, node: None, shopping: false, selected: 0, notice: None });
+        self.sound(Sfx::Talk);
     }
 
     /// Picks reply `index` in the open conversation; out of range ends it.
@@ -736,11 +779,13 @@ impl Game {
             Goto::Node(n) => {
                 talk.node = Some(n);
                 talk.selected = 0;
+                self.sound(Sfx::Talk);
             }
             Goto::Shop => {
                 talk.shopping = true;
                 talk.selected = 0;
                 talk.notice = None;
+                self.sound(Sfx::MenuConfirm);
             }
             Goto::End => self.end_talk(),
         }
@@ -748,6 +793,7 @@ impl Game {
 
     pub fn end_talk(&mut self) {
         self.talk = None;
+        self.sound(Sfx::MenuBack);
         self.hold_after_talk = true;
     }
 
@@ -782,13 +828,18 @@ impl Game {
     }
 
     pub fn buy(&mut self, ware: Ware) -> Result<String, String> {
-        match self.stock(ware) {
-            Stock::Owned => return Err("You already have that.".into()),
-            Stock::Locked(needed) => return Err(format!("You'll need the {needed} first.")),
-            Stock::TooDear => return Err(format!("You can't afford the {}.", ware.name())),
-            Stock::Available => {}
+        let refusal = match self.stock(ware) {
+            Stock::Owned => Some("You already have that.".to_string()),
+            Stock::Locked(needed) => Some(format!("You'll need the {needed} first.")),
+            Stock::TooDear => Some(format!("You can't afford the {}.", ware.name())),
+            Stock::Available => None,
+        };
+        if let Some(refusal) = refusal {
+            self.sound(Sfx::Denied);
+            return Err(refusal);
         }
         self.gold -= ware.price();
+        self.sound(Sfx::Purchase);
         match ware {
             Ware::Potion => self.potions += 1,
             Ware::Gear(i) => {
@@ -847,6 +898,7 @@ impl Game {
                 self.actors[i].cooldown = delay;
                 self.actors[i].step_speed = length / delay;
                 if i == 0 {
+                    self.sound(if slow > 1.0 { Sfx::Splash } else { Sfx::Step });
                     self.on_player_moved();
                 }
                 true
@@ -867,6 +919,14 @@ impl Game {
         }
         let dir = (self.actors[t].pos - self.actors[a].pos).as_vec2();
         self.actors[a].bump = dir * 0.35;
+        if a == 0 {
+            self.sound(Sfx::Swing);
+        }
+        match (t == 0, crit) {
+            (true, _) => self.sound(Sfx::Hurt),
+            (false, true) => self.sound_at(Sfx::Crit, self.actors[t].pos),
+            (false, false) => self.sound_at(Sfx::Hit, self.actors[t].pos),
+        }
 
         let target = &mut self.actors[t];
         target.hp -= dmg;
@@ -894,6 +954,7 @@ impl Game {
         if t == 0 {
             if !self.dead {
                 self.dead = true;
+                self.sound(Sfx::PlayerDeath);
                 self.log("You die...", RED);
             }
             return;
@@ -902,6 +963,7 @@ impl Game {
         let stats = kind.stats();
         self.actors[t].alive = false;
         self.kills += 1;
+        self.sound_at(kind.death_sound(), pos);
         self.log(format!("You slay the {}.", stats.name), LIGHTGRAY);
         self.burst(at, kind.blood(), 16);
 
@@ -923,6 +985,7 @@ impl Game {
             p.atk = (p.atk.0 + 1, p.atk.1 + 1);
             let at = p.draw;
             self.float_text(at - vec2(0.0, 0.4), "LEVEL UP", GOLD);
+            self.sound(Sfx::LevelUp);
             self.log(format!("You reach level {}! You feel stronger.", self.level), GOLD);
         }
     }
@@ -956,6 +1019,7 @@ impl Game {
             let (alert, ready, at) = (a.alert, a.cooldown <= 0.0, a.draw);
             if noticed {
                 self.float_text(at - vec2(0.0, 0.3), "!", YELLOW);
+                self.sound_at(Sfx::Alert, pos);
             }
             if !ready {
                 continue;
@@ -1144,6 +1208,28 @@ mod tests {
         };
         let (straight, diagonal) = (speed(ivec2(1, 0)), speed(ivec2(1, 1)));
         assert!((straight - diagonal).abs() < 1e-4, "straight {straight} vs diagonal {diagonal} tiles/s");
+    }
+
+    #[test]
+    fn game_events_request_sounds() {
+        let heard = |g: &Game, sfx: Sfx| g.sounds.iter().any(|&(s, _)| s == sfx);
+        let mut g = duel(Kind::Rat, 1);
+        g.sounds.clear();
+        g.actors[1].hp = 1;
+        g.actors[1].cooldown = 100.0;
+        let dir = g.actors[1].pos - g.actors[0].pos;
+        g.update(DT, &Input { dir, ..Default::default() });
+        assert!(heard(&g, Sfx::Swing) && heard(&g, Sfx::RatDeath));
+        assert!(heard(&g, Sfx::Hit) || heard(&g, Sfx::Crit));
+
+        g.ascend();
+        assert!(heard(&g, Sfx::Rope));
+        assert_eq!(g.ambience(), Ambience::Town);
+        g.sounds.clear();
+        assert!(g.buy(Ware::Gear(2)).is_err());
+        assert!(heard(&g, Sfx::Denied));
+        assert!(g.buy(Ware::Potion).is_ok());
+        assert!(heard(&g, Sfx::Purchase));
     }
 
     #[test]

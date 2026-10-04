@@ -5,25 +5,47 @@
 
 use crate::lore;
 use crate::render::shadow_text;
+use crate::sounds::Sfx;
 use macroquad::prelude::*;
 
 const MIN_ZOOM: f32 = 2.0;
 const MAX_ZOOM: f32 = 8.0;
 
+#[derive(Clone, PartialEq)]
 pub struct Settings {
     pub zoom: f32,
     pub minimap: bool,
     pub screen_shake: bool,
     pub fullscreen: bool,
+    /// Volumes from 0 to 1, in steps of 0.1.
+    pub master: f32,
+    pub effects: f32,
+    pub ambience: f32,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { zoom: 4.0, minimap: true, screen_shake: true, fullscreen: false }
+        Self {
+            zoom: 4.0,
+            minimap: true,
+            screen_shake: true,
+            fullscreen: false,
+            master: 0.8,
+            effects: 0.8,
+            ambience: 0.6,
+        }
     }
 }
 
 impl Settings {
+    pub fn sfx_level(&self) -> f32 {
+        self.master * self.effects
+    }
+
+    pub fn ambience_level(&self) -> f32 {
+        self.master * self.ambience
+    }
+
     /// In-game shortcuts for the view options.
     pub fn hotkeys(&mut self) {
         let pressed = |keys: &[KeyCode]| keys.iter().any(|&k| is_key_pressed(k));
@@ -77,6 +99,8 @@ impl Page {
 pub enum Action {
     None,
     NewRun,
+    /// Load `assets/sounds/` again, picking up files added since startup.
+    ReloadSounds,
     /// Clear the asset cache, regenerate the tileset, and start a new run.
     RegenerateAssets,
     Quit,
@@ -119,6 +143,8 @@ impl Keys {
 
 pub struct Menu {
     pub open: bool,
+    /// Interface sounds requested this frame; the main loop plays them.
+    pub sounds: Vec<Sfx>,
     page: Page,
     selected: usize,
     /// Mouse position last frame; `None` right after opening, so a resting
@@ -128,7 +154,7 @@ pub struct Menu {
 
 impl Menu {
     pub fn new() -> Self {
-        Self { open: false, page: Page::Main, selected: 0, last_mouse: None }
+        Self { open: false, sounds: Vec::new(), page: Page::Main, selected: 0, last_mouse: None }
     }
 
     pub fn show(&mut self, page: Page) {
@@ -139,9 +165,11 @@ impl Menu {
     }
 
     /// Handles input for and draws the open menu over the (paused) game.
-    /// `assets` describes where the active tileset came from, for the developer page.
-    pub fn frame(&mut self, settings: &mut Settings, assets: &str) -> Action {
+    /// `assets` and `sounds` describe the loaded tileset and sounds, for the
+    /// developer page.
+    pub fn frame(&mut self, settings: &mut Settings, assets: &str, sounds: &str) -> Action {
         let keys = Keys::read();
+        let before = (self.open, self.page, self.selected, settings.clone());
         let (w, h) = (screen_width(), screen_height());
         draw_rectangle(0.0, 0.0, w, h, Color::new(0.02, 0.02, 0.04, 0.72));
         let action = match self.page {
@@ -149,9 +177,21 @@ impl Menu {
             Page::Options => self.options_page(&keys, settings),
             Page::Help => self.help_page(&keys),
             Page::Controls => self.controls_page(&keys),
-            Page::Developer => self.developer_page(&keys, assets),
+            Page::Developer => self.developer_page(&keys, assets, sounds),
         };
         self.last_mouse = Some(mouse_position().into());
+
+        // Interface sounds, judged by what changed this frame.
+        let cue = if keys.back {
+            Some(Sfx::MenuBack)
+        } else if (self.open, self.page) != (before.0, before.1) || *settings != before.3 {
+            Some(Sfx::MenuConfirm)
+        } else if self.selected != before.2 {
+            Some(Sfx::MenuMove)
+        } else {
+            None
+        };
+        self.sounds.extend(cue);
         action
     }
 
@@ -222,12 +262,16 @@ impl Menu {
             self.back_to_main();
             return Action::None;
         }
-        const BACK: usize = 4;
+        const BACK: usize = 7;
         self.navigate(keys, BACK + 1);
 
         let on_off = |b: bool| Some(if b { "On" } else { "Off" }.to_string());
+        let percent = |v: f32| Some(format!("<  {}%  >", (v * 100.0).round() as i32));
         let rows = vec![
             ("Zoom".to_string(), Some(format!("<  {}x  >", s.zoom as i32))),
+            ("Master volume".to_string(), percent(s.master)),
+            ("Effects volume".to_string(), percent(s.effects)),
+            ("Ambience volume".to_string(), percent(s.ambience)),
             ("Minimap".to_string(), on_off(s.minimap)),
             ("Screen shake".to_string(), on_off(s.screen_shake)),
             ("Fullscreen".to_string(), on_off(s.fullscreen)),
@@ -246,9 +290,19 @@ impl Menu {
             0 if step != 0 => s.zoom_by(step as f32),
             // Clicking or confirming zoom cycles through the levels.
             0 if activated.is_some() => s.zoom = if s.zoom >= MAX_ZOOM { MIN_ZOOM } else { s.zoom + 1.0 },
-            1..=3 if step != 0 || activated.is_some() => match self.selected {
-                1 => s.minimap = !s.minimap,
-                2 => s.screen_shake = !s.screen_shake,
+            1..=3 if step != 0 || activated.is_some() => {
+                let volume = match self.selected {
+                    1 => &mut s.master,
+                    2 => &mut s.effects,
+                    _ => &mut s.ambience,
+                };
+                // Arrows step by 10%; clicking or confirming cycles, wrapping to 0.
+                let next = if step != 0 { *volume + step as f32 * 0.1 } else { (*volume + 0.1) % 1.05 };
+                *volume = (next.clamp(0.0, 1.0) * 10.0).round() / 10.0;
+            }
+            4..=6 if step != 0 || activated.is_some() => match self.selected {
+                4 => s.minimap = !s.minimap,
+                5 => s.screen_shake = !s.screen_shake,
                 _ => s.toggle_fullscreen(),
             },
             BACK if activated.is_some() => self.back_to_main(),
@@ -257,27 +311,32 @@ impl Menu {
         Action::None
     }
 
-    fn developer_page(&mut self, keys: &Keys, assets: &str) -> Action {
+    fn developer_page(&mut self, keys: &Keys, assets: &str, sounds: &str) -> Action {
         if keys.back {
             self.back_to_main();
             return Action::None;
         }
-        self.navigate(keys, 2);
+        self.navigate(keys, 3);
         let pw = (screen_width() - 32.0).min(560.0);
         let notes = [
             assets,
             "Generated assets are cached on first run and reused after. Regenerating deletes the cache, rolls new ones, and starts a new run.",
+            sounds,
         ];
         let lines: Vec<String> = notes.iter().flat_map(|n| wrap(n, pw - 2.0 * PAD, 18.0)).collect();
         let text_h = lines.len() as f32 * 24.0 + 16.0;
-        let ph = HEADER_H + text_h + 2.0 * ROW_H + FOOTER_H + 8.0;
+        let ph = HEADER_H + text_h + 3.0 * ROW_H + FOOTER_H + 8.0;
         let (x, y) = panel(pw, ph);
         page_title("DEVELOPER", x, y, pw);
         for (i, line) in lines.iter().enumerate() {
-            let color = if i == 0 { BODY_TEXT } else { DIM_TEXT };
+            let color = if i == 0 || line.starts_with("Sounds:") { BODY_TEXT } else { DIM_TEXT };
             shadow_text(line, x + PAD, y + HEADER_H + 14.0 + i as f32 * 24.0, 18.0, color);
         }
-        let rows = [("Regenerate assets & restart".to_string(), None), ("Back".to_string(), None)];
+        let rows = [
+            ("Regenerate assets & restart".to_string(), None),
+            ("Reload sounds".to_string(), None),
+            ("Back".to_string(), None),
+        ];
         let clicked = self.list(x + PAD, y + HEADER_H + text_h, pw - 2.0 * PAD, &rows);
         footer(x, y, pw, ph, "W/S: select   Enter: choose   Esc: back");
         match clicked.or(keys.confirm.then_some(self.selected)) {
@@ -285,7 +344,8 @@ impl Menu {
                 self.open = false;
                 Action::RegenerateAssets
             }
-            Some(1) => {
+            Some(1) => Action::ReloadSounds,
+            Some(2) => {
                 self.back_to_main();
                 Action::None
             }

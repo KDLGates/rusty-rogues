@@ -7,6 +7,7 @@ already exists.
 | File | Contents |
 | --- | --- |
 | [lore.md](lore.md) | The world bible: setting, places, history, people, creatures, phenomena, open mysteries, and tone and style rules |
+| [audio.md](audio.md) | Every sound in the game: file names, format requirements, and AI generation prompts |
 
 Everything here is creative content under CC BY-NC-ND 4.0, not the MIT license that covers
 the code (see the repository's LICENSE).

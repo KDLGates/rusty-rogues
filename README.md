@@ -60,6 +60,14 @@ cargo test
 Dependabot opens weekly PRs for crate and GitHub Actions updates. `CLAUDE.md` holds the
 project conventions for Claude Code sessions.
 
+## Audio
+
+Sound effects and ambient loops load from `assets/sounds/`. The sounds are generated with AI
+audio tools from the prompts in [resources/audio.md](resources/audio.md), which also gives
+the file names and format (Ogg Vorbis or WAV, 44.1 kHz). Any sound without a file is
+silent. Volumes are in **Esc → Options**, and **Esc → Developer → Reload sounds** picks up
+new files without restarting.
+
 ## Writing content
 
 [resources/lore.md](resources/lore.md) is the world bible: setting, people, creatures,
@@ -79,6 +87,8 @@ and update it when the canon changes.
 | `src/render.rs` | World and HUD drawing |
 | `src/fov.rs` | Recursive shadowcasting |
 | `src/tileset.rs` | Procedural tileset and its cache |
+| `src/sounds.rs` | Sound catalog: every effect and ambience loop, and its file name |
+| `src/audio.rs` | Loads and plays sounds, crossfades ambience |
 | `build.rs` | Windows-GNU link fix (see below) |
 
 `cargo test` covers level connectivity, sign placement, combat, dialogue progression, the
@@ -96,6 +106,7 @@ are unaffected.
 Rusty Rogues is licensed in two parts (see [LICENSE](LICENSE)):
 
 - **Code** is under the [MIT License](LICENSE-MIT).
+- **Audio** is AI-generated; see [assets/sounds/CREDITS.md](assets/sounds/CREDITS.md).
 - **Creative content** is under [CC BY-NC-ND 4.0](LICENSE-CONTENT): the setting, story,
   characters, names, dialogue and other in-game text, and pixel art, including where they're
   embedded in source files, plus everything in `resources/`. You can share it unchanged with

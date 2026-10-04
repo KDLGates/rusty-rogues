@@ -106,3 +106,6 @@ These are coded hooks that the townsfolk already react to:
   the deepest depth reached.
 - **Level signs**: a capitalised title plus short hint lines of about 30 characters each.
 - **The player** is addressed as "lamplighter", never by name or gender.
+- **Sound**: grounded, earthy and slightly muffled, as if heard by torchlight. No bells or
+  chimes anywhere, since the bells' silence is canon. No melody in ambience, no
+  intelligible words, and gender-neutral player vocals. See [audio.md](audio.md).

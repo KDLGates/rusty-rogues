@@ -9,7 +9,7 @@ license = "MIT AND CC-BY-NC-ND-4.0"
 publish = false
 
 [dependencies]
-macroquad = "0.4"
+macroquad = { version = "0.4", features = ["audio"] }
 
 # Keep debug builds playable: optimize dependencies, lightly optimize our code.
 [profile.dev]

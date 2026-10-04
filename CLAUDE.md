@@ -23,6 +23,9 @@ A real-time roguelike in Rust on macroquad. See README.md for features, controls
   `menu.rs` and `talk.rs`.
 - Add a test for each new mechanic. `src/game.rs` has helpers: `duel()` sets up a fight, and
   the soak test plays random input across many seeds.
+- Audio: game logic requests sounds by pushing to `Game::sounds` (`sound()` / `sound_at()`);
+  only `audio.rs` and the main loop touch macroquad's audio. A new sound needs an `Sfx` or
+  `Ambience` entry in `sounds.rs` and a prompt in `resources/audio.md` (a test enforces this).
 - Adding a tileset cell means appending a constant and bumping `COUNT` in `tileset.rs`. Caches
   and custom sheets of the old size are then ignored and regenerated automatically.
 - Formatting follows `rustfmt.toml` (120 columns). Hand-laid tables use `#[rustfmt::skip]`.
@@ -47,4 +50,6 @@ cargo run -- --seed 7 [--depth N | --menu PAGE | --talk N | --shop] --screenshot
   `src/townsfolk.rs` (dialogue topics and shop stock).
 - Licensing (see LICENSE): code is MIT; creative content (setting, story, characters, names,
   in-game text, pixel art, `resources/`) is CC BY-NC-ND 4.0, even inside source files. Write
-  original content only; never copy third-party text, art or code into the project.
+  original content only; never copy third-party text, art or code into the project. The one
+  exception is AI-generated audio in `assets/sounds/`, and each file there must be listed in
+  `assets/sounds/CREDITS.md`.

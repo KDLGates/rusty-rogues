@@ -1,3 +1,4 @@
+mod audio;
 mod fov;
 mod game;
 mod lore;
@@ -5,6 +6,7 @@ mod map;
 mod menu;
 mod render;
 mod rng;
+mod sounds;
 mod talk;
 mod tileset;
 mod townsfolk;
@@ -46,6 +48,8 @@ async fn main() {
     }
 
     let mut tiles = tileset::Tileset::load();
+    let mut audio = audio::Audio::load().await;
+    println!("{}", audio.describe());
     let seed = arg_value("--seed")
         .and_then(|s| s.parse().ok())
         .unwrap_or_else(|| SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(1));
@@ -79,8 +83,12 @@ async fn main() {
         if menu.open {
             // The game is paused while the menu is up.
             render::draw(&game, &tiles, &settings);
-            match menu.frame(&mut settings, tiles.describe()) {
+            match menu.frame(&mut settings, tiles.describe(), &audio.describe()) {
                 menu::Action::NewRun => game.restart(),
+                menu::Action::ReloadSounds => {
+                    audio.stop_all();
+                    audio = audio::Audio::load().await;
+                }
                 menu::Action::RegenerateAssets => {
                     tiles = tileset::Tileset::regenerate();
                     game.restart();
@@ -95,12 +103,21 @@ async fn main() {
         } else {
             if is_key_pressed(KeyCode::Escape) {
                 menu.show(menu::Page::Main);
+                menu.sounds.push(sounds::Sfx::MenuConfirm);
             } else {
                 settings.hotkeys();
                 game.update(dt, &game::Input::read());
             }
             render::draw(&game, &tiles, &settings);
         }
+
+        for sfx in menu.sounds.drain(..) {
+            audio.play(sfx, 1.0, &settings);
+        }
+        for (sfx, gain) in game.sounds.drain(..) {
+            audio.play(sfx, gain, &settings);
+        }
+        audio.update(game.ambience(), &settings, get_frame_time());
 
         frames += 1;
         if let Some(path) = &auto_shot

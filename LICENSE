@@ -27,6 +27,13 @@ Rusty Rogues is licensed in two parts: one for the software and one for the crea
    such as new stories, characters, or art based on it, without written
    permission from the copyright holder.
 
+3. Audio: see assets/sounds/CREDITS.md
+
+   Sound files in assets/sounds/ are generated with third-party AI audio tools,
+   and each is listed in assets/sounds/CREDITS.md with the tool and terms it was
+   made under. Part 2 applies to them only to the extent the copyright holder has
+   rights in them; their use is also subject to those tools' terms.
+
 Where a file contains both kinds of material, each part is licensed as described
 above. The MIT License does not grant any rights to the creative content or to
 the Rusty Rogues name.
