@@ -7,13 +7,17 @@ A small real-time roguelike prototype built on [macroquad](https://macroquad.rs)
 - **Real-time, grid-based**: every creature acts on its own cooldown; nothing waits for your turn.
 - **Hollowmere**: the starting town, with five townsfolk whose dialogue changes as you
   progress, plus Mara's shop with tiered weapons and armor. The ruined abbey's stair leads
-  down; a rope on every dungeon level climbs back up.
+  down. On every dungeon level a ladder climbs to the level above, and a rope beside it
+  climbs straight back to town.
 - **Generated levels**: rooms-and-corridors crypts down to depth 5, then cellular-automata
   caves below. Each band of depths has its own layout and palette, getting darker and less
   welcoming on the way down: the pillared Undercroft (1), Crypt (2-3), Ossuary (4-5), Caverns
   (6), Drowned Caves (7) and Black Hollows (8+). Reaching the caverns opens Hollowmere's old
   well as a second way down, straight to them. Each level opens with a
   sign painted into the surrounding darkness.
+- **Persistent levels**: each level is generated once per run and kept, so going back finds
+  it as you left it: the same layout, the dead still dead, wounds unhealed and loot where it
+  fell. Only the Warden recovers, returning to its post while you're away.
 - **Tileset graphics**: a 16x16 pixel-art sheet generated on first run and cached.
 - **The Warden**: a boss standing over the stair at depth 5, the last of the crypts. Lay it to rest to go deeper
   and recover the clapper of the abbey's silent bell, then ring the great bell in the town's
@@ -31,7 +35,7 @@ cargo run --release
 | --- | --- |
 | WASD / arrows / numpad | Move; walk into a monster to attack, or into a person to talk |
 | Q | Drink a healing potion |
-| Space / Enter / E | Use stairs or rope |
+| Space / Enter / E | Use stairs, ladder or rope |
 | + / - or mouse wheel | Zoom |
 | M / Tab | Toggle minimap |
 | F11 | Toggle fullscreen |

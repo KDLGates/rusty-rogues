@@ -24,8 +24,9 @@ pub const TUTORIAL: &[&str] = &[
      recover drives them back a step.",
     "Your descent begins in Hollowmere. Walk into townsfolk to talk to them; Mara the \
      provisioner sells potions and better weapons and armor for the gold you bring back. The \
-     stair in the ruined abbey leads down. Every level has a rope where you arrive that climbs \
-     back to town, and the abbey stair returns you to the deepest crypt you've reached.",
+     stair in the ruined abbey leads down. On every level a ladder climbs to the one above, and a \
+     rope beside it climbs straight back to town; the abbey stair returns you to the deepest crypt \
+     you've reached. Levels stay as you left them.",
     "Each floor's stairs lie far from where you arrive. Walk over gold and potions to pick \
      them up, and press Q to drink a potion. Shallow water slows anyone who wades through it. \
      Kills earn experience; every level-up restores your health and makes you stronger. \
@@ -41,7 +42,7 @@ pub const CONTROLS: &[(&str, &str)] = &[
     ("Walk into a monster", "Attack"),
     ("Walk into a person", "Talk"),
     ("Q", "Drink a healing potion"),
-    ("Space / Enter / E", "Use stairs or rope"),
+    ("Space / Enter / E", "Use stairs, ladder or rope"),
     ("+ / -  or  mouse wheel", "Zoom"),
     ("M / Tab", "Toggle minimap"),
     ("F11", "Toggle fullscreen"),

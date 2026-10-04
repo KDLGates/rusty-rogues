@@ -35,8 +35,10 @@ pub enum Tile {
     Water,
     /// Leads down: the abbey stair in town, the way deeper in the dungeon.
     Stairs,
-    /// The rope back up to town, at each dungeon level's arrival point.
+    /// The ladder up to the level above, where the stairs from it come down.
     StairsUp,
+    /// A rope hanging beside each level's ladder that climbs straight to town.
+    Rope,
     Tree,
     /// Wooden floorboards inside town buildings.
     Wood,
@@ -119,6 +121,8 @@ pub struct Map {
     pub start: IVec2,
     /// The way down (dungeon stairs, or the abbey stair in town).
     pub exit: IVec2,
+    /// Dungeon only: the rope to town, beside the ladder up at `start`.
+    pub rope: IVec2,
     /// Town only: home tiles for the townsfolk, in `townsfolk::ALL` order.
     pub npc_spots: Vec<IVec2>,
     /// Town only: where the great bell's rope hangs in the bell tower.
@@ -148,6 +152,7 @@ impl Map {
             theme,
             start: IVec2::ZERO,
             exit: IVec2::ZERO,
+            rope: IVec2::ZERO,
             npc_spots: Vec::new(),
             bell: IVec2::ZERO,
             well: IVec2::ZERO,
@@ -286,8 +291,8 @@ pub fn generate(depth: i32, rng: &mut Rng) -> Map {
         _ => caverns(rng, theme, &HOLLOWS),
     };
 
-    // Stairs go on the reachable tile farthest from the start, and a rope back
-    // up to town hangs where the player arrives.
+    // Stairs go on the reachable tile farthest from the start, where a ladder
+    // climbs back up, and a rope to town hangs beside the ladder.
     let dist = map.distances(map.start);
     let far = (0..dist.len())
         .filter(|&i| dist[i] != i32::MAX && map.tiles[i] != Tile::Water)
@@ -300,11 +305,27 @@ pub fn generate(depth: i32, rng: &mut Rng) -> Map {
     }
     map.set(map.exit, Tile::Stairs);
     map.set(map.start, Tile::StairsUp);
+    map.rope = rope_spot(&map, &dist);
+    map.set(map.rope, Tile::Rope);
 
     for v in map.variant.iter_mut() {
         *v = rng.range(0, 4) as u8;
     }
     map
+}
+
+/// A dry floor tile beside the ladder at `start` for the rope to town: two steps
+/// straight out if there's room, so the two read apart, else the nearest.
+fn rope_spot(map: &Map, dist: &[i32]) -> IVec2 {
+    let open = |p: IVec2| map.tile(p) == Tile::Floor;
+    let straight = DIRS8[..4].iter().map(|&d| map.start + d * 2).find(|&p| open(p) && dist[map.idx(p)] == 2);
+    straight
+        .or_else(|| {
+            (1..=4).find_map(|step| {
+                (0..dist.len()).find(|&i| dist[i] == step && map.tiles[i] == Tile::Floor).map(|i| map.pos(i))
+            })
+        })
+        .unwrap_or(map.start)
 }
 
 pub const TOWN_W: i32 = 56;
@@ -889,12 +910,17 @@ mod tests {
     }
 
     #[test]
-    fn dungeon_levels_have_a_rope_up_at_the_start() {
-        let mut rng = Rng::new(5);
-        for depth in 1..=10 {
-            let m = generate(depth, &mut rng);
-            assert_eq!(m.tile(m.start), Tile::StairsUp);
-            assert_eq!(m.tile(m.exit), Tile::Stairs);
+    fn dungeon_levels_have_a_ladder_up_with_a_rope_beside_it() {
+        for seed in 0..25 {
+            let mut rng = Rng::new(seed);
+            for depth in 1..=12 {
+                let m = generate(depth, &mut rng);
+                assert_eq!(m.tile(m.start), Tile::StairsUp);
+                assert_eq!(m.tile(m.exit), Tile::Stairs);
+                assert_eq!(m.tile(m.rope), Tile::Rope, "seed {seed} depth {depth}: no rope");
+                let steps = m.distances(m.start)[m.idx(m.rope)];
+                assert!((1..=2).contains(&steps), "seed {seed} depth {depth}: rope {steps} steps from the ladder");
+            }
         }
     }
 
