@@ -532,6 +532,9 @@ fn draw_actors(g: &Game, tiles: &Tileset, v: &View) {
         tiles.draw(a.kind.stats().sprite, s.x, s.y, v.zoom, tint, a.flip);
         if i == 0 && !g.dead {
             draw_lantern_glow(g, s, a.flip, v);
+            if let Some(t) = g.drink_progress() {
+                draw_drinking(tiles, s, a.flip, t, tint, v);
+            }
         }
 
         if i != 0 && a.hp < a.max_hp {
@@ -554,6 +557,32 @@ fn draw_lantern_glow(g: &Game, s: Vec2, flip: bool, v: &View) {
     for (radius, alpha) in [(6.0, 0.1), (3.5, 0.16)] {
         draw_circle(cx, cy, radius * texel * flicker, Color::new(1.0, 0.8, 0.4, alpha));
     }
+}
+
+/// The potion being drunk: raised to the hood, tipped back as it goes down,
+/// then lowered empty, with a bar showing how long the player is tied up.
+fn draw_drinking(tiles: &Tileset, s: Vec2, flip: bool, t: f32, tint: Color, v: &View) {
+    let texel = v.tpx / 16.0;
+    // Raise over the first fifth, tip back through the middle, lower at the end.
+    let lift = (t / 0.2).min(1.0).min((1.0 - t) / 0.12);
+    let tip = ((t - 0.15) / 0.65).clamp(0.0, 1.0);
+    let tip = (tip * tip * (3.0 - 2.0 * tip)).min(lift);
+    // Held in front of the hood: from the chest up to where a mouth would be,
+    // with a little swallow bob as it tips.
+    let gulp = (t * 22.0).sin().max(0.0) * tip * (1.0 - tip) * 2.0;
+    let (cx, cy) = (11.5 - lift * 1.5, 12.0 - lift * 5.5 + gulp);
+    let cx = if flip { 16.0 - cx } else { cx };
+    let size = v.tpx * 0.5;
+    let center = vec2(s.x + cx * texel, s.y + cy * texel);
+    // The neck tips in toward the face: up to well past level.
+    let angle = if flip { tip * 1.7 } else { -tip * 1.7 };
+    let corner = (center - size * 0.5).round();
+    tiles.draw_turned(ts::POTION, corner.x, corner.y, v.zoom * 0.5, tint, flip, angle);
+    let w = v.tpx * 0.75;
+    let h = v.zoom.max(2.0);
+    let (x, y) = (s.x + (v.tpx - w) * 0.5, s.y - h * 1.5);
+    draw_rectangle(x, y, w, h, Color::new(0.1, 0.0, 0.0, 0.8));
+    draw_rectangle(x, y, w * t, h, Color::new(0.84, 0.22, 0.22, 1.0));
 }
 
 /// Golden rings that swell outward from the player just after a level-up.
