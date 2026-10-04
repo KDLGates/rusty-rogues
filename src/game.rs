@@ -28,6 +28,12 @@ const WHIFF_RECOVERY: f32 = 0.4;
 /// One in this many of a level's monsters spawn within `GUARD_RANGE` steps of the stairs down.
 const GUARD_SHARE: i32 = 4;
 const GUARD_RANGE: i32 = 8;
+/// Share of potion spawns kept, on the floor and in monster drops (the shop is unaffected).
+const POTION_RATE: f32 = 0.7;
+/// Chance a slain monster drops a potion, before `POTION_RATE`.
+const POTION_DROP: f32 = 0.12;
+/// A slain monster drops gold on a roll from `POTION_DROP` up to this.
+const GOLD_DROP: f32 = 0.5;
 /// The last crypt level, where the Warden stands over the stair down to the caverns.
 pub const WARDEN_DEPTH: i32 = map::LAST_CRYPT;
 
@@ -713,6 +719,9 @@ impl Game {
             }
         }
         for _ in 0..self.rng.range(1, 4) {
+            if !self.rng.chance(POTION_RATE) {
+                continue;
+            }
             if let Some(pos) = self.free_tile(&dist, 3) {
                 self.items.push(Item { kind: ItemKind::Potion, pos });
             }
@@ -1172,9 +1181,9 @@ impl Game {
             self.items.push(Item { kind: ItemKind::Clapper, pos });
             self.items.push(Item { kind: ItemKind::Gold(30 + self.depth * 3), pos });
             self.log("The Warden is laid to rest. Something heavy and iron falls from its robes.", GOLD);
-        } else if roll < 0.12 {
+        } else if roll < POTION_DROP * POTION_RATE {
             self.items.push(Item { kind: ItemKind::Potion, pos });
-        } else if roll < 0.5 {
+        } else if (POTION_DROP..GOLD_DROP).contains(&roll) {
             let amount = self.rng.range(1, 4) + self.depth;
             self.items.push(Item { kind: ItemKind::Gold(amount), pos });
         }
@@ -1998,5 +2007,42 @@ mod tests {
         }
         println!("soak: {kills} kills, {deaths} deaths, {hits_taken} hits taken");
         assert!(kills > 0 && hits_taken > 0, "no combat happened during the soak");
+    }
+
+    fn potions_on_floor(g: &Game) -> usize {
+        g.items.iter().filter(|i| i.kind == ItemKind::Potion).count()
+    }
+
+    #[test]
+    fn potions_are_scarce_on_the_floor() {
+        let seeds = 400;
+        let total: usize = (0..seeds)
+            .map(|seed| {
+                let mut g = Game::new(seed);
+                g.descend();
+                potions_on_floor(&g)
+            })
+            .sum();
+        // 1 to 3 potions a level, each kept at POTION_RATE: about 1.4 on average.
+        let mean = total as f32 / seeds as f32;
+        assert!((1.25..1.55).contains(&mean), "mean potions per level {mean}");
+    }
+
+    #[test]
+    fn monsters_rarely_drop_potions() {
+        let mut g = duel(Kind::Rat, 2);
+        let kills = 4000;
+        let mut drops = 0;
+        for _ in 0..kills {
+            g.items.clear();
+            g.actors.truncate(1);
+            let at = g.actors[0].pos + IVec2::new(1, 0);
+            g.actors.push(Actor::new(Kind::Rat, at, 1));
+            g.kill(1);
+            drops += potions_on_floor(&g);
+        }
+        let rate = drops as f32 / kills as f32;
+        let expected = POTION_DROP * POTION_RATE;
+        assert!((rate - expected).abs() < 0.015, "potion drop rate {rate}, expected {expected}");
     }
 }
