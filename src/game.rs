@@ -9,7 +9,7 @@ use crate::map::{self, DIRS8, Map, Theme, Tile};
 use crate::rng::Rng;
 use crate::sounds::{Ambience, Sfx};
 use crate::tileset as ts;
-use crate::townsfolk::{self, Choice, Goto, Milestone, Progress, Slot, Townsperson};
+use crate::townsfolk::{self, Choice, Goto, Milestone, Passerby, Progress, Slot, Townsperson};
 use macroquad::prelude::*;
 use std::collections::HashMap;
 
@@ -27,6 +27,12 @@ const LEVEL_HP: i32 = 12;
 const LEVEL_ATK: i32 = 2;
 /// Sparks in the ring that bursts from the player on a level-up.
 const LEVEL_UP_SPARKS: usize = 16;
+/// Townsfolk hold still while the player is within this many tiles.
+const TALK_RANGE: i32 = 4;
+/// How far Pell's sheep stray from the middle of their pasture.
+const PASTURE: i32 = 3;
+/// Seconds a passer-by waits before passing remark again.
+const REMARK_GAP: f32 = 4.0;
 /// Seconds the level-up halo and HUD glow last.
 pub const LEVEL_UP_GLOW: f32 = 1.4;
 /// After being knocked back, a monster loses this long before it can act.
@@ -298,6 +304,37 @@ impl Npc {
     }
 }
 
+/// Someone (or some sheep) going about their business in town.
+pub struct Walker {
+    /// Index into `townsfolk::PASSERSBY`.
+    pub what: usize,
+    pub pos: IVec2,
+    pub draw: Vec2,
+    pub flip: bool,
+    timer: f32,
+    /// The errand being walked to.
+    goal: IVec2,
+    /// Steps in a row someone else was in the way.
+    blocked: u8,
+    /// Seconds until they'll pass remark again.
+    hush: f32,
+}
+
+impl Walker {
+    pub fn kind(&self) -> &'static Passerby {
+        &townsfolk::PASSERSBY[self.what]
+    }
+}
+
+/// The town as it was left while the player is up in the belfry.
+struct GroundFloor {
+    map: Map,
+    npcs: Vec<Npc>,
+    walkers: Vec<Walker>,
+    sign: Sign,
+    level_start: f32,
+}
+
 /// An open conversation (the UI lives in `talk.rs`).
 pub struct Talk {
     /// Index into `townsfolk::ALL`.
@@ -516,6 +553,13 @@ pub struct Game {
     pub level_start: f32,
     /// Townsfolk; empty below ground.
     pub npcs: Vec<Npc>,
+    /// Passers-by and sheep wandering the town; empty below ground.
+    pub walkers: Vec<Walker>,
+    /// While the player is up in the belfry, the town below.
+    ground_floor: Option<GroundFloor>,
+    /// Drives the townsfolk's wandering, apart from `rng` so that town life
+    /// doesn't change how the dungeon generates.
+    folk_rng: Rng,
     pub talk: Option<Talk>,
     /// Sounds requested this frame, with a gain (0 to 1). The game never plays
     /// audio itself; the main loop drains this into the audio player.
@@ -580,6 +624,9 @@ impl Game {
             sign,
             level_start: 0.0,
             npcs: Vec::new(),
+            walkers: Vec::new(),
+            ground_floor: None,
+            folk_rng: Rng::new(town_seed ^ 0xF01C),
             talk: None,
             sounds: Vec::new(),
             hold_after_talk: false,
@@ -623,6 +670,7 @@ impl Game {
             self.refresh_view();
             self.update_monsters(dt);
             self.update_npcs(dt);
+            self.update_walkers(dt);
             self.actors.retain(|a| a.alive);
         }
         self.update_effects(dt);
@@ -730,6 +778,8 @@ impl Game {
         self.depth = depth;
         self.deepest = self.deepest.max(depth);
         self.npcs.clear();
+        self.walkers.clear();
+        self.ground_floor = None;
         self.stride = None;
         if depth > 0 {
             match self.levels.remove(&depth) {
@@ -829,16 +879,48 @@ impl Game {
 
     fn spawn_townsfolk(&mut self) {
         for (who, &home) in self.map.npc_spots.iter().enumerate().take(townsfolk::ALL.len()) {
-            let timer = 1.0 + self.rng.f32() * 2.0;
+            let timer = 1.0 + self.folk_rng.f32() * 2.0;
             self.npcs.push(Npc { who, pos: home, draw: home.as_vec2(), flip: false, home, timer });
         }
+        for (what, kind) in townsfolk::PASSERSBY.iter().enumerate() {
+            let at = if kind.grazes {
+                self.pasture_spot()
+            } else {
+                // Each starts at an errand of their own.
+                Some(self.map.errands[(what * 3) % self.map.errands.len()])
+            };
+            let Some(at) = at.filter(|&p| self.npc_at(p).is_none() && self.walker_at(p).is_none()) else { continue };
+            let timer = self.folk_rng.f32() * 2.0;
+            self.walkers.push(Walker {
+                what,
+                pos: at,
+                draw: at.as_vec2(),
+                flip: self.folk_rng.chance(0.5),
+                timer,
+                goal: at,
+                blocked: 0,
+                hush: 0.0,
+            });
+        }
+    }
+
+    /// A free patch of grass in Pell's pasture for a sheep to start on.
+    fn pasture_spot(&mut self) -> Option<IVec2> {
+        for _ in 0..30 {
+            let r = PASTURE + 1;
+            let p = self.map.pasture + ivec2(self.folk_rng.range(-PASTURE, r), self.folk_rng.range(-PASTURE, r));
+            if self.map.tile(p) == Tile::Grass && self.walker_at(p).is_none() && self.npc_at(p).is_none() {
+                return Some(p);
+            }
+        }
+        None
     }
 
     pub fn light_radius(&self) -> i32 {
         if self.depth == 0 { TOWN_LIGHT } else { FOV_RADIUS }
     }
 
-    fn has(&self, m: Milestone) -> bool {
+    pub fn has(&self, m: Milestone) -> bool {
         self.milestones.contains(&m)
     }
 
@@ -1018,6 +1100,8 @@ impl Game {
                 Tile::StairsUp => return self.ascend(),
                 Tile::Rope => return self.climb_rope(),
                 Tile::BellRope => self.ring_bell(),
+                Tile::TowerLadder => self.climb_tower(),
+                Tile::Hatch => self.leave_belfry(),
                 Tile::Well => return self.descend_well(),
                 _ => self.log("There are no stairs here.", GRAY),
             }
@@ -1114,6 +1198,8 @@ impl Game {
                 self.log("The great bell's rope. Press [Space] to hang the clapper and ring it.", GOLD)
             }
             Tile::BellRope => self.log("The great bell of Hollowmere hangs silent above you. It has no clapper.", GRAY),
+            Tile::TowerLadder => self.log("A ladder climbs to the belfry. Press [Space] to climb.", GOLD),
+            Tile::Hatch => self.log("The trapdoor leads back down the tower. Press [Space] to climb down.", GOLD),
             Tile::Well => self.log("A rope hangs down the old well to the caverns. Press [Space] to climb down.", GOLD),
             _ => {}
         }
@@ -1139,31 +1225,176 @@ impl Game {
         }
     }
 
+    /// Climbs the ladder at the foot of the bell tower into the belfry, which
+    /// stands in for the town map until the player climbs back down.
+    pub fn climb_tower(&mut self) {
+        let belfry = map::belfry();
+        let at = belfry.start;
+        let sign = Sign::place(&belfry, at, lore::BELFRY_SIGN.iter().map(|l| l.to_string()).collect());
+        let town = std::mem::replace(&mut self.map, belfry);
+        self.ground_floor = Some(GroundFloor {
+            map: town,
+            npcs: std::mem::take(&mut self.npcs),
+            walkers: std::mem::take(&mut self.walkers),
+            sign: std::mem::replace(&mut self.sign, sign),
+            level_start: std::mem::replace(&mut self.level_start, self.time),
+        });
+        self.arrive(at);
+        self.sound(Sfx::Stairs);
+        self.log("You climb up into the belfry, where the great bell hangs from its beam.", GOLD);
+    }
+
+    /// Climbs back down from the belfry to the foot of the bell tower.
+    pub fn leave_belfry(&mut self) {
+        let Some(below) = self.ground_floor.take() else { return };
+        self.map = below.map;
+        self.npcs = below.npcs;
+        self.walkers = below.walkers;
+        self.sign = below.sign;
+        self.level_start = below.level_start;
+        self.arrive(self.map.tower);
+        self.sound(Sfx::Stairs);
+        self.log("You climb back down the tower.", GOLD);
+    }
+
+    /// Whether the player is up in the belfry.
+    pub fn in_belfry(&self) -> bool {
+        self.ground_floor.is_some()
+    }
+
+    /// Puts the player at `at` on the current map, as on arriving there. Also
+    /// the `--at` dev flag.
+    pub fn arrive(&mut self, at: IVec2) {
+        let p = &mut self.actors[0];
+        p.pos = at;
+        p.draw = at.as_vec2();
+        p.bump = Vec2::ZERO;
+        self.camera = at.as_vec2();
+        self.stride = None;
+        self.texts.clear();
+        self.particles.clear();
+        self.flow_origin = ivec2(-1, -1);
+        self.refresh_view();
+    }
+
     fn npc_at(&self, p: IVec2) -> Option<usize> {
         self.npcs.iter().position(|n| n.pos == p)
     }
 
-    /// Townsfolk amble around their homes now and then.
+    fn walker_at(&self, p: IVec2) -> Option<usize> {
+        self.walkers.iter().position(|w| w.pos == p)
+    }
+
+    /// Whether a townsperson or passer-by may step onto `to`: open ground,
+    /// clear of everyone, and not a stair, rope, well or water.
+    fn folk_can_enter(&self, from: IVec2, d: IVec2) -> bool {
+        let to = from + d;
+        self.map.can_step(from, d)
+            && !matches!(
+                self.map.tile(to),
+                Tile::Stairs | Tile::Water | Tile::BellRope | Tile::Well | Tile::TowerLadder | Tile::Hatch
+            )
+            && self.occupant(to).is_none()
+            && self.npc_at(to).is_none()
+            && self.walker_at(to).is_none()
+    }
+
+    /// Townsfolk with something to say keep to their spot, shuffling a step
+    /// now and then. While the player is near they hold still and turn to face
+    /// them, so nobody has to be chased down for a word.
     fn update_npcs(&mut self, dt: f32) {
+        let player = self.actors[0].pos;
         for i in 0..self.npcs.len() {
-            self.npcs[i].timer -= dt;
-            let wander = self.npcs[i].person().wander;
-            if self.npcs[i].timer > 0.0 || wander == 0 {
+            let (pos, home) = (self.npcs[i].pos, self.npcs[i].home);
+            if (player - pos).abs().max_element() <= TALK_RANGE {
+                if player.x != pos.x {
+                    self.npcs[i].flip = player.x < pos.x;
+                }
                 continue;
             }
-            self.npcs[i].timer = 1.5 + self.rng.f32() * 2.5;
-            let d = DIRS8[self.rng.range(0, 8) as usize];
-            let (pos, home) = (self.npcs[i].pos, self.npcs[i].home);
+            self.npcs[i].timer -= dt;
+            let wander = self.npcs[i].person().wander;
+            if self.npcs[i].timer > 0.0 {
+                continue;
+            }
+            self.npcs[i].timer = 2.0 + self.folk_rng.f32() * 3.0;
+            // Anyone nudged off their spot heads back to it first.
+            let d = if pos != home {
+                (home - pos).signum()
+            } else if wander > 0 {
+                DIRS8[self.folk_rng.range(0, 8) as usize]
+            } else {
+                continue;
+            };
             let to = pos + d;
-            let ok = self.map.can_step(pos, d)
-                && (to - home).abs().max_element() <= wander
-                && !matches!(self.map.tile(to), Tile::Door | Tile::Stairs | Tile::Water | Tile::BellRope | Tile::Well)
-                && self.occupant(to).is_none()
-                && self.npc_at(to).is_none();
-            if ok {
+            if (to - home).abs().max_element() <= wander.max(1) && self.folk_can_enter(pos, d) {
                 self.npcs[i].pos = to;
                 if d.x != 0 {
                     self.npcs[i].flip = d.x < 0;
+                }
+            }
+        }
+    }
+
+    /// Passers-by walk from errand to errand, pausing at each; sheep amble
+    /// about their pasture.
+    fn update_walkers(&mut self, dt: f32) {
+        for i in 0..self.walkers.len() {
+            let w = &mut self.walkers[i];
+            w.hush = (w.hush - dt).max(0.0);
+            w.timer -= dt;
+            if w.timer > 0.0 {
+                continue;
+            }
+            let kind = w.kind();
+            w.timer = kind.pace * (0.8 + self.folk_rng.f32() * 0.4);
+            let pos = w.pos;
+            let step = if kind.grazes {
+                // Mostly grazing in place; now and then a step to fresh grass.
+                if self.folk_rng.chance(0.6) {
+                    continue;
+                }
+                let d = DIRS8[self.folk_rng.range(0, 8) as usize];
+                let mid = self.map.pasture;
+                ((pos + d - mid).abs().max_element() <= PASTURE && self.map.tile(pos + d) == Tile::Grass).then_some(d)
+            } else if pos == w.goal {
+                // Arrived: linger a while, then set off on another errand.
+                let errands = &self.map.errands;
+                let next = errands[self.folk_rng.range(0, errands.len() as i32) as usize];
+                let w = &mut self.walkers[i];
+                w.goal = next;
+                w.timer = 2.0 + self.folk_rng.f32() * 4.0;
+                continue;
+            } else {
+                let dist = self.map.distances(w.goal);
+                let here = dist[self.map.idx(pos)];
+                DIRS8
+                    .iter()
+                    .copied()
+                    .filter(|&d| self.map.can_step(pos, d))
+                    .map(|d| (dist[self.map.idx(pos + d)], d))
+                    .filter(|&(to, _)| to < here)
+                    .min_by_key(|&(to, d)| (to, d.x.abs() + d.y.abs()))
+                    .map(|(_, d)| d)
+            };
+            let Some(d) = step else { continue };
+            if self.folk_can_enter(pos, d) {
+                let w = &mut self.walkers[i];
+                w.pos = pos + d;
+                w.blocked = 0;
+                if d.x != 0 {
+                    w.flip = d.x < 0;
+                }
+                // Diagonal steps take longer, as the player's do.
+                w.timer *= d.as_vec2().length();
+            } else {
+                // Someone's in the way: wait, and after a few tries give up on
+                // this errand and pick another.
+                let w = &mut self.walkers[i];
+                w.blocked += 1;
+                if w.blocked > 4 {
+                    w.blocked = 0;
+                    w.goal = pos;
                 }
             }
         }
@@ -1302,6 +1533,21 @@ impl Game {
                 return true;
             }
             return false;
+        }
+        if let Some(w) = self.walker_at(to) {
+            if i != 0 {
+                return false;
+            }
+            // Passers-by make way: they swap places with the player.
+            let walker = &mut self.walkers[w];
+            walker.pos = from;
+            walker.timer = walker.timer.max(0.6);
+            if walker.hush <= 0.0 {
+                walker.hush = REMARK_GAP;
+                let remarks = walker.kind().remarks;
+                let line = remarks[self.folk_rng.range(0, remarks.len() as i32) as usize];
+                self.log(line, LIGHTGRAY);
+            }
         }
         let stats = self.actors[i].kind.stats();
         match self.occupant(to) {
@@ -1723,10 +1969,16 @@ impl Game {
             a.exposed = (a.exposed - dt).max(0.0);
         }
 
-        for n in &mut self.npcs {
-            let delta = n.pos.as_vec2() - n.draw;
+        let glide = |draw: &mut Vec2, pos: IVec2| {
+            let delta = pos.as_vec2() - *draw;
             let step = dt * 4.0;
-            n.draw = if delta.length() <= step { n.pos.as_vec2() } else { n.draw + delta.normalize() * step };
+            *draw = if delta.length() <= step { pos.as_vec2() } else { *draw + delta.normalize() * step };
+        };
+        for n in &mut self.npcs {
+            glide(&mut n.draw, n.pos);
+        }
+        for w in &mut self.walkers {
+            glide(&mut w.draw, w.pos);
         }
 
         let follow = 1.0 - (-dt * 10.0).exp();
@@ -1792,6 +2044,15 @@ mod tests {
             assert!(g.map.tile(n.pos).walkable(), "{} inside a wall", n.person().name);
             assert!(g.occupant(n.pos).is_none(), "{} shares a tile with an actor", n.person().name);
             assert!(g.npcs[i + 1..].iter().all(|o| o.pos != n.pos), "townsfolk share a tile");
+            assert!((n.pos - n.home).abs().max_element() <= 1, "{} strayed from home", n.person().name);
+        }
+        for (i, w) in g.walkers.iter().enumerate() {
+            assert!(g.map.tile(w.pos).walkable(), "a passer-by inside a wall at {}", w.pos);
+            assert!(g.npc_at(w.pos).is_none(), "a passer-by on a townsperson at {}", w.pos);
+            assert!(g.walkers[i + 1..].iter().all(|o| o.pos != w.pos), "passers-by share a tile");
+            if w.kind().grazes {
+                assert!((w.pos - g.map.pasture).abs().max_element() <= PASTURE, "a sheep left the pasture");
+            }
         }
         let alive: Vec<&Actor> = g.actors.iter().filter(|a| a.alive).collect();
         for (i, a) in alive.iter().enumerate() {
@@ -1820,6 +2081,7 @@ mod tests {
     fn bumping_a_monster_attacks_without_moving() {
         let mut g = duel(Kind::Slime, 1);
         g.actors[1].cooldown = 100.0; // Keep it passive.
+        (g.actors[1].hp, g.actors[1].max_hp) = (1000, 1000); // And alive after the blow.
         let start = g.actors[0].pos;
         let dir = g.actors[1].pos - start;
         g.update(DT, &Input { dir, ..Default::default() });
@@ -2513,10 +2775,80 @@ mod tests {
     }
 
     #[test]
+    fn the_bell_tower_ladder_leads_up_to_the_belfry_and_back() {
+        let space = Input { descend: true, ..Default::default() };
+        let mut g = Game::new(5);
+        let (town_size, folk) = ((g.map.w, g.map.h), g.npcs.len() + g.walkers.len());
+        g.arrive(g.map.tower);
+        g.update(DT, &space);
+        assert!(g.in_belfry());
+        assert_eq!(g.map.tile(g.player().pos), Tile::Hatch);
+        assert!(g.npcs.is_empty() && g.walkers.is_empty(), "the townsfolk stay below");
+        assert!(g.map.is_visible(g.map.bell + ivec2(0, -1)), "the bell is in sight");
+
+        g.actors[0].cooldown = 0.0;
+        g.update(DT, &space);
+        assert!(!g.in_belfry());
+        assert_eq!(g.player().pos, g.map.tower);
+        assert_eq!((g.map.w, g.map.h), town_size);
+        assert_eq!(g.npcs.len() + g.walkers.len(), folk);
+        assert_eq!(g.depth, 0);
+    }
+
+    #[test]
+    fn shut_doors_hide_houses_but_the_shop_stands_open() {
+        let mut g = Game::new(5);
+        g.arrive(ivec2(43, 19)); // Outside a house door.
+        assert!(!g.map.is_visible(ivec2(43, 16)), "seen through a shut door");
+        g.arrive(ivec2(11, 20)); // Outside the shop.
+        assert!(g.map.is_visible(ivec2(11, 16)), "the shop's open door hides its inside");
+        assert!(g.map.is_visible(g.map.shop_sign));
+    }
+
+    #[test]
+    fn townsfolk_hold_still_for_a_word_while_the_town_bustles() {
+        let mut g = Game::new(8);
+        let start: Vec<IVec2> = g.walkers.iter().map(|w| w.pos).collect();
+        assert_eq!(start.len(), townsfolk::PASSERSBY.len());
+        let mut moved = vec![false; start.len()];
+        // Stand next to Pell, who shuffles about when left alone.
+        let pell = g.npcs.iter().position(|n| n.person().name == "Pell").unwrap();
+        let spot = g.npcs[pell].pos;
+        let beside = DIRS8.iter().map(|&d| spot + d).find(|&p| g.folk_can_enter(spot, p - spot)).unwrap();
+        g.arrive(beside);
+        for _ in 0..60 * 60 {
+            g.update(DT, &Input::default());
+            assert_eq!(g.npcs[pell].pos, spot, "Pell walked off mid-conversation");
+            for (k, w) in g.walkers.iter().enumerate() {
+                moved[k] |= w.pos != start[k];
+            }
+            assert_invariants(&g);
+        }
+        assert!(moved.iter().all(|&m| m), "some passers-by never moved: {moved:?}");
+    }
+
+    #[test]
+    fn passersby_make_way_when_walked_into() {
+        let mut g = Game::new(8);
+        let w = g.walkers.iter().position(|w| !w.kind().grazes).unwrap();
+        let at = g.walkers[w].pos;
+        let from = DIRS8.iter().map(|&d| at + d).find(|&p| g.folk_can_enter(at, p - at)).unwrap();
+        g.arrive(from);
+        g.walkers[w].timer = 100.0;
+        g.update(DT, &Input { dir: at - from, ..Default::default() });
+        assert_eq!(g.player().pos, at);
+        assert_eq!(g.walkers[w].pos, from, "they swap places");
+        assert!(g.talk.is_none());
+        assert!(g.messages.iter().any(|m| townsfolk::PASSERSBY[g.walkers[w].what].remarks.contains(&m.text.as_str())));
+    }
+
+    #[test]
     fn the_clapper_rings_the_great_bell_once() {
         let heard = |g: &Game, sfx: Sfx| g.sounds.iter().any(|&(s, _)| s == sfx);
         let pull = Input { descend: true, ..Default::default() };
         let mut g = Game::new(3);
+        g.climb_tower();
+        assert!(g.in_belfry());
         g.actors[0].pos = g.map.bell;
 
         g.update(DT, &pull);
@@ -2535,6 +2867,7 @@ mod tests {
         assert!(!heard(&g, Sfx::Bell), "it rings only once");
         assert_eq!(g.bell_rung_at, Some(rung));
 
+        g.leave_belfry();
         for name in ["Mara", "Brother Edric", "Captain Hask", "Pell", "Wren"] {
             let n = g.npcs.iter().position(|n| n.person().name == name).unwrap();
             g.talk_to(n);
