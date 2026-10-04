@@ -70,7 +70,7 @@ pub enum Source {
 }
 
 pub struct Tileset {
-    texture: Texture2D,
+    pub texture: Texture2D,
     pub image: Image,
     pub source: Source,
 }
@@ -118,6 +118,11 @@ impl Tileset {
         }
     }
 
+    /// Where a cell sits on the sheet.
+    pub fn source(&self, idx: usize) -> Rect {
+        Rect::new((idx as u32 * T) as f32, 0.0, T as f32, T as f32)
+    }
+
     pub fn draw(&self, idx: usize, x: f32, y: f32, scale: f32, tint: Color, flip_x: bool) {
         draw_texture_ex(
             &self.texture,
@@ -126,7 +131,7 @@ impl Tileset {
             tint,
             DrawTextureParams {
                 dest_size: Some(vec2(TILE * scale, TILE * scale)),
-                source: Some(Rect::new((idx as u32 * T) as f32, 0.0, T as f32, T as f32)),
+                source: Some(self.source(idx)),
                 flip_x,
                 ..Default::default()
             },

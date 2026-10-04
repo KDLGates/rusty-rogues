@@ -4,6 +4,7 @@ mod game;
 mod lore;
 mod map;
 mod menu;
+mod post;
 mod render;
 mod rng;
 mod sound_file;
@@ -68,7 +69,9 @@ async fn main() {
     if std::env::args().any(|a| a == "--shop") {
         game.open_talk(0, true);
     }
-    let mut settings = menu::Settings::default();
+    // `--flat`: start with the miniature lens off.
+    let mut settings = menu::Settings { tilt_shift: !std::env::args().any(|a| a == "--flat"), ..Default::default() };
+    let mut post = post::Post::new();
     let mut menu = menu::Menu::new();
     // `--menu <page>`: open the menu at a page (main, help, controls, options).
     if let Some(page) = arg_value("--menu").as_deref().and_then(menu::Page::from_name) {
@@ -83,7 +86,7 @@ async fn main() {
         let dt = get_frame_time().min(0.05);
         if menu.open {
             // The game is paused while the menu is up.
-            render::draw(&game, &tiles, &settings);
+            render::draw(&game, &tiles, &settings, &mut post);
             match menu.frame(&mut settings, tiles.describe(), &audio.describe()) {
                 menu::Action::NewRun => game.restart(),
                 menu::Action::ReloadSounds => {
@@ -99,7 +102,7 @@ async fn main() {
             }
         } else if game.talk.is_some() {
             // Conversations and the shop pause the game too.
-            render::draw(&game, &tiles, &settings);
+            render::draw(&game, &tiles, &settings, &mut post);
             talk::frame(&mut game, &tiles);
         } else {
             if is_key_pressed(KeyCode::Escape) {
@@ -109,7 +112,7 @@ async fn main() {
                 settings.hotkeys();
                 game.update(dt, &game::Input::read());
             }
-            render::draw(&game, &tiles, &settings);
+            render::draw(&game, &tiles, &settings, &mut post);
         }
 
         for sfx in menu.sounds.drain(..) {

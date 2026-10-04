@@ -20,7 +20,7 @@ A real-time roguelike in Rust on macroquad. See README.md for features, controls
 - Keep game logic headless so it can be tested. `Game::update` takes an `Input` struct rather
   than reading the keyboard, and nothing in `game.rs`, `map.rs`, `fov.rs` or `townsfolk.rs`
   may call macroquad input, window or drawing functions. Rendering and UI live in `render.rs`,
-  `menu.rs` and `talk.rs`.
+  `post.rs`, `menu.rs` and `talk.rs`.
 - Add a test for each new mechanic. `src/game.rs` has helpers: `duel()` sets up a fight, and
   the soak test plays random input across many seeds.
 - Audio: game logic requests sounds by pushing to `Game::sounds` (`sound()` / `sound_at()`);
