@@ -66,10 +66,10 @@ below), **deepest depth reached** (2, 5, 8 so far), then **story milestones**.
 | Cragback | Appears from depth 8. A slow, hulking crawler of the deep caverns whose stony shell turns 2 damage from every blow. Hits very hard. |
 | The Warden | Stands beside the stair down at depth 7: a tall hooded figure in grave-wardens' grey, with pale eyes in the shadow of its hood. It holds its post until roused, then never loses the trail. While it stands, it will not let the lamplighter take the stair. Laid to rest, it does not rise again, and the clapper of the great bell falls from its robes. (Open: what it was, why it held the clapper, and what lies beyond the door it kept.) |
 
-Monsters grow tougher with depth. They notice the lamplighter by sight and lose the trail
+Monsters grow tougher with depth, and some always keep watch near the stairs down. They notice the lamplighter by sight and lose the trail
 a few seconds after line of sight breaks. They never fight each other. Every creature draws
 back before it strikes, so a quick step aside makes it miss and leaves it open, and a blow
-then (or a lucky heavy one) drives it back a pace.
+then (or a lucky heavy one) drives it back a pace. The Warden alone gives no ground.
 
 ## Phenomena
 

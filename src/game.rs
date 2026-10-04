@@ -81,8 +81,8 @@ pub struct Stats {
     pub move_delay: f32,
     /// Seconds of recovery after an attack.
     pub attack_delay: f32,
-    /// Seconds a monster winds up before it strikes, telegraphing the blow. A
-    /// monster's full swing takes `windup + attack_delay`.
+    /// Seconds a monster winds up before it strikes, telegraphing the blow. The
+    /// wind-up overlaps the end of its recovery, so it doesn't slow its attacks.
     pub windup: f32,
     pub sight: i32,
     pub xp: i32,
@@ -94,14 +94,14 @@ impl Kind {
     pub fn stats(self) -> Stats {
         #[rustfmt::skip]
         let s = match self {
-            Kind::Player => Stats { name: "you", sprite: ts::PLAYER, hp: 30, atk: (2, 5), move_delay: 0.13, attack_delay: 0.32, sight: FOV_RADIUS, xp: 0, min_depth: i32::MAX, weight: 0 },
-            Kind::Rat => Stats { name: "rat", sprite: ts::RAT, hp: 4, atk: (1, 2), move_delay: 0.2, attack_delay: 0.6, sight: 7, xp: 1, min_depth: 1, weight: 4 },
-            Kind::Slime => Stats { name: "slime", sprite: ts::SLIME, hp: 10, atk: (2, 3), move_delay: 0.55, attack_delay: 1.0, sight: 5, xp: 2, min_depth: 1, weight: 3 },
-            Kind::Goblin => Stats { name: "goblin", sprite: ts::GOBLIN, hp: 9, atk: (2, 4), move_delay: 0.3, attack_delay: 0.75, sight: 8, xp: 3, min_depth: 2, weight: 3 },
-            Kind::Skeleton => Stats { name: "skeleton", sprite: ts::SKELETON, hp: 15, atk: (3, 6), move_delay: 0.36, attack_delay: 0.9, sight: 9, xp: 5, min_depth: 3, weight: 3 },
-            Kind::Gloamwing => Stats { name: "gloamwing", sprite: ts::GLOAMWING, hp: 12, atk: (3, 6), move_delay: 0.15, attack_delay: 0.8, sight: 10, xp: 6, min_depth: 6, weight: 3 },
-            Kind::Cragback => Stats { name: "cragback", sprite: ts::CRAGBACK, hp: 28, atk: (5, 9), move_delay: 0.5, attack_delay: 1.2, sight: 6, xp: 10, min_depth: 8, weight: 2 },
-            Kind::Warden => Stats { name: "Warden", sprite: ts::WARDEN, hp: 140, atk: (7, 12), move_delay: 0.42, attack_delay: 1.0, sight: 10, xp: 40, min_depth: i32::MAX, weight: 0 },
+            Kind::Player => Stats { name: "you", sprite: ts::PLAYER, hp: 30, atk: (2, 5), move_delay: 0.13, attack_delay: 0.32, windup: 0.0, sight: FOV_RADIUS, xp: 0, min_depth: i32::MAX, weight: 0 },
+            Kind::Rat => Stats { name: "rat", sprite: ts::RAT, hp: 4, atk: (1, 2), move_delay: 0.2, attack_delay: 0.6, windup: 0.22, sight: 7, xp: 1, min_depth: 1, weight: 4 },
+            Kind::Slime => Stats { name: "slime", sprite: ts::SLIME, hp: 10, atk: (2, 3), move_delay: 0.55, attack_delay: 1.0, windup: 0.45, sight: 5, xp: 2, min_depth: 1, weight: 3 },
+            Kind::Goblin => Stats { name: "goblin", sprite: ts::GOBLIN, hp: 9, atk: (2, 4), move_delay: 0.3, attack_delay: 0.75, windup: 0.3, sight: 8, xp: 3, min_depth: 2, weight: 3 },
+            Kind::Skeleton => Stats { name: "skeleton", sprite: ts::SKELETON, hp: 15, atk: (3, 6), move_delay: 0.36, attack_delay: 0.9, windup: 0.38, sight: 9, xp: 5, min_depth: 3, weight: 3 },
+            Kind::Gloamwing => Stats { name: "gloamwing", sprite: ts::GLOAMWING, hp: 12, atk: (3, 6), move_delay: 0.15, attack_delay: 0.8, windup: 0.2, sight: 10, xp: 6, min_depth: 6, weight: 3 },
+            Kind::Cragback => Stats { name: "cragback", sprite: ts::CRAGBACK, hp: 28, atk: (5, 9), move_delay: 0.5, attack_delay: 1.2, windup: 0.5, sight: 6, xp: 10, min_depth: 8, weight: 2 },
+            Kind::Warden => Stats { name: "Warden", sprite: ts::WARDEN, hp: 140, atk: (7, 12), move_delay: 0.42, attack_delay: 1.0, windup: 0.55, sight: 10, xp: 40, min_depth: i32::MAX, weight: 0 },
         };
         s
     }
@@ -109,6 +109,11 @@ impl Kind {
     /// Damage its hide or shell turns from every blow it takes (a hit always does at least 1).
     fn shell(self) -> i32 {
         if self == Kind::Cragback { 2 } else { 0 }
+    }
+
+    /// Too massive to be knocked back.
+    fn holds_ground(self) -> bool {
+        self == Kind::Warden
     }
 
     /// Darts back out of reach after each bite, so it has to be caught as it comes in.
@@ -1050,7 +1055,11 @@ impl Game {
     /// and costing it a beat.
     fn knock_back(&mut self, t: usize, d: IVec2) {
         let (from, to) = (self.actors[t].pos, self.actors[t].pos + d);
-        if !self.map.can_step(from, d) || self.occupant(to).is_some() || self.npc_at(to).is_some() {
+        if self.actors[t].kind.holds_ground()
+            || !self.map.can_step(from, d)
+            || self.occupant(to).is_some()
+            || self.npc_at(to).is_some()
+        {
             return;
         }
         let a = &mut self.actors[t];
@@ -1146,22 +1155,24 @@ impl Game {
                 }
                 continue;
             }
+            // Next to the player: wind up a blow at their tile rather than striking
+            // at once, so they get a moment to step out of the way. The wind-up
+            // starts as recovery runs out, so the blow lands when it would have.
+            let primed = self.actors[i].cooldown <= stats.windup;
+            if alert && primed && to_player.abs().max_element() <= 1 && self.map.can_step(pos, to_player) {
+                let a = &mut self.actors[i];
+                a.windup = stats.windup;
+                a.windup_dir = to_player;
+                if to_player.x != 0 {
+                    a.flip = to_player.x < 0;
+                }
+                continue;
+            }
             if !ready {
                 continue;
             }
 
             if alert {
-                // Next to the player: wind up a blow at their tile rather than
-                // striking at once, so they get a moment to step out of the way.
-                if to_player.abs().max_element() <= 1 && self.map.can_step(pos, to_player) {
-                    let a = &mut self.actors[i];
-                    a.windup = stats.windup;
-                    a.windup_dir = to_player;
-                    if to_player.x != 0 {
-                        a.flip = to_player.x < 0;
-                    }
-                    continue;
-                }
                 if let Some(step) = self.flow_step(pos)
                     && self.try_act(i, step)
                 {
@@ -1186,6 +1197,9 @@ impl Game {
         a.windup = 0.0;
         let (d, at) = (a.windup_dir, a.pos + a.windup_dir);
         if self.actors[0].pos == at && self.try_act(i, d) {
+            if self.actors[i].alive && self.actors[i].kind.flits() {
+                self.flit_away(i);
+            }
             return;
         }
         let a = &mut self.actors[i];
@@ -1194,6 +1208,8 @@ impl Game {
         a.bump = d.as_vec2() * 0.35;
         self.sound_at(Sfx::Swing, at);
         self.float_text(at.as_vec2(), "miss", LIGHTGRAY);
+    }
+
     /// Steps monster `i` to the free neighbouring tile furthest from the player,
     /// without spending any of the recovery its attack just started.
     fn flit_away(&mut self, i: usize) {
