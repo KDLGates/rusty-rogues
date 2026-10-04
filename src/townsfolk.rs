@@ -11,13 +11,16 @@
 use crate::tileset as ts;
 
 /// Story events. Laying the Warden to rest (at `game::WARDEN_DEPTH`) drops the
-/// bell clapper; picking it up is the second milestone.
+/// bell clapper; picking it up is the second milestone, and ringing the great
+/// bell with it in the town's bell tower is the third.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Milestone {
     /// Recovered the clapper of the abbey's silent bell.
     BellClapperFound,
     /// Defeated the Warden who haunts the deep crypt.
     WardenLaidToRest,
+    /// Rang the great bell again with its clapper.
+    BellRung,
 }
 
 /// What the dialogue system knows about the player's progress.
@@ -169,6 +172,15 @@ pub const ALL: [Townsperson; 5] = [
                 choices: &[SHOP, BYE],
                 nodes: &[],
             },
+            Topic {
+                when: When::Milestone(Milestone::BellRung),
+                greetings: &[
+                    "Did you hear it? Of course you heard it, you rang it. I've cried twice today and sold nothing.",
+                    "The bell! Folk are coming out of their houses just to stand in the street and listen. Good for business, that.",
+                ],
+                choices: &[SHOP, BYE],
+                nodes: &[],
+            },
         ],
     },
     Townsperson {
@@ -232,6 +244,18 @@ pub const ALL: [Townsperson; 5] = [
                 choices: &[],
                 nodes: &[],
             },
+            Topic {
+                when: When::Milestone(Milestone::BellRung),
+                greetings: &[
+                    "Three hundred years it rang at dusk, and now once more. I will ring it every dusk, as the wardens did, for as long as these hands can pull.",
+                    "You gave the bell back its voice, lamplighter. Whatever stirs below has heard it. Whether it listens is another matter.",
+                ],
+                choices: &[choice("What happens now?", Goto::Node(0)), BYE],
+                nodes: &[Node {
+                    text: "Now Hollowmere remembers itself. As for the dead, the records do not say. Keep your lamp lit, and we shall learn together.",
+                    choices: &[],
+                }],
+            },
         ],
     },
     Townsperson {
@@ -291,6 +315,15 @@ pub const ALL: [Townsperson; 5] = [
                 choices: &[],
                 nodes: &[],
             },
+            Topic {
+                when: When::Milestone(Milestone::BellRung),
+                greetings: &[
+                    "Heard that bell from the road. Haven't stood to attention that fast in twenty years.",
+                    "That's the sound of a town that isn't finished yet. Well done, lamplighter.",
+                ],
+                choices: &[choice("Thanks, Captain.", Goto::End)],
+                nodes: &[],
+            },
         ],
     },
     Townsperson {
@@ -334,6 +367,15 @@ pub const ALL: [Townsperson; 5] = [
                 greetings: &[
                     "They say you put the Warden down. I once put down a goose. It's not the same, I know.",
                     "The Warden! Clover would have been proud of you. She was a very proud sheep.",
+                ],
+                choices: &[choice("Bye, Pell.", Goto::End)],
+                nodes: &[],
+            },
+            Topic {
+                when: When::Milestone(Milestone::BellRung),
+                greetings: &[
+                    "The bell! I dropped my pitchfork when it rang. Still haven't found it.",
+                    "My sheep all lay down at once when the bell went. Even the ones I don't have.",
                 ],
                 choices: &[choice("Bye, Pell.", Goto::End)],
                 nodes: &[],
@@ -393,6 +435,15 @@ pub const ALL: [Townsperson; 5] = [
                     Node { text: "It's so heavy! How did you carry it all the way up?", choices: &[] },
                     Node { text: "Then you still owe me something shiny. You promised.", choices: &[] },
                 ],
+            },
+            Topic {
+                when: When::Milestone(Milestone::BellRung),
+                greetings: &[
+                    "You rang the bell! It was so loud. Can you do it again?",
+                    "That was better than shiny. That was the best thing that ever happened.",
+                ],
+                choices: &[choice("Once was enough.", Goto::Node(0))],
+                nodes: &[Node { text: "Fine. But I'm telling everyone it was me who sent you.", choices: &[] }],
             },
         ],
     },

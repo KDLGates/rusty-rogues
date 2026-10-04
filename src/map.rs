@@ -39,6 +39,8 @@ pub enum Tile {
     /// Wooden floorboards inside town buildings.
     Wood,
     Door,
+    /// The rope of the abbey's great bell, in the town's bell tower.
+    BellRope,
 }
 
 impl Tile {
@@ -115,6 +117,8 @@ pub struct Map {
     pub exit: IVec2,
     /// Town only: home tiles for the townsfolk, in `townsfolk::ALL` order.
     pub npc_spots: Vec<IVec2>,
+    /// Town only: where the great bell's rope hangs in the bell tower.
+    pub bell: IVec2,
 }
 
 impl Map {
@@ -135,6 +139,7 @@ impl Map {
             start: IVec2::ZERO,
             exit: IVec2::ZERO,
             npc_spots: Vec::new(),
+            bell: IVec2::ZERO,
         }
     }
 
@@ -322,6 +327,11 @@ fn town(rng: &mut Rng) -> Map {
     }
     m.exit = ivec2(28, 5);
     m.set(m.exit, Tile::Stairs);
+
+    // The bell tower, still standing west of the ruin, with the great bell's rope.
+    building(&mut m, ivec2(13, 3), ivec2(17, 8), Tile::Floor, Some(ivec2(15, 8)));
+    m.bell = ivec2(15, 5);
+    m.set(m.bell, Tile::BellRope);
 
     // Cobbled lanes: the road north to the abbey and a street across town.
     for y in 10..h {
@@ -792,6 +802,8 @@ mod tests {
             let dist = m.distances(m.start);
             assert_ne!(dist[m.idx(m.exit)], i32::MAX, "seed {seed}: abbey stair unreachable");
             assert!(m.tile(m.exit + ivec2(0, 1)).walkable(), "seed {seed}: no room below the stair");
+            assert_eq!(m.tile(m.bell), Tile::BellRope);
+            assert_ne!(dist[m.idx(m.bell)], i32::MAX, "seed {seed}: bell rope unreachable");
             for &p in &m.npc_spots {
                 assert_ne!(dist[m.idx(p)], i32::MAX, "seed {seed}: townsperson at {p} unreachable");
             }

@@ -59,6 +59,13 @@ const TIPS: &[[&str; 2]] = &[
     ["The deeper you go,", "the tougher they get."],
 ];
 
+/// The card shown when the lamplighter rings the great bell: a title, then lines.
+pub const ENDING: &[&str] = &[
+    "THE BELL RINGS AGAIN",
+    "For the first time since that winter, Hollowmere hears its voice.",
+    "Your lamp still burns, and the Underkeep is still below.",
+];
+
 /// The sign on the Warden's level, while the Warden still stands.
 pub const WARDEN_SIGN: &[&str] = &["THE WARDEN'S DOOR", "Something keeps the stair down", "It will not let you pass"];
 
