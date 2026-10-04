@@ -54,7 +54,7 @@ sound:
    sounds download as MP3 only).
 
 **Budget:** the free plan has 10,000 credits a month. At the durations below, one pass over
-all 26 effects costs about 1,050 credits and the three 30-second loops about 3,600, leaving
+all 27 effects costs about 1,300 credits and the three 30-second loops about 3,600, leaving
 roughly half the month's credits for retries. Prices are as published by ElevenLabs at the
 time of writing; check the app if they've changed.
 
@@ -67,7 +67,9 @@ elevenlabs.io. The game credits ElevenLabs on its How to Play page, and the READ
 From [lore.md](lore.md): melancholy folk-horror with warmth; grounded, earthy, slightly
 muffled sounds, as if heard by torchlight underground.
 
-- **No bells or chimes anywhere.** The abbey's bells fell silent, and that silence is canon.
+- **No bells or chimes anywhere, except `bell`.** The abbey's bells fell silent, and that
+  silence is canon until the lamplighter rings the great bell. That one toll is the only
+  bell in the game.
 - **No music or melody** in ambience, and **no intelligible words** in any sound.
 - The player is never gendered, so player vocal sounds (grunts, breaths) should be
   gender-neutral.
@@ -124,6 +126,12 @@ Every prompt below already ends with the right exclusions, so paste it as is.
 | `talk` | 0.5 s |  | A short rustle of parchment, like a page being turned in a quiet room. No voice, no music. |
 | `purchase` | 1 s |  | Coins counted onto a wooden shop counter, then a small cloth sack set down with a soft clunk. No music. |
 | `denied` | 0.5 s |  | A short, low wooden thud, like a palm pressed flat on a counter in refusal. No music. |
+
+## Story
+
+| File | Duration | Notes | Prompt |
+| --- | --- | --- | --- |
+| `bell` | 6 s |  | One single toll of a huge, very old bronze abbey bell, heard from just below the tower: a deep, slightly dull strike that swells and hangs in the cold evening air, then fades slowly with a long, warm hum. One strike only, no melody, no voices, no music. |
 
 The game trims trailing silence, so short sounds like `ui_move` can be generated at
 0.5 seconds and still play as a quick click.

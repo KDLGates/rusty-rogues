@@ -43,7 +43,8 @@ pub const SWORD: usize = 33;
 pub const ARMOR: usize = 34;
 pub const WARDEN: usize = 35;
 pub const CLAPPER: usize = 36;
-const COUNT: usize = 37;
+pub const BELL: usize = 37; // The great bell and its rope, drawn over floor.
+const COUNT: usize = 38;
 
 pub const CUSTOM_PATH: &str = "assets/tileset.png";
 pub const CACHE_DIR: &str = "cache";
@@ -199,7 +200,7 @@ fn tint_cell(img: &mut Image, cell: usize, cast: [f32; 3]) {
 }
 
 #[rustfmt::skip]
-const ART: [(usize, [&str; 8]); 20] = [
+const ART: [(usize, [&str; 8]); 21] = [
     (STAIRS, [
         "dddddddd",
         "wwwwwwwd",
@@ -389,6 +390,16 @@ const ART: [(usize, [&str; 8]); 20] = [
         "gggwgggn",
         ".dgggd.n",
         ".gggggg.",
+    ]),
+    (BELL, [
+        "...nn...",
+        "..oooo..",
+        ".oyyyoo.",
+        ".oyyooo.",
+        "oyoooooo",
+        "oooooooo",
+        "...nn...",
+        "...n....",
     ]),
     (CLAPPER, [
         "...gg...",

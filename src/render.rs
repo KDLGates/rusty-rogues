@@ -1,6 +1,7 @@
 //! Drawing: world (terrain, items, actors, effects) and the HUD.
 
 use crate::game::{Game, ItemKind, Kind, SIGN_BODY, SIGN_BODY_LINE, SIGN_TITLE, SIGN_TITLE_LINE, TEXT_LIFE};
+use crate::lore;
 use crate::map::{Theme, Tile};
 use crate::menu::Settings;
 use crate::tileset::{self as ts, TILE, Tileset};
@@ -47,6 +48,9 @@ pub fn draw(g: &Game, tiles: &Tileset, settings: &Settings) {
     if g.dead {
         draw_death(g);
     }
+    if let Some(at) = g.bell_rung_at {
+        draw_ending(g, g.time - at);
+    }
 }
 
 /// Torch light falloff around the player, with a little flicker. Town is lit
@@ -76,6 +80,7 @@ fn tile_sprites(g: &Game, p: IVec2) -> (usize, Option<usize>) {
         Tile::Tree => (ts::GRASS + v % 2, Some(ts::TREE)),
         Tile::Door => (ts::WOOD, Some(ts::DOOR)),
         Tile::StairsUp => (floor, Some(ts::STAIRS_UP)),
+        Tile::BellRope => (floor, Some(ts::BELL)),
         _ => (tile_sprite(g, p), None),
     }
 }
@@ -102,7 +107,7 @@ fn tile_sprite(g: &Game, p: IVec2) -> usize {
         Tile::Stairs => ts::STAIRS,
         Tile::Wood | Tile::Door => ts::WOOD,
         Tile::Tree => ts::GRASS + v % 2,
-        Tile::StairsUp => ts::FLOOR_STONE + v,
+        Tile::StairsUp | Tile::BellRope => ts::FLOOR_STONE + v,
     }
 }
 
@@ -387,7 +392,7 @@ fn draw_minimap(g: &Game) {
             Tile::Floor => Color::from_rgba(55, 50, 62, 255),
             Tile::Grass => Color::from_rgba(45, 75, 40, 255),
             Tile::Water => Color::from_rgba(40, 70, 130, 255),
-            Tile::Stairs | Tile::StairsUp => Color::from_rgba(250, 210, 80, 255),
+            Tile::Stairs | Tile::StairsUp | Tile::BellRope => Color::from_rgba(250, 210, 80, 255),
             Tile::Tree => Color::from_rgba(28, 52, 30, 255),
             Tile::Wood | Tile::Door => Color::from_rgba(96, 70, 48, 255),
         };
@@ -408,6 +413,31 @@ fn draw_minimap(g: &Game) {
             let y = oy + a.pos.y as f32 * cell;
             draw_rectangle(x - 1.0, y - 1.0, cell + 2.0, cell + 2.0, c);
         }
+    }
+}
+
+/// How long the bell's ending card stays up, in seconds, including its fades.
+const ENDING_SECS: f32 = 12.0;
+
+/// The ending card after the bell rings: it fades in, holds, and fades out, and
+/// the run carries on beneath it.
+fn draw_ending(g: &Game, t: f32) {
+    let fade = (t / 1.5).min((ENDING_SECS - t) / 2.0).clamp(0.0, 1.0);
+    if fade <= 0.0 {
+        return;
+    }
+    let (w, h) = (screen_width(), screen_height());
+    draw_rectangle(0.0, 0.0, w, h, Color::new(0.04, 0.03, 0.02, 0.6 * fade));
+    let stats = format!("Deepest {}  -  Level {}  -  {} kills", g.deepest, g.level, g.kills);
+    let gold = Color::new(0.93, 0.76, 0.45, fade);
+    let mut lines = vec![(lore::ENDING[0], 64.0, gold)];
+    lines.extend(lore::ENDING[1..].iter().map(|l| (*l, 26.0, Color::new(0.85, 0.82, 0.78, fade))));
+    lines.push((&stats, 22.0, Color::new(0.6, 0.6, 0.6, fade)));
+    let mut y = h * 0.38;
+    for (text, size, color) in lines {
+        let dim = measure_text(text, None, size as u16, 1.0);
+        shadow_text(text, (w - dim.width) * 0.5, y, size, color);
+        y += size + 18.0;
     }
 }
 

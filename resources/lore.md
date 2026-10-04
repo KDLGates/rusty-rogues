@@ -22,6 +22,8 @@ light underground, so in this world, light means safety.
   by lanterns and windows. Townsfolk speak of it fondly but know it is fading.
 - **The abbey**: a roofless ruin north of town with crumbling walls and four standing
   pillars in the nave. Its stair down into the Underkeep is the only known entrance.
+- **The bell tower**: a small stone tower west of the ruin, still standing. The great bell
+  hangs in it, and its rope can be pulled from the floor.
 - **The Underkeep, upper levels (the Crypt)**: dressed stone, flagstone floors and
   brick walls, built by the wardens. Rooms connected by corridors, some mossy, some
   flooded.
@@ -69,8 +71,11 @@ a few seconds after line of sight breaks. They never fight each other.
 
 ## Phenomena
 
-- **The silence of the bells**: the root of the curse. Ringing them again is the long-term
-  hope. (Open: why they stopped.)
+- **The silence of the bells**: the root of the curse. The great bell's clapper was below,
+  with the Warden. Brought back and hung, it lets the lamplighter ring the bell again, once,
+  for the first time since that winter; afterwards Edric rings it every dusk, as the wardens
+  did. (Open: why the bells stopped, how the clapper came to be below, and what the ringing
+  means for the dead.)
 - **Green lights** moving in the abbey ruin at night, "not lamplight". (Open.)
 - **The humming well** and its iron-tasting water since the bells stopped. Pell reports
   that the humming fades as the lamplighter goes deeper. (Open.)
@@ -93,7 +98,9 @@ a few seconds after line of sight breaks. They never fight each other.
   depth 7. Mara, Hask and Pell celebrate.
 - **Bell clapper found**: the clapper of the great bell, a heavy iron weight the Warden
   drops. Edric asks for it to be brought to the tower; Wren thinks it's better than shiny.
-  (Open: what happens when it reaches the tower. Nothing in play takes it there yet.)
+- **The bell rung**: the lamplighter hangs the clapper and rings the great bell in the
+  tower. It is the run's ending beat: the whole town hears it and everyone reacts, but the
+  Underkeep is still below and the run goes on.
 
 ## Tone and style
 
@@ -109,5 +116,6 @@ a few seconds after line of sight breaks. They never fight each other.
 - **Level signs**: a capitalised title plus short hint lines of about 30 characters each.
 - **The player** is addressed as "lamplighter", never by name or gender.
 - **Sound**: grounded, earthy and slightly muffled, as if heard by torchlight. No bells or
-  chimes anywhere, since the bells' silence is canon. No melody in ambience, no
+  chimes anywhere, since the bells' silence is canon, except the one toll of the great
+  bell when the lamplighter rings it. No melody in ambience, no
   intelligible words, and gender-neutral player vocals. See [audio.md](audio.md).
