@@ -64,7 +64,9 @@ below), **deepest depth reached** (2, 5, 8 so far), then **story milestones**.
 | Skeleton | Appears from depth 3. The wardens' risen charges. Hits hard. |
 
 Monsters grow tougher with depth. They notice the lamplighter by sight and lose the trail
-a few seconds after line of sight breaks. They never fight each other.
+a few seconds after line of sight breaks. They never fight each other. Every creature draws
+back before it strikes, so a quick step aside makes it miss and leaves it open, and a blow
+then (or a lucky heavy one) drives it back a pace.
 
 ## Phenomena
 

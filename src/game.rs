@@ -19,6 +19,12 @@ const STARTING_GOLD: i32 = 35;
 pub const TEXT_LIFE: f32 = 0.9;
 const MAX_MESSAGES: usize = 6;
 const WATER_SLOWDOWN: f32 = 1.8;
+/// After being knocked back, a monster loses this long before it can act.
+const KNOCKBACK_STAGGER: f32 = 0.25;
+/// How fast a knocked-back actor slides to its new tile, in tiles per second.
+const KNOCKBACK_SPEED: f32 = 14.0;
+/// Extra recovery after a monster's blow whiffs: the opening a dodge earns.
+const WHIFF_RECOVERY: f32 = 0.4;
 
 /// Level-sign font sizes and line heights, in tiles (shared with the renderer).
 pub const SIGN_TITLE: f32 = 1.0;
@@ -66,6 +72,9 @@ pub struct Stats {
     pub move_delay: f32,
     /// Seconds of recovery after an attack.
     pub attack_delay: f32,
+    /// Seconds a monster winds up before it strikes, telegraphing the blow. A
+    /// monster's full swing takes `windup + attack_delay`.
+    pub windup: f32,
     pub sight: i32,
     pub xp: i32,
     pub min_depth: i32,
@@ -76,11 +85,11 @@ impl Kind {
     pub fn stats(self) -> Stats {
         #[rustfmt::skip]
         let s = match self {
-            Kind::Player => Stats { name: "you", sprite: ts::PLAYER, hp: 30, atk: (2, 5), move_delay: 0.13, attack_delay: 0.32, sight: FOV_RADIUS, xp: 0, min_depth: i32::MAX, weight: 0 },
-            Kind::Rat => Stats { name: "rat", sprite: ts::RAT, hp: 4, atk: (1, 2), move_delay: 0.2, attack_delay: 0.6, sight: 7, xp: 1, min_depth: 1, weight: 4 },
-            Kind::Slime => Stats { name: "slime", sprite: ts::SLIME, hp: 10, atk: (2, 3), move_delay: 0.55, attack_delay: 1.0, sight: 5, xp: 2, min_depth: 1, weight: 3 },
-            Kind::Goblin => Stats { name: "goblin", sprite: ts::GOBLIN, hp: 9, atk: (2, 4), move_delay: 0.3, attack_delay: 0.75, sight: 8, xp: 3, min_depth: 2, weight: 3 },
-            Kind::Skeleton => Stats { name: "skeleton", sprite: ts::SKELETON, hp: 15, atk: (3, 6), move_delay: 0.36, attack_delay: 0.9, sight: 9, xp: 5, min_depth: 3, weight: 3 },
+            Kind::Player => Stats { name: "you", sprite: ts::PLAYER, hp: 30, atk: (2, 5), move_delay: 0.13, attack_delay: 0.32, windup: 0.0, sight: FOV_RADIUS, xp: 0, min_depth: i32::MAX, weight: 0 },
+            Kind::Rat => Stats { name: "rat", sprite: ts::RAT, hp: 4, atk: (1, 2), move_delay: 0.2, attack_delay: 0.38, windup: 0.22, sight: 7, xp: 1, min_depth: 1, weight: 4 },
+            Kind::Slime => Stats { name: "slime", sprite: ts::SLIME, hp: 10, atk: (2, 3), move_delay: 0.55, attack_delay: 0.55, windup: 0.45, sight: 5, xp: 2, min_depth: 1, weight: 3 },
+            Kind::Goblin => Stats { name: "goblin", sprite: ts::GOBLIN, hp: 9, atk: (2, 4), move_delay: 0.3, attack_delay: 0.45, windup: 0.3, sight: 8, xp: 3, min_depth: 2, weight: 3 },
+            Kind::Skeleton => Stats { name: "skeleton", sprite: ts::SKELETON, hp: 15, atk: (3, 6), move_delay: 0.36, attack_delay: 0.52, windup: 0.38, sight: 9, xp: 5, min_depth: 3, weight: 3 },
         };
         s
     }
@@ -122,6 +131,13 @@ pub struct Actor {
     /// Attack lunge offset, decays to zero.
     pub bump: Vec2,
     pub flip: bool,
+    /// Remaining wind-up of a telegraphed attack, aimed in `windup_dir`. The blow
+    /// lands on that tile when it runs out, so stepping off it dodges.
+    pub windup: f32,
+    pub windup_dir: IVec2,
+    /// Time left in which a hit knocks this monster back: the opening after
+    /// its blow whiffs.
+    exposed: f32,
     /// Speed of the current step in tiles per second, so `draw` glides at the
     /// same pace the step takes.
     step_speed: f32,
@@ -147,6 +163,9 @@ impl Actor {
             flash: 0.0,
             bump: Vec2::ZERO,
             flip: false,
+            windup: 0.0,
+            windup_dir: IVec2::ZERO,
+            exposed: 0.0,
             step_speed: 1.0 / s.move_delay,
         }
     }
@@ -947,7 +966,25 @@ impl Game {
         }
         if hp <= 0 {
             self.kill(t);
+        } else if a == 0 && (crit || self.actors[t].exposed > 0.0) {
+            // Crits, and punishing a whiffed blow, drive the monster back.
+            self.knock_back(t, (self.actors[t].pos - self.actors[a].pos).signum());
         }
+    }
+
+    /// Shoves actor `t` one tile along `d` if there's room, breaking its wind-up
+    /// and costing it a beat.
+    fn knock_back(&mut self, t: usize, d: IVec2) {
+        let (from, to) = (self.actors[t].pos, self.actors[t].pos + d);
+        if !self.map.can_step(from, d) || self.occupant(to).is_some() || self.npc_at(to).is_some() {
+            return;
+        }
+        let a = &mut self.actors[t];
+        a.pos = to;
+        a.step_speed = KNOCKBACK_SPEED;
+        a.windup = 0.0;
+        a.cooldown = a.cooldown.max(KNOCKBACK_STAGGER);
+        a.exposed = 0.0;
     }
 
     fn kill(&mut self, t: usize) {
@@ -1021,12 +1058,27 @@ impl Game {
                 self.float_text(at - vec2(0.0, 0.3), "!", YELLOW);
                 self.sound_at(Sfx::Alert, pos);
             }
+            if self.actors[i].windup > 0.0 {
+                self.actors[i].windup -= dt;
+                if self.actors[i].windup <= 0.0 {
+                    self.strike(i);
+                }
+                continue;
+            }
             if !ready {
                 continue;
             }
 
             if alert {
-                if to_player.abs().max_element() <= 1 && self.try_act(i, to_player) {
+                // Next to the player: wind up a blow at their tile rather than
+                // striking at once, so they get a moment to step out of the way.
+                if to_player.abs().max_element() <= 1 && self.map.can_step(pos, to_player) {
+                    let a = &mut self.actors[i];
+                    a.windup = stats.windup;
+                    a.windup_dir = to_player;
+                    if to_player.x != 0 {
+                        a.flip = to_player.x < 0;
+                    }
                     continue;
                 }
                 if let Some(step) = self.flow_step(pos)
@@ -1043,6 +1095,23 @@ impl Game {
                 self.actors[i].cooldown = stats.move_delay + 0.4 + self.rng.f32() * 1.6;
             }
         }
+    }
+
+    /// A monster's wound-up blow comes down: on the player if they're still on
+    /// the tile it aimed at, otherwise it whiffs and the monster has to recover.
+    fn strike(&mut self, i: usize) {
+        let a = &mut self.actors[i];
+        a.windup = 0.0;
+        let (d, at) = (a.windup_dir, a.pos + a.windup_dir);
+        if self.actors[0].pos == at && self.try_act(i, d) {
+            return;
+        }
+        let a = &mut self.actors[i];
+        a.cooldown = a.kind.stats().attack_delay + WHIFF_RECOVERY;
+        a.exposed = a.cooldown;
+        a.bump = d.as_vec2() * 0.35;
+        self.sound_at(Sfx::Swing, at);
+        self.float_text(at.as_vec2(), "miss", LIGHTGRAY);
     }
 
     /// The free neighbouring step that gets closest to the player, if any.
@@ -1079,6 +1148,7 @@ impl Game {
             }
             a.bump *= (1.0 - dt * 14.0).max(0.0);
             a.flash = (a.flash - dt).max(0.0);
+            a.exposed = (a.exposed - dt).max(0.0);
         }
 
         for n in &mut self.npcs {
@@ -1179,6 +1249,111 @@ mod tests {
         g.update(DT, &Input { dir, ..Default::default() });
         assert!(g.actors[1].hp < g.actors[1].max_hp);
         assert_eq!(g.actors[0].pos, start);
+    }
+
+    /// Puts the duel's monster next to the player in a direction with open floor
+    /// behind it, so it has room to be knocked back. Returns that direction.
+    fn line_up(g: &mut Game) -> IVec2 {
+        let p = g.actors[0].pos;
+        let d = DIRS8
+            .into_iter()
+            .find(|&d| g.map.can_step(p, d) && g.map.can_step(p + d, d))
+            .expect("two open tiles in a row");
+        g.actors[1].pos = p + d;
+        g.actors[1].draw = (p + d).as_vec2();
+        d
+    }
+
+    #[test]
+    fn monsters_wind_up_before_they_strike() {
+        let mut g = duel(Kind::Goblin, 1);
+        g.actors[1].alert = true;
+        g.actors[1].cooldown = 0.0;
+        g.update(DT, &Input::default());
+        assert!(g.actors[1].windup > 0.0, "adjacent goblin should start a wind-up");
+        assert_eq!(g.actors[0].hp, g.actors[0].max_hp, "no damage before the wind-up ends");
+
+        // Standing still, the blow lands once the wind-up runs out.
+        for _ in 0..(Kind::Goblin.stats().windup / DT) as usize + 2 {
+            g.update(DT, &Input::default());
+        }
+        assert!(g.actors[0].hp < g.actors[0].max_hp, "the wound-up blow should land");
+    }
+
+    #[test]
+    fn stepping_off_the_target_tile_dodges() {
+        let mut g = duel(Kind::Skeleton, 1);
+        g.actors[1].alert = true;
+        g.actors[1].cooldown = 0.0;
+        g.update(DT, &Input::default());
+        let (p, aim) = (g.actors[0].pos, g.actors[1].windup_dir);
+        assert_eq!(g.actors[1].pos + aim, p, "the wind-up aims at the player");
+
+        let away = DIRS8
+            .into_iter()
+            .find(|&d| g.map.can_step(p, d) && g.occupant(p + d).is_none())
+            .expect("somewhere to step");
+        g.update(DT, &Input { dir: away, ..Default::default() });
+        assert_ne!(g.actors[0].pos, p, "the player stepped aside");
+        for _ in 0..(Kind::Skeleton.stats().windup / DT) as usize + 2 {
+            g.update(DT, &Input::default());
+        }
+        assert_eq!(g.actors[0].hp, g.actors[0].max_hp, "a dodged blow does no damage");
+        assert!(g.texts.iter().any(|t| t.text == "miss"));
+        assert!(g.actors[1].cooldown > 0.5, "a whiff leaves the monster recovering");
+    }
+
+    #[test]
+    fn punishing_a_whiff_knocks_the_monster_back() {
+        let mut g = duel(Kind::Slime, 1);
+        let d = line_up(&mut g);
+        let p = g.actors[0].pos;
+        g.actors[1].hp = 1000;
+
+        // Ordinary hits on a monster that hasn't swung leave it in place; only crits shove.
+        g.actors[1].cooldown = 100.0;
+        for _ in 0..5 {
+            g.actors[1].pos = p + d;
+            g.attack(0, 1);
+            let crit = g.texts.last().is_some_and(|t| t.text.ends_with('!'));
+            assert_eq!(g.actors[1].pos == p + d, !crit, "only crits shove a monster that hasn't swung");
+        }
+        g.actors[1].pos = p + d;
+
+        // Make it whiff, as if the player had dodged: its blow lands on an empty tile.
+        g.actors[1].alert = true;
+        g.actors[1].cooldown = 0.0;
+        g.actors[1].windup = DT / 2.0;
+        g.actors[1].windup_dir = d;
+        g.update(DT, &Input::default());
+        assert!(g.texts.iter().any(|t| t.text == "miss"));
+        assert!(g.actors[1].exposed > 0.0, "a whiff leaves the monster exposed");
+
+        // Hitting it now (even mid wind-up) shoves it back a tile and staggers it.
+        g.actors[0].cooldown = 0.0;
+        g.actors[1].windup = 0.3;
+        g.actors[1].windup_dir = -d;
+        g.update(DT, &Input { dir: d, ..Default::default() });
+        let slime = &g.actors[1];
+        assert_eq!(slime.pos, p + d * 2, "the hit shoves the slime back a tile");
+        assert_eq!(slime.windup, 0.0, "the shove breaks its wind-up");
+        assert!(slime.cooldown >= KNOCKBACK_STAGGER - DT, "and staggers it");
+        assert_eq!(slime.exposed, 0.0, "one shove per opening");
+    }
+
+    #[test]
+    fn knockback_needs_room() {
+        let mut g = duel(Kind::Rat, 1);
+        g.actors[1].hp = 1000;
+        g.actors[1].exposed = 10.0;
+        let p = g.actors[0].pos;
+        // Find a direction whose next tile is open but the one beyond is not.
+        let Some(d) = DIRS8.into_iter().find(|&d| g.map.can_step(p, d) && !g.map.can_step(p + d, d)) else {
+            return;
+        };
+        g.actors[1].pos = p + d;
+        g.attack(0, 1);
+        assert_eq!(g.actors[1].pos, p + d, "no room to be shoved into");
     }
 
     #[test]
@@ -1362,7 +1537,8 @@ mod tests {
             let mut input = Input::default();
             for frame in 0..6000 {
                 if frame % 15 == 0 {
-                    input.dir = ivec2(rng.range(-1, 2), rng.range(-1, 2));
+                    // Stand still a third of the time, or wind-ups would never land.
+                    input.dir = if rng.chance(0.33) { IVec2::ZERO } else { ivec2(rng.range(-1, 2), rng.range(-1, 2)) };
                 }
                 input.quaff = frame % 240 == 0;
                 // Take stairs down whenever standing on them; climb the rope now and then.
