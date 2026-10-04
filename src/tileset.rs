@@ -54,7 +54,8 @@ pub const SKULL: usize = 41;
 pub const BONE: usize = 42;
 pub const BONE_SLANT: usize = 43;
 pub const CRACK: usize = 44;
-const COUNT: usize = 45;
+pub const ROPE: usize = 41; // The rope to town, hanging from a shaft, drawn over floor.
+const COUNT: usize = 42;
 
 pub const CUSTOM_PATH: &str = "assets/tileset.png";
 pub const CACHE_DIR: &str = "cache";
@@ -447,6 +448,25 @@ const HI: [(usize, [&str; 16]); 28] = [
         ".......tt.......",
         "......kttk......",
         "......kttk......",
+    ]),
+    // The rope to town, let down a shaft in the ceiling and coiled on the floor.
+    (ROPE, [
+        "..kkkkkkkkkkkk..",
+        ".kNNNNNNNNNNNNk.",
+        "..kkkkkttkkkkk..",
+        ".......ktSk.....",
+        ".......kStk.....",
+        "......ktSk......",
+        "......kStk......",
+        "......kttSk.....",
+        ".....kSttttk....",
+        "......kStSk.....",
+        ".......ktSk.....",
+        ".......kStk.....",
+        "....kkkktSkkk...",
+        "..kkttSttttSttk.",
+        ".kSkkkkkkkkkkSk.",
+        "..kkttSttSttkk..",
     ]),
     // Hollowmere's old well, with a rope let down from its crossbeam.
     (WELL, [
