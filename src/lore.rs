@@ -73,6 +73,14 @@ pub fn level_sign(depth: i32, theme: &str) -> Vec<String> {
     if !fixed.is_empty() {
         return fixed.iter().map(|l| l.to_string()).collect();
     }
-    let tip = TIPS[(depth as usize - 2) % TIPS.len()];
-    vec![format!("DEPTH {depth}: THE {}", theme.to_uppercase()), tip[0].into(), tip[1].into()]
+    // The first level of each new band says what lies ahead; the rest give tips.
+    let hint = match depth {
+        2 => ["The dressed stone ends.", "Below it, only wet rock."],
+        3 => ["The wardens' dead lie here,", "and not all of them rest."],
+        6 => ["Black water fills the deep.", "It slows all who wade in."],
+        7 => ["Bones stacked to the roof.", "The last of the stonework."],
+        8 => ["No map reaches this far.", "Your torch is all there is."],
+        _ => TIPS[(depth as usize - 2) % TIPS.len()],
+    };
+    vec![format!("DEPTH {depth}: THE {}", theme.to_uppercase()), hint[0].into(), hint[1].into()]
 }

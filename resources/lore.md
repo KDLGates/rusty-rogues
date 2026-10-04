@@ -22,12 +22,23 @@ light underground, so in this world, light means safety.
   by lanterns and windows. Townsfolk speak of it fondly but know it is fading.
 - **The abbey**: a roofless ruin north of town with crumbling walls and four standing
   pillars in the nave. Its stair down into the Underkeep is the only known entrance.
-- **The Underkeep, upper levels (the Crypt)**: dressed stone, flagstone floors and
-  brick walls, built by the wardens. Rooms connected by corridors, some mossy, some
-  flooded.
-- **The Underkeep, deeper levels (the Caverns)**: natural rock, dirt floors, moss and
-  shallow pools. Crypts and caverns alternate as one descends; the wardens' records
-  "end where the stonework does".
+- **The Underkeep** is worked stone and natural rock in turn: crypts and caverns alternate
+  as one descends, and each stretch is darker and less welcoming than the last. The
+  wardens' records "end where the stonework does". By depth:
+  - **The Undercroft** (1): the abbey's cellars. Broad halls of warm sandstone held up by
+    rows of pillars; the last place below that feels built for the living.
+  - **The Caverns** (2, 4): natural rock, dirt floors, moss and shallow pools.
+  - **The Crypt** (3, 5): the wardens' burial halls. Dressed stone, flagstone floors and
+    brick walls, rooms joined by corridors, some mossy, some flooded. Burial niches are cut
+    into the walls and stray bones lie on the floor.
+  - **The Drowned Caves** (6): caves half under black, cold water.
+  - **The Ossuary** (7 and every odd depth below): the last of the stonework. Cramped
+    rooms heaped with bones, joined by long crooked passages, and niches everywhere.
+    Nothing grows. It is the deepest the wardens built. (Open: whether this is where
+    "the Warden keeps the door".)
+  - **The Black Hollows** (8 and every even depth below): vast open dark of red-black
+    rock where only pale fungus grows. Embers drift up out of cracks in the floor from
+    somewhere deeper still. No map reaches this far. (Open: what burns below.)
 - **The ropes**: every landing below has a rope at the arrival point that climbs straight
   back to town. Nobody has explained who keeps them hung. (Open.)
 
