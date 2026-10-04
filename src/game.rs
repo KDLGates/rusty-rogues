@@ -42,17 +42,26 @@ const GOLD_DROP: f32 = 0.5;
 /// The last crypt level, where the Warden stands over the stair down to the caverns.
 pub const WARDEN_DEPTH: i32 = map::LAST_CRYPT;
 
+/// Screen pixels per tile at the default zoom; sign layout is designed for that view.
+const VIEW_TPX: f32 = ts::TILE * ts::DEFAULT_ZOOM;
 /// Level-sign font sizes and line heights, in tiles (shared with the renderer).
-pub const SIGN_TITLE: f32 = 1.0;
-pub const SIGN_BODY: f32 = 0.6;
+/// At the default zoom the fonts are 30px and 18px, so the five-line town sign
+/// fits in the three tiles of dark below the town.
+pub const SIGN_TITLE: f32 = 30.0 / VIEW_TPX;
+pub const SIGN_BODY: f32 = 18.0 / VIEW_TPX;
 pub const SIGN_TITLE_LINE: f32 = 1.3;
 pub const SIGN_BODY_LINE: f32 = 1.4;
 /// Rough glyph advance as a fraction of font size, for sizing the sign's box.
 const GLYPH_W: f32 = 0.55;
 
-/// The opening screen at default zoom (1280x800 at 32px tiles), in tiles relative
-/// to the player, and the HUD panels within it that signs should avoid.
-const SIGN_VIEW: Rect = Rect { x: -20.0, y: -12.5, w: 40.0, h: 25.0 };
+/// A rectangle given in screen pixels of the 1280x800 window at default zoom,
+/// converted to tiles relative to the player (who sits at the screen centre).
+const fn view_rect(x: f32, y: f32, w: f32, h: f32) -> Rect {
+    Rect { x: (x - 640.0) / VIEW_TPX, y: (y - 400.0) / VIEW_TPX, w: w / VIEW_TPX, h: h / VIEW_TPX }
+}
+
+/// The opening screen, and the HUD panels within it that signs should avoid.
+const SIGN_VIEW: Rect = view_rect(0.0, 0.0, 1280.0, 800.0);
 /// Signs keep this far (in tiles) inside the screen edges, so no glyph is clipped.
 const SIGN_MARGIN: f32 = 0.5;
 const SIGN_SAFE: Rect = Rect::new(
@@ -62,10 +71,10 @@ const SIGN_SAFE: Rect = Rect::new(
     SIGN_VIEW.h - 2.0 * SIGN_MARGIN,
 );
 const SIGN_KEEP_OUT: [Rect; 4] = [
-    Rect { x: -20.0, y: -12.5, w: 9.5, h: 4.75 }, // Stats panel, top left.
-    Rect { x: 12.5, y: -12.5, w: 7.5, h: 5.25 },  // Minimap, top right.
-    Rect { x: -20.0, y: 8.0, w: 14.0, h: 4.5 },   // Message log, bottom left.
-    Rect { x: 1.5, y: 11.5, w: 18.5, h: 1.0 },    // Controls hint, bottom right.
+    view_rect(0.0, 0.0, 304.0, 152.0),    // Stats panel, top left.
+    view_rect(1040.0, 0.0, 240.0, 168.0), // Minimap, top right.
+    view_rect(0.0, 656.0, 448.0, 144.0),  // Message log, bottom left.
+    view_rect(688.0, 768.0, 592.0, 32.0), // Controls hint, bottom right.
 ];
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
