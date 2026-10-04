@@ -13,6 +13,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 /// World units per tile on screen; zoom is in screen pixels per unit.
 pub const TILE: f32 = 8.0;
+/// Starting zoom, so a tile is 48 screen pixels.
+pub const DEFAULT_ZOOM: f32 = 6.0;
 /// Size of a cell in the sheet, in pixels.
 const T: u32 = 16;
 
