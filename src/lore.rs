@@ -25,11 +25,11 @@ pub const TUTORIAL: &[&str] = &[
     "Your descent begins in Hollowmere. Walk into townsfolk to talk to them; Mara the \
      provisioner sells potions and better weapons and armor for the gold you bring back. The \
      stair in the ruined abbey leads down. Every level has a rope where you arrive that climbs \
-     back to town, and the abbey stair returns you to the deepest level you've reached.",
+     back to town, and the abbey stair returns you to the deepest crypt you've reached.",
     "Each floor's stairs lie far from where you arrive. Walk over gold and potions to pick \
      them up, and press Q to drink a potion. Shallow water slows anyone who wades through it. \
      Kills earn experience; every level-up restores your health and makes you stronger. \
-     Crypts and caverns alternate as you descend, and the monsters grow tougher on every floor.",
+     The crypts give way to caverns as you descend, and the monsters grow tougher on every floor.",
 ];
 
 /// Shown at the end of How to Play. ElevenLabs' free plan requires this attribution.
@@ -87,10 +87,10 @@ pub fn level_sign(depth: i32, theme: &str) -> Vec<String> {
     }
     // The first level of each new band says what lies ahead; the rest give tips.
     let hint = match depth {
-        2 => ["The dressed stone ends.", "Below it, only wet rock."],
-        3 => ["The wardens' dead lie here,", "and not all of them rest."],
-        6 => ["Black water fills the deep.", "It slows all who wade in."],
-        7 => ["Bones stacked to the roof.", "The last of the stonework."],
+        2 => ["The wardens' dead lie here,", "and not all of them rest."],
+        4 => ["Bones stacked to the roof.", "The last of the stonework."],
+        6 => ["The dressed stone ends.", "Below it, only wet rock."],
+        7 => ["Black water fills the deep.", "It slows all who wade in."],
         8 => ["No map reaches this far.", "Your torch is all there is."],
         _ => TIPS[(depth as usize - 2) % TIPS.len()],
     };

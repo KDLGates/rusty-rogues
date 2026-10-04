@@ -8,13 +8,14 @@ A small real-time roguelike prototype built on [macroquad](https://macroquad.rs)
 - **Hollowmere**: the starting town, with five townsfolk whose dialogue changes as you
   progress, plus Mara's shop with tiered weapons and armor. The ruined abbey's stair leads
   down; a rope on every dungeon level climbs back up.
-- **Generated levels**: odd depths are rooms-and-corridors stonework, even depths are
-  cellular-automata caves. Each band of depths has its own layout and palette, getting darker
-  and less welcoming on the way down: the pillared Undercroft (1), Caverns (2, 4), Crypt (3, 5),
-  Drowned Caves (6), Ossuary (7+, odd) and Black Hollows (8+, even). Each level opens with a
+- **Generated levels**: rooms-and-corridors crypts down to depth 5, then cellular-automata
+  caves below. Each band of depths has its own layout and palette, getting darker and less
+  welcoming on the way down: the pillared Undercroft (1), Crypt (2-3), Ossuary (4-5), Caverns
+  (6), Drowned Caves (7) and Black Hollows (8+). Reaching the caverns opens Hollowmere's old
+  well as a second way down, straight to them. Each level opens with a
   sign painted into the surrounding darkness.
 - **Tileset graphics**: a 16x16 pixel-art sheet generated on first run and cached.
-- **The Warden**: a boss standing over the stair at depth 7. Lay it to rest to go deeper
+- **The Warden**: a boss standing over the stair at depth 5, the last of the crypts. Lay it to rest to go deeper
   and recover the clapper of the abbey's silent bell, then ring the great bell in the town's
   bell tower for the run's ending beat.
 - Shadowcast field of view with torch lighting, monsters that notice and chase you, potions,
