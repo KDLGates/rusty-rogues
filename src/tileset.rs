@@ -57,7 +57,17 @@ pub const SKULL: usize = 42;
 pub const BONE: usize = 43;
 pub const BONE_SLANT: usize = 44;
 pub const CRACK: usize = 45;
-const COUNT: usize = 46;
+// Room furnishings (see `map::Decor`): flat ones drawn over floor, then loose
+// ones, then two hung on wall faces.
+pub const SLAB: usize = 46;
+pub const RUG: usize = 47;
+pub const CANDLES: usize = 48;
+pub const COBWEB: usize = 49; // In a room's top-left corner; mirrored for the right.
+pub const RUBBLE: usize = 50;
+pub const MUSHROOMS: usize = 51;
+pub const BANNER: usize = 52;
+pub const SHELF: usize = 53;
+const COUNT: usize = 54;
 
 pub const CUSTOM_PATH: &str = "assets/tileset.png";
 pub const CACHE_DIR: &str = "cache";
@@ -241,7 +251,7 @@ const ART: [(usize, [&str; 8]); 0] = [];
 /// The 16x16 sprites, drawn in `hi_palette` with dark outlines. Creatures and
 /// people face right.
 #[rustfmt::skip]
-const HI: [(usize, [&str; 16]); 29] = [
+const HI: [(usize, [&str; 16]); 37] = [
     // Steps down into the dark.
     (STAIRS, [
         "dddddddddddddddd",
@@ -786,6 +796,158 @@ const HI: [(usize, [&str; 16]); 29] = [
         ".............x..",
         "................",
         "................",
+    ]),
+    // A grave slab set into the floor, a cross cut in it and a line of letters.
+    (SLAB, [
+        "................",
+        "..kkkkkkkkkkkk..",
+        "..kWWWWWWWWWWk..",
+        "..kWggggggggGk..",
+        "..kWgggddgggGk..",
+        "..kWgddddddgGk..",
+        "..kWgggddgggGk..",
+        "..kWgggddgggGk..",
+        "..kWgggddgggGk..",
+        "..kWggggggggGk..",
+        "..kWgdgddgdgGk..",
+        "..kWggggggggGk..",
+        "..kWgddgdgdgGk..",
+        "..kgGGGGGGGGGk..",
+        "..kkkkkkkkkkkk..",
+        "................",
+    ]),
+    // A worn red runner. It tiles side to side, so a row of them is one rug.
+    (RUG, [
+        "................",
+        "................",
+        "................",
+        "RRRRRRRRRRRRRRRR",
+        "yRyRyRyRyRyRyRyR",
+        "RRRRRRRRRRRRRRRR",
+        "rrrRrrrrrrrRrrrr",
+        "rrRyRrrrrrRyRrrr",
+        "rRyyyRrrrRyyyRrr",
+        "rrRyRrrrrrRyRrrr",
+        "rrrRrrrrrrrRrrrr",
+        "RRRRRRRRRRRRRRRR",
+        "yRyRyRyRyRyRyRyR",
+        "RRRRRRRRRRRRRRRR",
+        "................",
+        "................",
+    ]),
+    // Three candles burnt down to different heights in a pool of wax.
+    (CANDLES, [
+        "................",
+        "....l...........",
+        "...lLl..........",
+        "...yLy......l...",
+        "....k......lLl..",
+        "...kwk.....yLy..",
+        "...kwWk.....k...",
+        "...kwWk..l.kwk..",
+        "...kwWk.lLlkwWk.",
+        "...kwWk.yLykwWk.",
+        "...kwWk..k.kwWk.",
+        "...kwWk.kwkkwWk.",
+        "...kwWk.kwWkwWk.",
+        "..kWwwWkkwWkwWWk",
+        "..kkkkkkkkkkkkkk",
+        "................",
+    ]),
+    // Cobwebs strung across a room's top-left corner.
+    (COBWEB, [
+        "WWWWWWWgggggggg.",
+        "WWWWW...g...g...",
+        "WWW.WWW.g...g...",
+        "WW.WW.ggg...g...",
+        "WWWWW..ggggg....",
+        "W.W..g.g...gg...",
+        "W.Wg..g...g.....",
+        "g..ggg.g..g.....",
+        "ggggg...gg......",
+        "g...g...gg......",
+        "g...g.gg........",
+        "g...gg..........",
+        "gggg.g..........",
+        "g...............",
+        "g...............",
+        "................",
+    ]),
+    // Stones fallen from the vault.
+    (RUBBLE, [
+        "................",
+        "................",
+        "................",
+        "..........kk....",
+        ".........kgGk...",
+        "..kk.....kGdk...",
+        ".kgGk.....kk....",
+        ".kGGdk..........",
+        "..kdk....kkk....",
+        "........kgggk...",
+        "...kk..kggGGdk..",
+        "..kgGk.kgGGddk..",
+        "..kGdk..kdddk...",
+        "...kk....kkk....",
+        "................",
+        "................",
+    ]),
+    // Pale cave mushrooms.
+    (MUSHROOMS, [
+        "................",
+        "................",
+        "................",
+        "................",
+        "........kkkk....",
+        ".......kuwwuk...",
+        "......kuwuuuuk..",
+        "..kkk.kkkkkkkk..",
+        ".kuwuk...kek....",
+        "kuuuuuk..kek....",
+        "kkkkkkk..kek....",
+        "..kek...kkek....",
+        "..kek..kuuk.....",
+        "..kek..kkkk.....",
+        "..kek...kek.....",
+        "..kkk...kkk.....",
+    ]),
+    // The abbey's banner, its bell worked in gold, hung on a wall.
+    (BANNER, [
+        "..kkkkkkkkkkkk..",
+        "..knnnnnnnnnnk..",
+        "...kvvvvvvvvk...",
+        "...kvvvvvvvVk...",
+        "...kvvvyyvvVk...",
+        "...kvvyyyyvVk...",
+        "...kvvyyyyvVk...",
+        "...kvyyyyyyVk...",
+        "...kvvvYYvvVk...",
+        "...kvvvvvvvVk...",
+        "...kvvvvvvvVk...",
+        "...kvvvvvvvVk...",
+        "...kvvvVkvvVk...",
+        "...kvvVk.kvVk...",
+        "...kvVk...kVk...",
+        "...kkk.....kk...",
+    ]),
+    // A shelf cut into the wall, stacked with skulls.
+    (SHELF, [
+        "................",
+        ".kkkkkkkkkkkkkk.",
+        ".kKKKKKKKKKKKKk.",
+        ".kKkkkkKKkkkkKk.",
+        ".kkeeeekkeeeekk.",
+        ".keekkeekekkeek.",
+        ".keekkeekekkeBk.",
+        ".kkeeeBkkkeeBkk.",
+        ".kKkeBkKKkeBkKk.",
+        ".kgggggggggggGk.",
+        ".kGGGGGGGGGGGdk.",
+        ".kKkkkkKKkkkkKk.",
+        ".kkeeeekkeeeekk.",
+        ".keekkeekekkeBk.",
+        ".kkeeeBkkkeeBkk.",
+        ".kkkkkkkkkkkkkk.",
     ]),
 ];
 

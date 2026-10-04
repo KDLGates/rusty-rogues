@@ -66,6 +66,10 @@ async fn main() {
     if std::env::args().any(|a| a == "--warden") {
         game.meet_warden();
     }
+    // `--closet`: stand in the mouth of the first monster closet below.
+    if std::env::args().any(|a| a == "--closet") {
+        game.peek_into_closet();
+    }
     // `--talk <n>` / `--shop`: open a conversation with townsperson n, or Mara's shop.
     if let Some(who) = arg_value("--talk").and_then(|s| s.parse().ok()) {
         game.open_talk(who, false);

@@ -32,15 +32,20 @@ light underground, so in this world, light means safety.
   then caverns all the way down. Each stretch is darker and less welcoming than the last.
   The wardens' records "end where the stonework does". By depth:
   - **The Undercroft** (1): the abbey's cellars. Broad halls of warm sandstone held up by
-    rows of pillars; the last place below that feels built for the living.
+    rows of pillars; the last place below that feels built for the living. Worn red runners
+    still lie down some halls.
   - **The Crypt** (2 and 3): the wardens' burial halls. Dressed stone, flagstone floors and
     brick walls, rooms joined by corridors, some mossy, some flooded. Burial niches are cut
-    into the walls and stray bones lie on the floor.
+    into the walls and stray bones lie on the floor. Some halls are laid with rows of grave
+    slabs.
   - **The Ossuary** (4 and 5): the last of the stonework. Cramped rooms heaped with bones,
-    joined by long crooked passages, and niches everywhere. Nothing grows. It is the
-    deepest the wardens built. (Open: whether this is where "the Warden keeps the door".)
-  - **The Caverns** (6): the first natural rock, below the last crypt. Dirt floors, moss
-    and shallow pools.
+    joined by long crooked passages, niches everywhere, and shelves of skulls cut into the
+    walls. Nothing grows. It is the deepest the wardens built. (Open: whether this is where "the Warden keeps the door".)
+  - On every crypt level some rooms are kept as shrines, candles still burning in their
+    corners under banners worked with the abbey's bell; others lie forgotten under cobwebs
+    and stone fallen from the vault.
+  - **The Caverns** (6): the first natural rock, below the last crypt. Dirt floors, moss,
+    shallow pools and pale mushrooms.
   - **The Drowned Caves** (7): caves half under black, cold water.
   - **The Black Hollows** (8 and every depth below): vast open dark of red-black
     rock where only pale fungus grows. Embers drift up out of cracks in the floor from
@@ -83,7 +88,9 @@ below), **deepest depth reached** (2, 5, 8 so far), then **story milestones**.
 | Cragback | Appears from depth 8. A slow, hulking crawler of the deep caverns whose stony shell turns 2 damage from every blow. Hits very hard. |
 | The Warden | Stands beside the stair down at depth 5, the last of the crypts, in the Warden's hall: the one wide, open room in the Ossuary, held up by four pillars, where a few of the dead keep watch with it. It looks like a jailer gone bad: a hulking figure in a brimmed iron helm with pale eyes in its shadow, a sickly grey scowl, rust-eaten pauldrons over mail, a faded red tabard, a ring of keys at its belt, and a length of chain ending in a shackle. It swings the chain overhead and casts it down a straight line; whoever is still on that line when it lands is struck and dragged to the Warden's feet, while a cast that misses leaves it hauling the chain back, open to blows. Walls and pillars stop the chain. It holds its post until roused, then never loses the trail, though if the lamplighter leaves its floor it returns to its post, its wounds closed. While it stands, it will not let the lamplighter take the stair. Laid to rest, it does not rise again, and the clapper of the great bell falls from its robes. (Open: what it was, why it held the clapper, and what lies beyond the door it kept.) |
 
-Monsters grow tougher with depth, and some always keep watch near the stairs down. They notice the lamplighter by sight and lose the trail
+Monsters grow tougher with depth, and some always keep watch near the stairs down. Now and
+then a pack of one kind lies in wait in a small dead-end chamber, sitting on a little gold,
+and does not stir until it sees the lamplighter in the doorway. They notice the lamplighter by sight and lose the trail
 a few seconds after line of sight breaks. They never fight each other. Every creature draws
 back before it strikes, so a quick step aside makes it miss and leaves it open, and a blow
 then (or a lucky heavy one) drives it back a pace. The Warden alone gives no ground.
