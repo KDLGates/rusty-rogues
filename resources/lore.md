@@ -45,8 +45,8 @@ light underground, so in this world, light means safety.
   - **The Black Hollows** (8 and every depth below): vast open dark of red-black
     rock where only pale fungus grows. Embers drift up out of cracks in the floor from
     somewhere deeper still. No map reaches this far. (Open: what burns below.)
-- **The ropes**: every landing below has a rope at the arrival point that climbs straight
-  back to town. Nobody has explained who keeps them hung. (Open.)
+- **The ropes**: every landing below has a ladder up to the landing above, and beside it a
+  rope that climbs straight back to town. Nobody has explained who keeps them hung. (Open.)
 
 ## History
 
@@ -81,7 +81,7 @@ below), **deepest depth reached** (2, 5, 8 so far), then **story milestones**.
 | Skeleton | Appears from depth 3. The wardens' risen charges. Hits hard. |
 | Gloamwing | Appears from depth 6. A big, pale cave bat from below the stonework. Bites and darts back out of reach, so it must be struck as it comes in. |
 | Cragback | Appears from depth 8. A slow, hulking crawler of the deep caverns whose stony shell turns 2 damage from every blow. Hits very hard. |
-| The Warden | Stands beside the stair down at depth 5, the last of the crypts: a tall hooded figure in grave-wardens' grey, with pale eyes in the shadow of its hood. It holds its post until roused, then never loses the trail. While it stands, it will not let the lamplighter take the stair. Laid to rest, it does not rise again, and the clapper of the great bell falls from its robes. (Open: what it was, why it held the clapper, and what lies beyond the door it kept.) |
+| The Warden | Stands beside the stair down at depth 5, the last of the crypts: a tall hooded figure in grave-wardens' grey, with pale eyes in the shadow of its hood. It holds its post until roused, then never loses the trail, though if the lamplighter leaves its floor it returns to its post, its wounds closed. While it stands, it will not let the lamplighter take the stair. Laid to rest, it does not rise again, and the clapper of the great bell falls from its robes. (Open: what it was, why it held the clapper, and what lies beyond the door it kept.) |
 
 Monsters grow tougher with depth, and some always keep watch near the stairs down. They notice the lamplighter by sight and lose the trail
 a few seconds after line of sight breaks. They never fight each other. Every creature draws
