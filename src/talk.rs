@@ -177,9 +177,12 @@ fn shop(g: &mut Game, tiles: &Tileset) {
             draw_rectangle(rect.x, rect.y + 3.0, 3.0, rect.h - 6.0, GOLD_TEXT);
         }
         let stock = g.stock(ware);
-        // Higher tiers get a steely tint on the shared icon.
-        let steel = matches!(ware, Ware::Gear(j) if townsfolk::GEAR[j].tier >= 2);
-        let icon_tint = if steel { Color::new(0.8, 0.88, 1.0, 1.0) } else { WHITE };
+        // Higher tiers get a steely, then a silvery, tint on the shared icon.
+        let icon_tint = match ware {
+            Ware::Gear(j) if townsfolk::GEAR[j].tier >= 3 => Color::new(0.9, 0.97, 1.0, 1.0),
+            Ware::Gear(j) if townsfolk::GEAR[j].tier == 2 => Color::new(0.8, 0.88, 1.0, 1.0),
+            _ => WHITE,
+        };
         tiles.draw(ware.sprite(), rect.x + 14.0, rect.y + 13.0, 4.0, icon_tint, false);
 
         let dim = matches!(stock, Stock::Owned | Stock::Locked(_));

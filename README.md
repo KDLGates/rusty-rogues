@@ -8,9 +8,12 @@ A small real-time roguelike prototype built on [macroquad](https://macroquad.rs)
 - **Hollowmere**: the starting town, with five townsfolk whose dialogue changes as you
   progress, plus Mara's shop with tiered weapons and armor. The ruined abbey's stair leads
   down; a rope on every dungeon level climbs back up.
-- **Generated levels**: odd depths are rooms-and-corridors crypts, even depths are
-  cellular-automata caverns. Each opens with a sign painted into the surrounding darkness.
-- **Tileset graphics**: an 8x8 pixel-art sheet generated on first run and cached.
+- **Generated levels**: odd depths are rooms-and-corridors stonework, even depths are
+  cellular-automata caves. Each band of depths has its own layout and palette, getting darker
+  and less welcoming on the way down: the pillared Undercroft (1), Caverns (2, 4), Crypt (3, 5),
+  Drowned Caves (6), Ossuary (7+, odd) and Black Hollows (8+, even). Each level opens with a
+  sign painted into the surrounding darkness.
+- **Tileset graphics**: a 16x16 pixel-art sheet generated on first run and cached.
 - **The Warden**: a boss standing over the stair at depth 7. Lay it to rest to go deeper
   and recover the clapper of the abbey's silent bell, and the townsfolk notice.
 - Shadowcast field of view with torch lighting, monsters that notice and chase you, potions,
@@ -45,7 +48,7 @@ Later runs reuse it. **Esc → Developer → Regenerate assets & restart** delet
 rolls a new sheet, and starts a new run.
 
 For hand-made art, run with `--export-tileset` to get `tileset.png` as a template (a single
-row of 8x8 cells, in the order of the constants in `src/tileset.rs`). Save your version as
+row of 16x16 cells, in the order of the constants in `src/tileset.rs`). Save your version as
 `assets/tileset.png`; it takes precedence over the cache.
 
 ## Development
@@ -98,7 +101,8 @@ and update it when the canon changes.
 | `build.rs` | Windows-GNU link fix (see below) |
 
 `cargo test` covers level connectivity, sign placement, combat, dialogue progression, the
-shop's tiers, and a headless soak test that plays random inputs across many seeds.
+shop's tiers, a headless soak test that plays random inputs across many seeds, and a balance
+test (`src/balance.rs`) in which a bot plays whole runs, clearing levels or diving for the stairs.
 
 ## Windows (GNU toolchain) note
 

@@ -20,10 +20,121 @@ impl View {
     }
 }
 
-const REMEMBERED: Color = Color::new(0.16, 0.17, 0.26, 1.0);
+/// How a theme looks: the colour cast of its materials, how dark it is beyond
+/// the torch, and what hangs in the air. The deeper themes are darker, colder
+/// or redder, and close in from the screen edges.
+struct Palette {
+    background: Color,
+    /// Light level at the edge of the torch's reach.
+    ambient: f32,
+    /// The torch's colour.
+    torch: [f32; 3],
+    /// Explored tiles out of sight.
+    remembered: Color,
+    /// Highlight on wall sides that border open ground.
+    edge: Color,
+    /// Colour casts multiplied into the tileset's floors, walls, moss and water.
+    /// Tints are clamped at 1, so casts can only darken: keep every channel <= 1
+    /// or the hue shifts as the torch brightens a tile.
+    floor: [f32; 3],
+    wall: [f32; 3],
+    moss: [f32; 3],
+    water: [f32; 3],
+    /// How strongly the screen edges are darkened.
+    vignette: f32,
+    motes: Motes,
+}
+
+/// Specks drifting in the air, drawn in world space.
+#[derive(Clone, Copy, PartialEq)]
+enum Motes {
+    None,
+    /// Dust drifting slowly sideways, seen only by torchlight.
+    Dust,
+    /// Drips falling from the ceiling, seen only by torchlight.
+    Drips,
+    /// Embers rising from the deep that glow on their own.
+    Embers,
+}
+
+const PLAIN: [f32; 3] = [1.0, 1.0, 1.0];
+
+#[rustfmt::skip]
+fn palette(theme: Theme) -> Palette {
+    let rgb = |r, g, b| Color::from_rgba(r, g, b, 255);
+    match theme {
+        Theme::Town => Palette {
+            background: rgb(10, 9, 14), ambient: 0.6, torch: [1.0, 0.92, 0.8],
+            remembered: Color::new(0.38, 0.4, 0.55, 1.0), edge: rgb(118, 108, 130),
+            floor: PLAIN, wall: PLAIN, moss: PLAIN, water: PLAIN, vignette: 0.0, motes: Motes::None,
+        },
+        // Warm sandstone cellars, still close to the world above.
+        Theme::Undercroft => Palette {
+            background: rgb(14, 11, 10), ambient: 0.32, torch: [1.0, 0.9, 0.72],
+            remembered: Color::new(0.22, 0.19, 0.2, 1.0), edge: rgb(158, 134, 106),
+            floor: [1.0, 0.8, 0.6], wall: [1.0, 0.84, 0.66], moss: PLAIN, water: PLAIN,
+            vignette: 0.1, motes: Motes::Dust,
+        },
+        Theme::Crypt => Palette {
+            background: rgb(10, 9, 14), ambient: 0.25, torch: [1.0, 0.92, 0.8],
+            remembered: Color::new(0.16, 0.17, 0.26, 1.0), edge: rgb(118, 108, 130),
+            floor: PLAIN, wall: PLAIN, moss: PLAIN, water: PLAIN, vignette: 0.25, motes: Motes::Dust,
+        },
+        Theme::Caverns => Palette {
+            background: rgb(10, 9, 12), ambient: 0.25, torch: [1.0, 0.92, 0.8],
+            remembered: Color::new(0.18, 0.16, 0.22, 1.0), edge: rgb(128, 102, 82),
+            floor: PLAIN, wall: PLAIN, moss: PLAIN, water: PLAIN, vignette: 0.3, motes: Motes::Drips,
+        },
+        // Cold silt and murky water.
+        Theme::DrownedCaves => Palette {
+            background: rgb(4, 9, 12), ambient: 0.16, torch: [0.95, 0.92, 0.82],
+            remembered: Color::new(0.09, 0.15, 0.19, 1.0), edge: rgb(82, 112, 118),
+            floor: [0.74, 0.94, 1.0], wall: [0.68, 0.88, 1.0], moss: [0.7, 1.0, 0.95], water: [0.55, 0.8, 0.7],
+            vignette: 0.45, motes: Motes::Drips,
+        },
+        // Bone-pale floors between cold, greenish walls.
+        Theme::Ossuary => Palette {
+            background: rgb(5, 8, 7), ambient: 0.13, torch: [0.95, 0.92, 0.84],
+            remembered: Color::new(0.11, 0.15, 0.13, 1.0), edge: rgb(122, 138, 122),
+            floor: [1.0, 0.98, 0.84], wall: [0.66, 0.82, 0.74], moss: PLAIN, water: [0.7, 0.9, 0.8],
+            vignette: 0.55, motes: Motes::Dust,
+        },
+        // Near-black red rock, pale fungus and black water. The torch barely holds.
+        Theme::BlackHollows => Palette {
+            background: rgb(6, 2, 3), ambient: 0.07, torch: [1.0, 0.82, 0.64],
+            remembered: Color::new(0.13, 0.06, 0.07, 1.0), edge: rgb(116, 58, 48),
+            floor: [0.78, 0.58, 0.56], wall: [0.82, 0.54, 0.5], moss: [0.9, 0.62, 1.0], water: [0.45, 0.4, 0.55],
+            vignette: 0.7, motes: Motes::Embers,
+        },
+    }
+}
+
+/// What a tile is made of, for choosing its colour cast.
+fn material(t: Tile) -> fn(&Palette) -> [f32; 3] {
+    match t {
+        Tile::Wall => |p| p.wall,
+        Tile::Grass | Tile::Tree => |p| p.moss,
+        Tile::Water => |p| p.water,
+        Tile::Floor | Tile::Stairs | Tile::StairsUp => |p| p.floor,
+        Tile::Wood | Tile::Door => |_| PLAIN,
+    }
+}
+
+fn cast(c: Color, k: [f32; 3]) -> Color {
+    Color::new((c.r * k[0]).min(1.0), (c.g * k[1]).min(1.0), (c.b * k[2]).min(1.0), c.a)
+}
+
+/// Cheap per-tile hash for scattering decorations.
+fn hash(p: IVec2, salt: u32) -> u32 {
+    let mut h = (p.x as u32).wrapping_mul(0x9E37_79B1) ^ (p.y as u32).wrapping_mul(0x85EB_CA77) ^ salt;
+    h ^= h >> 15;
+    h = h.wrapping_mul(0x2C1B_3C6D);
+    h ^ (h >> 12)
+}
 
 pub fn draw(g: &Game, tiles: &Tileset, settings: &Settings) {
-    clear_background(Color::from_rgba(10, 9, 14, 255));
+    let pal = palette(g.map.theme);
+    clear_background(pal.background);
     let tpx = TILE * settings.zoom;
     let screen = vec2(screen_width(), screen_height());
     let shake = if g.shake > 0.0 && settings.screen_shake {
@@ -33,12 +144,14 @@ pub fn draw(g: &Game, tiles: &Tileset, settings: &Settings) {
     };
     let view = View { origin: (screen * 0.5 - (g.camera + 0.5) * tpx + shake).round(), tpx, zoom: settings.zoom };
 
-    draw_terrain(g, tiles, &view);
+    draw_terrain(g, tiles, &view, &pal);
     draw_sign(g, &view);
     draw_items(g, tiles, &view);
     draw_townsfolk(g, tiles, &view);
     draw_actors(g, tiles, &view);
+    draw_motes(g, &view, &pal);
     draw_effects(g, &view);
+    draw_vignette(pal.vignette);
     draw_hud(g);
     draw_boss_bar(g);
     if settings.minimap {
@@ -55,14 +168,16 @@ fn light(g: &Game, p: Vec2) -> f32 {
     let flicker = (g.time * 7.3).sin() * 0.12 + (g.time * 12.7).sin() * 0.08;
     let radius = g.light_radius() as f32 + 0.5 + flicker;
     let d = (p - g.player().draw).length();
-    let ambient = if g.depth == 0 { 0.6 } else { 0.25 };
+    let ambient = palette(g.map.theme).ambient;
     ambient + (1.0 - ambient) * (1.0 - (d / radius).powi(2)).clamp(0.0, 1.0)
 }
 
-fn remembered(g: &Game) -> Color {
-    if g.depth == 0 { Color::new(0.38, 0.4, 0.55, 1.0) } else { REMEMBERED }
+/// Torchlight of strength `l`, in the current theme's torch colour.
+fn torch_in(pal: &Palette, l: f32) -> Color {
+    Color::new(l * pal.torch[0], l * pal.torch[1], l * pal.torch[2], 1.0)
 }
 
+/// Torchlight on creatures and items: always the torch's own warm colour.
 fn torch(l: f32) -> Color {
     Color::new(l, l * 0.92, l * 0.8, 1.0)
 }
@@ -71,7 +186,7 @@ fn torch(l: f32) -> Color {
 fn tile_sprites(g: &Game, p: IVec2) -> (usize, Option<usize>) {
     let map = &g.map;
     let v = map.variant[map.idx(p)] as usize;
-    let floor = if map.theme == Theme::Caverns { ts::FLOOR_DIRT + v } else { ts::FLOOR_STONE + v };
+    let floor = if map.theme.is_cave() { ts::FLOOR_DIRT + v } else { ts::FLOOR_STONE + v };
     match map.tile(p) {
         Tile::Tree => (ts::GRASS + v % 2, Some(ts::TREE)),
         Tile::Door => (ts::WOOD, Some(ts::DOOR)),
@@ -83,7 +198,7 @@ fn tile_sprites(g: &Game, p: IVec2) -> (usize, Option<usize>) {
 fn tile_sprite(g: &Game, p: IVec2) -> usize {
     let map = &g.map;
     let v = map.variant[map.idx(p)] as usize;
-    let cave = map.theme == Theme::Caverns;
+    let cave = map.theme.is_cave();
     match map.tile(p) {
         Tile::Wall => {
             // Walls with open space below show their front face.
@@ -106,7 +221,7 @@ fn tile_sprite(g: &Game, p: IVec2) -> usize {
     }
 }
 
-fn draw_terrain(g: &Game, tiles: &Tileset, v: &View) {
+fn draw_terrain(g: &Game, tiles: &Tileset, v: &View, pal: &Palette) {
     let map = &g.map;
     let x0 = ((-v.origin.x / v.tpx).floor() as i32).max(0);
     let y0 = ((-v.origin.y / v.tpx).floor() as i32).max(0);
@@ -119,15 +234,17 @@ fn draw_terrain(g: &Game, tiles: &Tileset, v: &View) {
             if !map.explored[i] {
                 continue;
             }
-            let tint = if map.visible[i] { torch(light(g, p.as_vec2())) } else { remembered(g) };
+            let tint = if map.visible[i] { torch_in(pal, light(g, p.as_vec2())) } else { pal.remembered };
             let s = v.at(p.as_vec2());
             let (base, overlay) = tile_sprites(g, p);
-            tiles.draw(base, s.x, s.y, v.zoom, tint, false);
+            tiles.draw(base, s.x, s.y, v.zoom, cast(tint, material(map.tiles[i])(pal)), false);
             if let Some(top) = overlay {
                 tiles.draw(top, s.x, s.y, v.zoom, tint, false);
             }
             if map.tiles[i] == Tile::Wall {
-                draw_wall_edges(g, p, s, v, tint);
+                draw_wall_edges(g, p, s, v, tint, pal);
+            } else if map.tiles[i] == Tile::Floor {
+                draw_decor(g, p, s, v, tint, map.visible[i]);
             }
         }
     }
@@ -135,11 +252,8 @@ fn draw_terrain(g: &Game, tiles: &Tileset, v: &View) {
 
 /// One-texel highlight on wall sides that border open ground, so wall masses
 /// stand out from the floor. The bottom side is covered by the wall face.
-fn draw_wall_edges(g: &Game, p: IVec2, s: Vec2, v: &View, tint: Color) {
-    let edge = match g.map.theme {
-        Theme::Crypt | Theme::Town => Color::from_rgba(118, 108, 130, 255),
-        Theme::Caverns => Color::from_rgba(128, 102, 82, 255),
-    };
+fn draw_wall_edges(g: &Game, p: IVec2, s: Vec2, v: &View, tint: Color, pal: &Palette) {
+    let edge = pal.edge;
     let c = Color::new(edge.r * tint.r, edge.g * tint.g, edge.b * tint.b, 1.0);
     let t = v.zoom;
     if g.map.tile(p + ivec2(0, -1)).walkable() {
@@ -150,6 +264,130 @@ fn draw_wall_edges(g: &Game, p: IVec2, s: Vec2, v: &View, tint: Color) {
     }
     if g.map.tile(p + ivec2(1, 0)).walkable() {
         draw_rectangle(s.x + v.tpx - t, s.y, t, v.tpx, c);
+    }
+}
+
+/// Small things lying on the floor, drawn in texels: scattered bones in the
+/// crypts (heaped in the ossuary), and in the Black Hollows, cracks that glow
+/// from below whether or not the torch is near.
+fn draw_decor(g: &Game, p: IVec2, s: Vec2, v: &View, tint: Color, visible: bool) {
+    let h = hash(p, 0x0DD5);
+    let texel = |x: f32, y: f32, c: Color| draw_rectangle(s.x + x * v.zoom, s.y + y * v.zoom, v.zoom, v.zoom, c);
+    let bone_odds = match g.map.theme {
+        Theme::Crypt => 40,
+        Theme::Ossuary => 5,
+        _ => 0,
+    };
+    if bone_odds > 0 && h.is_multiple_of(bone_odds) {
+        let lit = |c: Color| Color::new(c.r * tint.r, c.g * tint.g, c.b * tint.b, 1.0);
+        let (bone, dark) = (lit(Color::from_rgba(196, 188, 164, 255)), lit(Color::from_rgba(92, 86, 74, 255)));
+        let (ox, oy) = ((h >> 8) % 3, (h >> 10) % 3);
+        let (ox, oy) = (ox as f32, oy as f32 + 1.0);
+        if (h >> 4).is_multiple_of(3) {
+            // A skull.
+            for (x, y) in
+                [(1.0, 0.0), (2.0, 0.0), (3.0, 0.0), (0.0, 1.0), (4.0, 1.0), (0.0, 2.0), (2.0, 2.0), (4.0, 2.0)]
+            {
+                texel(ox + x, oy + y, bone);
+            }
+            for (x, y) in [(1.0, 1.0), (3.0, 1.0), (1.0, 3.0), (3.0, 3.0)] {
+                texel(ox + x, oy + y, dark);
+            }
+            texel(ox + 2.0, oy + 1.0, bone);
+            texel(ox + 2.0, oy + 3.0, bone);
+        } else {
+            // A long bone with knobbed ends, lying one way or the other.
+            let flip = (h >> 6).is_multiple_of(2);
+            let at = |x: f32, y: f32| if flip { (x, y) } else { (y, x) };
+            for k in 1..5 {
+                let (x, y) = at(ox + k as f32, oy + 2.0);
+                texel(x, y, bone);
+            }
+            for (x, y) in [(0.0, 1.0), (0.0, 3.0), (5.0, 1.0), (5.0, 3.0)] {
+                let (x, y) = at(ox + x, oy + y);
+                texel(x, y, bone);
+            }
+        }
+    }
+    if g.map.theme == Theme::BlackHollows && h.is_multiple_of(11) {
+        // Glowing cracks: they light themselves, so they show even out of the
+        // torch's reach, pulsing slowly.
+        let pulse = 0.55 + 0.45 * (g.time * 1.3 + (h % 97) as f32).sin();
+        let a = if visible { pulse } else { pulse * 0.4 };
+        let glow = Color::new(0.95, 0.38, 0.12, a);
+        let flip = (h >> 5).is_multiple_of(2);
+        for (x, y) in [(1.0, 2.0), (2.0, 3.0), (3.0, 3.0), (4.0, 4.0), (5.0, 4.0), (6.0, 5.0), (3.0, 4.0)] {
+            texel(if flip { 7.0 - x } else { x }, y, glow);
+        }
+    }
+}
+
+/// Specks in the air around the player, drifting through a window of the world
+/// that wraps around so there are always a few in view.
+fn draw_motes(g: &Game, v: &View, pal: &Palette) {
+    if pal.motes == Motes::None || g.depth == 0 {
+        return;
+    }
+    let window = vec2(40.0, 26.0);
+    let corner = g.camera - window / 2.0;
+    let count = match pal.motes {
+        Motes::Embers => 70,
+        Motes::Drips => 40,
+        _ => 55,
+    };
+    for k in 0..count {
+        let h = hash(ivec2(k, 7), 0x5EED);
+        let seed = vec2((h % 1000) as f32 / 1000.0, ((h >> 10) % 1000) as f32 / 1000.0) * window;
+        let speed = 0.5 + ((h >> 20) % 100) as f32 / 100.0;
+        let t = g.time;
+        let drift = match pal.motes {
+            Motes::Dust => vec2(0.25 * speed * t + (t * 0.7 + k as f32).sin() * 0.4, (t * 0.5 + k as f32).cos() * 0.3),
+            Motes::Drips => vec2(0.0, 6.0 * speed * t),
+            Motes::Embers => vec2((t * 0.9 + k as f32).sin() * 0.6, -0.8 * speed * t),
+            Motes::None => Vec2::ZERO,
+        };
+        // Wrap into the window so specks re-enter on the far side.
+        let local = seed + drift - corner;
+        let rel = vec2(local.x.rem_euclid(window.x), local.y.rem_euclid(window.y));
+        let pos = corner + rel;
+        let tile = pos.round().as_ivec2();
+        // Embers glow on their own and drift through the dark too, fainter.
+        let seen = g.map.is_visible(tile) && g.map.tile(tile).walkable();
+        if !seen && pal.motes != Motes::Embers {
+            continue;
+        }
+        let s = v.at(pos);
+        let near = light(g, pos) - pal.ambient;
+        let (color, size) = match pal.motes {
+            Motes::Dust => (Color::new(0.85, 0.8, 0.7, near * 0.5), v.zoom * 0.5),
+            Motes::Drips => (Color::new(0.6, 0.75, 0.85, near * 0.7), v.zoom * 0.5),
+            _ => {
+                let flick = 0.6 + 0.4 * (t * 5.0 + k as f32 * 1.7).sin();
+                (Color::new(1.0, 0.45, 0.15, if seen { 0.8 } else { 0.35 } * flick), v.zoom * 0.6)
+            }
+        };
+        let tall = if pal.motes == Motes::Drips { size * 3.0 } else { size };
+        draw_rectangle(s.x, s.y, size.max(1.0), tall.max(1.0), color);
+    }
+}
+
+/// Darkens the screen edges, more so the deeper the theme.
+fn draw_vignette(strength: f32) {
+    if strength <= 0.0 {
+        return;
+    }
+    let (w, h) = (screen_width(), screen_height());
+    let steps = 16;
+    let band = w.min(h) * 0.3 / steps as f32;
+    // Stacked translucent frames, each one band further in, build a gradient.
+    let a = strength / steps as f32 * 1.6;
+    for k in 0..steps {
+        let i = k as f32 * band;
+        let c = Color::new(0.0, 0.0, 0.0, a);
+        draw_rectangle(i, i, w - 2.0 * i, band, c);
+        draw_rectangle(i, h - i - band, w - 2.0 * i, band, c);
+        draw_rectangle(i, i + band, band, h - 2.0 * i - 2.0 * band, c);
+        draw_rectangle(w - i - band, i + band, band, h - 2.0 * i - 2.0 * band, c);
     }
 }
 
@@ -262,10 +500,14 @@ fn draw_actors(g: &Game, tiles: &Tileset, v: &View) {
         if i != 0 && !g.map.is_visible(a.pos) {
             continue;
         }
-        let s = v.at(a.draw + a.bump);
+        // A winding-up monster draws back from its target and glows hotter until it strikes.
+        let windup = if a.windup > 0.0 { 1.0 - a.windup / a.kind.stats().windup } else { 0.0 };
+        let s = v.at(a.draw + a.bump - a.windup_dir.as_vec2() * 0.2 * windup);
         draw_shadow(s, v);
         let tint = if a.flash > 0.0 {
             Color::new(1.0, 0.25, 0.25, 1.0)
+        } else if windup > 0.0 {
+            Color::new(1.0, 1.0 - 0.3 * windup, 0.55 - 0.4 * windup, 1.0)
         } else if i == 0 && g.dead {
             Color::new(0.45, 0.1, 0.1, 1.0)
         } else {
@@ -279,6 +521,9 @@ fn draw_actors(g: &Game, tiles: &Tileset, v: &View) {
             continue; // Its health shows in the boss bar instead.
         }
         tiles.draw(a.kind.stats().sprite, s.x, s.y, v.zoom, tint, a.flip);
+        if i == 0 && !g.dead {
+            draw_lantern_glow(g, s, a.flip, v);
+        }
 
         if i != 0 && a.hp < a.max_hp {
             let w = v.tpx * 0.75;
@@ -287,6 +532,18 @@ fn draw_actors(g: &Game, tiles: &Tileset, v: &View) {
             draw_rectangle(x, y, w, h, Color::new(0.1, 0.0, 0.0, 0.8));
             draw_rectangle(x, y, w * a.hp.max(0) as f32 / a.max_hp as f32, h, Color::new(0.9, 0.2, 0.2, 1.0));
         }
+    }
+}
+
+/// A warm halo around the lantern hanging from the lamplighter's hook.
+fn draw_lantern_glow(g: &Game, s: Vec2, flip: bool, v: &View) {
+    // The lantern's glass is around (14.5, 6) in the 16x16 sprite.
+    let x = if flip { 1.5 } else { 14.5 };
+    let texel = v.tpx / 16.0;
+    let (cx, cy) = (s.x + x * texel, s.y + 6.0 * texel);
+    let flicker = 1.0 + (g.time * 9.1).sin() * 0.08 + (g.time * 15.3).sin() * 0.05;
+    for (radius, alpha) in [(6.0, 0.1), (3.5, 0.16)] {
+        draw_circle(cx, cy, radius * texel * flicker, Color::new(1.0, 0.8, 0.4, alpha));
     }
 }
 
@@ -428,5 +685,29 @@ fn draw_death(g: &Game) {
         let dim = measure_text(text, None, size as u16, 1.0);
         shadow_text(text, (w - dim.width) * 0.5, y, size, color);
         y += size + 18.0;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Each new band met on the way down is no brighter than the ones before
+    /// it, and colour casts stay within what a tint can do.
+    #[test]
+    fn palettes_darken_with_depth_and_casts_only_darken() {
+        let (mut prev, mut seen) = (f32::MAX, Vec::new());
+        for depth in 0..=12 {
+            let theme = Theme::for_depth(depth);
+            let pal = palette(theme);
+            for k in [pal.floor, pal.wall, pal.moss, pal.water, pal.torch] {
+                assert!(k.iter().all(|&c| (0.0..=1.0).contains(&c)), "depth {depth}: cast {k:?} out of range");
+            }
+            if depth > 0 && !seen.contains(&theme) {
+                assert!(pal.ambient <= prev, "the {} is brighter than the bands above", theme.name());
+                prev = pal.ambient;
+                seen.push(theme);
+            }
+        }
     }
 }
