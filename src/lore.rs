@@ -57,6 +57,9 @@ const TIPS: &[[&str; 2]] = &[
     ["The deeper you go,", "the tougher they get."],
 ];
 
+/// The sign on the Warden's level, while the Warden still stands.
+pub const WARDEN_SIGN: &[&str] = &["THE WARDEN'S DOOR", "Something keeps the stair down", "It will not let you pass"];
+
 /// Lines painted into the void near the start of a level: a title, then a hint.
 pub fn level_sign(depth: i32, theme: &str) -> Vec<String> {
     let fixed: &[&str] = match depth {

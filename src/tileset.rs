@@ -41,9 +41,11 @@ pub const CHILD: usize = 31;
 pub const GUARD: usize = 32;
 pub const SWORD: usize = 33;
 pub const ARMOR: usize = 34;
-pub const GLOAMWING: usize = 35;
-pub const CRAGBACK: usize = 36;
-const COUNT: usize = 37;
+pub const WARDEN: usize = 35;
+pub const CLAPPER: usize = 36;
+pub const GLOAMWING: usize = 37;
+pub const CRAGBACK: usize = 38;
+const COUNT: usize = 39;
 
 pub const CUSTOM_PATH: &str = "assets/tileset.png";
 pub const CACHE_DIR: &str = "cache";
@@ -199,7 +201,7 @@ fn tint_cell(img: &mut Image, cell: usize, cast: [f32; 3]) {
 }
 
 #[rustfmt::skip]
-const ART: [(usize, [&str; 8]); 20] = [
+const ART: [(usize, [&str; 8]); 22] = [
     (STAIRS, [
         "dddddddd",
         "wwwwwwwd",
@@ -379,6 +381,26 @@ const ART: [(usize, [&str; 8]); 20] = [
         ".nnnnnn.",
         ".nnnnnn.",
         "..nnnn..",
+    ]),
+    (WARDEN, [
+        "..gggg.y",
+        ".ggkkgg.",
+        ".gkckcg.",
+        ".ggkkgg.",
+        "gdgggdgo",
+        "gggwgggn",
+        ".dgggd.n",
+        ".gggggg.",
+    ]),
+    (CLAPPER, [
+        "...gg...",
+        "..g..g..",
+        "...gg...",
+        "...dd...",
+        "...dg...",
+        "..dddg..",
+        ".ddddgd.",
+        "..dddd..",
     ]),
     (GLOAMWING, [
         "........",

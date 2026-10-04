@@ -23,9 +23,11 @@ pub enum Sfx {
     GloamwingDeath,
     CragbackDeath,
     Deflect,
+    WardenDeath,
     Alert,
     Coin,
     PotionPickup,
+    Clapper,
     Drink,
     LevelUp,
     Stairs,
@@ -39,7 +41,7 @@ pub enum Sfx {
     Denied,
 }
 
-pub const ALL_SFX: [Sfx; 27] = [
+pub const ALL_SFX: [Sfx; 29] = [
     Sfx::Step,
     Sfx::Splash,
     Sfx::Swing,
@@ -53,9 +55,11 @@ pub const ALL_SFX: [Sfx; 27] = [
     Sfx::GloamwingDeath,
     Sfx::CragbackDeath,
     Sfx::Deflect,
+    Sfx::WardenDeath,
     Sfx::Alert,
     Sfx::Coin,
     Sfx::PotionPickup,
+    Sfx::Clapper,
     Sfx::Drink,
     Sfx::LevelUp,
     Sfx::Stairs,
@@ -86,9 +90,11 @@ impl Sfx {
             Sfx::GloamwingDeath => "death_gloamwing",
             Sfx::CragbackDeath => "death_cragback",
             Sfx::Deflect => "deflect",
+            Sfx::WardenDeath => "death_warden",
             Sfx::Alert => "alert",
             Sfx::Coin => "coin",
             Sfx::PotionPickup => "potion_pickup",
+            Sfx::Clapper => "clapper",
             Sfx::Drink => "drink",
             Sfx::LevelUp => "level_up",
             Sfx::Stairs => "stairs",
@@ -112,7 +118,8 @@ impl Sfx {
             Sfx::Hit | Sfx::Deflect | Sfx::Drink | Sfx::Stairs | Sfx::Rope | Sfx::Purchase => 0.6,
             Sfx::RatDeath | Sfx::SlimeDeath | Sfx::GoblinDeath | Sfx::GloamwingDeath | Sfx::CragbackDeath => 0.6,
             // Bony clatter and sharp crits are spiky and level quieter, so they sit higher.
-            Sfx::SkeletonDeath => 0.9,
+            Sfx::SkeletonDeath | Sfx::WardenDeath => 0.9,
+            Sfx::Clapper => 0.7,
             Sfx::Hurt | Sfx::LevelUp => 0.75,
             Sfx::Crit => 1.0,
             Sfx::PlayerDeath => 0.9,
@@ -123,9 +130,8 @@ impl Sfx {
     /// catalogued sound isn't silent before it has been generated.
     pub fn stand_in(self) -> Option<Sfx> {
         match self {
-            Sfx::GloamwingDeath => Some(Sfx::RatDeath),
-            Sfx::CragbackDeath => Some(Sfx::SkeletonDeath),
-            Sfx::Deflect => Some(Sfx::Hit),
+            Sfx::WardenDeath => Some(Sfx::SkeletonDeath),
+            Sfx::Clapper => Some(Sfx::Coin),
             _ => None,
         }
     }

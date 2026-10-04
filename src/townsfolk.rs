@@ -10,8 +10,8 @@
 
 use crate::tileset as ts;
 
-/// Story events. Not reachable in play yet: they exist so townsfolk can react
-/// once the matching content (a recoverable bell clapper, a Warden boss) lands.
+/// Story events. Laying the Warden to rest (at `game::WARDEN_DEPTH`) drops the
+/// bell clapper; picking it up is the second milestone.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Milestone {
     /// Recovered the clapper of the abbey's silent bell.
@@ -162,7 +162,10 @@ pub const ALL: [Townsperson; 5] = [
             },
             Topic {
                 when: When::Milestone(Milestone::WardenLaidToRest),
-                greetings: &["The Warden, gone! Everything's half price. No, I'm joking. Ten percent. For you."],
+                greetings: &[
+                    "The Warden, gone! Everything's half price. No, I'm joking. Ten percent. For you.",
+                    "The whole town's talking about the Warden. Come in, come in. Mind the crates, I'm celebrating.",
+                ],
                 choices: &[SHOP, BYE],
                 nodes: &[],
             },
@@ -224,6 +227,7 @@ pub const ALL: [Townsperson; 5] = [
                 when: When::Milestone(Milestone::BellClapperFound),
                 greetings: &[
                     "Is that... the clapper of the great bell? Bring it to the tower. Let Hollowmere hear its voice again.",
+                    "Three hundred years that iron gave the bell its voice, and you carried it up out of the dark. Bring it to the tower, lamplighter.",
                 ],
                 choices: &[],
                 nodes: &[],
@@ -280,7 +284,10 @@ pub const ALL: [Townsperson; 5] = [
             },
             Topic {
                 when: When::Milestone(Milestone::WardenLaidToRest),
-                greetings: &["The Warden's done for? Then the watch salutes you. Both of us."],
+                greetings: &[
+                    "The Warden's done for? Then the watch salutes you. Both of us.",
+                    "Laid the Warden to rest, did you? Knew you had it in you. Mostly.",
+                ],
                 choices: &[],
                 nodes: &[],
             },
@@ -318,6 +325,15 @@ pub const ALL: [Townsperson; 5] = [
                 greetings: &[
                     "Depth {deepest}! I've never even been to the bottom of the well.",
                     "The well's stopped humming since you went that deep. Coincidence? I think not.",
+                ],
+                choices: &[choice("Bye, Pell.", Goto::End)],
+                nodes: &[],
+            },
+            Topic {
+                when: When::Milestone(Milestone::WardenLaidToRest),
+                greetings: &[
+                    "They say you put the Warden down. I once put down a goose. It's not the same, I know.",
+                    "The Warden! Clover would have been proud of you. She was a very proud sheep.",
                 ],
                 choices: &[choice("Bye, Pell.", Goto::End)],
                 nodes: &[],
@@ -365,6 +381,18 @@ pub const ALL: [Townsperson; 5] = [
                 greetings: &["Pell says you've been down {deepest} whole floors! Is the bottom made of gold?"],
                 choices: &[choice("Not that I've seen.", Goto::Node(0))],
                 nodes: &[Node { text: "Keep looking. It's probably at the very bottom.", choices: &[] }],
+            },
+            Topic {
+                when: When::Milestone(Milestone::BellClapperFound),
+                greetings: &[
+                    "Is that the bell's tongue? It's not shiny. It's better than shiny.",
+                    "Can I hold it? I won't drop it. Probably.",
+                ],
+                choices: &[choice("Just for a moment.", Goto::Node(0)), choice("Not this one, Wren.", Goto::Node(1))],
+                nodes: &[
+                    Node { text: "It's so heavy! How did you carry it all the way up?", choices: &[] },
+                    Node { text: "Then you still owe me something shiny. You promised.", choices: &[] },
+                ],
             },
         ],
     },

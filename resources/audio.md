@@ -54,7 +54,7 @@ sound:
    sounds download as MP3 only).
 
 **Budget:** the free plan has 10,000 credits a month. At the durations below, one pass over
-all 27 effects costs about 1,000 credits and the three 30-second loops about 3,600, leaving
+all 28 effects costs about 1,150 credits and the three 30-second loops about 3,600, leaving
 roughly half the month's credits for retries. Prices are as published by ElevenLabs at the
 time of writing; check the app if they've changed.
 
@@ -97,6 +97,7 @@ Every prompt below already ends with the right exclusions, so paste it as is.
 | `death_gloamwing` | 1 s |  | A large cave bat's thin, piercing dying shriek and a last leathery flutter of wings, then a soft thump on dirt. No music. |
 | `death_cragback` | 1.5 s |  | A heavy armored cave creature collapsing: a deep stony crunch and grinding plates, then a slow scrape of claws settling on rock. No voice, no music. |
 | `deflect` | 0.5 s | 2 takes | A blade glancing off a hard stony shell: a dull, gritty clack with a short scrape and no ring. No voice, no music. |
+| `death_warden` | 2.5 s |  | A huge robed figure collapsing in a stone crypt: a long, hollow, rattling exhale, then heavy cloth, old bones and iron crumpling onto flagstones, and a deep settling silence. Dark and weighty. No words, no bells, no music. |
 | `player_death` | 3 s |  | A somber, low descending drone with a faint last exhaled breath, fading into silence. Dark and final. No bells, no melody, no words. |
 
 ## Items and progress
@@ -105,6 +106,7 @@ Every prompt below already ends with the right exclusions, so paste it as is.
 | --- | --- | --- | --- |
 | `coin` | 0.5 s | 2 takes | A few old coins clinking together as they are scooped into a leather purse. No music. |
 | `potion_pickup` | 0.5 s |  | A small glass vial clinking softly against another as it's tucked into a pouch. No music. |
+| `clapper` | 1 s |  | A heavy iron object lifted from a stone floor with effort: a dull, low scrape and clank, no resonance. No ringing, no bells, no chimes, no music. |
 | `drink` | 1.5 s |  | Pulling the cork from a small glass bottle, one quick gulp, then a soft relieved exhale. Gender-neutral, no words, no music. |
 | `level_up` | 1.5 s |  | A warm, rising shimmer like a lantern flame flaring brighter, uplifting and soft. No bells, no chimes, no melody. |
 
@@ -126,8 +128,9 @@ Every prompt below already ends with the right exclusions, so paste it as is.
 | `purchase` | 1 s |  | Coins counted onto a wooden shop counter, then a small cloth sack set down with a soft clunk. No music. |
 | `denied` | 0.5 s |  | A short, low wooden thud, like a palm pressed flat on a counter in refusal. No music. |
 
-Until `death_gloamwing`, `death_cragback` and `deflect` have files, the game plays `death_rat`,
-`death_skeleton` and `hit` in their place (`Sfx::stand_in` in `src/sounds.rs`).
+A sound with no files yet plays a stand-in from `Sfx::stand_in` in `src/sounds.rs`
+(currently `death_skeleton` for `death_warden` and `coin` for `clapper`); remove the stand-in
+once the real files are in.
 
 The game trims trailing silence, so short sounds like `ui_move` can be generated at
 0.5 seconds and still play as a quick click.
