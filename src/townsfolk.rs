@@ -84,7 +84,9 @@ pub struct Townsperson {
     pub name: &'static str,
     pub role: &'static str,
     pub sprite: usize,
-    /// How far they stroll from home, in tiles (0 = stays put).
+    /// How far they shuffle from home, in tiles (0 = stays put). Anyone with
+    /// something to say stays within a step of home and holds still while the
+    /// player is near, so nobody has to be chased down for a word.
     pub wander: i32,
     pub topics: &'static [Topic],
 }
@@ -187,7 +189,7 @@ pub const ALL: [Townsperson; 5] = [
         name: "Brother Edric",
         role: "Last of the abbey",
         sprite: ts::ELDER,
-        wander: 2,
+        wander: 0,
         topics: &[
             Topic {
                 when: When::FirstVisit,
@@ -262,7 +264,7 @@ pub const ALL: [Townsperson; 5] = [
         name: "Captain Hask",
         role: "Retired watch captain",
         sprite: ts::GUARD,
-        wander: 1,
+        wander: 0,
         topics: &[
             Topic {
                 when: When::FirstVisit,
@@ -330,7 +332,7 @@ pub const ALL: [Townsperson; 5] = [
         name: "Pell",
         role: "Farmer",
         sprite: ts::VILLAGER,
-        wander: 4,
+        wander: 1,
         topics: &[
             Topic {
                 when: When::FirstVisit,
@@ -386,7 +388,7 @@ pub const ALL: [Townsperson; 5] = [
         name: "Wren",
         role: "Curious child",
         sprite: ts::CHILD,
-        wander: 4,
+        wander: 1,
         topics: &[
             Topic {
                 when: When::FirstVisit,
@@ -447,6 +449,57 @@ pub const ALL: [Townsperson; 5] = [
             },
         ],
     },
+];
+
+// ------------------------------------------------------------- passers-by
+
+/// Folk going about their business, who keep the town moving. They have no
+/// conversation: walking into one swaps places with them, with a remark.
+pub struct Passerby {
+    pub sprite: usize,
+    /// Grazes around the pasture rather than walking between errands.
+    pub grazes: bool,
+    /// Seconds between steps.
+    pub pace: f32,
+    /// What the log says when the player walks into them; one at random.
+    pub remarks: &'static [&'static str],
+}
+
+const SHEEP: Passerby = Passerby {
+    sprite: ts::SHEEP,
+    grazes: true,
+    pace: 1.6,
+    remarks: &[
+        "The sheep bleats and shuffles out of your way.",
+        "The sheep gives you a long, suspicious look, then moves.",
+        "The sheep steps aside without looking up from the grass.",
+    ],
+};
+
+/// Who walks the town, in spawn order.
+pub const PASSERSBY: [Passerby; 4] = [
+    Passerby {
+        sprite: ts::WOODCUTTER,
+        grazes: false,
+        pace: 0.55,
+        remarks: &[
+            "The woodcutter steps aside. \"Lamplighter.\"",
+            "The woodcutter nods. \"Bring the light back up with you.\"",
+            "The woodcutter shifts his axe. \"Forest's quiet tonight. Too quiet.\"",
+        ],
+    },
+    Passerby {
+        sprite: ts::WASHERWOMAN,
+        grazes: false,
+        pace: 0.65,
+        remarks: &[
+            "The washerwoman swings her basket past you. \"Evening, lamplighter.\"",
+            "The washerwoman tuts. \"Mind my linen, it's only just dry.\"",
+            "The washerwoman squeezes by. \"Can't stop. The well won't draw itself.\"",
+        ],
+    },
+    SHEEP,
+    SHEEP,
 ];
 
 // ------------------------------------------------------------------ the shop
@@ -543,6 +596,20 @@ mod tests {
             assert!(matches!(person.topics[0].when, When::FirstVisit), "{}", person.name);
             assert!(person.topics.iter().any(|t| matches!(t.when, When::Returning)), "{}", person.name);
             assert!(person.topics.iter().any(|t| matches!(t.when, When::Deepest(_))), "{}", person.name);
+        }
+    }
+
+    #[test]
+    fn talkers_stay_close_to_home() {
+        for person in &ALL {
+            assert!(person.wander <= 1, "{} wanders off", person.name);
+        }
+    }
+
+    #[test]
+    fn passersby_have_something_to_say() {
+        for p in &PASSERSBY {
+            assert!(!p.remarks.is_empty() && p.pace > 0.0);
         }
     }
 
