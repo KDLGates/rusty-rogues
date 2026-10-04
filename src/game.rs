@@ -53,9 +53,11 @@ pub enum Kind {
     Slime,
     Goblin,
     Skeleton,
+    Gloamwing,
+    Cragback,
 }
 
-const MONSTERS: [Kind; 4] = [Kind::Rat, Kind::Slime, Kind::Goblin, Kind::Skeleton];
+const MONSTERS: [Kind; 6] = [Kind::Rat, Kind::Slime, Kind::Goblin, Kind::Skeleton, Kind::Gloamwing, Kind::Cragback];
 
 pub struct Stats {
     pub name: &'static str,
@@ -81,8 +83,20 @@ impl Kind {
             Kind::Slime => Stats { name: "slime", sprite: ts::SLIME, hp: 10, atk: (2, 3), move_delay: 0.55, attack_delay: 1.0, sight: 5, xp: 2, min_depth: 1, weight: 3 },
             Kind::Goblin => Stats { name: "goblin", sprite: ts::GOBLIN, hp: 9, atk: (2, 4), move_delay: 0.3, attack_delay: 0.75, sight: 8, xp: 3, min_depth: 2, weight: 3 },
             Kind::Skeleton => Stats { name: "skeleton", sprite: ts::SKELETON, hp: 15, atk: (3, 6), move_delay: 0.36, attack_delay: 0.9, sight: 9, xp: 5, min_depth: 3, weight: 3 },
+            Kind::Gloamwing => Stats { name: "gloamwing", sprite: ts::GLOAMWING, hp: 12, atk: (3, 6), move_delay: 0.15, attack_delay: 0.8, sight: 10, xp: 6, min_depth: 6, weight: 3 },
+            Kind::Cragback => Stats { name: "cragback", sprite: ts::CRAGBACK, hp: 28, atk: (5, 9), move_delay: 0.5, attack_delay: 1.2, sight: 6, xp: 10, min_depth: 8, weight: 2 },
         };
         s
+    }
+
+    /// Damage its hide or shell turns from every blow it takes (a hit always does at least 1).
+    fn shell(self) -> i32 {
+        if self == Kind::Cragback { 2 } else { 0 }
+    }
+
+    /// Darts back out of reach after each bite, so it has to be caught as it comes in.
+    fn flits(self) -> bool {
+        self == Kind::Gloamwing
     }
 
     fn death_sound(self) -> Sfx {
@@ -90,6 +104,8 @@ impl Kind {
             Kind::Slime => Sfx::SlimeDeath,
             Kind::Goblin => Sfx::GoblinDeath,
             Kind::Skeleton => Sfx::SkeletonDeath,
+            Kind::Gloamwing => Sfx::GloamwingDeath,
+            Kind::Cragback => Sfx::CragbackDeath,
             Kind::Rat | Kind::Player => Sfx::RatDeath,
         }
     }
@@ -98,6 +114,7 @@ impl Kind {
         match self {
             Kind::Slime => Color::from_rgba(100, 200, 90, 255),
             Kind::Skeleton => Color::from_rgba(230, 230, 220, 255),
+            Kind::Cragback => Color::from_rgba(120, 112, 96, 255),
             _ => Color::from_rgba(190, 30, 40, 255),
         }
     }
@@ -240,7 +257,8 @@ pub enum Ware {
     Gear(usize),
 }
 
-pub const WARES: [Ware; 5] = [Ware::Potion, Ware::Gear(0), Ware::Gear(1), Ware::Gear(2), Ware::Gear(3)];
+pub const WARES: [Ware; 7] =
+    [Ware::Potion, Ware::Gear(0), Ware::Gear(1), Ware::Gear(2), Ware::Gear(3), Ware::Gear(4), Ware::Gear(5)];
 
 impl Ware {
     pub fn name(self) -> &'static str {
@@ -914,9 +932,8 @@ impl Game {
         }
         let crit = a == 0 && self.rng.chance(0.12);
         let mut dmg = self.rng.range(lo, hi + 1) * if crit { 2 } else { 1 };
-        if t == 0 {
-            dmg = (dmg - self.gear_bonus(Slot::Armor)).max(1);
-        }
+        let block = if t == 0 { self.gear_bonus(Slot::Armor) } else { self.actors[t].kind.shell() };
+        dmg = (dmg - block).max(1);
         let dir = (self.actors[t].pos - self.actors[a].pos).as_vec2();
         self.actors[a].bump = dir * 0.35;
         if a == 0 {
@@ -925,6 +942,7 @@ impl Game {
         match (t == 0, crit) {
             (true, _) => self.sound(Sfx::Hurt),
             (false, true) => self.sound_at(Sfx::Crit, self.actors[t].pos),
+            (false, false) if block > 0 => self.sound_at(Sfx::Deflect, self.actors[t].pos),
             (false, false) => self.sound_at(Sfx::Hit, self.actors[t].pos),
         }
 
@@ -1027,6 +1045,9 @@ impl Game {
 
             if alert {
                 if to_player.abs().max_element() <= 1 && self.try_act(i, to_player) {
+                    if self.actors[i].kind.flits() {
+                        self.flit_away(i);
+                    }
                     continue;
                 }
                 if let Some(step) = self.flow_step(pos)
@@ -1042,6 +1063,29 @@ impl Game {
                 }
                 self.actors[i].cooldown = stats.move_delay + 0.4 + self.rng.f32() * 1.6;
             }
+        }
+    }
+
+    /// Steps monster `i` to the free neighbouring tile furthest from the player,
+    /// without spending any of the recovery its attack just started.
+    fn flit_away(&mut self, i: usize) {
+        let pos = self.actors[i].pos;
+        let mut best_v = self.flow[self.map.idx(pos)];
+        let mut best = None;
+        for d in DIRS8 {
+            let to = pos + d;
+            if self.map.can_step(pos, d) && self.occupant(to).is_none() && self.map.tile(to) != Tile::Water {
+                let v = self.flow[self.map.idx(to)];
+                if v > best_v {
+                    best_v = v;
+                    best = Some(d);
+                }
+            }
+        }
+        if let Some(d) = best {
+            let a = &mut self.actors[i];
+            a.pos += d;
+            a.step_speed = d.as_vec2().length() / a.kind.stats().move_delay;
         }
     }
 
@@ -1314,6 +1358,70 @@ mod tests {
             g.attack(1, 0);
             assert_eq!(before - g.actors[0].hp, 1);
         }
+    }
+
+    #[test]
+    fn cavern_monsters_wait_for_their_depths() {
+        let mut g = Game::new(5);
+        let seen = |g: &mut Game, depth: i32| {
+            g.depth = depth;
+            (0..400).map(|_| g.pick_monster()).collect::<Vec<Kind>>()
+        };
+        let shallow = seen(&mut g, 5);
+        assert!(!shallow.iter().any(|k| matches!(k, Kind::Gloamwing | Kind::Cragback)));
+        let six = seen(&mut g, 6);
+        assert!(six.contains(&Kind::Gloamwing) && !six.contains(&Kind::Cragback));
+        let eight = seen(&mut g, 8);
+        assert!(eight.contains(&Kind::Gloamwing) && eight.contains(&Kind::Cragback));
+    }
+
+    #[test]
+    fn the_cragback_shell_turns_blows() {
+        let mut g = duel(Kind::Cragback, 1);
+        g.actors[1].hp = 1000;
+        g.actors[0].atk = (5, 5);
+        for _ in 0..20 {
+            let before = g.actors[1].hp;
+            g.sounds.clear();
+            g.attack(0, 1);
+            let dealt = before - g.actors[1].hp;
+            assert!(dealt == 3 || dealt == 8, "a 5 (or 10 on a crit) less the shell's 2, got {dealt}");
+            assert!(g.sounds.iter().any(|&(s, _)| s == if dealt == 3 { Sfx::Deflect } else { Sfx::Crit }));
+        }
+        g.actors[0].atk = (1, 1);
+        g.attack(0, 1);
+        assert!(g.actors[1].hp < 1000 - 3, "even a feeble blow does 1 damage");
+    }
+
+    #[test]
+    fn gloamwings_dart_away_after_biting() {
+        let mut g = duel(Kind::Gloamwing, 1);
+        let mut bites = 0;
+        for _ in 0..(6.0 / DT) as usize {
+            let hp = g.actors[0].hp;
+            g.update(DT, &Input::default());
+            if g.actors[0].hp < hp {
+                bites += 1;
+                let gap = (g.actors[1].pos - g.actors[0].pos).abs().max_element();
+                assert!(gap >= 2, "still in reach after biting");
+            }
+            g.actors[0].hp = g.actors[0].max_hp; // Outlast it.
+        }
+        assert!(bites >= 2, "the gloamwing should keep coming back ({bites} bites)");
+    }
+
+    #[test]
+    fn the_third_tier_follows_steel() {
+        let mut g = Game::new(3);
+        g.gold = 1000;
+        let silvered = Ware::Gear(4);
+        assert_eq!(silvered.name(), "Silvered Sword");
+        assert_eq!(g.stock(silvered), Stock::Locked("Steel Sword"));
+        assert_eq!(g.stock(Ware::Gear(5)), Stock::Locked("Chainmail"));
+        for i in [0, 2, 4, 1, 3, 5] {
+            assert!(g.buy(Ware::Gear(i)).is_ok(), "{}", Ware::Gear(i).name());
+        }
+        assert_eq!((g.gear_bonus(Slot::Weapon), g.gear_bonus(Slot::Armor)), (6, 3));
     }
 
     /// Signs should float over darkness on the opening screen, clear of the

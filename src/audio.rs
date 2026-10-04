@@ -80,7 +80,7 @@ impl Audio {
 
     /// Plays an effect at `gain` (0 to 1, e.g. quieter when far away).
     pub fn play(&self, sfx: Sfx, gain: f32, settings: &Settings) {
-        let Some(takes) = self.sfx.get(&sfx) else { return };
+        let Some(takes) = self.sfx.get(&sfx).or_else(|| self.sfx.get(&sfx.stand_in()?)) else { return };
         let volume = gain * sfx.volume() * settings.sfx_level();
         if volume > 0.0 {
             play_sound(&takes[gen_range(0, takes.len())], PlaySoundParams { looped: false, volume });

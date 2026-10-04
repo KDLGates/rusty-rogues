@@ -62,6 +62,8 @@ below), **deepest depth reached** (2, 5, 8 so far), then **story milestones**.
 | Slime | Slow and tough; green ichor. |
 | Goblin | Appears from depth 2. Older things "crept up out of the deep". |
 | Skeleton | Appears from depth 3. The wardens' risen charges. Hits hard. |
+| Gloamwing | Appears from depth 6. A big, pale cave bat from below the stonework. Bites and darts back out of reach, so it must be struck as it comes in. |
+| Cragback | Appears from depth 8. A slow, hulking crawler of the deep caverns whose stony shell turns 2 damage from every blow. Hits very hard. |
 
 Monsters grow tougher with depth. They notice the lamplighter by sight and lose the trail
 a few seconds after line of sight breaks. They never fight each other.
@@ -79,10 +81,11 @@ a few seconds after line of sight breaks. They never fight each other.
 
 - **Gold** is found below and spent in town. The lamplighter starts with 35.
 - **Healing potions** restore 40% of health.
-- **Gear tiers** must be bought in order: Iron Sword (+2 damage) then Steel Sword (+4);
-  Leather Armor (blocks 1) then Chainmail (blocks 2). The starting kit is a "lamp-hook"
-  and "work clothes". Further tiers should continue the material ladder (for example
-  silvered or warden-forged) and fit the setting.
+- **Gear tiers** must be bought in order: Iron Sword (+2 damage), Steel Sword (+4), then
+  Silvered Sword (+6); Leather Armor (blocks 1), Chainmail (blocks 2), then Warden-forged
+  Plate (blocks 3), made to the grave-wardens' old pattern. The starting kit is a
+  "lamp-hook" and "work clothes". Further tiers should continue the material ladder and fit
+  the setting.
 
 ## Story milestones (planned, not yet in play)
 
