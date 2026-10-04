@@ -1,0 +1,400 @@
+//! Drawing: world (terrain, items, actors, effects) and the HUD.
+
+use crate::game::{
+    Game, ItemKind, SIGN_BODY, SIGN_BODY_LINE, SIGN_TITLE, SIGN_TITLE_LINE, TEXT_LIFE,
+};
+use crate::menu::Settings;
+use crate::townsfolk::Slot;
+use crate::map::{Theme, Tile};
+use crate::tileset::{self as ts, TILE, Tileset};
+use macroquad::prelude::*;
+
+/// Maps world positions (tile units) to screen pixels.
+struct View {
+    origin: Vec2,
+    tpx: f32,
+    zoom: f32,
+}
+
+impl View {
+    fn at(&self, p: Vec2) -> Vec2 {
+        (self.origin + p * self.tpx).round()
+    }
+}
+
+const REMEMBERED: Color = Color::new(0.16, 0.17, 0.26, 1.0);
+
+pub fn draw(g: &Game, tiles: &Tileset, settings: &Settings) {
+    clear_background(Color::from_rgba(10, 9, 14, 255));
+    let tpx = TILE * settings.zoom;
+    let screen = vec2(screen_width(), screen_height());
+    let shake = if g.shake > 0.0 && settings.screen_shake {
+        vec2((g.time * 91.0).sin(), (g.time * 73.0).cos()) * g.shake * 12.0
+    } else {
+        Vec2::ZERO
+    };
+    let view = View {
+        origin: (screen * 0.5 - (g.camera + 0.5) * tpx + shake).round(),
+        tpx,
+        zoom: settings.zoom,
+    };
+
+    draw_terrain(g, tiles, &view);
+    draw_sign(g, &view);
+    draw_items(g, tiles, &view);
+    draw_townsfolk(g, tiles, &view);
+    draw_actors(g, tiles, &view);
+    draw_effects(g, &view);
+    draw_hud(g);
+    if settings.minimap {
+        draw_minimap(g);
+    }
+    if g.dead {
+        draw_death(g);
+    }
+}
+
+/// Torch light falloff around the player, with a little flicker. Town is lit
+/// by lanterns and windows, so it never gets as dark.
+fn light(g: &Game, p: Vec2) -> f32 {
+    let flicker = (g.time * 7.3).sin() * 0.12 + (g.time * 12.7).sin() * 0.08;
+    let radius = g.light_radius() as f32 + 0.5 + flicker;
+    let d = (p - g.player().draw).length();
+    let ambient = if g.depth == 0 { 0.6 } else { 0.25 };
+    ambient + (1.0 - ambient) * (1.0 - (d / radius).powi(2)).clamp(0.0, 1.0)
+}
+
+fn remembered(g: &Game) -> Color {
+    if g.depth == 0 { Color::new(0.38, 0.4, 0.55, 1.0) } else { REMEMBERED }
+}
+
+fn torch(l: f32) -> Color {
+    Color::new(l, l * 0.92, l * 0.8, 1.0)
+}
+
+/// The sprite for a tile, plus an optional overlay drawn on top of it.
+fn tile_sprites(g: &Game, p: IVec2) -> (usize, Option<usize>) {
+    let map = &g.map;
+    let v = map.variant[map.idx(p)] as usize;
+    let floor = if map.theme == Theme::Caverns { ts::FLOOR_DIRT + v } else { ts::FLOOR_STONE + v };
+    match map.tile(p) {
+        Tile::Tree => (ts::GRASS + v % 2, Some(ts::TREE)),
+        Tile::Door => (ts::WOOD, Some(ts::DOOR)),
+        Tile::StairsUp => (floor, Some(ts::STAIRS_UP)),
+        _ => (tile_sprite(g, p), None),
+    }
+}
+
+fn tile_sprite(g: &Game, p: IVec2) -> usize {
+    let map = &g.map;
+    let v = map.variant[map.idx(p)] as usize;
+    let cave = map.theme == Theme::Caverns;
+    match map.tile(p) {
+        Tile::Wall => {
+            // Walls with open space below show their front face.
+            let face = map.tile(p + ivec2(0, 1)) != Tile::Wall;
+            match (cave, face) {
+                (false, false) => ts::WALL_TOP_BRICK,
+                (false, true) => ts::WALL_FACE_BRICK,
+                (true, false) => ts::WALL_TOP_ROCK,
+                (true, true) => ts::WALL_FACE_ROCK,
+            }
+        }
+        Tile::Floor if cave => ts::FLOOR_DIRT + v,
+        Tile::Floor => ts::FLOOR_STONE + v,
+        Tile::Grass => ts::GRASS + v % 2,
+        Tile::Water => ts::WATER + ((g.time * 2.0) as usize + v) % 2,
+        Tile::Stairs => ts::STAIRS,
+        Tile::Wood | Tile::Door => ts::WOOD,
+        Tile::Tree => ts::GRASS + v % 2,
+        Tile::StairsUp => ts::FLOOR_STONE + v,
+    }
+}
+
+fn draw_terrain(g: &Game, tiles: &Tileset, v: &View) {
+    let map = &g.map;
+    let x0 = ((-v.origin.x / v.tpx).floor() as i32).max(0);
+    let y0 = ((-v.origin.y / v.tpx).floor() as i32).max(0);
+    let x1 = (((screen_width() - v.origin.x) / v.tpx).ceil() as i32).min(map.w - 1);
+    let y1 = (((screen_height() - v.origin.y) / v.tpx).ceil() as i32).min(map.h - 1);
+    for y in y0..=y1 {
+        for x in x0..=x1 {
+            let p = ivec2(x, y);
+            let i = map.idx(p);
+            if !map.explored[i] {
+                continue;
+            }
+            let tint = if map.visible[i] { torch(light(g, p.as_vec2())) } else { remembered(g) };
+            let s = v.at(p.as_vec2());
+            let (base, overlay) = tile_sprites(g, p);
+            tiles.draw(base, s.x, s.y, v.zoom, tint, false);
+            if let Some(top) = overlay {
+                tiles.draw(top, s.x, s.y, v.zoom, tint, false);
+            }
+            if map.tiles[i] == Tile::Wall {
+                draw_wall_edges(g, p, s, v, tint);
+            }
+        }
+    }
+}
+
+/// One-texel highlight on wall sides that border open ground, so wall masses
+/// stand out from the floor. The bottom side is covered by the wall face.
+fn draw_wall_edges(g: &Game, p: IVec2, s: Vec2, v: &View, tint: Color) {
+    let edge = match g.map.theme {
+        Theme::Crypt | Theme::Town => Color::from_rgba(118, 108, 130, 255),
+        Theme::Caverns => Color::from_rgba(128, 102, 82, 255),
+    };
+    let c = Color::new(edge.r * tint.r, edge.g * tint.g, edge.b * tint.b, 1.0);
+    let t = v.zoom;
+    if g.map.tile(p + ivec2(0, -1)).walkable() {
+        draw_rectangle(s.x, s.y, v.tpx, t, c);
+    }
+    if g.map.tile(p + ivec2(-1, 0)).walkable() {
+        draw_rectangle(s.x, s.y, t, v.tpx, c);
+    }
+    if g.map.tile(p + ivec2(1, 0)).walkable() {
+        draw_rectangle(s.x + v.tpx - t, s.y, t, v.tpx, c);
+    }
+}
+
+/// The level sign: text painted into the void near the start, anchored to the
+/// map so it scrolls and scales with the world. It fades in as the level opens.
+fn draw_sign(g: &Game, v: &View) {
+    let sign = &g.sign;
+    let fade = ((g.time - g.level_start) / 1.2).clamp(0.0, 1.0);
+    let min = v.at(sign.min.as_vec2());
+    let size = sign.size.as_vec2() * v.tpx;
+    if fade <= 0.0 || min.x > screen_width() || min.y > screen_height() || min.x + size.x < 0.0 || min.y + size.y < 0.0 {
+        return;
+    }
+
+    // Font sizes follow the zoom; shrink uniformly if a line would overflow.
+    let font = |i: usize| v.tpx * if i == 0 { SIGN_TITLE } else { SIGN_BODY };
+    let widest = sign
+        .lines
+        .iter()
+        .enumerate()
+        .map(|(i, l)| measure_text(l, None, font(i) as u16, 1.0).width)
+        .fold(0.0, f32::max);
+    let scale = ((size.x - 2.0 * v.tpx) / widest).min(1.0);
+    let line_h = |i: usize| font(i) * scale * if i == 0 { SIGN_TITLE_LINE } else { SIGN_BODY_LINE };
+    let total: f32 = (0..sign.lines.len()).map(line_h).sum();
+
+    let mut top = min.y + (size.y - total) / 2.0;
+    for (i, line) in sign.lines.iter().enumerate() {
+        let fs = font(i) * scale;
+        let w = measure_text(line, None, fs as u16, 1.0).width;
+        let x = (min.x + (size.x - w) / 2.0).round();
+        let baseline = (top + fs * 0.8).round();
+        let color = if i == 0 {
+            Color::new(0.93, 0.76, 0.45, 0.9 * fade)
+        } else {
+            Color::new(0.74, 0.71, 0.68, 0.75 * fade)
+        };
+        shadow_text(line, x, baseline, fs, color);
+        if i == 0 {
+            // A thin rule under the title.
+            let rule_w = w * 0.7;
+            let y = top + fs * SIGN_TITLE_LINE - fs * 0.25;
+            draw_rectangle(min.x + (size.x - rule_w) / 2.0, y, rule_w, (v.zoom * 0.5).max(1.0), Color::new(0.93, 0.76, 0.45, 0.35 * fade));
+        }
+        top += line_h(i);
+    }
+}
+
+fn draw_items(g: &Game, tiles: &Tileset, v: &View) {
+    for it in &g.items {
+        if !g.map.is_visible(it.pos) {
+            continue;
+        }
+        let phase = g.time * 3.0 + (it.pos.x * 7 + it.pos.y) as f32;
+        let bob = (phase.sin() * 0.5).round() / TILE; // One texel up/down.
+        let s = v.at(it.pos.as_vec2() + vec2(0.0, bob));
+        let sprite = match it.kind {
+            ItemKind::Potion => ts::POTION,
+            ItemKind::Gold(_) => ts::GOLD,
+        };
+        tiles.draw(sprite, s.x, s.y, v.zoom, torch(light(g, it.pos.as_vec2())), false);
+    }
+}
+
+fn draw_shadow(s: Vec2, v: &View) {
+    draw_ellipse(s.x + v.tpx * 0.5, s.y + v.tpx * 0.92, v.tpx * 0.32, v.tpx * 0.1, 0.0, Color::new(0.0, 0.0, 0.0, 0.35));
+}
+
+/// Townsfolk, with name tags once the player is close.
+fn draw_townsfolk(g: &Game, tiles: &Tileset, v: &View) {
+    let size = (v.zoom * 3.5).max(14.0);
+    for n in &g.npcs {
+        if !g.map.is_visible(n.pos) {
+            continue;
+        }
+        let s = v.at(n.draw);
+        draw_shadow(s, v);
+        tiles.draw(n.person().sprite, s.x, s.y, v.zoom, torch(light(g, n.draw).max(0.7)), n.flip);
+        let near = (n.draw - g.player().draw).length();
+        if near < 4.5 {
+            let alpha = ((4.5 - near) / 1.5).clamp(0.0, 1.0);
+            let name = n.person().name;
+            let w = measure_text(name, None, size as u16, 1.0).width;
+            shadow_text(name, (s.x + (v.tpx - w) / 2.0).round(), s.y - v.zoom * 2.0, size, Color::new(0.95, 0.85, 0.6, alpha));
+        }
+    }
+}
+
+fn draw_actors(g: &Game, tiles: &Tileset, v: &View) {
+    // Reverse so the player (index 0) is drawn on top.
+    for (i, a) in g.actors.iter().enumerate().rev() {
+        if i != 0 && !g.map.is_visible(a.pos) {
+            continue;
+        }
+        let s = v.at(a.draw + a.bump);
+        draw_shadow(s, v);
+        let tint = if a.flash > 0.0 {
+            Color::new(1.0, 0.25, 0.25, 1.0)
+        } else if i == 0 && g.dead {
+            Color::new(0.45, 0.1, 0.1, 1.0)
+        } else {
+            torch(light(g, a.draw).max(0.6))
+        };
+        tiles.draw(a.kind.stats().sprite, s.x, s.y, v.zoom, tint, a.flip);
+
+        if i != 0 && a.hp < a.max_hp {
+            let w = v.tpx * 0.75;
+            let h = v.zoom.max(2.0);
+            let (x, y) = (s.x + (v.tpx - w) * 0.5, s.y - h * 1.5);
+            draw_rectangle(x, y, w, h, Color::new(0.1, 0.0, 0.0, 0.8));
+            draw_rectangle(x, y, w * a.hp.max(0) as f32 / a.max_hp as f32, h, Color::new(0.9, 0.2, 0.2, 1.0));
+        }
+    }
+}
+
+fn draw_effects(g: &Game, v: &View) {
+    for p in &g.particles {
+        let s = v.at(p.pos);
+        let mut c = p.color;
+        c.a = (p.life / 0.3).min(1.0);
+        draw_rectangle(s.x, s.y, v.zoom, v.zoom, c);
+    }
+    let size = (v.zoom * 5.0).max(16.0);
+    for t in &g.texts {
+        let s = v.at(t.pos);
+        let dim = measure_text(&t.text, None, size as u16, 1.0);
+        let mut c = t.color;
+        c.a = 1.0 - (t.age / TEXT_LIFE).powi(2);
+        shadow_text(&t.text, s.x - dim.width * 0.5, s.y, size, c);
+    }
+}
+
+pub fn shadow_text(text: &str, x: f32, y: f32, size: f32, color: Color) {
+    draw_text(text, x + 2.0, y + 2.0, size, Color::new(0.0, 0.0, 0.0, color.a * 0.8));
+    draw_text(text, x, y, size, color);
+}
+
+fn bar(x: f32, y: f32, w: f32, h: f32, frac: f32, fill: Color) {
+    draw_rectangle(x, y, w, h, Color::new(0.08, 0.06, 0.1, 1.0));
+    draw_rectangle(x, y, w * frac.clamp(0.0, 1.0), h, fill);
+    draw_rectangle_lines(x, y, w, h, 1.0, Color::new(1.0, 1.0, 1.0, 0.25));
+}
+
+fn draw_hud(g: &Game) {
+    let p = g.player();
+    draw_rectangle(12.0, 12.0, 280.0, 132.0, Color::new(0.0, 0.0, 0.0, 0.6));
+
+    let hp_frac = p.hp.max(0) as f32 / p.max_hp as f32;
+    bar(24.0, 24.0, 256.0, 20.0, hp_frac, Color::from_rgba(200, 50, 60, 255));
+    shadow_text(&format!("HP {}/{}", p.hp.max(0), p.max_hp), 32.0, 39.0, 20.0, WHITE);
+
+    bar(24.0, 50.0, 256.0, 6.0, g.xp as f32 / g.xp_next() as f32, Color::from_rgba(230, 190, 70, 255));
+
+    let place = if g.depth == 0 { "Hollowmere".to_string() } else { format!("Depth {}  {}", g.depth, g.map.theme.name()) };
+    let bonus = g.gear_bonus(Slot::Weapon);
+    let lines = [
+        place,
+        format!("Lv {}   Gold {}   Potions {}", g.level, g.gold, g.potions),
+        format!("Atk {}-{}   Def {}", p.atk.0 + bonus, p.atk.1 + bonus, g.gear_bonus(Slot::Armor)),
+    ];
+    for (k, line) in lines.iter().enumerate() {
+        shadow_text(line, 24.0, 80.0 + k as f32 * 24.0, 22.0, LIGHTGRAY);
+    }
+
+    // Message log, newest at the bottom, fading out with age.
+    let h = screen_height();
+    for (k, m) in g.messages.iter().rev().enumerate() {
+        let fade = 1.0 - ((m.age - 6.0) / 2.0).clamp(0.0, 1.0);
+        if fade <= 0.0 {
+            continue;
+        }
+        let mut c = m.color;
+        c.a = fade * (1.0 - k as f32 * 0.12);
+        shadow_text(&m.text, 16.0, h - 20.0 - k as f32 * 24.0, 22.0, c);
+    }
+
+    let help = if g.depth == 0 {
+        "WASD/Arrows: move   Walk into people: talk   Space: use stairs   Esc: menu & help"
+    } else {
+        "WASD/Arrows: move & attack   Q: potion   Space: stairs / rope   Esc: menu & help"
+    };
+    let dim = measure_text(help, None, 16, 1.0);
+    draw_text(help, screen_width() - dim.width - 12.0, h - 10.0, 16.0, Color::new(1.0, 1.0, 1.0, 0.4));
+}
+
+fn draw_minimap(g: &Game) {
+    let map = &g.map;
+    let cell = 3.0;
+    let (w, h) = (map.w as f32 * cell, map.h as f32 * cell);
+    let (ox, oy) = (screen_width() - w - 12.0, 12.0);
+    draw_rectangle(ox - 4.0, oy - 4.0, w + 8.0, h + 8.0, Color::new(0.0, 0.0, 0.0, 0.6));
+    for i in 0..map.tiles.len() {
+        if !map.explored[i] {
+            continue;
+        }
+        let mut c = match map.tiles[i] {
+            Tile::Wall => Color::from_rgba(110, 100, 120, 255),
+            Tile::Floor => Color::from_rgba(55, 50, 62, 255),
+            Tile::Grass => Color::from_rgba(45, 75, 40, 255),
+            Tile::Water => Color::from_rgba(40, 70, 130, 255),
+            Tile::Stairs | Tile::StairsUp => Color::from_rgba(250, 210, 80, 255),
+            Tile::Tree => Color::from_rgba(28, 52, 30, 255),
+            Tile::Wood | Tile::Door => Color::from_rgba(96, 70, 48, 255),
+        };
+        if !map.visible[i] {
+            c = Color::new(c.r * 0.6, c.g * 0.6, c.b * 0.6, 1.0);
+        }
+        let p = map.pos(i);
+        draw_rectangle(ox + p.x as f32 * cell, oy + p.y as f32 * cell, cell, cell, c);
+    }
+    for n in &g.npcs {
+        let (x, y) = (ox + n.pos.x as f32 * cell, oy + n.pos.y as f32 * cell);
+        draw_rectangle(x - 1.0, y - 1.0, cell + 2.0, cell + 2.0, Color::from_rgba(120, 220, 230, 255));
+    }
+    for (i, a) in g.actors.iter().enumerate() {
+        if i == 0 || map.is_visible(a.pos) {
+            let c = if i == 0 { WHITE } else { RED };
+            let x = ox + a.pos.x as f32 * cell;
+            let y = oy + a.pos.y as f32 * cell;
+            draw_rectangle(x - 1.0, y - 1.0, cell + 2.0, cell + 2.0, c);
+        }
+    }
+}
+
+fn draw_death(g: &Game) {
+    let (w, h) = (screen_width(), screen_height());
+    draw_rectangle(0.0, 0.0, w, h, Color::new(0.05, 0.0, 0.0, 0.65));
+    let lines = [
+        ("YOU DIED", 72.0, RED),
+        (
+            &*format!("Depth {}  -  Level {}  -  {} gold  -  {} kills", g.depth, g.level, g.gold, g.kills),
+            26.0,
+            LIGHTGRAY,
+        ),
+        ("Press R to start a new run", 24.0, GRAY),
+    ];
+    let mut y = h * 0.42;
+    for (text, size, color) in lines {
+        let dim = measure_text(text, None, size as u16, 1.0);
+        shadow_text(text, (w - dim.width) * 0.5, y, size, color);
+        y += size + 18.0;
+    }
+}

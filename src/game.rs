@@ -1,0 +1,1265 @@
+//! Game state and the real-time simulation.
+//!
+//! Movement is grid-based but not turn-based: every actor has a cooldown that
+//! ticks down in real time, and acts (moves or attacks) whenever it reaches zero.
+
+use crate::fov;
+use crate::lore;
+use crate::map::{self, DIRS8, Map, Tile};
+use crate::rng::Rng;
+use crate::tileset as ts;
+use crate::townsfolk::{self, Choice, Goto, Milestone, Progress, Slot, Townsperson};
+use macroquad::prelude::*;
+
+pub const FOV_RADIUS: i32 = 9;
+/// Sight radius in town, which is lit by lanterns and windows.
+const TOWN_LIGHT: i32 = 18;
+const STARTING_GOLD: i32 = 35;
+pub const TEXT_LIFE: f32 = 0.9;
+const MAX_MESSAGES: usize = 6;
+const WATER_SLOWDOWN: f32 = 1.8;
+
+/// Level-sign font sizes and line heights, in tiles (shared with the renderer).
+pub const SIGN_TITLE: f32 = 1.0;
+pub const SIGN_BODY: f32 = 0.6;
+pub const SIGN_TITLE_LINE: f32 = 1.3;
+pub const SIGN_BODY_LINE: f32 = 1.4;
+/// Rough glyph advance as a fraction of font size, for sizing the sign's box.
+const GLYPH_W: f32 = 0.55;
+
+/// The opening screen at default zoom (1280x800 at 32px tiles), in tiles relative
+/// to the player, and the HUD panels within it that signs should avoid.
+const SIGN_VIEW: Rect = Rect { x: -20.0, y: -12.5, w: 40.0, h: 25.0 };
+const SIGN_KEEP_OUT: [Rect; 3] = [
+    Rect { x: -20.0, y: -12.5, w: 9.5, h: 4.75 }, // Stats panel, top left.
+    Rect { x: 12.5, y: -12.5, w: 7.5, h: 5.25 },  // Minimap, top right.
+    Rect { x: -20.0, y: 8.0, w: 14.0, h: 4.5 },   // Message log, bottom left.
+];
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Kind {
+    Player,
+    Rat,
+    Slime,
+    Goblin,
+    Skeleton,
+}
+
+const MONSTERS: [Kind; 4] = [Kind::Rat, Kind::Slime, Kind::Goblin, Kind::Skeleton];
+
+pub struct Stats {
+    pub name: &'static str,
+    pub sprite: usize,
+    pub hp: i32,
+    pub atk: (i32, i32),
+    /// Seconds per tile moved.
+    pub move_delay: f32,
+    /// Seconds of recovery after an attack.
+    pub attack_delay: f32,
+    pub sight: i32,
+    pub xp: i32,
+    pub min_depth: i32,
+    pub weight: i32,
+}
+
+impl Kind {
+    pub fn stats(self) -> Stats {
+        #[rustfmt::skip]
+        let s = match self {
+            Kind::Player => Stats { name: "you", sprite: ts::PLAYER, hp: 30, atk: (2, 5), move_delay: 0.13, attack_delay: 0.32, sight: FOV_RADIUS, xp: 0, min_depth: i32::MAX, weight: 0 },
+            Kind::Rat => Stats { name: "rat", sprite: ts::RAT, hp: 4, atk: (1, 2), move_delay: 0.2, attack_delay: 0.6, sight: 7, xp: 1, min_depth: 1, weight: 4 },
+            Kind::Slime => Stats { name: "slime", sprite: ts::SLIME, hp: 10, atk: (2, 3), move_delay: 0.55, attack_delay: 1.0, sight: 5, xp: 2, min_depth: 1, weight: 3 },
+            Kind::Goblin => Stats { name: "goblin", sprite: ts::GOBLIN, hp: 9, atk: (2, 4), move_delay: 0.3, attack_delay: 0.75, sight: 8, xp: 3, min_depth: 2, weight: 3 },
+            Kind::Skeleton => Stats { name: "skeleton", sprite: ts::SKELETON, hp: 15, atk: (3, 6), move_delay: 0.36, attack_delay: 0.9, sight: 9, xp: 5, min_depth: 3, weight: 3 },
+        };
+        s
+    }
+
+    fn blood(self) -> Color {
+        match self {
+            Kind::Slime => Color::from_rgba(100, 200, 90, 255),
+            Kind::Skeleton => Color::from_rgba(230, 230, 220, 255),
+            _ => Color::from_rgba(190, 30, 40, 255),
+        }
+    }
+}
+
+pub struct Actor {
+    pub kind: Kind,
+    /// Logical tile position.
+    pub pos: IVec2,
+    /// Smoothed position used for rendering, in tile units.
+    pub draw: Vec2,
+    pub hp: i32,
+    pub max_hp: i32,
+    pub atk: (i32, i32),
+    pub cooldown: f32,
+    pub alive: bool,
+    pub alert: bool,
+    /// Seconds since an alert monster last saw the player.
+    lost: f32,
+    /// Remaining time of the red hit flash.
+    pub flash: f32,
+    /// Attack lunge offset, decays to zero.
+    pub bump: Vec2,
+    pub flip: bool,
+}
+
+impl Actor {
+    fn new(kind: Kind, pos: IVec2, depth: i32) -> Self {
+        let s = kind.stats();
+        let bonus = if kind == Kind::Player { 0 } else { (depth - s.min_depth).max(0) };
+        let hp = s.hp + bonus * 2;
+        Self {
+            kind,
+            pos,
+            draw: pos.as_vec2(),
+            hp,
+            max_hp: hp,
+            atk: (s.atk.0 + bonus / 2, s.atk.1 + bonus / 2),
+            // Monsters get a grace period on spawn; the player can act at once.
+            cooldown: if kind == Kind::Player { 0.0 } else { 0.5 },
+            alive: true,
+            alert: false,
+            lost: 0.0,
+            flash: 0.0,
+            bump: Vec2::ZERO,
+            flip: false,
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum ItemKind {
+    Potion,
+    Gold(i32),
+}
+
+pub struct Item {
+    pub kind: ItemKind,
+    pub pos: IVec2,
+}
+
+/// World-space positions below are in tile units.
+pub struct FloatText {
+    pub pos: Vec2,
+    pub text: String,
+    pub color: Color,
+    pub age: f32,
+}
+
+pub struct Particle {
+    pub pos: Vec2,
+    pub vel: Vec2,
+    pub color: Color,
+    pub life: f32,
+}
+
+/// A resident of Hollowmere, walking about the town.
+pub struct Npc {
+    /// Index into `townsfolk::ALL`.
+    pub who: usize,
+    pub pos: IVec2,
+    pub draw: Vec2,
+    pub flip: bool,
+    home: IVec2,
+    timer: f32,
+}
+
+impl Npc {
+    pub fn person(&self) -> &'static Townsperson {
+        &townsfolk::ALL[self.who]
+    }
+}
+
+/// An open conversation (the UI lives in `talk.rs`).
+pub struct Talk {
+    /// Index into `townsfolk::ALL`.
+    pub who: usize,
+    pub topic: usize,
+    /// Which alternative greeting was picked.
+    pub greeting: usize,
+    /// `None` while showing the greeting, else the follow-up node.
+    pub node: Option<usize>,
+    pub shopping: bool,
+    pub selected: usize,
+    /// Outcome of the last purchase attempt: (message, succeeded).
+    pub notice: Option<(String, bool)>,
+}
+
+impl Talk {
+    pub fn person(&self) -> &'static Townsperson {
+        &townsfolk::ALL[self.who]
+    }
+
+    pub fn text(&self, deepest: i32) -> String {
+        let topic = &self.person().topics[self.topic];
+        let raw = match self.node {
+            None => topic.greetings[self.greeting],
+            Some(n) => topic.nodes[n].text,
+        };
+        townsfolk::fill(raw, deepest)
+    }
+
+    pub fn choices(&self) -> &'static [Choice] {
+        let topic = &self.person().topics[self.topic];
+        match self.node {
+            None => topic.choices,
+            Some(n) => topic.nodes[n].choices,
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Ware {
+    Potion,
+    /// Index into `townsfolk::GEAR`.
+    Gear(usize),
+}
+
+pub const WARES: [Ware; 5] = [Ware::Potion, Ware::Gear(0), Ware::Gear(1), Ware::Gear(2), Ware::Gear(3)];
+
+impl Ware {
+    pub fn name(self) -> &'static str {
+        match self {
+            Ware::Potion => "Healing Potion",
+            Ware::Gear(i) => townsfolk::GEAR[i].name,
+        }
+    }
+
+    pub fn blurb(self) -> &'static str {
+        match self {
+            Ware::Potion => "Restores 40% of your health. [Q] to drink.",
+            Ware::Gear(i) => townsfolk::GEAR[i].blurb,
+        }
+    }
+
+    pub fn price(self) -> i32 {
+        match self {
+            Ware::Potion => townsfolk::POTION_PRICE,
+            Ware::Gear(i) => townsfolk::GEAR[i].price,
+        }
+    }
+
+    pub fn sprite(self) -> usize {
+        match self {
+            Ware::Potion => ts::POTION,
+            Ware::Gear(i) if townsfolk::GEAR[i].slot == Slot::Weapon => ts::SWORD,
+            Ware::Gear(_) => ts::ARMOR,
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Stock {
+    Available,
+    Owned,
+    /// Needs the named lower tier first.
+    Locked(&'static str),
+    TooDear,
+}
+
+/// Text painted into the darkness near the start of a level, anchored to the map.
+pub struct Sign {
+    /// Top-left tile and size of the block of void the text is centered in.
+    pub min: IVec2,
+    pub size: IVec2,
+    /// A title line followed by smaller body lines.
+    pub lines: Vec<String>,
+}
+
+impl Sign {
+    fn place(map: &Map, depth: i32) -> Self {
+        let lines = lore::level_sign(depth, map.theme.name());
+        let full = Self::fit(map, lines.clone());
+        if !full.covers_floor(map) {
+            return full;
+        }
+        // Cramped start: fall back to just the title if that fits in the dark.
+        let title = Self::fit(map, lines[..1].to_vec());
+        if title.covers_floor(map) { full } else { title }
+    }
+
+    fn fit(map: &Map, lines: Vec<String>) -> Self {
+        let width = lines
+            .iter()
+            .enumerate()
+            .map(|(i, l)| l.chars().count() as f32 * GLYPH_W * if i == 0 { SIGN_TITLE } else { SIGN_BODY })
+            .fold(0.0, f32::max);
+        let height = SIGN_TITLE * SIGN_TITLE_LINE + (lines.len() - 1) as f32 * SIGN_BODY * SIGN_BODY_LINE;
+        // One tile of margin on every side.
+        let size = ivec2(width.ceil() as i32 + 2, height.ceil() as i32 + 2);
+        Self { min: map.find_void(map.start, size, SIGN_VIEW, &SIGN_KEEP_OUT), size, lines }
+    }
+
+    /// Whether any open ground lies under the text (margins excluded).
+    fn covers_floor(&self, map: &Map) -> bool {
+        (self.min.y + 1..self.min.y + self.size.y - 1)
+            .any(|y| (self.min.x + 1..self.min.x + self.size.x - 1).any(|x| map.tile(ivec2(x, y)).walkable()))
+    }
+}
+
+/// One frame of player intent, decoupled from the keyboard so the simulation
+/// can be driven by tests.
+#[derive(Clone, Copy, Default)]
+pub struct Input {
+    pub dir: IVec2,
+    pub quaff: bool,
+    pub descend: bool,
+    pub restart: bool,
+}
+
+impl Input {
+    pub fn read() -> Self {
+        let down = |keys: &[KeyCode]| keys.iter().any(|&k| is_key_down(k));
+        let pressed = |keys: &[KeyCode]| keys.iter().any(|&k| is_key_pressed(k));
+        let mut dir = IVec2::ZERO;
+        if down(&[KeyCode::W, KeyCode::Up, KeyCode::Kp8, KeyCode::Kp7, KeyCode::Kp9]) {
+            dir.y -= 1;
+        }
+        if down(&[KeyCode::S, KeyCode::Down, KeyCode::Kp2, KeyCode::Kp1, KeyCode::Kp3]) {
+            dir.y += 1;
+        }
+        if down(&[KeyCode::A, KeyCode::Left, KeyCode::Kp4, KeyCode::Kp7, KeyCode::Kp1]) {
+            dir.x -= 1;
+        }
+        if down(&[KeyCode::D, KeyCode::Right, KeyCode::Kp6, KeyCode::Kp9, KeyCode::Kp3]) {
+            dir.x += 1;
+        }
+        Self {
+            dir,
+            quaff: pressed(&[KeyCode::Q]),
+            descend: pressed(&[KeyCode::Space, KeyCode::Enter, KeyCode::E]),
+            restart: pressed(&[KeyCode::R]),
+        }
+    }
+}
+
+pub struct Message {
+    pub text: String,
+    pub color: Color,
+    pub age: f32,
+}
+
+pub struct Game {
+    rng: Rng,
+    pub map: Map,
+    pub depth: i32,
+    /// Index 0 is always the player.
+    pub actors: Vec<Actor>,
+    pub items: Vec<Item>,
+    pub texts: Vec<FloatText>,
+    pub particles: Vec<Particle>,
+    pub messages: Vec<Message>,
+    /// Distance-to-player field that monsters descend to chase the player.
+    flow: Vec<i32>,
+    flow_origin: IVec2,
+    pub level: i32,
+    pub xp: i32,
+    pub gold: i32,
+    pub potions: i32,
+    pub kills: i32,
+    pub dead: bool,
+    pub time: f32,
+    pub shake: f32,
+    pub camera: Vec2,
+    pub sign: Sign,
+    /// Value of `time` when the current level began.
+    pub level_start: f32,
+    /// Townsfolk; empty below ground.
+    pub npcs: Vec<Npc>,
+    pub talk: Option<Talk>,
+    /// Ignore movement until the keys are released after a conversation, so
+    /// a held direction doesn't immediately re-open it.
+    hold_after_talk: bool,
+    /// Equipped gear tiers (0 = starting kit).
+    pub weapon: u8,
+    pub armor: u8,
+    pub deepest: i32,
+    pub town_visits: u32,
+    /// Story events reached. Nothing in play grants these yet.
+    pub milestones: Vec<Milestone>,
+    /// The town is regenerated from this seed on every visit so it stays the same.
+    town_seed: u64,
+}
+
+impl Game {
+    pub fn new(seed: u64) -> Self {
+        let mut rng = Rng::new(seed);
+        let town_seed = rng.next_u64();
+        let map = map::generate(0, &mut Rng::new(town_seed));
+        let player = Actor::new(Kind::Player, map.start, 1);
+        let camera = map.start.as_vec2();
+        let sign = Sign::place(&map, 0);
+        let mut game = Self {
+            rng,
+            map,
+            depth: 0,
+            actors: vec![player],
+            items: Vec::new(),
+            texts: Vec::new(),
+            particles: Vec::new(),
+            messages: Vec::new(),
+            flow: Vec::new(),
+            flow_origin: ivec2(-1, -1),
+            level: 1,
+            xp: 0,
+            gold: STARTING_GOLD,
+            potions: 1,
+            kills: 0,
+            dead: false,
+            time: 0.0,
+            shake: 0.0,
+            camera,
+            sign,
+            level_start: 0.0,
+            npcs: Vec::new(),
+            talk: None,
+            hold_after_talk: false,
+            weapon: 0,
+            armor: 0,
+            deepest: 0,
+            town_visits: 0,
+            milestones: Vec::new(),
+            town_seed,
+        };
+        game.enter_level(0, false);
+        game.log("Welcome to Hollowmere. The abbey stair to the north leads down.", GOLD);
+        game
+    }
+
+    pub fn player(&self) -> &Actor {
+        &self.actors[0]
+    }
+
+    pub fn xp_next(&self) -> i32 {
+        self.level * 6
+    }
+
+    pub fn update(&mut self, dt: f32, input: &Input) {
+        self.time += dt;
+        if self.dead && input.restart {
+            self.restart();
+        }
+        if !self.dead {
+            self.update_player(dt, input);
+            self.refresh_view();
+            self.update_monsters(dt);
+            self.update_npcs(dt);
+            self.actors.retain(|a| a.alive);
+        }
+        self.update_effects(dt);
+    }
+
+    /// Starts a fresh run, seeded from this one.
+    pub fn restart(&mut self) {
+        *self = Game::new(self.rng.next_u64());
+    }
+
+    // ---------------------------------------------------------------- levels
+
+    /// Takes the stairs down: from town, back to the deepest level reached.
+    pub fn descend(&mut self) {
+        let next = if self.depth == 0 { self.deepest.max(1) } else { self.depth + 1 };
+        self.enter_level(next, false);
+        let theme = self.map.theme.name();
+        self.log(format!("You descend to depth {next} - the {theme}."), GOLD);
+    }
+
+    /// Climbs the rope back to town, arriving at the foot of the abbey stair.
+    pub fn ascend(&mut self) {
+        self.enter_level(0, true);
+        self.log("You climb the rope back up to Hollowmere.", GOLD);
+    }
+
+    fn enter_level(&mut self, depth: i32, from_below: bool) {
+        self.depth = depth;
+        self.deepest = self.deepest.max(depth);
+        self.map = if depth == 0 {
+            map::generate(0, &mut Rng::new(self.town_seed))
+        } else {
+            map::generate(depth, &mut self.rng)
+        };
+        self.npcs.clear();
+        if depth == 0 {
+            self.town_visits += 1;
+            if from_below {
+                self.map.start = self.map.exit + ivec2(0, 1);
+            }
+            self.spawn_townsfolk();
+        }
+        self.actors.truncate(1);
+        let start = self.map.start;
+        let p = &mut self.actors[0];
+        p.pos = start;
+        p.draw = start.as_vec2();
+        p.bump = Vec2::ZERO;
+        self.camera = start.as_vec2();
+        self.items.clear();
+        self.texts.clear();
+        self.particles.clear();
+        self.talk = None;
+        self.flow_origin = ivec2(-1, -1);
+        if depth > 0 {
+            self.populate();
+        }
+        self.sign = Sign::place(&self.map, depth);
+        self.level_start = self.time;
+        self.refresh_view();
+    }
+
+    fn spawn_townsfolk(&mut self) {
+        for (who, &home) in self.map.npc_spots.iter().enumerate().take(townsfolk::ALL.len()) {
+            let timer = 1.0 + self.rng.f32() * 2.0;
+            self.npcs.push(Npc { who, pos: home, draw: home.as_vec2(), flip: false, home, timer });
+        }
+    }
+
+    pub fn light_radius(&self) -> i32 {
+        if self.depth == 0 { TOWN_LIGHT } else { FOV_RADIUS }
+    }
+
+    fn populate(&mut self) {
+        let dist = self.map.distances(self.map.start);
+        let monsters = (4 + self.depth * 2).min(30);
+        for _ in 0..monsters {
+            if let Some(p) = self.free_tile(&dist, 7) {
+                let kind = self.pick_monster();
+                self.actors.push(Actor::new(kind, p, self.depth));
+            }
+        }
+        for _ in 0..self.rng.range(1, 4) {
+            if let Some(pos) = self.free_tile(&dist, 3) {
+                self.items.push(Item { kind: ItemKind::Potion, pos });
+            }
+        }
+        for _ in 0..self.rng.range(3, 8) {
+            if let Some(pos) = self.free_tile(&dist, 3) {
+                let amount = self.rng.range(1, 6) + self.depth * 2;
+                self.items.push(Item { kind: ItemKind::Gold(amount), pos });
+            }
+        }
+    }
+
+    /// A random reachable, unoccupied tile at least `min_dist` steps from the start.
+    fn free_tile(&mut self, dist: &[i32], min_dist: i32) -> Option<IVec2> {
+        for _ in 0..300 {
+            let p = ivec2(self.rng.range(0, self.map.w), self.rng.range(0, self.map.h));
+            let d = dist[self.map.idx(p)];
+            let tile = self.map.tile(p);
+            if d != i32::MAX
+                && d >= min_dist
+                && !matches!(tile, Tile::Stairs | Tile::StairsUp)
+                && self.occupant(p).is_none()
+                && !self.items.iter().any(|it| it.pos == p)
+            {
+                return Some(p);
+            }
+        }
+        None
+    }
+
+    fn pick_monster(&mut self) -> Kind {
+        let pool: Vec<Kind> = MONSTERS.into_iter().filter(|k| k.stats().min_depth <= self.depth).collect();
+        let total: i32 = pool.iter().map(|k| k.stats().weight).sum();
+        let mut roll = self.rng.range(0, total);
+        for k in &pool {
+            roll -= k.stats().weight;
+            if roll < 0 {
+                return *k;
+            }
+        }
+        pool[0]
+    }
+
+    fn refresh_view(&mut self) {
+        let pos = self.actors[0].pos;
+        let radius = self.light_radius();
+        fov::compute(&mut self.map, pos, radius);
+        if pos != self.flow_origin {
+            self.flow = self.map.distances(pos);
+            self.flow_origin = pos;
+        }
+    }
+
+    // ---------------------------------------------------------------- player
+
+    fn update_player(&mut self, dt: f32, input: &Input) {
+        let p = &mut self.actors[0];
+        p.cooldown = (p.cooldown - dt).max(0.0);
+        let (pos, ready) = (p.pos, p.cooldown <= 0.0);
+
+        if input.quaff {
+            self.quaff();
+        }
+        if input.descend {
+            match self.map.tile(pos) {
+                Tile::Stairs => return self.descend(),
+                Tile::StairsUp => return self.ascend(),
+                _ => self.log("There are no stairs here.", GRAY),
+            }
+        }
+
+        let dir = input.dir;
+        if self.hold_after_talk && dir == IVec2::ZERO {
+            self.hold_after_talk = false;
+        }
+        if ready && dir != IVec2::ZERO && !self.hold_after_talk {
+            // Diagonals that are blocked slide along walls instead.
+            if !self.try_act(0, dir) && dir.x != 0 && dir.y != 0 && !self.try_act(0, ivec2(dir.x, 0)) {
+                self.try_act(0, ivec2(0, dir.y));
+            }
+        }
+    }
+
+    fn quaff(&mut self) {
+        let p = &self.actors[0];
+        if self.potions == 0 {
+            self.log("You have no potions.", GRAY);
+        } else if p.hp >= p.max_hp {
+            self.log("You are already at full health.", GRAY);
+        } else {
+            let heal = (p.max_hp * 2 / 5).max(8).min(p.max_hp - p.hp);
+            let at = p.draw;
+            self.potions -= 1;
+            self.actors[0].hp += heal;
+            self.actors[0].cooldown = 0.3;
+            self.float_text(at, format!("+{heal}"), GREEN);
+            self.burst(at, Color::from_rgba(214, 56, 56, 255), 10);
+            self.log(format!("You drink a potion and recover {heal} HP."), GREEN);
+        }
+    }
+
+    fn on_player_moved(&mut self) {
+        let pos = self.actors[0].pos;
+        let mut i = 0;
+        while i < self.items.len() {
+            if self.items[i].pos != pos {
+                i += 1;
+                continue;
+            }
+            match self.items.swap_remove(i).kind {
+                ItemKind::Potion => {
+                    self.potions += 1;
+                    self.log("You pick up a healing potion. [Q] to drink.", SKYBLUE);
+                }
+                ItemKind::Gold(n) => {
+                    self.gold += n;
+                    self.float_text(pos.as_vec2(), format!("+{n}g"), GOLD);
+                }
+            }
+        }
+        match self.map.tile(pos) {
+            Tile::Stairs if self.depth == 0 => {
+                self.log("The abbey stair leads into the Underkeep. Press [Space] to descend.", GOLD)
+            }
+            Tile::Stairs => self.log("Stairs lead down. Press [Space] to descend.", GOLD),
+            Tile::StairsUp => self.log("A rope climbs back to Hollowmere. Press [Space] to climb.", GOLD),
+            _ => {}
+        }
+    }
+
+    // ---------------------------------------------------------------- town
+
+    fn npc_at(&self, p: IVec2) -> Option<usize> {
+        self.npcs.iter().position(|n| n.pos == p)
+    }
+
+    /// Townsfolk amble around their homes now and then.
+    fn update_npcs(&mut self, dt: f32) {
+        for i in 0..self.npcs.len() {
+            self.npcs[i].timer -= dt;
+            let wander = self.npcs[i].person().wander;
+            if self.npcs[i].timer > 0.0 || wander == 0 {
+                continue;
+            }
+            self.npcs[i].timer = 1.5 + self.rng.f32() * 2.5;
+            let d = DIRS8[self.rng.range(0, 8) as usize];
+            let (pos, home) = (self.npcs[i].pos, self.npcs[i].home);
+            let to = pos + d;
+            let ok = self.map.can_step(pos, d)
+                && (to - home).abs().max_element() <= wander
+                && !matches!(self.map.tile(to), Tile::Door | Tile::Stairs | Tile::Water)
+                && self.occupant(to).is_none()
+                && self.npc_at(to).is_none();
+            if ok {
+                self.npcs[i].pos = to;
+                if d.x != 0 {
+                    self.npcs[i].flip = d.x < 0;
+                }
+            }
+        }
+    }
+
+    pub fn progress(&self) -> Progress<'_> {
+        Progress { visits: self.town_visits, deepest: self.deepest, milestones: &self.milestones }
+    }
+
+    /// Opens a conversation with townsperson `who` (an index into
+    /// `townsfolk::ALL`), or straight into their shop. For the `--talk` dev flag.
+    pub fn open_talk(&mut self, who: usize, shop: bool) {
+        if let Some(n) = self.npcs.iter().position(|n| n.who == who) {
+            self.talk_to(n);
+            if shop {
+                self.talk_choose(0);
+            }
+        }
+    }
+
+    fn talk_to(&mut self, n: usize) {
+        let who = self.npcs[n].who;
+        let person = &townsfolk::ALL[who];
+        let topic = person.topic_for(&self.progress());
+        let greeting = self.rng.range(0, person.topics[topic].greetings.len() as i32) as usize;
+        // Turn to face the player.
+        self.npcs[n].flip = self.actors[0].pos.x < self.npcs[n].pos.x;
+        self.talk = Some(Talk { who, topic, greeting, node: None, shopping: false, selected: 0, notice: None });
+    }
+
+    /// Picks reply `index` in the open conversation; out of range ends it.
+    pub fn talk_choose(&mut self, index: usize) {
+        let Some(talk) = &mut self.talk else { return };
+        match talk.choices().get(index).map_or(Goto::End, |c| c.goto) {
+            Goto::Node(n) => {
+                talk.node = Some(n);
+                talk.selected = 0;
+            }
+            Goto::Shop => {
+                talk.shopping = true;
+                talk.selected = 0;
+                talk.notice = None;
+            }
+            Goto::End => self.end_talk(),
+        }
+    }
+
+    pub fn end_talk(&mut self) {
+        self.talk = None;
+        self.hold_after_talk = true;
+    }
+
+    fn tier(&self, slot: Slot) -> u8 {
+        match slot {
+            Slot::Weapon => self.weapon,
+            Slot::Armor => self.armor,
+        }
+    }
+
+    pub fn gear_bonus(&self, slot: Slot) -> i32 {
+        townsfolk::gear(slot, self.tier(slot)).map_or(0, |g| g.bonus)
+    }
+
+    pub fn gear_name(&self, slot: Slot) -> Option<&'static str> {
+        townsfolk::gear(slot, self.tier(slot)).map(|g| g.name)
+    }
+
+    pub fn stock(&self, ware: Ware) -> Stock {
+        if let Ware::Gear(i) = ware {
+            let gear = &townsfolk::GEAR[i];
+            let have = self.tier(gear.slot);
+            if have >= gear.tier {
+                return Stock::Owned;
+            }
+            if have + 1 < gear.tier {
+                let needed = townsfolk::gear(gear.slot, gear.tier - 1).map_or("", |g| g.name);
+                return Stock::Locked(needed);
+            }
+        }
+        if self.gold < ware.price() { Stock::TooDear } else { Stock::Available }
+    }
+
+    pub fn buy(&mut self, ware: Ware) -> Result<String, String> {
+        match self.stock(ware) {
+            Stock::Owned => return Err("You already have that.".into()),
+            Stock::Locked(needed) => return Err(format!("You'll need the {needed} first.")),
+            Stock::TooDear => return Err(format!("You can't afford the {}.", ware.name())),
+            Stock::Available => {}
+        }
+        self.gold -= ware.price();
+        match ware {
+            Ware::Potion => self.potions += 1,
+            Ware::Gear(i) => {
+                let gear = &townsfolk::GEAR[i];
+                match gear.slot {
+                    Slot::Weapon => self.weapon = gear.tier,
+                    Slot::Armor => self.armor = gear.tier,
+                }
+            }
+        }
+        let text = format!("You buy the {} for {} gold.", ware.name(), ware.price());
+        self.log(text.clone(), GOLD);
+        Ok(text)
+    }
+
+    // ---------------------------------------------------------------- shared actions
+
+    fn occupant(&self, p: IVec2) -> Option<usize> {
+        self.actors.iter().position(|a| a.alive && a.pos == p)
+    }
+
+    /// Moves actor `i` by `d`, or attacks whoever is there. Returns whether it acted.
+    fn try_act(&mut self, i: usize, d: IVec2) -> bool {
+        let from = self.actors[i].pos;
+        let to = from + d;
+        if !self.map.can_step(from, d) {
+            return false;
+        }
+        if d.x != 0 {
+            self.actors[i].flip = d.x < 0;
+        }
+        if let Some(n) = self.npc_at(to) {
+            if i == 0 {
+                self.talk_to(n);
+                self.actors[0].cooldown = 0.2;
+                return true;
+            }
+            return false;
+        }
+        let stats = self.actors[i].kind.stats();
+        match self.occupant(to) {
+            // Only the player and monsters fight each other; monsters don't infight.
+            Some(j) if (i == 0) != (j == 0) => {
+                self.actors[i].cooldown = stats.attack_delay;
+                self.attack(i, j);
+                true
+            }
+            Some(_) => false,
+            None => {
+                let slow = if self.map.tile(to) == Tile::Water { WATER_SLOWDOWN } else { 1.0 };
+                self.actors[i].pos = to;
+                self.actors[i].cooldown = stats.move_delay * slow;
+                if i == 0 {
+                    self.on_player_moved();
+                }
+                true
+            }
+        }
+    }
+
+    fn attack(&mut self, a: usize, t: usize) {
+        let (mut lo, mut hi) = self.actors[a].atk;
+        if a == 0 {
+            let bonus = self.gear_bonus(Slot::Weapon);
+            (lo, hi) = (lo + bonus, hi + bonus);
+        }
+        let crit = a == 0 && self.rng.chance(0.12);
+        let mut dmg = self.rng.range(lo, hi + 1) * if crit { 2 } else { 1 };
+        if t == 0 {
+            dmg = (dmg - self.gear_bonus(Slot::Armor)).max(1);
+        }
+        let dir = (self.actors[t].pos - self.actors[a].pos).as_vec2();
+        self.actors[a].bump = dir * 0.35;
+
+        let target = &mut self.actors[t];
+        target.hp -= dmg;
+        target.flash = 0.15;
+        target.alert = true;
+        target.lost = 0.0;
+        let (at, kind, hp) = (target.draw, target.kind, target.hp);
+
+        let (text, color) = match (t == 0, crit) {
+            (true, _) => (dmg.to_string(), Color::new(1.0, 0.35, 0.3, 1.0)),
+            (false, true) => (format!("{dmg}!"), ORANGE),
+            (false, false) => (dmg.to_string(), WHITE),
+        };
+        self.float_text(at, text, color);
+        self.burst(at, kind.blood(), 6);
+        if t == 0 {
+            self.shake = 0.25;
+        }
+        if hp <= 0 {
+            self.kill(t);
+        }
+    }
+
+    fn kill(&mut self, t: usize) {
+        if t == 0 {
+            if !self.dead {
+                self.dead = true;
+                self.log("You die...", RED);
+            }
+            return;
+        }
+        let (kind, pos, at) = (self.actors[t].kind, self.actors[t].pos, self.actors[t].draw);
+        let stats = kind.stats();
+        self.actors[t].alive = false;
+        self.kills += 1;
+        self.log(format!("You slay the {}.", stats.name), LIGHTGRAY);
+        self.burst(at, kind.blood(), 16);
+
+        let roll = self.rng.f32();
+        if roll < 0.12 {
+            self.items.push(Item { kind: ItemKind::Potion, pos });
+        } else if roll < 0.5 {
+            let amount = self.rng.range(1, 4) + self.depth;
+            self.items.push(Item { kind: ItemKind::Gold(amount), pos });
+        }
+
+        self.xp += stats.xp;
+        while self.xp >= self.xp_next() {
+            self.xp -= self.xp_next();
+            self.level += 1;
+            let p = &mut self.actors[0];
+            p.max_hp += 6;
+            p.hp = p.max_hp;
+            p.atk = (p.atk.0 + 1, p.atk.1 + 1);
+            let at = p.draw;
+            self.float_text(at - vec2(0.0, 0.4), "LEVEL UP", GOLD);
+            self.log(format!("You reach level {}! You feel stronger.", self.level), GOLD);
+        }
+    }
+
+    // ---------------------------------------------------------------- monsters
+
+    fn update_monsters(&mut self, dt: f32) {
+        let ppos = self.actors[0].pos;
+        for i in 1..self.actors.len() {
+            if self.dead {
+                break;
+            }
+            if !self.actors[i].alive {
+                continue;
+            }
+            let stats = self.actors[i].kind.stats();
+            let pos = self.actors[i].pos;
+            let to_player = ppos - pos;
+            let sees = self.map.is_visible(pos) && to_player.abs().max_element() <= stats.sight;
+
+            let a = &mut self.actors[i];
+            a.cooldown -= dt;
+            let noticed = sees && !a.alert;
+            if sees {
+                a.alert = true;
+                a.lost = 0.0;
+            } else if a.alert {
+                a.lost += dt;
+                a.alert = a.lost < 5.0;
+            }
+            let (alert, ready, at) = (a.alert, a.cooldown <= 0.0, a.draw);
+            if noticed {
+                self.float_text(at - vec2(0.0, 0.3), "!", YELLOW);
+            }
+            if !ready {
+                continue;
+            }
+
+            if alert {
+                if to_player.abs().max_element() <= 1 && self.try_act(i, to_player) {
+                    continue;
+                }
+                if let Some(step) = self.flow_step(pos) {
+                    if self.try_act(i, step) {
+                        continue;
+                    }
+                }
+                self.actors[i].cooldown = 0.2; // Blocked; try again shortly.
+            } else {
+                if self.rng.chance(0.6) {
+                    let dir = DIRS8[self.rng.range(0, 8) as usize];
+                    self.try_act(i, dir);
+                }
+                self.actors[i].cooldown = stats.move_delay + 0.4 + self.rng.f32() * 1.6;
+            }
+        }
+    }
+
+    /// The free neighbouring step that gets closest to the player, if any.
+    fn flow_step(&mut self, pos: IVec2) -> Option<IVec2> {
+        let mut best_v = self.flow[self.map.idx(pos)];
+        let mut best = None;
+        let offset = self.rng.range(0, 8) as usize; // Randomize tie-breaking.
+        for k in 0..8 {
+            let d = DIRS8[(offset + k) % 8];
+            if !self.map.can_step(pos, d) || self.occupant(pos + d).is_some() {
+                continue;
+            }
+            let v = self.flow[self.map.idx(pos + d)];
+            if v < best_v {
+                best_v = v;
+                best = Some(d);
+            }
+        }
+        best
+    }
+
+    // ---------------------------------------------------------------- effects
+
+    fn update_effects(&mut self, dt: f32) {
+        for a in &mut self.actors {
+            // Slightly faster than the move rate so diagonal steps keep up.
+            let speed = 1.45 / a.kind.stats().move_delay;
+            let delta = a.pos.as_vec2() - a.draw;
+            let dist = delta.length();
+            if dist > 3.0 || dist <= speed * dt {
+                a.draw = a.pos.as_vec2();
+            } else {
+                a.draw += delta / dist * speed * dt;
+            }
+            a.bump *= (1.0 - dt * 14.0).max(0.0);
+            a.flash = (a.flash - dt).max(0.0);
+        }
+
+        for n in &mut self.npcs {
+            let delta = n.pos.as_vec2() - n.draw;
+            let step = dt * 4.0;
+            n.draw = if delta.length() <= step { n.pos.as_vec2() } else { n.draw + delta.normalize() * step };
+        }
+
+        let follow = 1.0 - (-dt * 10.0).exp();
+        self.camera += (self.actors[0].draw - self.camera) * follow;
+        self.shake = (self.shake - dt).max(0.0);
+
+        for t in &mut self.texts {
+            t.age += dt;
+            t.pos.y -= dt * 0.8;
+        }
+        self.texts.retain(|t| t.age < TEXT_LIFE);
+
+        for p in &mut self.particles {
+            p.pos += p.vel * dt;
+            p.vel *= (1.0 - dt * 5.0).max(0.0);
+            p.life -= dt;
+        }
+        self.particles.retain(|p| p.life > 0.0);
+
+        for m in &mut self.messages {
+            m.age += dt;
+        }
+    }
+
+    fn log(&mut self, text: impl Into<String>, color: Color) {
+        self.messages.push(Message { text: text.into(), color, age: 0.0 });
+        if self.messages.len() > MAX_MESSAGES {
+            self.messages.remove(0);
+        }
+    }
+
+    fn float_text(&mut self, at: Vec2, text: impl Into<String>, color: Color) {
+        self.texts.push(FloatText { pos: at + vec2(0.5, 0.0), text: text.into(), color, age: 0.0 });
+    }
+
+    fn burst(&mut self, at: Vec2, color: Color, n: usize) {
+        for _ in 0..n {
+            let angle = self.rng.f32() * std::f32::consts::TAU;
+            let speed = 1.5 + self.rng.f32() * 3.5;
+            self.particles.push(Particle {
+                pos: at + vec2(0.5, 0.5),
+                vel: vec2(angle.cos(), angle.sin()) * speed,
+                color,
+                life: 0.3 + self.rng.f32() * 0.4,
+            });
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const DT: f32 = 1.0 / 60.0;
+
+    fn assert_invariants(g: &Game) {
+        assert_eq!(g.actors[0].kind, Kind::Player);
+        for (i, n) in g.npcs.iter().enumerate() {
+            assert!(g.map.tile(n.pos).walkable(), "{} inside a wall", n.person().name);
+            assert!(g.occupant(n.pos).is_none(), "{} shares a tile with an actor", n.person().name);
+            assert!(g.npcs[i + 1..].iter().all(|o| o.pos != n.pos), "townsfolk share a tile");
+        }
+        let alive: Vec<&Actor> = g.actors.iter().filter(|a| a.alive).collect();
+        for (i, a) in alive.iter().enumerate() {
+            assert!(g.map.tile(a.pos).walkable(), "{:?} inside a wall at {:?}", a.kind, a.pos);
+            for b in &alive[i + 1..] {
+                assert_ne!(a.pos, b.pos, "{:?} and {:?} share a tile", a.kind, b.kind);
+            }
+        }
+    }
+
+    /// Game with only the player, plus one monster `steps` tiles away along open floor.
+    fn duel(kind: Kind, steps: i32) -> Game {
+        let mut g = Game::new(11);
+        g.descend();
+        g.actors.truncate(1);
+        let p = g.actors[0].pos;
+        let dist = g.map.distances(p);
+        let i = (0..dist.len())
+            .find(|&i| dist[i] == steps && g.map.visible[i] && g.map.tiles[i] == Tile::Floor)
+            .expect("a visible tile at that distance");
+        g.actors.push(Actor::new(kind, g.map.pos(i), 1));
+        g
+    }
+
+    #[test]
+    fn bumping_a_monster_attacks_without_moving() {
+        let mut g = duel(Kind::Slime, 1);
+        g.actors[1].cooldown = 100.0; // Keep it passive.
+        let start = g.actors[0].pos;
+        let dir = g.actors[1].pos - start;
+        g.update(DT, &Input { dir, ..Default::default() });
+        assert!(g.actors[1].hp < g.actors[1].max_hp);
+        assert_eq!(g.actors[0].pos, start);
+    }
+
+    #[test]
+    fn monsters_notice_chase_and_attack() {
+        let mut g = duel(Kind::Goblin, 4);
+        for _ in 0..(5.0 / DT) as usize {
+            g.update(DT, &Input::default());
+        }
+        assert!(g.actors[1].alert);
+        assert!(g.actors[0].hp < g.actors[0].max_hp, "goblin never landed a hit");
+    }
+
+    #[test]
+    fn killing_grants_xp_and_removes_monster() {
+        let mut g = duel(Kind::Rat, 1);
+        g.actors[1].hp = 1;
+        g.actors[1].cooldown = 100.0;
+        let dir = g.actors[1].pos - g.actors[0].pos;
+        g.update(DT, &Input { dir, ..Default::default() });
+        assert_eq!(g.actors.len(), 1);
+        assert_eq!((g.kills, g.xp), (1, 1));
+    }
+
+    #[test]
+    fn runs_start_in_town_and_round_trip_through_the_dungeon() {
+        let mut g = Game::new(3);
+        assert_eq!((g.depth, g.town_visits, g.npcs.len()), (0, 1, townsfolk::ALL.len()));
+        g.descend();
+        g.descend();
+        assert_eq!(g.depth, 2);
+        assert_eq!(g.map.tile(g.player().pos), Tile::StairsUp);
+        g.ascend();
+        assert_eq!((g.depth, g.town_visits), (0, 2));
+        assert_eq!(g.player().pos, g.map.exit + ivec2(0, 1));
+        g.descend();
+        assert_eq!(g.depth, 2, "the abbey stair returns to the deepest level");
+    }
+
+    #[test]
+    fn walking_into_a_townsperson_starts_a_conversation() {
+        let mut g = Game::new(3);
+        let mara = g.npcs[0].pos;
+        g.actors[0].pos = mara + ivec2(1, 0);
+        g.update(DT, &Input { dir: ivec2(-1, 0), ..Default::default() });
+        let talk = g.talk.as_ref().expect("conversation opened");
+        assert_eq!(talk.person().name, "Mara");
+        assert!(matches!(talk.person().topics[talk.topic].when, townsfolk::When::FirstVisit));
+        g.talk_choose(0); // "Show me your wares."
+        assert!(g.talk.as_ref().unwrap().shopping);
+        g.end_talk();
+        assert!(g.talk.is_none());
+    }
+
+    #[test]
+    fn dialogue_changes_once_you_have_been_below() {
+        let mut g = Game::new(3);
+        g.descend();
+        g.descend();
+        g.ascend();
+        let edric = g.npcs.iter().position(|n| n.person().name == "Brother Edric").unwrap();
+        g.talk_to(edric);
+        let talk = g.talk.as_ref().unwrap();
+        assert!(matches!(talk.person().topics[talk.topic].when, townsfolk::When::Deepest(2)));
+        assert!(!talk.text(g.deepest).is_empty());
+    }
+
+    #[test]
+    fn the_shop_sells_gear_in_tiers() {
+        let mut g = Game::new(3);
+        assert_eq!(g.stock(Ware::Gear(2)), Stock::Locked("Iron Sword"));
+        assert!(g.buy(Ware::Gear(0)).is_ok());
+        assert_eq!((g.weapon, g.gold), (1, STARTING_GOLD - 30));
+        assert_eq!(g.stock(Ware::Gear(0)), Stock::Owned);
+        assert_eq!(g.stock(Ware::Gear(2)), Stock::TooDear);
+        g.gold = 500;
+        assert!(g.buy(Ware::Gear(2)).is_ok());
+        assert_eq!(g.weapon, 2);
+        assert!(g.buy(Ware::Gear(0)).is_err(), "no downgrades");
+    }
+
+    #[test]
+    fn weapons_add_damage_and_armor_blocks_it() {
+        let mut g = duel(Kind::Rat, 1);
+        g.actors[1].hp = 1000;
+        g.weapon = 2; // +4
+        g.attack(0, 1);
+        assert!(1000 - g.actors[1].hp >= g.actors[0].atk.0 + 4);
+
+        g.armor = 2; // Blocks 2; a rat hits for 1-2, so every hit is the minimum 1.
+        for _ in 0..10 {
+            let before = g.actors[0].hp;
+            g.attack(1, 0);
+            assert_eq!(before - g.actors[0].hp, 1);
+        }
+    }
+
+    /// Signs should float over darkness on the opening screen, clear of the
+    /// HUD. Open caverns occasionally leave no such spot, so allow a few
+    /// fallbacks, but never off screen or under the HUD.
+    #[test]
+    fn level_signs_float_in_the_void_near_the_start() {
+        let (mut total, mut over_floor) = (0, 0);
+        for seed in 0..20 {
+            let mut g = Game::new(seed);
+            for _ in 0..6 {
+                let (m, sign) = (&g.map, &g.sign);
+                total += 1;
+                over_floor += sign.covers_floor(m) as i32;
+
+                let text = Rect::new(
+                    (sign.min.x - m.start.x) as f32 + 0.5,
+                    (sign.min.y - m.start.y) as f32 + 0.5,
+                    (sign.size.x - 2) as f32,
+                    (sign.size.y - 2) as f32,
+                );
+                let on_screen = SIGN_VIEW.intersect(text).is_some_and(|r| r.w * r.h >= text.w * text.h - 0.01);
+                assert!(on_screen, "seed {seed} depth {}: sign off screen ({text:?})", g.depth);
+                for hud in SIGN_KEEP_OUT {
+                    assert!(hud.intersect(text).is_none_or(|r| r.w * r.h < 1.0), "seed {seed} depth {}: sign under HUD", g.depth);
+                }
+                g.descend();
+            }
+        }
+        println!("signs over floor: {over_floor}/{total}");
+        assert!(over_floor * 20 <= total, "too many signs over floor: {over_floor}/{total}");
+    }
+
+    /// Mash random inputs for a while across many seeds and depths.
+    #[test]
+    fn random_play_soak() {
+        let (mut kills, mut deaths, mut hits_taken) = (0, 0, 0);
+        for seed in 0..16 {
+            let mut g = Game::new(seed);
+            let mut rng = Rng::new(seed ^ 0xC0FFEE);
+            let mut input = Input::default();
+            for frame in 0..6000 {
+                if frame % 15 == 0 {
+                    input.dir = ivec2(rng.range(-1, 2), rng.range(-1, 2));
+                }
+                input.quaff = frame % 240 == 0;
+                // Take stairs down whenever standing on them; climb the rope now and then.
+                input.descend = frame % 60 == 0 && g.map.tile(g.player().pos) != Tile::StairsUp;
+                if frame % 2500 == 2499 && g.depth > 0 && !g.dead {
+                    g.ascend();
+                }
+                input.restart = g.dead;
+                if g.dead {
+                    deaths += 1;
+                    kills += g.kills;
+                }
+                if frame % 1500 == 1499 && !g.dead {
+                    g.descend();
+                }
+                let hp = g.actors[0].hp;
+                g.update(DT, &input);
+                if g.actors[0].hp < hp {
+                    hits_taken += 1;
+                }
+                assert_invariants(&g);
+            }
+            kills += g.kills;
+        }
+        println!("soak: {kills} kills, {deaths} deaths, {hits_taken} hits taken");
+        assert!(kills > 0 && hits_taken > 0, "no combat happened during the soak");
+    }
+}

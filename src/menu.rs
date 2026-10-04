@@ -1,0 +1,452 @@
+//! The Esc menu (which pauses the game) and the view settings it edits.
+//!
+//! Immediate-mode: each frame handles input and draws in one pass, so the
+//! layout used for mouse hit-testing is exactly what's on screen.
+
+use crate::lore;
+use crate::render::shadow_text;
+use macroquad::prelude::*;
+
+const MIN_ZOOM: f32 = 2.0;
+const MAX_ZOOM: f32 = 8.0;
+
+pub struct Settings {
+    pub zoom: f32,
+    pub minimap: bool,
+    pub screen_shake: bool,
+    pub fullscreen: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self { zoom: 4.0, minimap: true, screen_shake: true, fullscreen: false }
+    }
+}
+
+impl Settings {
+    /// In-game shortcuts for the view options.
+    pub fn hotkeys(&mut self) {
+        let pressed = |keys: &[KeyCode]| keys.iter().any(|&k| is_key_pressed(k));
+        let wheel = mouse_wheel().1;
+        if pressed(&[KeyCode::Equal, KeyCode::KpAdd]) || wheel > 0.0 {
+            self.zoom_by(1.0);
+        }
+        if pressed(&[KeyCode::Minus, KeyCode::KpSubtract]) || wheel < 0.0 {
+            self.zoom_by(-1.0);
+        }
+        if pressed(&[KeyCode::M, KeyCode::Tab]) {
+            self.minimap = !self.minimap;
+        }
+        if pressed(&[KeyCode::F11]) {
+            self.toggle_fullscreen();
+        }
+    }
+
+    fn zoom_by(&mut self, d: f32) {
+        self.zoom = (self.zoom + d).clamp(MIN_ZOOM, MAX_ZOOM);
+    }
+
+    fn toggle_fullscreen(&mut self) {
+        self.fullscreen = !self.fullscreen;
+        set_fullscreen(self.fullscreen);
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Page {
+    Main,
+    Help,
+    Controls,
+    Options,
+    Developer,
+}
+
+impl Page {
+    pub fn from_name(name: &str) -> Option<Self> {
+        Some(match name {
+            "main" => Page::Main,
+            "help" => Page::Help,
+            "controls" => Page::Controls,
+            "options" => Page::Options,
+            "developer" | "dev" => Page::Developer,
+            _ => return None,
+        })
+    }
+}
+
+pub enum Action {
+    None,
+    NewRun,
+    /// Clear the asset cache, regenerate the tileset, and start a new run.
+    RegenerateAssets,
+    Quit,
+}
+
+const MAIN_ITEMS: [&str; 7] = ["Resume", "How to Play", "Controls", "Options", "Developer", "New Run", "Quit"];
+
+const ROW_H: f32 = 40.0;
+pub(crate) const PAD: f32 = 32.0;
+const HEADER_H: f32 = 84.0;
+const FOOTER_H: f32 = 48.0;
+
+pub(crate) const GOLD_TEXT: Color = Color::new(0.95, 0.78, 0.4, 1.0);
+pub(crate) const BODY_TEXT: Color = Color::new(0.82, 0.8, 0.78, 1.0);
+pub(crate) const DIM_TEXT: Color = Color::new(0.55, 0.53, 0.6, 1.0);
+
+/// Keys relevant to menu navigation, sampled once per frame.
+pub(crate) struct Keys {
+    pub up: bool,
+    pub down: bool,
+    pub left: bool,
+    pub right: bool,
+    pub confirm: bool,
+    pub back: bool,
+}
+
+impl Keys {
+    pub fn read() -> Self {
+        let p = |keys: &[KeyCode]| keys.iter().any(|&k| is_key_pressed(k));
+        Self {
+            up: p(&[KeyCode::Up, KeyCode::W, KeyCode::Kp8]),
+            down: p(&[KeyCode::Down, KeyCode::S, KeyCode::Kp2]),
+            left: p(&[KeyCode::Left, KeyCode::A, KeyCode::Kp4]),
+            right: p(&[KeyCode::Right, KeyCode::D, KeyCode::Kp6]),
+            confirm: p(&[KeyCode::Enter, KeyCode::KpEnter, KeyCode::Space, KeyCode::E]),
+            back: p(&[KeyCode::Escape, KeyCode::Backspace]),
+        }
+    }
+}
+
+pub struct Menu {
+    pub open: bool,
+    page: Page,
+    selected: usize,
+    /// Mouse position last frame; `None` right after opening, so a resting
+    /// cursor doesn't steal the selection.
+    last_mouse: Option<Vec2>,
+}
+
+impl Menu {
+    pub fn new() -> Self {
+        Self { open: false, page: Page::Main, selected: 0, last_mouse: None }
+    }
+
+    pub fn show(&mut self, page: Page) {
+        self.open = true;
+        self.page = page;
+        self.selected = 0;
+        self.last_mouse = None;
+    }
+
+    /// Handles input for and draws the open menu over the (paused) game.
+    /// `assets` describes where the active tileset came from, for the developer page.
+    pub fn frame(&mut self, settings: &mut Settings, assets: &str) -> Action {
+        let keys = Keys::read();
+        let (w, h) = (screen_width(), screen_height());
+        draw_rectangle(0.0, 0.0, w, h, Color::new(0.02, 0.02, 0.04, 0.72));
+        let action = match self.page {
+            Page::Main => self.main_page(&keys),
+            Page::Options => self.options_page(&keys, settings),
+            Page::Help => self.help_page(&keys),
+            Page::Controls => self.controls_page(&keys),
+            Page::Developer => self.developer_page(&keys, assets),
+        };
+        self.last_mouse = Some(mouse_position().into());
+        action
+    }
+
+    fn back_to_main(&mut self) {
+        // Reselect the entry that led to this page.
+        let from = match self.page {
+            Page::Help => 1,
+            Page::Controls => 2,
+            Page::Options => 3,
+            Page::Developer => 4,
+            Page::Main => 0,
+        };
+        self.page = Page::Main;
+        self.selected = from;
+    }
+
+    fn navigate(&mut self, keys: &Keys, count: usize) {
+        if keys.up {
+            self.selected = (self.selected + count - 1) % count;
+        }
+        if keys.down {
+            self.selected = (self.selected + 1) % count;
+        }
+    }
+
+    fn main_page(&mut self, keys: &Keys) -> Action {
+        if keys.back {
+            self.open = false;
+            return Action::None;
+        }
+        self.navigate(keys, MAIN_ITEMS.len());
+
+        let pw = 420.0;
+        let ph = 120.0 + MAIN_ITEMS.len() as f32 * ROW_H + FOOTER_H;
+        let (x, y) = panel(pw, ph);
+        // The game's name as the menu's title.
+        centered(&lore::GAME_NAME.to_uppercase(), x, pw, y + 58.0, 44.0, GOLD_TEXT);
+        centered("Paused", x, pw, y + 88.0, 20.0, DIM_TEXT);
+        divider(x, pw, y + 104.0);
+
+        let rows: Vec<(String, Option<String>)> = MAIN_ITEMS.iter().map(|s| (s.to_string(), None)).collect();
+        let clicked = self.list(x + PAD, y + 116.0, pw - 2.0 * PAD, &rows);
+        footer(x, y, pw, ph, "W/S or arrows: select   Enter: choose   Esc: resume");
+
+        match clicked.or(keys.confirm.then_some(self.selected)) {
+            Some(0) => self.open = false,
+            Some(1) => self.goto(Page::Help),
+            Some(2) => self.goto(Page::Controls),
+            Some(3) => self.goto(Page::Options),
+            Some(4) => self.goto(Page::Developer),
+            Some(5) => {
+                self.open = false;
+                return Action::NewRun;
+            }
+            Some(6) => return Action::Quit,
+            _ => {}
+        }
+        Action::None
+    }
+
+    fn goto(&mut self, page: Page) {
+        self.page = page;
+        self.selected = 0;
+    }
+
+    fn options_page(&mut self, keys: &Keys, s: &mut Settings) -> Action {
+        if keys.back {
+            self.back_to_main();
+            return Action::None;
+        }
+        const BACK: usize = 4;
+        self.navigate(keys, BACK + 1);
+
+        let on_off = |b: bool| Some(if b { "On" } else { "Off" }.to_string());
+        let rows = vec![
+            ("Zoom".to_string(), Some(format!("<  {}x  >", s.zoom as i32))),
+            ("Minimap".to_string(), on_off(s.minimap)),
+            ("Screen shake".to_string(), on_off(s.screen_shake)),
+            ("Fullscreen".to_string(), on_off(s.fullscreen)),
+            ("Back".to_string(), None),
+        ];
+        let pw = 460.0;
+        let ph = HEADER_H + rows.len() as f32 * ROW_H + FOOTER_H + 12.0;
+        let (x, y) = panel(pw, ph);
+        page_title("OPTIONS", x, y, pw);
+        let clicked = self.list(x + PAD, y + HEADER_H, pw - 2.0 * PAD, &rows);
+        footer(x, y, pw, ph, "W/S: select   A/D or Enter: change   Esc: back");
+
+        let activated = clicked.or(keys.confirm.then_some(self.selected));
+        let step = keys.right as i32 - keys.left as i32;
+        match self.selected {
+            0 if step != 0 => s.zoom_by(step as f32),
+            // Clicking or confirming zoom cycles through the levels.
+            0 if activated.is_some() => s.zoom = if s.zoom >= MAX_ZOOM { MIN_ZOOM } else { s.zoom + 1.0 },
+            1..=3 if step != 0 || activated.is_some() => match self.selected {
+                1 => s.minimap = !s.minimap,
+                2 => s.screen_shake = !s.screen_shake,
+                _ => s.toggle_fullscreen(),
+            },
+            BACK if activated.is_some() => self.back_to_main(),
+            _ => {}
+        }
+        Action::None
+    }
+
+    fn developer_page(&mut self, keys: &Keys, assets: &str) -> Action {
+        if keys.back {
+            self.back_to_main();
+            return Action::None;
+        }
+        self.navigate(keys, 2);
+        let pw = (screen_width() - 32.0).min(560.0);
+        let notes = [
+            assets,
+            "Generated assets are cached on first run and reused after. Regenerating deletes the cache, rolls new ones, and starts a new run.",
+        ];
+        let lines: Vec<String> = notes.iter().flat_map(|n| wrap(n, pw - 2.0 * PAD, 18.0)).collect();
+        let text_h = lines.len() as f32 * 24.0 + 16.0;
+        let ph = HEADER_H + text_h + 2.0 * ROW_H + FOOTER_H + 8.0;
+        let (x, y) = panel(pw, ph);
+        page_title("DEVELOPER", x, y, pw);
+        for (i, line) in lines.iter().enumerate() {
+            let color = if i == 0 { BODY_TEXT } else { DIM_TEXT };
+            shadow_text(line, x + PAD, y + HEADER_H + 14.0 + i as f32 * 24.0, 18.0, color);
+        }
+        let rows = [("Regenerate assets & restart".to_string(), None), ("Back".to_string(), None)];
+        let clicked = self.list(x + PAD, y + HEADER_H + text_h, pw - 2.0 * PAD, &rows);
+        footer(x, y, pw, ph, "W/S: select   Enter: choose   Esc: back");
+        match clicked.or(keys.confirm.then_some(self.selected)) {
+            Some(0) => {
+                self.open = false;
+                Action::RegenerateAssets
+            }
+            Some(1) => {
+                self.back_to_main();
+                Action::None
+            }
+            _ => Action::None,
+        }
+    }
+
+    fn help_page(&mut self, keys: &Keys) -> Action {
+        let pw = (screen_width() - 32.0).min(760.0);
+        let inner = pw - 2.0 * PAD;
+        let sections = [("The Underkeep", lore::SETTING), ("Surviving", lore::TUTORIAL)];
+
+        // Shrink the text until the page fits the window.
+        let mut size = 20.0;
+        let (layout, content_h) = loop {
+            let (layout, h) = layout_sections(&sections, inner, size);
+            if HEADER_H + h + ROW_H + FOOTER_H <= screen_height() - 16.0 || size <= 13.0 {
+                break (layout, h);
+            }
+            size -= 1.0;
+        };
+        let ph = HEADER_H + content_h + ROW_H + FOOTER_H;
+        let (x, y) = panel(pw, ph);
+        page_title("HOW TO PLAY", x, y, pw);
+        for (text, dy, heading) in &layout {
+            let (s, c) = if *heading { (size * 1.15, GOLD_TEXT) } else { (size, BODY_TEXT) };
+            shadow_text(text, x + PAD, y + HEADER_H + dy, s, c);
+        }
+        self.back_row(keys, x, y + HEADER_H + content_h, pw, ph)
+    }
+
+    fn controls_page(&mut self, keys: &Keys) -> Action {
+        let pw = (screen_width() - 32.0).min(640.0);
+        let line = 30.0;
+        let content_h = lore::CONTROLS.len() as f32 * line + 8.0;
+        let ph = HEADER_H + content_h + ROW_H + FOOTER_H;
+        let (x, y) = panel(pw, ph);
+        page_title("CONTROLS", x, y, pw);
+        let split = x + PAD + (pw - 2.0 * PAD) * 0.42;
+        for (i, (keys_text, action)) in lore::CONTROLS.iter().enumerate() {
+            let row_y = y + HEADER_H + i as f32 * line + 20.0;
+            shadow_text(keys_text, x + PAD, row_y, 20.0, GOLD_TEXT);
+            shadow_text(action, split, row_y, 20.0, BODY_TEXT);
+        }
+        self.back_row(keys, x, y + HEADER_H + content_h, pw, ph)
+    }
+
+    /// A lone "Back" button plus footer, shared by the text pages.
+    fn back_row(&mut self, keys: &Keys, x: f32, row_y: f32, pw: f32, ph: f32) -> Action {
+        self.selected = 0;
+        let rows = [("Back".to_string(), None)];
+        let clicked = self.list(x + PAD, row_y, pw - 2.0 * PAD, &rows);
+        let panel_y = row_y + ROW_H + FOOTER_H - ph;
+        footer(x, panel_y, pw, ph, "Enter or Esc: back");
+        if clicked.is_some() || keys.confirm || keys.back {
+            self.back_to_main();
+        }
+        Action::None
+    }
+
+    /// Draws selectable rows (label, optional value) and handles the mouse.
+    /// Returns the index of a row clicked this frame.
+    fn list(&mut self, x: f32, y: f32, w: f32, rows: &[(String, Option<String>)]) -> Option<usize> {
+        let mouse: Vec2 = mouse_position().into();
+        let moved = self.last_mouse.is_some_and(|last| last != mouse);
+        let mut clicked = None;
+        for (i, (label, value)) in rows.iter().enumerate() {
+            let rect = Rect::new(x, y + i as f32 * ROW_H, w, ROW_H);
+            if rect.contains(mouse) {
+                if moved {
+                    self.selected = i;
+                }
+                if is_mouse_button_pressed(MouseButton::Left) {
+                    self.selected = i;
+                    clicked = Some(i);
+                }
+            }
+            let selected = self.selected == i;
+            if selected {
+                draw_rectangle(rect.x, rect.y + 3.0, rect.w, rect.h - 6.0, Color::new(1.0, 0.85, 0.5, 0.08));
+                draw_rectangle(rect.x, rect.y + 3.0, 3.0, rect.h - 6.0, GOLD_TEXT);
+            }
+            let color = if selected { GOLD_TEXT } else { BODY_TEXT };
+            let baseline = rect.y + rect.h * 0.5 + 8.0;
+            shadow_text(label, rect.x + 18.0, baseline, 24.0, color);
+            if let Some(value) = value {
+                let vw = measure_text(value, None, 24, 1.0).width;
+                shadow_text(value, rect.x + rect.w - vw - 12.0, baseline, 24.0, color);
+            }
+        }
+        clicked
+    }
+}
+
+/// Draws a centered panel and returns its top-left corner.
+pub(crate) fn panel(w: f32, h: f32) -> (f32, f32) {
+    let x = ((screen_width() - w) / 2.0).round();
+    let y = ((screen_height() - h) / 2.0).round().max(8.0);
+    draw_rectangle(x + 6.0, y + 8.0, w, h, Color::new(0.0, 0.0, 0.0, 0.5));
+    draw_rectangle(x, y, w, h, Color::new(0.07, 0.065, 0.09, 0.97));
+    draw_rectangle_lines(x, y, w, h, 2.0, Color::new(0.95, 0.78, 0.4, 0.35));
+    (x, y)
+}
+
+fn page_title(title: &str, x: f32, y: f32, pw: f32) {
+    centered(title, x, pw, y + 48.0, 32.0, GOLD_TEXT);
+    divider(x, pw, y + 66.0);
+}
+
+fn divider(x: f32, pw: f32, y: f32) {
+    draw_rectangle(x + PAD, y, pw - 2.0 * PAD, 1.0, Color::new(0.95, 0.78, 0.4, 0.25));
+}
+
+pub(crate) fn footer(x: f32, y: f32, pw: f32, ph: f32, hint: &str) {
+    centered(hint, x, pw, y + ph - 18.0, 16.0, DIM_TEXT);
+}
+
+pub(crate) fn centered(text: &str, x: f32, w: f32, baseline: f32, size: f32, color: Color) {
+    let tw = measure_text(text, None, size as u16, 1.0).width;
+    shadow_text(text, (x + (w - tw) / 2.0).round(), baseline, size, color);
+}
+
+/// Word-wraps headed sections of paragraphs. Returns (line, baseline offset,
+/// is_heading) for each line, plus the total height.
+fn layout_sections(sections: &[(&str, &[&str])], width: f32, size: f32) -> (Vec<(String, f32, bool)>, f32) {
+    let mut out = Vec::new();
+    let line_h = size * 1.35;
+    let mut y = 0.0;
+    for (si, (heading, paragraphs)) in sections.iter().enumerate() {
+        if si > 0 {
+            y += size * 0.8;
+        }
+        y += size * 1.4;
+        out.push((heading.to_string(), y, true));
+        y += size * 0.3;
+        for (pi, paragraph) in paragraphs.iter().enumerate() {
+            if pi > 0 {
+                y += size * 0.5;
+            }
+            for line in wrap(paragraph, width, size) {
+                y += line_h;
+                out.push((line, y, false));
+            }
+        }
+    }
+    (out, y + size * 0.8)
+}
+
+pub(crate) fn wrap(text: &str, max_w: f32, size: f32) -> Vec<String> {
+    let mut lines = Vec::new();
+    let mut line = String::new();
+    for word in text.split_whitespace() {
+        let candidate = if line.is_empty() { word.to_string() } else { format!("{line} {word}") };
+        if !line.is_empty() && measure_text(&candidate, None, size as u16, 1.0).width > max_w {
+            lines.push(std::mem::replace(&mut line, word.to_string()));
+        } else {
+            line = candidate;
+        }
+    }
+    if !line.is_empty() {
+        lines.push(line);
+    }
+    lines
+}

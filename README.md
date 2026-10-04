@@ -1,0 +1,76 @@
+# Rusty Rogues
+
+A small real-time roguelike prototype built on [macroquad](https://macroquad.rs).
+
+- **Real-time, grid-based**: every creature acts on its own cooldown; nothing waits for your turn.
+- **Hollowmere**: the starting town, with five townsfolk whose dialogue changes as you
+  progress, plus Mara's shop with tiered weapons and armor. The ruined abbey's stair leads
+  down; a rope on every dungeon level climbs back up.
+- **Generated levels**: odd depths are rooms-and-corridors crypts, even depths are
+  cellular-automata caverns. Each opens with a sign painted into the surrounding darkness.
+- **Tileset graphics**: an 8x8 pixel-art sheet generated on first run and cached.
+- Shadowcast field of view with torch lighting, monsters that notice and chase you, potions,
+  gold, XP and levels, a minimap, and an Esc menu with help, controls and options.
+
+## Run
+
+```bash
+cargo run --release
+```
+
+| Key | Action |
+| --- | --- |
+| WASD / arrows / numpad | Move; walk into a monster to attack, or into a person to talk |
+| Q | Drink a healing potion |
+| Space / Enter / E | Use stairs or rope |
+| + / - or mouse wheel | Zoom |
+| M / Tab | Toggle minimap |
+| F11 | Toggle fullscreen |
+| F12 | Save a screenshot |
+| R | New run (after death) |
+| Esc | Menu: resume, how to play, controls, options, developer, new run, quit |
+
+Command-line flags: `--seed <n>` (reproducible run), `--depth <n>` (start n levels down),
+`--export-tileset`, and for development, `--screenshot <file.png>` (render briefly, save a frame,
+exit), `--menu <main|help|controls|options|dev>`, `--talk <n>` and `--shop`.
+
+## Assets
+
+The tileset is generated on first run with a random seed and cached in `cache/tileset.png`.
+Later runs reuse it. **Esc → Developer → Regenerate assets & restart** deletes the cache,
+rolls a new sheet, and starts a new run.
+
+For hand-made art, run with `--export-tileset` to get `tileset.png` as a template (a single
+row of 8x8 cells, in the order of the constants in `src/tileset.rs`). Save your version as
+`assets/tileset.png`; it takes precedence over the cache.
+
+## Writing content
+
+[resources/lore.md](resources/lore.md) is the world bible: setting, people, creatures,
+phenomena, open mysteries, and tone rules. Read it before adding dialogue, monsters or items,
+and update it when the canon changes.
+
+## Layout
+
+| File | Contents |
+| --- | --- |
+| `src/game.rs` | Game state, real-time simulation, combat, monster AI, town, shop logic |
+| `src/map.rs` | Tiles, the town layout, and the two dungeon generators |
+| `src/townsfolk.rs` | Townsfolk, progress-keyed dialogue topics, shop stock |
+| `src/lore.rs` | How to Play text, control legend, level signs |
+| `src/talk.rs` | Dialogue and shop windows |
+| `src/menu.rs` | Esc menu and view settings |
+| `src/render.rs` | World and HUD drawing |
+| `src/fov.rs` | Recursive shadowcasting |
+| `src/tileset.rs` | Procedural tileset and its cache |
+| `build.rs` | Windows-GNU link fix (see below) |
+
+`cargo test` covers level connectivity, sign placement, combat, dialogue progression, the
+shop's tiers, and a headless soak test that plays random inputs across many seeds.
+
+## Windows (GNU toolchain) note
+
+The MinGW that ships with Rust's `x86_64-pc-windows-gnu` toolchain has no `libimm32.a`,
+which miniquad needs. `build.rs` handles this by generating a one-line linker script that
+points at the equivalent library bundled with the `winapi` crate. MSVC and other platforms
+are unaffected.

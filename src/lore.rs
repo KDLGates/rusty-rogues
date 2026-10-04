@@ -1,0 +1,69 @@
+//! Player-facing prose: the setting, the tutorial, the control legend, and the
+//! signs painted into the darkness at the start of each level.
+
+/// The game's name, shown as the menu title and window title.
+pub const GAME_NAME: &str = "Rusty Rogues";
+
+/// The dungeon's name in the story.
+pub const TITLE: &str = "THE UNDERKEEP";
+
+pub const SETTING: &[&str] = &[
+    "Beneath the abandoned abbey of Hollowmere lies the Underkeep: a crypt carved by a \
+     forgotten order of grave-wardens, and below it, caverns no map has ever reached. One \
+     winter the abbey bells stopped ringing. Since then the wardens' dead have stirred in \
+     their niches, and older things have crept up out of the deep to join them.",
+    "You are the last lamplighter of Hollowmere, and your torch is the only light down here. \
+     Take the stairs ever downward and see how deep you can go before the dark takes you.",
+];
+
+pub const TUTORIAL: &[&str] = &[
+    "Everything happens in real time: monsters don't wait for your move. Hold a direction to \
+     walk, and walk into a monster to attack it. Every swing needs a moment to recover, so \
+     pick your fights, and use corridors to face one foe at a time.",
+    "Your descent begins in Hollowmere. Walk into townsfolk to talk to them; Mara the \
+     provisioner sells potions and better weapons and armor for the gold you bring back. The \
+     stair in the ruined abbey leads down. Every level has a rope where you arrive that climbs \
+     back to town, and the abbey stair returns you to the deepest level you've reached.",
+    "Each floor's stairs lie far from where you arrive. Walk over gold and potions to pick \
+     them up, and press Q to drink a potion. Shallow water slows anyone who wades through it. \
+     Kills earn experience; every level-up restores your health and makes you stronger. \
+     Crypts and caverns alternate as you descend, and the monsters grow tougher on every floor.",
+];
+
+/// (keys, action) pairs for the control legend.
+pub const CONTROLS: &[(&str, &str)] = &[
+    ("WASD / arrows / numpad", "Move (hold two keys for diagonals)"),
+    ("Walk into a monster", "Attack"),
+    ("Walk into a person", "Talk"),
+    ("Q", "Drink a healing potion"),
+    ("Space / Enter / E", "Use stairs or rope"),
+    ("+ / -  or  mouse wheel", "Zoom"),
+    ("M / Tab", "Toggle minimap"),
+    ("F11", "Toggle fullscreen"),
+    ("F12", "Save a screenshot"),
+    ("R", "New run (after death)"),
+    ("Esc", "Menu"),
+];
+
+const TIPS: &[[&str; 2]] = &[
+    ["Shallow water slows", "everyone who wades in."],
+    ["Fight in corridors so foes", "come at you one at a time."],
+    ["Press Q to drink a potion", "and recover 40% of your health."],
+    ["Levelling up fully", "restores your health."],
+    ["Break line of sight and", "pursuers soon lose your trail."],
+    ["The deeper you go,", "the tougher they get."],
+];
+
+/// Lines painted into the void near the start of a level: a title, then a hint.
+pub fn level_sign(depth: i32, theme: &str) -> Vec<String> {
+    let fixed: &[&str] = match depth {
+        ..=0 => &["HOLLOWMERE", "WASD or arrows to move", "Walk into people to talk", "The abbey stair lies north", "Esc for menu and help"],
+        1 => &[TITLE, "Walk into foes to attack", "The rope here climbs to town"],
+        _ => &[],
+    };
+    if !fixed.is_empty() {
+        return fixed.iter().map(|l| l.to_string()).collect();
+    }
+    let tip = TIPS[(depth as usize - 2) % TIPS.len()];
+    vec![format!("DEPTH {depth}: THE {}", theme.to_uppercase()), tip[0].into(), tip[1].into()]
+}

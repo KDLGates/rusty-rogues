@@ -1,0 +1,215 @@
+//! Conversation and shop windows. Immediate-mode like the menu: each frame
+//! handles input and draws. The game is paused while either is open.
+
+use crate::game::{Game, Stock, WARES, Ware};
+use crate::menu::{BODY_TEXT, DIM_TEXT, GOLD_TEXT, Keys, PAD, centered, footer, panel, wrap};
+use crate::render::shadow_text;
+use crate::tileset::Tileset;
+use crate::townsfolk::{self, Slot};
+use macroquad::prelude::*;
+
+const NUMBER_KEYS: [KeyCode; 9] = [
+    KeyCode::Key1,
+    KeyCode::Key2,
+    KeyCode::Key3,
+    KeyCode::Key4,
+    KeyCode::Key5,
+    KeyCode::Key6,
+    KeyCode::Key7,
+    KeyCode::Key8,
+    KeyCode::Key9,
+];
+
+pub fn frame(g: &mut Game, tiles: &Tileset) {
+    let Some(talk) = &g.talk else { return };
+    if talk.shopping {
+        shop(g, tiles);
+    } else {
+        conversation(g, tiles);
+    }
+}
+
+/// Selection changes from the mouse only when it actually moves, so a resting
+/// cursor doesn't fight the keyboard.
+fn mouse_moved() -> bool {
+    mouse_delta_position() != Vec2::ZERO
+}
+
+fn conversation(g: &mut Game, tiles: &Tileset) {
+    let keys = Keys::read();
+    let talk = g.talk.as_ref().expect("conversation open");
+    let person = talk.person();
+    let text = talk.text(g.deepest);
+    let labels: Vec<String> = if talk.choices().is_empty() {
+        vec!["Continue".into()]
+    } else {
+        talk.choices().iter().map(|c| c.label.to_string()).collect()
+    };
+    let mut selected = talk.selected.min(labels.len() - 1);
+
+    if keys.back {
+        return g.end_talk();
+    }
+    if keys.up {
+        selected = (selected + labels.len() - 1) % labels.len();
+    }
+    if keys.down {
+        selected = (selected + 1) % labels.len();
+    }
+    let mut chosen = keys.confirm.then_some(selected);
+    for (i, k) in NUMBER_KEYS.iter().enumerate().take(labels.len()) {
+        if is_key_pressed(*k) {
+            chosen = Some(i);
+        }
+    }
+
+    // Layout: a box along the bottom of the screen with a portrait on the left.
+    let (sw, sh) = (screen_width(), screen_height());
+    let w = (sw - 32.0).min(880.0);
+    let portrait = 96.0;
+    let text_x = PAD + portrait + 24.0;
+    let lines = wrap(&text, w - text_x - PAD, 22.0);
+    let row_h = 32.0;
+    let h = 64.0 + lines.len() as f32 * 28.0 + 12.0 + labels.len() as f32 * row_h + 40.0;
+    let (x, y) = ((sw - w) / 2.0, sh - h - 24.0);
+    draw_rectangle(0.0, 0.0, sw, sh, Color::new(0.0, 0.0, 0.0, 0.25));
+    draw_rectangle(x + 6.0, y + 8.0, w, h, Color::new(0.0, 0.0, 0.0, 0.5));
+    draw_rectangle(x, y, w, h, Color::new(0.07, 0.065, 0.09, 0.97));
+    draw_rectangle_lines(x, y, w, h, 2.0, Color::new(0.95, 0.78, 0.4, 0.35));
+
+    // Portrait.
+    let (px, py) = (x + PAD, y + 24.0);
+    draw_rectangle(px, py, portrait, portrait, Color::new(0.12, 0.11, 0.15, 1.0));
+    draw_rectangle_lines(px, py, portrait, portrait, 2.0, Color::new(0.95, 0.78, 0.4, 0.25));
+    tiles.draw(person.sprite, px + 8.0, py + 8.0, (portrait - 16.0) / 8.0, WHITE, false);
+
+    shadow_text(person.name, x + text_x, y + 46.0, 28.0, GOLD_TEXT);
+    let name_w = measure_text(person.name, None, 28, 1.0).width;
+    shadow_text(person.role, x + text_x + name_w + 14.0, y + 46.0, 18.0, DIM_TEXT);
+    let mut ty = y + 64.0;
+    for line in &lines {
+        ty += 28.0;
+        shadow_text(line, x + text_x, ty, 22.0, BODY_TEXT);
+    }
+
+    // Replies.
+    let mouse: Vec2 = mouse_position().into();
+    let rows_y = ty + 16.0;
+    for (i, label) in labels.iter().enumerate() {
+        let rect = Rect::new(x + text_x - 12.0, rows_y + i as f32 * row_h, w - text_x - PAD + 12.0, row_h);
+        if rect.contains(mouse) {
+            if mouse_moved() {
+                selected = i;
+            }
+            if is_mouse_button_pressed(MouseButton::Left) {
+                chosen = Some(i);
+            }
+        }
+        let active = i == selected;
+        if active {
+            draw_rectangle(rect.x, rect.y + 2.0, rect.w, rect.h - 4.0, Color::new(1.0, 0.85, 0.5, 0.08));
+            draw_rectangle(rect.x, rect.y + 2.0, 3.0, rect.h - 4.0, GOLD_TEXT);
+        }
+        let color = if active { GOLD_TEXT } else { BODY_TEXT };
+        shadow_text(&format!("{}. {label}", i + 1), rect.x + 14.0, rect.y + row_h * 0.5 + 7.0, 22.0, color);
+    }
+    footer(x, y, w, h, "W/S: select   Enter or 1-9: reply   Esc: leave");
+
+    if let Some(talk) = &mut g.talk {
+        talk.selected = selected;
+    }
+    if let Some(i) = chosen {
+        g.talk_choose(i);
+    }
+}
+
+fn shop(g: &mut Game, tiles: &Tileset) {
+    let keys = Keys::read();
+    if keys.back {
+        return g.end_talk();
+    }
+    let mut selected = g.talk.as_ref().map_or(0, |t| t.selected);
+    if keys.up {
+        selected = (selected + WARES.len() - 1) % WARES.len();
+    }
+    if keys.down {
+        selected = (selected + 1) % WARES.len();
+    }
+    let mut chosen = keys.confirm.then_some(selected);
+
+    let sw = screen_width();
+    let w = (sw - 32.0).min(720.0);
+    let row_h = 58.0;
+    let h = 132.0 + WARES.len() as f32 * row_h + 92.0;
+    let (x, y) = panel(w, h);
+    centered(&townsfolk::SHOP_NAME.to_uppercase(), x, w, y + 46.0, 30.0, GOLD_TEXT);
+    let purse = format!("Gold: {}", g.gold);
+    let pw = measure_text(&purse, None, 22, 1.0).width;
+    shadow_text(&purse, x + w - PAD - pw, y + 88.0, 22.0, GOLD_TEXT);
+    let kit = format!(
+        "Wielding: {}   Wearing: {}",
+        g.gear_name(Slot::Weapon).unwrap_or("Lamp-hook"),
+        g.gear_name(Slot::Armor).unwrap_or("Work clothes")
+    );
+    shadow_text(&kit, x + PAD, y + 88.0, 18.0, DIM_TEXT);
+    draw_rectangle(x + PAD, y + 104.0, w - 2.0 * PAD, 1.0, Color::new(0.95, 0.78, 0.4, 0.25));
+
+    let mouse: Vec2 = mouse_position().into();
+    let rows_y = y + 116.0;
+    for (i, &ware) in WARES.iter().enumerate() {
+        let rect = Rect::new(x + PAD, rows_y + i as f32 * row_h, w - 2.0 * PAD, row_h);
+        if rect.contains(mouse) {
+            if mouse_moved() {
+                selected = i;
+            }
+            if is_mouse_button_pressed(MouseButton::Left) {
+                selected = i;
+                chosen = Some(i);
+            }
+        }
+        let active = i == selected;
+        if active {
+            draw_rectangle(rect.x, rect.y + 3.0, rect.w, rect.h - 6.0, Color::new(1.0, 0.85, 0.5, 0.08));
+            draw_rectangle(rect.x, rect.y + 3.0, 3.0, rect.h - 6.0, GOLD_TEXT);
+        }
+        let stock = g.stock(ware);
+        // Higher tiers get a steely tint on the shared icon.
+        let steel = matches!(ware, Ware::Gear(j) if townsfolk::GEAR[j].tier >= 2);
+        let icon_tint = if steel { Color::new(0.8, 0.88, 1.0, 1.0) } else { WHITE };
+        tiles.draw(ware.sprite(), rect.x + 14.0, rect.y + 13.0, 4.0, icon_tint, false);
+
+        let dim = matches!(stock, Stock::Owned | Stock::Locked(_));
+        let name_color = if dim { DIM_TEXT } else if active { GOLD_TEXT } else { BODY_TEXT };
+        shadow_text(ware.name(), rect.x + 62.0, rect.y + 26.0, 22.0, name_color);
+        shadow_text(ware.blurb(), rect.x + 62.0, rect.y + 47.0, 16.0, DIM_TEXT);
+
+        let (status, color) = match stock {
+            Stock::Owned => ("Owned".to_string(), Color::new(0.5, 0.8, 0.5, 1.0)),
+            Stock::Locked(needed) => (format!("Needs {needed}"), DIM_TEXT),
+            Stock::TooDear => (format!("{} gold", ware.price()), Color::new(0.85, 0.35, 0.3, 1.0)),
+            Stock::Available => (format!("{} gold", ware.price()), GOLD_TEXT),
+        };
+        let sw = measure_text(&status, None, 20, 1.0).width;
+        shadow_text(&status, rect.x + rect.w - sw - 12.0, rect.y + 35.0, 20.0, color);
+    }
+
+    let talk = g.talk.as_ref().expect("shop open");
+    if let Some((notice, ok)) = &talk.notice {
+        let color = if *ok { Color::new(0.55, 0.85, 0.55, 1.0) } else { Color::new(0.9, 0.45, 0.4, 1.0) };
+        centered(notice, x, w, rows_y + WARES.len() as f32 * row_h + 30.0, 20.0, color);
+    }
+    footer(x, y, w, h, "W/S: select   Enter or click: buy   Esc: leave");
+
+    if let Some(i) = chosen {
+        let result = g.buy(WARES[i]);
+        if let Some(talk) = &mut g.talk {
+            talk.notice = Some(match result {
+                Ok(text) => (text, true),
+                Err(text) => (text, false),
+            });
+        }
+    }
+    if let Some(talk) = &mut g.talk {
+        talk.selected = selected;
+    }
+}
