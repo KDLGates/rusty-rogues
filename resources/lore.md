@@ -30,6 +30,23 @@ light underground, so in this world, light means safety.
 - **The Underkeep, deeper levels (the Caverns)**: natural rock, dirt floors, moss and
   shallow pools. Crypts and caverns alternate as one descends; the wardens' records
   "end where the stonework does".
+- **The Underkeep** is worked stone and natural rock in turn: crypts and caverns alternate
+  as one descends, and each stretch is darker and less welcoming than the last. The
+  wardens' records "end where the stonework does". By depth:
+  - **The Undercroft** (1): the abbey's cellars. Broad halls of warm sandstone held up by
+    rows of pillars; the last place below that feels built for the living.
+  - **The Caverns** (2, 4): natural rock, dirt floors, moss and shallow pools.
+  - **The Crypt** (3, 5): the wardens' burial halls. Dressed stone, flagstone floors and
+    brick walls, rooms joined by corridors, some mossy, some flooded. Burial niches are cut
+    into the walls and stray bones lie on the floor.
+  - **The Drowned Caves** (6): caves half under black, cold water.
+  - **The Ossuary** (7 and every odd depth below): the last of the stonework. Cramped
+    rooms heaped with bones, joined by long crooked passages, and niches everywhere.
+    Nothing grows. It is the deepest the wardens built. (Open: whether this is where
+    "the Warden keeps the door".)
+  - **The Black Hollows** (8 and every even depth below): vast open dark of red-black
+    rock where only pale fungus grows. Embers drift up out of cracks in the floor from
+    somewhere deeper still. No map reaches this far. (Open: what burns below.)
 - **The ropes**: every landing below has a rope at the arrival point that climbs straight
   back to town. Nobody has explained who keeps them hung. (Open.)
 
@@ -64,10 +81,14 @@ below), **deepest depth reached** (2, 5, 8 so far), then **story milestones**.
 | Slime | Slow and tough; green ichor. |
 | Goblin | Appears from depth 2. Older things "crept up out of the deep". |
 | Skeleton | Appears from depth 3. The wardens' risen charges. Hits hard. |
+| Gloamwing | Appears from depth 6. A big, pale cave bat from below the stonework. Bites and darts back out of reach, so it must be struck as it comes in. |
+| Cragback | Appears from depth 8. A slow, hulking crawler of the deep caverns whose stony shell turns 2 damage from every blow. Hits very hard. |
 | The Warden | Stands beside the stair down at depth 7: a tall hooded figure in grave-wardens' grey, with pale eyes in the shadow of its hood. It holds its post until roused, then never loses the trail. While it stands, it will not let the lamplighter take the stair. Laid to rest, it does not rise again, and the clapper of the great bell falls from its robes. (Open: what it was, why it held the clapper, and what lies beyond the door it kept.) |
 
-Monsters grow tougher with depth. They notice the lamplighter by sight and lose the trail
-a few seconds after line of sight breaks. They never fight each other.
+Monsters grow tougher with depth, and some always keep watch near the stairs down. They notice the lamplighter by sight and lose the trail
+a few seconds after line of sight breaks. They never fight each other. Every creature draws
+back before it strikes, so a quick step aside makes it miss and leaves it open, and a blow
+then (or a lucky heavy one) drives it back a pace. The Warden alone gives no ground.
 
 ## Phenomena
 
@@ -87,10 +108,11 @@ a few seconds after line of sight breaks. They never fight each other.
 - **The bell clapper** is carried, not sold or used. It is the one item that matters to the
   story.
 - **Healing potions** restore 40% of health.
-- **Gear tiers** must be bought in order: Iron Sword (+2 damage) then Steel Sword (+4);
-  Leather Armor (blocks 1) then Chainmail (blocks 2). The starting kit is a "lamp-hook"
-  and "work clothes". Further tiers should continue the material ladder (for example
-  silvered or warden-forged) and fit the setting.
+- **Gear tiers** must be bought in order: Iron Sword (+2 damage), Steel Sword (+4), then
+  Silvered Sword (+6); Leather Armor (blocks 1), Chainmail (blocks 2), then Warden-forged
+  Plate (blocks 3), made to the grave-wardens' old pattern. The starting kit is a
+  "lamp-hook" and "work clothes". Further tiers should continue the material ladder and fit
+  the setting.
 
 ## Story milestones
 

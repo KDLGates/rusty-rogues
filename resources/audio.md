@@ -54,7 +54,7 @@ sound:
    sounds download as MP3 only).
 
 **Budget:** the free plan has 10,000 credits a month. At the durations below, one pass over
-all 27 effects costs about 1,300 credits and the three 30-second loops about 3,600, leaving
+all 28 effects costs about 1,150 credits and the three 30-second loops about 3,600, leaving
 roughly half the month's credits for retries. Prices are as published by ElevenLabs at the
 time of writing; check the app if they've changed.
 
@@ -96,6 +96,9 @@ Every prompt below already ends with the right exclusions, so paste it as is.
 | `death_slime` | 1 s |  | A slime creature collapsing: a thick, gloopy squelch ending in a wet bubbling splat. No music. |
 | `death_goblin` | 1 s |  | A small goblin's guttural dying croak, raspy and inhuman, ending in a thud. No words, no music. |
 | `death_skeleton` | 1.5 s |  | A skeleton collapsing: dry bones clattering and rattling into a heap on a stone floor. No music. |
+| `death_gloamwing` | 1 s |  | A large cave bat's thin, piercing dying shriek and a last leathery flutter of wings, then a soft thump on dirt. No music. |
+| `death_cragback` | 1.5 s |  | A heavy armored cave creature collapsing: a deep stony crunch and grinding plates, then a slow scrape of claws settling on rock. No voice, no music. |
+| `deflect` | 0.5 s | 2 takes | A blade glancing off a hard stony shell: a dull, gritty clack with a short scrape and no ring. No voice, no music. |
 | `death_warden` | 2.5 s |  | A huge robed figure collapsing in a stone crypt: a long, hollow, rattling exhale, then heavy cloth, old bones and iron crumpling onto flagstones, and a deep settling silence. Dark and weighty. No words, no bells, no music. |
 | `player_death` | 3 s |  | A somber, low descending drone with a faint last exhaled breath, fading into silence. Dark and final. No bells, no melody, no words. |
 
@@ -132,6 +135,9 @@ Every prompt below already ends with the right exclusions, so paste it as is.
 | File | Duration | Notes | Prompt |
 | --- | --- | --- | --- |
 | `bell` | 6 s |  | One single toll of a huge, very old bronze abbey bell, heard from just below the tower: a deep, slightly dull strike that swells and hangs in the cold evening air, then fades slowly with a long, warm hum. One strike only, no melody, no voices, no music. |
+A sound with no files yet plays a stand-in from `Sfx::stand_in` in `src/sounds.rs`
+(currently `death_skeleton` for `death_warden` and `coin` for `clapper`); remove the stand-in
+once the real files are in.
 
 The game trims trailing silence, so short sounds like `ui_move` can be generated at
 0.5 seconds and still play as a quick click.

@@ -1,8 +1,10 @@
 //! Tile map and level generation.
 //!
-//! Depth 0 is the town of Hollowmere, laid out by hand. Odd depths are
-//! rooms-and-corridors crypts; even depths are cellular-automata caverns. Both
-//! get decorative grass and shallow water (which slows movement).
+//! Depth 0 is the town of Hollowmere, laid out by hand. Below it, worked stone
+//! (odd depths, rooms and corridors) alternates with natural caverns (even
+//! depths, cellular automata). Each band of depths has its own theme, and the
+//! themes get more cramped, flooded or open, and darker, the deeper they lie;
+//! see `Theme::for_depth`.
 
 use crate::rng::Rng;
 use macroquad::prelude::{IVec2, Rect, ivec2, vec2};
@@ -54,17 +56,49 @@ impl Tile {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Theme {
     Town,
+    /// Depth 1: the abbey's cellars. Big pillared halls, still almost homely.
+    Undercroft,
+    /// Depths 3 and 5: the wardens' burial halls, with niches cut into the walls.
     Crypt,
+    /// Depths 2 and 4: the first natural rock, mossy and damp.
     Caverns,
+    /// Depth 6: caves half under black water, which slows anyone wading.
+    DrownedCaves,
+    /// Odd depths from 7: the last of the stonework. Cramped bone rooms joined
+    /// by long winding passages.
+    Ossuary,
+    /// Even depths from 8: vast open dark where nothing grows.
+    BlackHollows,
 }
 
 impl Theme {
+    pub fn for_depth(depth: i32) -> Self {
+        match depth {
+            ..=0 => Theme::Town,
+            1 => Theme::Undercroft,
+            2 | 4 => Theme::Caverns,
+            3 | 5 => Theme::Crypt,
+            6 => Theme::DrownedCaves,
+            d if d % 2 == 1 => Theme::Ossuary,
+            _ => Theme::BlackHollows,
+        }
+    }
+
     pub fn name(self) -> &'static str {
         match self {
             Theme::Town => "Hollowmere",
+            Theme::Undercroft => "Undercroft",
             Theme::Crypt => "Crypt",
             Theme::Caverns => "Caverns",
+            Theme::DrownedCaves => "Drowned Caves",
+            Theme::Ossuary => "Ossuary",
+            Theme::BlackHollows => "Black Hollows",
         }
+    }
+
+    /// Natural rock (dirt floors, rough walls) rather than dressed stone.
+    pub fn is_cave(self) -> bool {
+        matches!(self, Theme::Caverns | Theme::DrownedCaves | Theme::BlackHollows)
     }
 }
 
@@ -225,7 +259,15 @@ pub fn generate(depth: i32, rng: &mut Rng) -> Map {
     if depth <= 0 {
         return town(rng);
     }
-    let mut map = if depth % 2 == 1 { crypt(rng) } else { caverns(rng) };
+    let theme = Theme::for_depth(depth);
+    let mut map = match theme {
+        Theme::Undercroft => undercroft(rng),
+        Theme::Crypt => crypt(rng),
+        Theme::Ossuary => ossuary(rng),
+        Theme::Caverns => caverns(rng, theme, &CAVERNS),
+        Theme::DrownedCaves => caverns(rng, theme, &DROWNED),
+        _ => caverns(rng, theme, &HOLLOWS),
+    };
 
     // Stairs go on the reachable tile farthest from the start, and a rope back
     // up to town hangs where the player arrives.
@@ -375,15 +417,26 @@ fn building(m: &mut Map, min: IVec2, max: IVec2, floor: Tile, door: Option<IVec2
     }
 }
 
-fn crypt(rng: &mut Rng) -> Map {
-    let mut m = Map::filled(Theme::Crypt);
+/// Room-size and layout knobs for the worked-stone levels.
+struct Rooms {
+    max: usize,
+    w: (i32, i32),
+    h: (i32, i32),
+    /// Corridors wander through random waypoints instead of a single bend.
+    winding: bool,
+}
+
+/// Rooms joined in sequence by corridors, plus a few extra links for loops.
+/// Returns the rooms as (min corner, size); the player starts in the first.
+fn rooms_and_corridors(rng: &mut Rng, theme: Theme, spec: &Rooms) -> (Map, Vec<(IVec2, IVec2)>) {
+    let mut m = Map::filled(theme);
     let mut rooms: Vec<(IVec2, IVec2)> = Vec::new(); // (min corner, size)
 
-    for _ in 0..400 {
-        if rooms.len() >= 14 {
+    for _ in 0..600 {
+        if rooms.len() >= spec.max {
             break;
         }
-        let size = ivec2(rng.range(5, 13), rng.range(4, 9));
+        let size = ivec2(rng.range(spec.w.0, spec.w.1), rng.range(spec.h.0, spec.h.1));
         let min = ivec2(rng.range(1, m.w - size.x - 1), rng.range(1, m.h - size.y - 1));
         let overlaps = rooms.iter().any(|&(o, s)| {
             min.x - 2 < o.x + s.x && o.x - 2 < min.x + size.x && min.y - 2 < o.y + s.y && o.y - 2 < min.y + size.y
@@ -397,7 +450,7 @@ fn crypt(rng: &mut Rng) -> Map {
             }
         }
         if let Some(&(pm, ps)) = rooms.last() {
-            tunnel(&mut m, rng, pm + ps / 2, min + size / 2);
+            corridor(&mut m, rng, pm + ps / 2, min + size / 2, spec.winding);
         }
         rooms.push((min, size));
     }
@@ -406,16 +459,47 @@ fn crypt(rng: &mut Rng) -> Map {
     for _ in 0..3 {
         let a = rooms[rng.range(0, rooms.len() as i32) as usize];
         let b = rooms[rng.range(0, rooms.len() as i32) as usize];
-        tunnel(&mut m, rng, a.0 + a.1 / 2, b.0 + b.1 / 2);
+        corridor(&mut m, rng, a.0 + a.1 / 2, b.0 + b.1 / 2, spec.winding);
     }
+
+    m.start = rooms[0].0 + rooms[0].1 / 2;
+    (m, rooms)
+}
+
+/// The abbey's cellars: a handful of broad halls held up by rows of pillars.
+fn undercroft(rng: &mut Rng) -> Map {
+    let spec = Rooms { max: 10, w: (8, 16), h: (6, 11), winding: false };
+    let (mut m, rooms) = rooms_and_corridors(rng, Theme::Undercroft, &spec);
+    for &(min, size) in &rooms {
+        if size.x < 7 || size.y < 6 {
+            continue;
+        }
+        // Pillars two tiles in from the walls, every third tile. Each stands
+        // alone in open floor, so none can cut a path.
+        for y in (min.y + 2..min.y + size.y - 2).step_by(3) {
+            for x in (min.x + 2..min.x + size.x - 2).step_by(3) {
+                let p = ivec2(x, y);
+                if p != m.start && DIRS8.iter().all(|d| m.tile(p + *d) == Tile::Floor) {
+                    m.set(p, Tile::Wall);
+                }
+            }
+        }
+    }
+    for &(min, size) in rooms.iter().skip(1) {
+        if rng.chance(0.15) {
+            moss(&mut m, rng, min, size);
+        }
+    }
+    m
+}
+
+fn crypt(rng: &mut Rng) -> Map {
+    let spec = Rooms { max: 14, w: (5, 13), h: (4, 9), winding: false };
+    let (mut m, rooms) = rooms_and_corridors(rng, Theme::Crypt, &spec);
 
     for &(min, size) in rooms.iter().skip(1) {
         if rng.chance(0.25) {
-            // Mossy room.
-            for _ in 0..size.x * size.y / 3 {
-                let p = min + ivec2(rng.range(0, size.x), rng.range(0, size.y));
-                m.set(p, Tile::Grass);
-            }
+            moss(&mut m, rng, min, size);
         } else if rng.chance(0.2) && size.x >= 7 && size.y >= 5 {
             // Flooded room: an elliptical pool in the middle.
             let c = min.as_vec2() + size.as_vec2() / 2.0;
@@ -430,9 +514,66 @@ fn crypt(rng: &mut Rng) -> Map {
             }
         }
     }
-
-    m.start = rooms[0].0 + rooms[0].1 / 2;
+    niches(&mut m, rng, &rooms, 0.35);
     m
+}
+
+/// The deepest stonework: many cramped rooms, long crooked passages, and
+/// burial niches everywhere. Nothing grows and little water gets in.
+fn ossuary(rng: &mut Rng) -> Map {
+    let spec = Rooms { max: 22, w: (3, 8), h: (3, 6), winding: true };
+    let (mut m, rooms) = rooms_and_corridors(rng, Theme::Ossuary, &spec);
+    niches(&mut m, rng, &rooms, 0.6);
+    m
+}
+
+/// Scatters moss over a room.
+fn moss(m: &mut Map, rng: &mut Rng, min: IVec2, size: IVec2) {
+    for _ in 0..size.x * size.y / 3 {
+        let p = min + ivec2(rng.range(0, size.x), rng.range(0, size.y));
+        m.set(p, Tile::Grass);
+    }
+}
+
+/// Burial niches: one-tile alcoves cut into room walls. A niche is only cut
+/// where solid wall surrounds it, so it never opens into another space.
+fn niches(m: &mut Map, rng: &mut Rng, rooms: &[(IVec2, IVec2)], chance: f32) {
+    for &(min, size) in rooms {
+        let mut spots = Vec::new();
+        for x in min.x..min.x + size.x {
+            spots.push((ivec2(x, min.y - 1), ivec2(0, -1)));
+            spots.push((ivec2(x, min.y + size.y), ivec2(0, 1)));
+        }
+        for y in min.y..min.y + size.y {
+            spots.push((ivec2(min.x - 1, y), ivec2(-1, 0)));
+            spots.push((ivec2(min.x + size.x, y), ivec2(1, 0)));
+        }
+        for (p, out) in spots {
+            let side = ivec2(out.y, out.x);
+            let solid = [p + out, p + side, p - side, p + out + side, p + out - side].iter().all(|&q| {
+                m.in_bounds(q) && q.x > 0 && q.y > 0 && q.x < m.w - 1 && q.y < m.h - 1 && m.tile(q) == Tile::Wall
+            });
+            if m.tile(p) == Tile::Wall && solid && (p.x + p.y) % 2 == 0 && rng.chance(chance) {
+                m.set(p, Tile::Floor);
+            }
+        }
+    }
+}
+
+/// Corridor between two points: one L-bend, or a crooked chain of them.
+fn corridor(m: &mut Map, rng: &mut Rng, a: IVec2, b: IVec2, winding: bool) {
+    if !winding {
+        tunnel(m, rng, a, b);
+        return;
+    }
+    let mut from = a;
+    for _ in 0..rng.range(1, 3) {
+        let jitter = ivec2(rng.range(-8, 9), rng.range(-6, 7));
+        let mid = ((from + b) / 2 + jitter).clamp(ivec2(1, 1), ivec2(m.w - 2, m.h - 2));
+        tunnel(m, rng, from, mid);
+        from = mid;
+    }
+    tunnel(m, rng, from, b);
 }
 
 /// L-shaped corridor between two points.
@@ -453,12 +594,27 @@ fn tunnel(m: &mut Map, rng: &mut Rng, a: IVec2, b: IVec2) {
     }
 }
 
-fn caverns(rng: &mut Rng) -> Map {
+/// Knobs for the cellular-automata levels.
+struct Caves {
+    /// Chance each cell starts as rock; lower means bigger open chambers.
+    fill: f32,
+    /// (count range, steps per blob) for moss and for water.
+    grass: ((i32, i32), (i32, i32)),
+    water: ((i32, i32), (i32, i32)),
+}
+
+const CAVERNS: Caves = Caves { fill: 0.45, grass: ((4, 8), (30, 90)), water: ((2, 5), (20, 70)) };
+/// Half the floor under black water.
+const DROWNED: Caves = Caves { fill: 0.45, grass: ((1, 3), (20, 50)), water: ((8, 12), (70, 160)) };
+/// Wide open dark, with only a little pale growth.
+const HOLLOWS: Caves = Caves { fill: 0.41, grass: ((1, 3), (15, 40)), water: ((1, 3), (15, 40)) };
+
+fn caverns(rng: &mut Rng, theme: Theme, spec: &Caves) -> Map {
     loop {
-        let mut m = Map::filled(Theme::Caverns);
+        let mut m = Map::filled(theme);
         for y in 1..m.h - 1 {
             for x in 1..m.w - 1 {
-                if !rng.chance(0.45) {
+                if !rng.chance(spec.fill) {
                     m.set(ivec2(x, y), Tile::Floor);
                 }
             }
@@ -480,13 +636,18 @@ fn caverns(rng: &mut Rng) -> Map {
             continue;
         }
 
-        for _ in 0..rng.range(4, 8) {
-            drunk_blob(&mut m, rng, Tile::Grass, (30, 90));
+        for _ in 0..rng.range(spec.grass.0.0, spec.grass.0.1) {
+            drunk_blob(&mut m, rng, Tile::Grass, spec.grass.1);
         }
-        for _ in 0..rng.range(2, 5) {
-            drunk_blob(&mut m, rng, Tile::Water, (20, 70));
+        for _ in 0..rng.range(spec.water.0.0, spec.water.0.1) {
+            drunk_blob(&mut m, rng, Tile::Water, spec.water.1);
         }
-        m.start = m.random_tile(rng, |t| t == Tile::Floor).unwrap_or(ivec2(m.w / 2, m.h / 2));
+        // Arrive against a mass of rock rather than out in the open, so the
+        // level sign has darkness to sit in (the open hollows have little).
+        m.start = (0..40)
+            .filter_map(|_| m.random_tile(rng, |t| t == Tile::Floor))
+            .max_by_key(|&p| walls_around(&m.tiles, p.x, p.y, 6))
+            .unwrap_or(ivec2(m.w / 2, m.h / 2));
         return m;
     }
 }
@@ -568,7 +729,7 @@ mod tests {
     fn every_level_is_fully_connected_with_distant_stairs() {
         for seed in 0..25 {
             let mut rng = Rng::new(seed);
-            for depth in 1..=6 {
+            for depth in 1..=12 {
                 let m = generate(depth, &mut rng);
                 assert!(m.tile(m.start).walkable(), "seed {seed} depth {depth}: bad start");
                 let dist = m.distances(m.start);
@@ -583,6 +744,53 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn themes_follow_the_depth_bands() {
+        let themes: Vec<Theme> = (0..=10).map(Theme::for_depth).collect();
+        use Theme::*;
+        #[rustfmt::skip]
+        let expected = [Town, Undercroft, Caverns, Crypt, Caverns, Crypt, DrownedCaves, Ossuary, BlackHollows, Ossuary, BlackHollows];
+        assert_eq!(themes, expected);
+        for depth in 1..=10 {
+            // Worked stone and natural rock still alternate.
+            assert_eq!(Theme::for_depth(depth).is_cave(), depth % 2 == 0);
+            assert_eq!(generate(depth, &mut Rng::new(1)).theme, Theme::for_depth(depth));
+        }
+    }
+
+    #[test]
+    fn undercroft_has_pillars_and_crypts_have_niches() {
+        let open = |m: &Map, p: IVec2| m.tile(p).walkable();
+        for seed in 0..10 {
+            let m = generate(1, &mut Rng::new(seed));
+            let pillars = (0..m.tiles.len())
+                .map(|i| m.pos(i))
+                .filter(|&p| m.tile(p) == Tile::Wall && DIRS8.iter().all(|d| open(&m, p + *d)))
+                .count();
+            assert!(pillars >= 4, "seed {seed}: only {pillars} free-standing pillars");
+
+            let m = generate(7, &mut Rng::new(seed));
+            // A niche: open ground with rock on three sides.
+            let niches = (0..m.tiles.len())
+                .map(|i| m.pos(i))
+                .filter(|&p| open(&m, p) && DIRS8[..4].iter().filter(|d| !open(&m, p + **d)).count() == 3)
+                .count();
+            assert!(niches >= 10, "seed {seed}: only {niches} niches in the ossuary");
+        }
+    }
+
+    #[test]
+    fn drowned_caves_are_wetter_and_hollows_more_open() {
+        let share = |depth: i32, t: Tile| {
+            let total: usize = (0..10).map(|s| generate(depth, &mut Rng::new(s)).tiles.len()).sum();
+            let n: usize =
+                (0..10).map(|s| generate(depth, &mut Rng::new(s)).tiles.iter().filter(|&&x| x == t).count()).sum();
+            n as f32 / total as f32
+        };
+        assert!(share(6, Tile::Water) > 2.0 * share(2, Tile::Water), "drowned caves aren't much wetter");
+        assert!(share(8, Tile::Wall) < share(2, Tile::Wall), "the hollows aren't more open");
     }
 
     #[test]
@@ -608,7 +816,7 @@ mod tests {
     #[test]
     fn dungeon_levels_have_a_rope_up_at_the_start() {
         let mut rng = Rng::new(5);
-        for depth in 1..=4 {
+        for depth in 1..=10 {
             let m = generate(depth, &mut rng);
             assert_eq!(m.tile(m.start), Tile::StairsUp);
             assert_eq!(m.tile(m.exit), Tile::Stairs);
@@ -618,7 +826,7 @@ mod tests {
     #[test]
     fn border_is_solid() {
         let mut rng = Rng::new(3);
-        for depth in 1..=4 {
+        for depth in 1..=10 {
             let m = generate(depth, &mut rng);
             for x in 0..m.w {
                 assert_eq!(m.tile(ivec2(x, 0)), Tile::Wall);
