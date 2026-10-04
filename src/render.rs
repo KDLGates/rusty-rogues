@@ -521,6 +521,9 @@ fn draw_actors(g: &Game, tiles: &Tileset, v: &View) {
             continue; // Its health shows in the boss bar instead.
         }
         tiles.draw(a.kind.stats().sprite, s.x, s.y, v.zoom, tint, a.flip);
+        if i == 0 && !g.dead {
+            draw_lantern_glow(g, s, a.flip, v);
+        }
 
         if i != 0 && a.hp < a.max_hp {
             let w = v.tpx * 0.75;
@@ -529,6 +532,18 @@ fn draw_actors(g: &Game, tiles: &Tileset, v: &View) {
             draw_rectangle(x, y, w, h, Color::new(0.1, 0.0, 0.0, 0.8));
             draw_rectangle(x, y, w * a.hp.max(0) as f32 / a.max_hp as f32, h, Color::new(0.9, 0.2, 0.2, 1.0));
         }
+    }
+}
+
+/// A warm halo around the lantern hanging from the lamplighter's hook.
+fn draw_lantern_glow(g: &Game, s: Vec2, flip: bool, v: &View) {
+    // The lantern's glass is around (14.5, 6) in the 16x16 sprite.
+    let x = if flip { 1.5 } else { 14.5 };
+    let texel = v.tpx / 16.0;
+    let (cx, cy) = (s.x + x * texel, s.y + 6.0 * texel);
+    let flicker = 1.0 + (g.time * 9.1).sin() * 0.08 + (g.time * 15.3).sin() * 0.05;
+    for (radius, alpha) in [(6.0, 0.1), (3.5, 0.16)] {
+        draw_circle(cx, cy, radius * texel * flicker, Color::new(1.0, 0.8, 0.4, alpha));
     }
 }
 

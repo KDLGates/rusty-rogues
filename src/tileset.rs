@@ -1,8 +1,8 @@
-//! Procedurally generated 8x8 pixel-art tileset, cached on disk.
+//! Procedurally generated pixel-art tileset, cached on disk.
 //!
 //! Terrain textures are generated from seeded noise with a slightly varied
 //! palette; creatures, townsfolk and items are drawn as ASCII pixel art. The
-//! sheet is a single row of 8x8 cells. On first run it is generated and saved
+//! sheet is a single row of 16x16 cells. On first run it is generated and saved
 //! to `cache/tileset.png`, which later runs load instead; the developer menu
 //! can clear that cache to roll a new one. A hand-made `assets/tileset.png`
 //! with the same layout overrides both (`--export-tileset` writes a template).
@@ -11,8 +11,10 @@ use crate::rng::Rng;
 use macroquad::prelude::*;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+/// World units per tile on screen; zoom is in screen pixels per unit.
 pub const TILE: f32 = 8.0;
-const T: u32 = 8;
+/// Size of a cell in the sheet, in pixels.
+const T: u32 = 16;
 
 pub const FLOOR_STONE: usize = 0; // 4 variants
 pub const FLOOR_DIRT: usize = 4; // 4 variants
@@ -74,7 +76,8 @@ impl Tileset {
         if let Some(img) = read_sheet(CUSTOM_PATH) {
             return Self::from_image(img, Source::Custom);
         }
-        if let Some(img) = read_sheet(CACHE_PATH) {
+        if let Some(mut img) = read_sheet(CACHE_PATH) {
+            draw_sprites(&mut img);
             return Self::from_image(img, Source::Cached);
         }
         Self::generate()
@@ -118,7 +121,7 @@ impl Tileset {
             tint,
             DrawTextureParams {
                 dest_size: Some(vec2(TILE * scale, TILE * scale)),
-                source: Some(Rect::new(idx as f32 * TILE, 0.0, TILE, TILE)),
+                source: Some(Rect::new((idx as u32 * T) as f32, 0.0, T as f32, T as f32)),
                 flip_x,
                 ..Default::default()
             },
@@ -154,7 +157,7 @@ pub fn build_image(seed: u64) -> Image {
     let mut img = Image::gen_image_color((T * COUNT as u32) as u16, T as u16, BLANK);
     let mut rng = Rng::new(seed);
     for v in 0..4 {
-        stone_floor(&mut img, FLOOR_STONE + v, &mut rng, v == 3);
+        stone_floor(&mut img, FLOOR_STONE + v, &mut rng, v);
         dirt_floor(&mut img, FLOOR_DIRT + v, &mut rng);
     }
     plain(&mut img, WALL_TOP_BRICK, &mut rng, rgb(44, 40, 52), 0.12);
@@ -183,10 +186,19 @@ pub fn build_image(seed: u64) -> Image {
         }
     }
 
-    for (cell, rows) in ART {
-        sprite(&mut img, cell, &rows);
-    }
+    draw_sprites(&mut img);
     img
+}
+
+/// Draws the hand-made sprites over their cells. Sprites aren't seeded, so
+/// this is also reapplied to cached sheets to pick up art changes.
+fn draw_sprites(img: &mut Image) {
+    for (cell, rows) in ART {
+        sprite(img, cell, &rows, palette);
+    }
+    for (cell, rows) in HI {
+        sprite(img, cell, &rows, hi_palette);
+    }
 }
 
 fn tint_cell(img: &mut Image, cell: usize, cast: [f32; 3]) {
@@ -200,227 +212,423 @@ fn tint_cell(img: &mut Image, cell: usize, cast: [f32; 3]) {
     }
 }
 
+/// 8x8 sprites in `palette`, doubled up to fill a cell. New art goes in `HI`.
 #[rustfmt::skip]
-const ART: [(usize, [&str; 8]); 22] = [
+const ART: [(usize, [&str; 8]); 0] = [];
+
+/// The 16x16 sprites, drawn in `hi_palette` with dark outlines. Creatures and
+/// people face right.
+#[rustfmt::skip]
+const HI: [(usize, [&str; 16]); 22] = [
+    // Steps down into the dark.
     (STAIRS, [
-        "dddddddd",
-        "wwwwwwwd",
-        "gggggggd",
-        "dwwwwwkd",
-        "dgggggkd",
-        "ddwwwkkd",
-        "ddgggkkd",
-        "dddkkkkd",
+        "dddddddddddddddd",
+        "dWWWWWWWWWWWWWWd",
+        "dgggggggggggggGd",
+        "dGGGGGGGGGGGGGdd",
+        "ddWWWWWWWWWWWWdd",
+        "ddgggggggggggGdd",
+        "ddGGGGGGGGGGGddd",
+        "dddWWWWWWWWWWddd",
+        "dddgggggggggGddd",
+        "dddKKKKKKKKKKddd",
+        "ddddGGGGGGGGdddd",
+        "ddddKKKKKKKKdddd",
+        "ddddkkkkkkkkdddd",
+        "dddddkkkkkkddddd",
+        "dddddkkkkkkddddd",
+        "dddddddddddddddd",
     ]),
-    (PLAYER, [
-        "..nnnn..",
-        ".nppppn.",
-        "..pkpk..",
-        "..pppp.g",
-        ".bbbbbbg",
-        "p.bbbb.n",
-        "..BBBB..",
-        "..n..n..",
+    // The rope ladder up to town, drawn over floor.
+    (STAIRS_UP, [
+        "....kn....nk....",
+        "....kn....nk....",
+        "....knkkkknk....",
+        "....knttttnk....",
+        "....knkkkknk....",
+        "....kn....nk....",
+        "....knkkkknk....",
+        "....knttttnk....",
+        "....knkkkknk....",
+        "....kn....nk....",
+        "....knkkkknk....",
+        "....knttttnk....",
+        "....knkkkknk....",
+        "....kn....nk....",
+        "...ktn....ntk...",
+        "...kkk....kkk...",
     ]),
-    (RAT, [
-        "........",
-        "........",
-        "....g.g.",
-        "...ggggg",
-        ".ggggkgp",
-        "pgggggg.",
-        "..d..d..",
-        "........",
-    ]),
-    (SLIME, [
-        "........",
-        "...GG...",
-        "..GGGG..",
-        ".GGwGGG.",
-        ".GkGGkG.",
-        "GGGGGGGG",
-        "GGGGGGGG",
-        ".DDDDDD.",
-    ]),
-    (GOBLIN, [
-        "........",
-        ".D.GG.D.",
-        "..GGGG..",
-        "..rGGr..",
-        "..GGGG..",
-        ".nnnnnn.",
-        "G.nnnn.G",
-        "..D..D..",
-    ]),
-    (SKELETON, [
-        "..wwww..",
-        ".wkwwkw.",
-        ".wwwwww.",
-        "..wkkw..",
-        ".wwwwww.",
-        "w.wkkw.w",
-        "..wwww..",
-        "..w..w..",
-    ]),
-    (POTION, [
-        "........",
-        "...nn...",
-        "...cc...",
-        "..crrc..",
-        ".crrrrc.",
-        ".crwrrc.",
-        ".crrrrc.",
-        "..cccc..",
-    ]),
-    (GOLD, [
-        "........",
-        "........",
-        "........",
-        "...yw...",
-        "..yyyy..",
-        ".yyoyyy.",
-        "oyyyyoyy",
-        ".oooooo.",
-    ]),
+    // Drawn over grass.
     (TREE, [
-        "...DD...",
-        "..DGGD..",
-        ".DGGGGD.",
-        ".DGDGGD.",
-        "DGGGGDGD",
-        ".DDGGDD.",
-        "...nn...",
-        "..nnnn..",
+        "......kkkk......",
+        "....kkFFfFkk....",
+        "...kFFfffFFFk...",
+        "..kFfffFFfFFEk..",
+        "..kFffFFFFFFEk..",
+        ".kFFFFFfFFFEEEk.",
+        ".kFfFFffFFFFEEk.",
+        ".kFFFFFFFFFEEEk.",
+        "..kEFFFFFEEEEk..",
+        "..kEEEFFEEEEEk..",
+        "...kkEEEEEEkk...",
+        ".....kkNnkk.....",
+        "......kNnk......",
+        "......kNnk......",
+        ".....kNNnnk.....",
+        "......kkkk......",
     ]),
     (DOOR, [
-        "..nnnn..",
-        ".nonnon.",
-        ".nonnon.",
-        ".nnnnyn.",
-        ".nonnon.",
-        ".nonnon.",
-        ".nonnon.",
-        ".nnnnnn.",
+        "....kkkkkkkk....",
+        "..kkMnnMnnMnkk..",
+        ".kMnnMnnMnnMnnk.",
+        ".kMnnMnnMnnMnnk.",
+        ".kddddddddddddk.",
+        ".kMnnMnnMnnMnnk.",
+        ".kMnnMnnMnnMnnk.",
+        ".kMnnMnnMyyMnnk.",
+        ".kMnnMnnMnyMnnk.",
+        ".kMnnMnnMnnMnnk.",
+        ".kddddddddddddk.",
+        ".kMnnMnnMnnMnnk.",
+        ".kMnnMnnMnnMnnk.",
+        ".kMnnMnnMnnMnnk.",
+        ".kMnnMnnMnnMnnk.",
+        ".kkkkkkkkkkkkkk.",
     ]),
-    (STAIRS_UP, [
-        "..n..n..",
-        "..nnnn..",
-        "..n..n..",
-        "..nnnn..",
-        "..n..n..",
-        "..nnnn..",
-        "..n..n..",
-        ".kn..nk.",
+    (RAT, [
+        "................",
+        "................",
+        "................",
+        "................",
+        "................",
+        "..........kk.kk.",
+        ".........kPGkPGk",
+        "......kkkkGGGGGk",
+        "...kkGGGGGGGkrGk",
+        "..kGGgggGGGGGGPk",
+        "...kGGGGGGGGGGkk",
+        ".kkkGGGGGGGGGk..",
+        "kP.kdGGGGGGGdk..",
+        "kP..kkdkkdkkk...",
+        ".kPPPkPk.Pk.....",
+        "..kkk.k...k.....",
     ]),
-    (SHOPKEEPER, [
-        "..nnnn..",
-        "..pppp..",
-        "..kppk..",
-        "..nnnn..",
-        ".owwwwo.",
-        "p.wwww.p",
-        "..wwww..",
-        "..n..n..",
+    (SLIME, [
+        "................",
+        "................",
+        "................",
+        "................",
+        ".......kkkk.....",
+        ".....kkfffFkk...",
+        "....kffzfFFFFk..",
+        "...kfffffFFFFFk.",
+        "...kfFkFFFFkFEk.",
+        "..kFFFkFFFFkFEEk",
+        "..kFFFFFFFFFFEEk",
+        "kFFFFkkkkkFFEEEk",
+        "kFFFFFFFFFFEEEEk",
+        "kEFFFFFFFFEEEEQk",
+        "..kEEEEEEEEEEQQk",
+        "...kkkkkkkkkkkk.",
     ]),
-    (ELDER, [
-        "...pp...",
-        "..pppp..",
-        "..kppk..",
-        "..wwww..",
-        ".dwwwwd.",
-        "p.dddd.p",
-        ".dddddd.",
-        ".dddddd.",
+    (GOBLIN, [
+        "................",
+        "..k..........k..",
+        "..kOk.kkkk..kOk.",
+        "..kOOkooookkOOk.",
+        "...kOooooooooOk.",
+        "....kooroorook.W",
+        "....kooooooook.w",
+        ".....kowwwwok..w",
+        "...kkkNNMNNNkkkN",
+        "..kokNNMMNNNNkok",
+        "..kok.kNNNNk.kok",
+        "...kk.kNtNNk..k.",
+        ".....kNNNNNNk...",
+        ".....kOk..kOk...",
+        ".....kOk..kOk...",
+        "....kkkk..kkkk..",
     ]),
-    (VILLAGER, [
-        ".yyyyyy.",
-        "..pppp..",
-        "..kppk..",
-        "..pppp..",
-        ".GGGGGG.",
-        "p.GGGG.p",
-        "..nnnn..",
-        "..n..n..",
-    ]),
-    (CHILD, [
-        "........",
-        "........",
-        ".n.nn.n.",
-        "..pppp..",
-        "..kppk..",
-        "..rrrr..",
-        ".prrrrp.",
-        "..p..p..",
-    ]),
-    (GUARD, [
-        "..gggg..",
-        ".gggggg.",
-        "..pkpk..",
-        "..pppp..",
-        ".grrrrg.",
-        "p.rrrr.p",
-        "..gggg..",
-        "..d..d..",
-    ]),
-    (SWORD, [
-        "......gw",
-        ".....gwg",
-        "....gwg.",
-        ".n.gwg..",
-        "..nwg...",
-        "..yn....",
-        ".y..n...",
-        "y.......",
-    ]),
-    (ARMOR, [
-        ".nn..nn.",
-        "nnnnnnnn",
-        "nnnnnnnn",
-        ".nnnnnn.",
-        ".nnyynn.",
-        ".nnnnnn.",
-        ".nnnnnn.",
-        "..nnnn..",
-    ]),
-    (WARDEN, [
-        "..gggg.y",
-        ".ggkkgg.",
-        ".gkckcg.",
-        ".ggkkgg.",
-        "gdgggdgo",
-        "gggwgggn",
-        ".dgggd.n",
-        ".gggggg.",
-    ]),
-    (CLAPPER, [
-        "...gg...",
-        "..g..g..",
-        "...gg...",
-        "...dd...",
-        "...dg...",
-        "..dddg..",
-        ".ddddgd.",
-        "..dddd..",
+    (SKELETON, [
+        "................",
+        ".....kkkkkk.....",
+        "....kwwwwwwk....",
+        "...kwwwwwwwWk...",
+        "...kwkkwwkkWk...",
+        "...kwkkwwkkWk...",
+        "....kwwkkwWk....",
+        ".....kwkwkk.....",
+        "...kkkkwwkkkk...",
+        "..kwwwkwwkwwwk..",
+        "..kWkwkkkkwkWk..",
+        "..kwkkwwwwkkwk..",
+        "..kWk.kwwk.kWk..",
+        "..kk.kwwwwk.kk..",
+        ".....kwk.kwk....",
+        "....kWWk.kWWk...",
     ]),
     (GLOAMWING, [
-        "........",
-        "..d..d..",
-        "g.dddd.g",
-        "ggrddrgg",
-        "gggddggg",
-        "g.gddg.g",
-        "g..dd..g",
-        "........",
+        "................",
+        "................",
+        "................",
+        ".....k....k.....",
+        "kk...kukkuk...kk",
+        "kuk..kuuuuk..kuk",
+        "kGuk.kruurk.kuGk",
+        "kGGukuuuuuukuGGk",
+        "kGGGuuuuuuuuGGGk",
+        "kGGGGuuuuuuGGGGk",
+        "kGGGGkuuuukGGGGk",
+        "kGkGGkuuuukGGkGk",
+        "kk.kGkkuukkGk.kk",
+        "....k.kkkk.k....",
+        "................",
+        "................",
     ]),
     (CRAGBACK, [
-        "........",
-        ".gggg...",
-        "ggdgdg..",
-        "gdgdgdg.",
-        "ggggggok",
-        "ddddddkk",
-        "k.k.k.k.",
-        "........",
+        "................",
+        "................",
+        "................",
+        "................",
+        "................",
+        "....kkkkkk......",
+        "..kkgWgGgWkk....",
+        ".kgWGGgGWGGgk...",
+        ".kGGgGKGGgGGGkk.",
+        "kgGKGGgGGKGGkOOk",
+        "kGGGGGGGGGGGkOrk",
+        "kdddddddddddkOwk",
+        "kKdKdKdKdKdKkkk.",
+        ".k.k.k.k.k.k....",
+        "................",
+        "................",
+    ]),
+    // A tall hooded figure in grave-wardens' grey, pale eyes in the shadow.
+    (WARDEN, [
+        ".....kkkkkk.....",
+        "....kGGGGGGk....",
+        "...kGgGGGGgGk...",
+        "..kGgKKKKKKgGk..",
+        "..kGKKKKKKKKGk..",
+        "..kGKKXKKXKKGk..",
+        "..kGKKKKKKKKGk..",
+        ".kGGgKKKKKKgGGk.",
+        ".kGgGgGGGGgGgGk.",
+        "kGgGGgdGGdgGGgGk",
+        "kGgGGgdggdgGGgGk",
+        "kGgGgGdggdGgGgGk",
+        "kgGGgGdggdGgGGgk",
+        "kGGgGGdGGdGGgGGk",
+        "kGGGgGGddGGgGGGk",
+        ".kkkkkkkkkkkkkk.",
+    ]),
+    // The iron clapper of the great bell.
+    (CLAPPER, [
+        "................",
+        "......kkkk......",
+        ".....kGkkGk.....",
+        ".....kGkkGk.....",
+        "......kGGk......",
+        "......kGGk......",
+        "......kGGk......",
+        "......kGGk......",
+        "......kGGk......",
+        "......kGGk......",
+        ".....kGGGGk.....",
+        "....kGgGGgGk....",
+        "....kGGGGGGk....",
+        "....kdGGGGdk....",
+        ".....kddddk.....",
+        "......kkkk......",
+    ]),
+    (POTION, [
+        "................",
+        "................",
+        "......kkkk......",
+        "......knnk......",
+        ".......kik......",
+        ".......kik......",
+        ".....kkiikk.....",
+        "....kiirrrrk....",
+        "...kizrrrrrrk...",
+        "...kizrrrrrrk...",
+        "...kirrrrrrrk...",
+        "...kirrrrrrRk...",
+        "....kRrrrrRk....",
+        ".....kkkkkk.....",
+        "................",
+        "................",
+    ]),
+    (GOLD, [
+        "................",
+        "................",
+        "................",
+        "................",
+        "................",
+        "................",
+        "................",
+        ".......kkk......",
+        "......kzyyk.....",
+        "....kkkyyyYkk...",
+        "...kzyykYYkzyk..",
+        "..kyyYkzyyykYYk.",
+        ".kzyyykyyYYkyyk.",
+        ".kyYYkzyyyYkYYk.",
+        "..kkkkYYYYkkkk..",
+        "......kkkk......",
+    ]),
+    (SWORD, [
+        "..............kk",
+        ".............kwk",
+        "............kwgk",
+        "...........kwgk.",
+        "..........kwgk..",
+        ".........kwgk...",
+        "........kwgk....",
+        ".......kwgk.....",
+        "...kk.kwgk......",
+        "...kykkwgk......",
+        "....kyywk.......",
+        ".....kyyk.......",
+        "....kNkkyk......",
+        "...kNk..kk......",
+        "..kNk...........",
+        "..kyk...........",
+    ]),
+    (ARMOR, [
+        "................",
+        "..kkkk....kkkk..",
+        ".kggggkkkkggggk.",
+        "kgwgggGkkGgggwgk",
+        "kggggGGGGGGggggk",
+        "kgggGGGGGGGGgggk",
+        ".kkgGgGggGgGgkk.",
+        "..kGgGgGGgGgGk..",
+        "..kgGgGggGgGgk..",
+        "..kGgGgGGgGgGk..",
+        "..kgGgGggGgGgk..",
+        "..kGgGgGGgGgGk..",
+        "..kyyyyyyyyyyk..",
+        "..kGgGgGGgGgGk..",
+        "..kkkkkkkkkkkk..",
+        "................",
+    ]),
+    // The lamplighter: hooded and faceless but for the lit cheek, amber scarf,
+    // and the lamp-hook held up with its lantern hanging from the tip.
+    (PLAYER, [
+        ".....kkkk.......",
+        "...kkHHHHk..ddd.",
+        "..kHHjjjHHk.n.d.",
+        ".kHHjhhhhhHkn.d.",
+        ".kHhhhqqqhHknmmm",
+        ".kHhhqkppkHknmLm",
+        ".kHhhqppPpHknmlm",
+        ".kHHhhqqpHHknmLm",
+        "kAakaaaaaAkpnmmm",
+        ".kAkHHaAHHjjn...",
+        "..khHHHaHHHkn...",
+        "..kNNNtNNNNkn...",
+        "..khHHHHHHHkn...",
+        "..khhhhhhhhkn...",
+        "...kNk..kNk.n...",
+        "..kNNk..kNNkn...",
+    ]),
+    // Mara: red kerchief, braid, plum dress, white apron, coin purse at the hip.
+    (SHOPKEEPER, [
+        ".....kkkkk......",
+        "....krrrrrk.....",
+        "...krrrrrrrk....",
+        "..kRrrRrrrrrk...",
+        ".kRkRRRRRRRRk...",
+        ".kk.kNppppppk...",
+        "....kNpkppkpk...",
+        "....kNppppPpk...",
+        "....kNNpqqpk....",
+        "...kNkvvvvvvk...",
+        "..kNkvwwwwwvvk..",
+        "..kpvvwwwwwvpk..",
+        "...kvwwwwwwvYk..",
+        "...kvwwwwwwvyk..",
+        "..kVvvwwwwvvvVk.",
+        "..kkkkkkkkkkkkk.",
+    ]),
+    // Brother Edric: tonsured, white-bearded, in a long habit with a rope belt,
+    // carrying the order's records.
+    (ELDER, [
+        ".....kkkkk......",
+        "....kpppppk.....",
+        "...kpppppppk....",
+        "..kggpppppggk...",
+        "..kgpppppppgk...",
+        "..kgppkpppkpk...",
+        "..kgpppppPppk...",
+        "...kgwwwwwwgk...",
+        "...kNwwwwwwNk...",
+        "..kNMNwwwwNMNk..",
+        ".kNMNNMwwMNRRk..",
+        ".kpNttttttRRRpk.",
+        ".kNMNNMNNNRRRk..",
+        ".kNMNNMNNMNNNk..",
+        "kNNMNNMNNMNNMNNk",
+        "kkkkkkkkkkkkkkkk",
+    ]),
+    // Captain Hask: steel helm, eyepatch, handlebar moustache, red watch coat
+    // with brass epaulettes.
+    (GUARD, [
+        ".....kkkkk......",
+        "....kgwgggk.....",
+        "...kgwggggGk....",
+        "..kGGGGGGGGGk...",
+        "...kpkpppkkpk...",
+        "..wkppppppPkw...",
+        "..kwwwwwwwwwwk..",
+        "....kqpppqk.....",
+        "..kyyrrrrrryyk..",
+        ".kyyrrrrrrrryyk.",
+        ".kpkrrryrrrrkpk.",
+        "...kkrryrrrkk...",
+        "....kNNNtNNk....",
+        "....kddkkddk....",
+        "....kddk.kddk...",
+        "...kkkkk.kkkkk..",
+    ]),
+    // Pell: broad straw hat, rosy cheeks, a stalk of wheat, blue overalls.
+    (VILLAGER, [
+        "......kkkk......",
+        ".....kssssk.....",
+        ".....kSnnSk.....",
+        ".kkkkssssssskkk.",
+        "kssssssssssssssk",
+        ".kkkkkkkkkkkkkk.",
+        "....kpkppkpk....",
+        "....kPppppPks...",
+        "....kppqppkss...",
+        "...kwbwwwwbwk...",
+        "..kwkbbbbbbkwk..",
+        "..kpkbbybbbkpk..",
+        "....kbbbbbbk....",
+        "....kbbk.kbbk...",
+        "...kNNNk.kNNNk..",
+        "...kkkkk.kkkkk..",
+    ]),
+    // Wren: small, copper-haired, holding up something shiny.
+    (CHILD, [
+        "................",
+        "............z...",
+        "......kCk..kyyk.",
+        "....kkCCkk.kyzk.",
+        "...kCCCCCCk.kpk.",
+        "..kCCCCCCCCkkTk.",
+        "..kCpppppppkTk..",
+        "..kCppkppkpkTk..",
+        "..kCpPpppPpkTk..",
+        "...kpppqpkkTk...",
+        "...kTTTTTTTk....",
+        "..kTTTnTTTTk....",
+        "..kpTTTTTTk.....",
+        "...kTTTTTTk.....",
+        "....kNk.kNk.....",
+        "...kNNk.kNNk....",
     ]),
 ];
 
@@ -428,10 +636,20 @@ fn wood_floor(img: &mut Image, cell: usize, rng: &mut Rng) {
     let base = rgb(96, 66, 42);
     for y in 0..T {
         for x in 0..T {
-            // Planks two pixels tall with staggered ends.
-            let row = y / 2;
-            let seam = y % 2 == 1 || (x + row * 3) % 8 == 0;
-            let c = if seam { shade(base, -0.3) } else { noisy(base, rng, 0.12) };
+            // Planks four pixels tall with staggered ends, a little grain and nails.
+            let row = y / 4;
+            let end = (x + row * 5) % T;
+            let c = if y % 4 == 3 || end == 0 {
+                shade(base, -0.35)
+            } else if y % 4 == 0 {
+                shade(noisy(base, rng, 0.08), 0.1)
+            } else if (end == 2 || end == T - 2) && y % 4 == 1 {
+                rgb(58, 52, 50)
+            } else if rng.f32() < 0.12 {
+                shade(base, -0.15)
+            } else {
+                noisy(base, rng, 0.1)
+            };
             put(img, cell, x, y, c);
         }
     }
@@ -463,29 +681,39 @@ fn plain(img: &mut Image, cell: usize, rng: &mut Rng, base: Color, amt: f32) {
     }
 }
 
-fn stone_floor(img: &mut Image, cell: usize, rng: &mut Rng, cracked: bool) {
+fn stone_floor(img: &mut Image, cell: usize, rng: &mut Rng, variant: usize) {
     let base = rgb(56, 52, 64);
     for y in 0..T {
         for x in 0..T {
             let n = rng.f32();
-            let mut c = noisy(base, rng, 0.1);
-            if n < 0.05 {
-                c = shade(base, 0.18);
-            } else if n < 0.09 {
-                c = shade(base, -0.18);
+            let mut c = noisy(base, rng, 0.08);
+            if n < 0.04 {
+                c = shade(base, 0.16);
+            } else if n < 0.08 {
+                c = shade(base, -0.16);
             }
-            // Flagstone seams on the bottom/right edge, a light bevel on the top/left.
-            if x == T - 1 || y == T - 1 {
-                c = shade(base, -0.3);
-            } else if x == 0 || y == 0 {
-                c = shade(c, 0.08);
+            // Variants split the cell into one, two or three flagstones.
+            let split_h = variant >= 1 && y == T / 2 - 1;
+            let split_v = variant == 2 && y >= T / 2 && x == T / 2 - 1;
+            // Seams on the bottom/right of each stone, a light bevel on the top/left.
+            if x == T - 1 || y == T - 1 || split_h || split_v {
+                c = shade(base, -0.32);
+            } else if x == 0 || y == 0 || (variant >= 1 && y == T / 2) || (variant == 2 && y > T / 2 && x == T / 2) {
+                c = shade(c, 0.1);
             }
             put(img, cell, x, y, c);
         }
     }
-    if cracked {
-        for (x, y) in [(2, 3), (3, 4), (5, 4)] {
-            put(img, cell, x, y, shade(base, -0.2));
+    if variant == 3 {
+        // A crack wandering across the stone.
+        let (mut x, mut y) = (3, 4);
+        while x < T - 3 && y < T - 2 {
+            put(img, cell, x, y, shade(base, -0.38));
+            if rng.f32() < 0.6 {
+                x += 1;
+            } else {
+                y += 1;
+            }
         }
     }
 }
@@ -493,11 +721,18 @@ fn stone_floor(img: &mut Image, cell: usize, rng: &mut Rng, cracked: bool) {
 fn dirt_floor(img: &mut Image, cell: usize, rng: &mut Rng) {
     let base = rgb(62, 49, 40);
     plain(img, cell, rng, base, 0.14);
-    for _ in 0..rng.range(1, 4) {
-        let x = rng.range(0, 8) as u32;
-        let y = rng.range(0, 7) as u32;
-        put(img, cell, x, y, rgb(98, 82, 66));
-        put(img, cell, x, y + 1, shade(base, -0.3));
+    for _ in 0..12 {
+        let (x, y) = (rng.range(0, T as i32) as u32, rng.range(0, T as i32) as u32);
+        put(img, cell, x, y, shade(base, -0.25));
+    }
+    // Pebbles: a lit top, a body and a shadow underneath.
+    for _ in 0..rng.range(2, 6) {
+        let x = rng.range(0, T as i32 - 1) as u32;
+        let y = rng.range(0, T as i32 - 2) as u32;
+        put(img, cell, x, y, rgb(112, 96, 78));
+        put(img, cell, x + 1, y, rgb(90, 76, 62));
+        put(img, cell, x, y + 1, shade(base, -0.35));
+        put(img, cell, x + 1, y + 1, shade(base, -0.35));
     }
 }
 
@@ -506,12 +741,15 @@ fn brick_face(img: &mut Image, cell: usize, rng: &mut Rng) {
     let mortar = rgb(52, 46, 58);
     for y in 0..T {
         for x in 0..T {
+            // Bricks eight wide and four tall, every other row offset by half.
             let (row, ly) = (y / 4, y % 4);
             let lx = (x + row * 4) % 8;
             let c = if ly == 3 || lx == 7 {
                 mortar
             } else if ly == 0 {
                 shade(brick, 0.15)
+            } else if ly == 2 || lx == 6 {
+                shade(noisy(brick, rng, 0.08), -0.1)
             } else {
                 noisy(brick, rng, 0.1)
             };
@@ -524,30 +762,41 @@ fn rock_face(img: &mut Image, cell: usize, rng: &mut Rng) {
     let base = rgb(96, 74, 58);
     for y in 0..T {
         for x in 0..T {
-            let mut c = noisy(base, rng, 0.18);
-            if y == 0 {
+            let mut c = noisy(base, rng, 0.16);
+            if y < 2 {
                 c = shade(c, 0.25);
-            } else if y == T - 1 {
+            } else if y >= T - 2 {
                 c = shade(c, -0.35);
             }
             put(img, cell, x, y, c);
         }
     }
-    for _ in 0..3 {
-        let x = rng.range(1, 7) as u32;
-        let y = rng.range(2, 6) as u32;
-        put(img, cell, x, y, shade(base, -0.4));
-        put(img, cell, x, y + 1, shade(base, -0.3));
+    // Crevices, each with a lit lip above it.
+    for _ in 0..5 {
+        let x = rng.range(1, T as i32 - 3) as u32;
+        let y = rng.range(3, T as i32 - 3) as u32;
+        for dx in 0..rng.range(2, 4) as u32 {
+            put(img, cell, x + dx, y, shade(base, -0.45));
+            put(img, cell, x + dx, y - 1, shade(base, 0.12));
+        }
     }
 }
 
 fn grass(img: &mut Image, cell: usize, rng: &mut Rng) {
     plain(img, cell, rng, rgb(40, 62, 36), 0.15);
-    for _ in 0..5 {
-        let x = rng.range(0, 8) as u32;
-        let y = rng.range(2, 8) as u32;
-        put(img, cell, x, y, rgb(78, 118, 58));
-        put(img, cell, x, y - 1, rgb(108, 152, 72));
+    // Blades two or three pixels tall with lighter tips.
+    for _ in 0..14 {
+        let x = rng.range(0, T as i32) as u32;
+        let y = rng.range(3, T as i32) as u32;
+        put(img, cell, x, y, rgb(60, 92, 48));
+        put(img, cell, x, y - 1, rgb(78, 118, 58));
+        if rng.f32() < 0.5 {
+            put(img, cell, x, y - 2, rgb(108, 152, 72));
+        }
+    }
+    if rng.f32() < 0.5 {
+        let (x, y) = (rng.range(1, T as i32 - 1) as u32, rng.range(1, T as i32 - 1) as u32);
+        put(img, cell, x, y, rgb(232, 220, 150));
     }
 }
 
@@ -556,8 +805,10 @@ fn water(img: &mut Image, cell: usize, frame: u32) {
     let crest = rgb(78, 118, 176);
     for y in 0..T {
         for x in 0..T {
-            let c = if y % 4 == 1 && (x + frame * 2 + (y / 4) * 3) % 8 < 3 {
+            let c = if y % 4 == 1 && (x + frame * 3 + (y / 4) * 5) % 8 < 3 {
                 crest
+            } else if y % 4 == 2 && (x + frame * 3 + (y / 4) * 5) % 8 < 3 {
+                shade(base, -0.12)
             } else if (x + y + frame).is_multiple_of(7) {
                 shade(base, 0.12)
             } else {
@@ -588,12 +839,101 @@ fn palette(ch: char) -> Option<Color> {
     })
 }
 
-fn sprite(img: &mut Image, cell: usize, rows: &[&str; 8]) {
-    for (y, row) in rows.iter().enumerate() {
-        for (x, ch) in row.chars().enumerate() {
-            if let Some(c) = palette(ch) {
-                put(img, cell, x as u32, y as u32, c);
+/// Colours for `HI`: outline, greys, skin, cloth, metals and the lantern.
+fn hi_palette(ch: char) -> Option<Color> {
+    Some(match ch {
+        'k' => rgb(22, 18, 26), // Outline.
+        'w' => rgb(236, 232, 220),
+        'W' => rgb(196, 192, 186),
+        'g' => rgb(150, 152, 162),
+        'G' => rgb(108, 110, 124),
+        'd' => rgb(84, 84, 96),
+        'p' => rgb(240, 190, 150),
+        'q' => rgb(204, 142, 110), // Skin in shadow.
+        'P' => rgb(232, 128, 112), // Rosy cheeks.
+        'n' => rgb(132, 88, 52),
+        'N' => rgb(82, 54, 40),
+        'M' => rgb(106, 70, 46),
+        't' => rgb(196, 168, 110), // Rope.
+        's' => rgb(230, 202, 116), // Straw.
+        'S' => rgb(186, 150, 76),
+        'r' => rgb(200, 52, 48),
+        'R' => rgb(140, 34, 40),
+        'y' => rgb(240, 196, 70),
+        'Y' => rgb(196, 140, 40),
+        'v' => rgb(120, 58, 108),
+        'V' => rgb(84, 38, 78),
+        'b' => rgb(70, 112, 196),
+        'C' => rgb(204, 100, 44), // Copper hair.
+        'T' => rgb(60, 136, 122),
+        'h' => rgb(30, 46, 60), // Hood and cloak.
+        'H' => rgb(52, 84, 102),
+        'j' => rgb(74, 118, 136),
+        'a' => rgb(236, 150, 52), // Amber scarf.
+        'A' => rgb(186, 100, 36),
+        'm' => rgb(150, 112, 56), // Lantern frame.
+        'L' => rgb(255, 232, 140),
+        'l' => rgb(255, 250, 214),
+        'f' => rgb(128, 204, 96), // Leaves and slime.
+        'F' => rgb(76, 156, 70),
+        'E' => rgb(40, 104, 58),
+        'Q' => rgb(24, 64, 42),
+        'o' => rgb(160, 176, 84), // Goblin skin.
+        'O' => rgb(108, 124, 52),
+        'i' => rgb(176, 220, 244), // Glass.
+        'z' => rgb(255, 246, 190), // Glint.
+        'u' => rgb(176, 168, 190), // Gloamwing fur.
+        'X' => rgb(196, 246, 236), // The Warden's eyes.
+        'K' => rgb(50, 46, 56),    // Stone shell.
+        _ => return None,
+    })
+}
+
+/// Clears a cell and draws square ASCII art over it, doubling each pixel of
+/// 8-row art.
+fn sprite(img: &mut Image, cell: usize, rows: &[&str], palette: fn(char) -> Option<Color>) {
+    let k = T / rows.len() as u32;
+    for y in 0..T {
+        for x in 0..T {
+            let ch = rows[(y / k) as usize].chars().nth((x / k) as usize);
+            let c = ch.and_then(palette).unwrap_or(BLANK);
+            img.set_pixel(cell as u32 * T + x, y, c);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sprites_are_square_and_use_known_colours() {
+        type Palette = fn(char) -> Option<Color>;
+        let mut tables: Vec<(usize, &[&str], Palette)> = Vec::new();
+        tables.extend(ART.iter().map(|(cell, rows)| (*cell, &rows[..], palette as Palette)));
+        tables.extend(HI.iter().map(|(cell, rows)| (*cell, &rows[..], hi_palette as Palette)));
+        for (cell, rows, pal) in tables {
+            assert_eq!(T % rows.len() as u32, 0, "cell {cell}: {} rows", rows.len());
+            for row in rows {
+                assert_eq!(row.chars().count(), rows.len(), "cell {cell}: {row:?}");
+                for ch in row.chars().filter(|&c| c != '.') {
+                    assert!(pal(ch).is_some(), "cell {cell}: unknown colour {ch:?}");
+                }
             }
         }
+    }
+
+    #[test]
+    fn cached_sheets_pick_up_new_character_art() {
+        // An old sheet with garbage in the player's cell gets the current art.
+        let mut img = build_image(1);
+        let fresh = img.clone();
+        for y in 0..T {
+            for x in 0..T {
+                img.set_pixel(PLAYER as u32 * T + x, y, RED);
+            }
+        }
+        draw_sprites(&mut img);
+        assert_eq!(img.bytes, fresh.bytes);
     }
 }
