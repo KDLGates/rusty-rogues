@@ -80,7 +80,7 @@ fn play(seed: u64, style: Style, policy: Policy) -> Outcome {
         let p = g.actors[0].pos;
         let mut input = Input::default();
         let health = g.actors[0].hp as f32 / g.actors[0].max_hp as f32;
-        input.quaff = health < policy.quaff_below && g.potions > 0 && g.actors[0].cooldown <= 0.0;
+        input.quaff = health < policy.quaff_below && g.potions > 0 && g.actors[0].cooldown <= 0.0 && g.drinking <= 0.0;
 
         let remaining = g.actors.len() - 1;
         let cleared = level_monsters - remaining.min(level_monsters);

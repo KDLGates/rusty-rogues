@@ -124,6 +124,12 @@ impl Tileset {
     }
 
     pub fn draw(&self, idx: usize, x: f32, y: f32, scale: f32, tint: Color, flip_x: bool) {
+        self.draw_turned(idx, x, y, scale, tint, flip_x, 0.0);
+    }
+
+    /// Draws a sprite turned clockwise by `rotation` radians about its centre.
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_turned(&self, idx: usize, x: f32, y: f32, scale: f32, tint: Color, flip_x: bool, rotation: f32) {
         draw_texture_ex(
             &self.texture,
             x,
@@ -133,6 +139,7 @@ impl Tileset {
                 dest_size: Some(vec2(TILE * scale, TILE * scale)),
                 source: Some(Rect::new((idx as u32 * T) as f32, 0.0, T as f32, T as f32)),
                 flip_x,
+                rotation,
                 ..Default::default()
             },
         );
