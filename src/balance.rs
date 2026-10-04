@@ -182,7 +182,7 @@ fn median(depths: &[i32]) -> i32 {
     v[v.len() / 2]
 }
 
-/// The curve as tuned: clearing bots die around depth 11 at about level 13, and
+/// The curve as tuned: clearing bots die around depth 11 at about level 9, and
 /// divers at the Warden on depth 5. The bounds leave a few levels of slack for
 /// changes to combat feel.
 #[test]
@@ -194,7 +194,7 @@ fn clearing_levels_pays_and_diving_falls_behind() {
     println!("median depth: clear {c}, dive {d}; mean clear {:.1}, dive {:.1}", mean(&clear), mean(&dive));
     assert!((9..=13).contains(&c), "clearers should die in the deep caverns, not at depth {c}");
     let l = median(&clear_levels);
-    assert!(l <= 15, "levelling should stay slow: clearers reached a median of level {l}");
+    assert!(l <= 11, "levelling should stay slow: clearers reached a median of level {l}");
     assert!(c - d >= 3, "diving (median {d}) should fall well behind clearing (median {c})");
     assert!(share(&clear, 8) >= 0.6, "most clearers should get past the Warden to depth 8");
     assert!(share(&dive, 10) <= 0.25, "few divers should reach depth 10");
