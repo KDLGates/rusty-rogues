@@ -65,7 +65,7 @@ below), **deepest depth reached** (2, 5, 8 so far), then **story milestones**.
 | Gloamwing | Appears from depth 6. A big, pale cave bat from below the stonework. Bites and darts back out of reach, so it must be struck as it comes in. |
 | Cragback | Appears from depth 8. A slow, hulking crawler of the deep caverns whose stony shell turns 2 damage from every blow. Hits very hard. |
 
-Monsters grow tougher with depth. They notice the lamplighter by sight and lose the trail
+Monsters grow tougher with depth, and some always keep watch near the stairs down. They notice the lamplighter by sight and lose the trail
 a few seconds after line of sight breaks. They never fight each other.
 
 ## Phenomena

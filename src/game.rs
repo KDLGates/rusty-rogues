@@ -19,6 +19,9 @@ const STARTING_GOLD: i32 = 35;
 pub const TEXT_LIFE: f32 = 0.9;
 const MAX_MESSAGES: usize = 6;
 const WATER_SLOWDOWN: f32 = 1.8;
+/// One in this many of a level's monsters spawn within `GUARD_RANGE` steps of the stairs down.
+const GUARD_SHARE: i32 = 4;
+const GUARD_RANGE: i32 = 8;
 
 /// Level-sign font sizes and line heights, in tiles (shared with the renderer).
 pub const SIGN_TITLE: f32 = 1.0;
@@ -591,9 +594,19 @@ impl Game {
 
     fn populate(&mut self) {
         let dist = self.map.distances(self.map.start);
-        let monsters = (4 + self.depth * 2).min(30);
-        for _ in 0..monsters {
-            if let Some(p) = self.free_tile(&dist, 7) {
+        let to_exit = self.map.distances(self.map.exit);
+        let monsters = ((4 + self.depth * 2) * 4 / 3).min(40);
+        for n in 0..monsters {
+            // Some keep watch near the way down, so it can't be reached unopposed.
+            let guard = n < monsters / GUARD_SHARE;
+            let mut spot = self.free_tile(&dist, 7);
+            for _ in 0..40 {
+                match spot {
+                    Some(p) if guard && to_exit[self.map.idx(p)] > GUARD_RANGE => spot = self.free_tile(&dist, 7),
+                    _ => break,
+                }
+            }
+            if let Some(p) = spot {
                 let kind = self.pick_monster();
                 self.actors.push(Actor::new(kind, p, self.depth));
             }
@@ -1177,6 +1190,10 @@ impl Game {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "balance.rs"]
+mod balance_tests;
 
 #[cfg(test)]
 mod tests {

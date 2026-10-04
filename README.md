@@ -96,7 +96,8 @@ and update it when the canon changes.
 | `build.rs` | Windows-GNU link fix (see below) |
 
 `cargo test` covers level connectivity, sign placement, combat, dialogue progression, the
-shop's tiers, and a headless soak test that plays random inputs across many seeds.
+shop's tiers, a headless soak test that plays random inputs across many seeds, and a balance
+test (`src/balance.rs`) in which a bot plays whole runs, clearing levels or diving for the stairs.
 
 ## Windows (GNU toolchain) note
 
