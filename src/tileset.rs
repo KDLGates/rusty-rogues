@@ -1,8 +1,9 @@
-//! Procedurally generated 8x8 pixel-art tileset, cached on disk.
+//! Procedurally generated pixel-art tileset, cached on disk.
 //!
 //! Terrain textures are generated from seeded noise with a slightly varied
 //! palette; creatures, townsfolk and items are drawn as ASCII pixel art. The
-//! sheet is a single row of 8x8 cells. On first run it is generated and saved
+//! sheet is a single row of 16x16 cells. Art drawn at 8x8 (the terrain and the
+//! `ART` and `FOLK` tables) is doubled up; `HI` sprites use the full 16x16. On first run it is generated and saved
 //! to `cache/tileset.png`, which later runs load instead; the developer menu
 //! can clear that cache to roll a new one. A hand-made `assets/tileset.png`
 //! with the same layout overrides both (`--export-tileset` writes a template).
@@ -11,8 +12,12 @@ use crate::rng::Rng;
 use macroquad::prelude::*;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+/// World units per tile on screen; zoom is in screen pixels per unit.
 pub const TILE: f32 = 8.0;
+/// Size of the low-res art: terrain generators and 8-row sprites.
 const T: u32 = 8;
+/// Size of a cell in the sheet.
+const CELL: u32 = 16;
 
 pub const FLOOR_STONE: usize = 0; // 4 variants
 pub const FLOOR_DIRT: usize = 4; // 4 variants
@@ -115,7 +120,7 @@ impl Tileset {
             tint,
             DrawTextureParams {
                 dest_size: Some(vec2(TILE * scale, TILE * scale)),
-                source: Some(Rect::new(idx as f32 * TILE, 0.0, TILE, TILE)),
+                source: Some(Rect::new((idx as u32 * CELL) as f32, 0.0, CELL as f32, CELL as f32)),
                 flip_x,
                 ..Default::default()
             },
@@ -138,7 +143,7 @@ pub fn save_png(img: &Image, path: &str) {
 fn read_sheet(path: &str) -> Option<Image> {
     let bytes = std::fs::read(path).ok()?;
     let img = Image::from_file_with_format(&bytes, Some(ImageFormat::Png)).ok()?;
-    let expected = (T * COUNT as u32, T);
+    let expected = (CELL * COUNT as u32, CELL);
     if (img.width() as u32, img.height() as u32) == expected {
         Some(img)
     } else {
@@ -180,22 +185,33 @@ pub fn build_image(seed: u64) -> Image {
         }
     }
 
-    draw_sprites(&mut img);
+    let mut sheet = upscale(&img);
+    draw_sprites(&mut sheet);
+    sheet
+}
+
+/// Doubles a low-res sheet up to full cell size.
+fn upscale(low: &Image) -> Image {
+    let k = CELL / T;
+    let mut img = Image::gen_image_color((CELL * COUNT as u32) as u16, CELL as u16, BLANK);
+    for y in 0..CELL {
+        for x in 0..CELL * COUNT as u32 {
+            img.set_pixel(x, y, low.get_pixel(x / k, y / k));
+        }
+    }
     img
 }
 
-/// Draws the hand-made sprites over their (blank) cells. Sprites aren't seeded,
-/// so this is also reapplied to cached sheets to pick up art changes.
+/// Draws the hand-made sprites over their cells. Sprites aren't seeded, so
+/// this is also reapplied to cached sheets to pick up art changes.
 fn draw_sprites(img: &mut Image) {
     for (cell, rows) in ART {
         sprite(img, cell, &rows, palette);
     }
     for (cell, rows) in FOLK {
-        for y in 0..T {
-            for x in 0..T {
-                put(img, cell, x, y, BLANK);
-            }
-        }
+        sprite(img, cell, &rows, folk_palette);
+    }
+    for (cell, rows) in HI {
         sprite(img, cell, &rows, folk_palette);
     }
 }
@@ -335,22 +351,10 @@ const ART: [(usize, [&str; 8]); 12] = [
     ]),
 ];
 
-/// The lamplighter and the people of Hollowmere, drawn with their own palette
-/// (`folk_palette`) so each has a signature colour and silhouette. All face right.
+/// The people of Hollowmere, drawn with their own palette (`folk_palette`) so
+/// each has a signature colour and silhouette. All face right.
 #[rustfmt::skip]
-const FOLK: [(usize, [&str; 8]); 6] = [
-    // The lamplighter: hooded cloak, amber scarf, and the lamp-hook held up
-    // with its lantern hanging from the tip.
-    (PLAYER, [
-        ".hhhh.nn",
-        "hhhhhhnm",
-        "hpkpkhnL",
-        "hhppphnL",
-        ".aaaaanm",
-        "hHHaHpn.",
-        "hHHHHHn.",
-        ".k..k.n.",
-    ]),
+const FOLK: [(usize, [&str; 8]); 5] = [
     // Mara: red kerchief, plum dress, white apron, coin purse at the hip.
     (SHOPKEEPER, [
         "..rrrr..",
@@ -407,6 +411,31 @@ const FOLK: [(usize, [&str; 8]); 6] = [
         "p.ryrr.p",
         "..dddd..",
         "..k..k..",
+    ]),
+];
+
+/// Full-resolution 16x16 sprites, also in `folk_palette`. Faces right.
+#[rustfmt::skip]
+const HI: [(usize, [&str; 16]); 1] = [
+    // The lamplighter: hooded and faceless but for the lit cheek, amber scarf,
+    // and the lamp-hook held up with its lantern hanging from the tip.
+    (PLAYER, [
+        ".....kkkk.......",
+        "...kkHHHHk..ddd.",
+        "..kHHjjjHHk.n.d.",
+        ".kHHjhhhhhHkn.d.",
+        ".kHhhhqqqhHknmmm",
+        ".kHhhqkppkHknmLm",
+        ".kHhhqppPpHknmlm",
+        ".kHHhhqqpHHknmLm",
+        "kAakaaaaaAkpnmmm",
+        ".kAkHHaAHHjjn...",
+        "..khHHHaHHHkn...",
+        "..kNNNtNNNNkn...",
+        "..khHHHHHHHkn...",
+        "..khhhhhhhhkn...",
+        "...kNk..kNk.n...",
+        "..kNNk..kNNkn...",
     ]),
 ];
 
@@ -582,6 +611,7 @@ fn folk_palette(ch: char) -> Option<Color> {
         'g' => rgb(150, 152, 162),
         'd' => rgb(84, 84, 96),
         'p' => rgb(240, 190, 150),
+        'q' => rgb(204, 142, 110), // Skin in shadow.
         'P' => rgb(232, 140, 120), // Rosy cheeks.
         'n' => rgb(132, 88, 52),
         'N' => rgb(82, 54, 40),
@@ -594,21 +624,27 @@ fn folk_palette(ch: char) -> Option<Color> {
         'b' => rgb(64, 104, 190),
         'C' => rgb(196, 96, 44), // Copper hair.
         'T' => rgb(56, 128, 116),
-        'h' => rgb(36, 56, 70), // Hood and cloak.
-        'H' => rgb(60, 96, 112),
-        'a' => rgb(232, 146, 52), // Amber scarf.
+        'h' => rgb(30, 46, 60), // Hood and cloak.
+        'H' => rgb(52, 84, 102),
+        'j' => rgb(74, 118, 136),
+        'a' => rgb(236, 150, 52), // Amber scarf.
+        'A' => rgb(186, 100, 36),
         'm' => rgb(150, 112, 56), // Lantern frame.
-        'L' => rgb(255, 230, 130),
+        'L' => rgb(255, 232, 140),
+        'l' => rgb(255, 250, 214),
         _ => return None,
     })
 }
 
-fn sprite(img: &mut Image, cell: usize, rows: &[&str; 8], palette: fn(char) -> Option<Color>) {
-    for (y, row) in rows.iter().enumerate() {
-        for (x, ch) in row.chars().enumerate() {
-            if let Some(c) = palette(ch) {
-                put(img, cell, x as u32, y as u32, c);
-            }
+/// Clears a full-size cell and draws square ASCII art over it, doubling
+/// each pixel of 8-row art.
+fn sprite(img: &mut Image, cell: usize, rows: &[&str], palette: fn(char) -> Option<Color>) {
+    let k = CELL / rows.len() as u32;
+    for y in 0..CELL {
+        for x in 0..CELL {
+            let ch = rows[(y / k) as usize].chars().nth((x / k) as usize);
+            let c = ch.and_then(palette).unwrap_or(BLANK);
+            img.set_pixel(cell as u32 * CELL + x, y, c);
         }
     }
 }
@@ -618,17 +654,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn sprites_are_eight_wide_and_use_known_colours() {
-        type Table = &'static [(usize, [&'static str; 8])];
+    fn sprites_are_square_and_use_known_colours() {
         type Palette = fn(char) -> Option<Color>;
-        let tables: [(Table, Palette); 2] = [(&ART, palette), (&FOLK, folk_palette)];
-        for (table, pal) in tables {
-            for (cell, rows) in table {
-                for row in rows {
-                    assert_eq!(row.chars().count(), 8, "cell {cell}: {row:?}");
-                    for ch in row.chars().filter(|&c| c != '.') {
-                        assert!(pal(ch).is_some(), "cell {cell}: unknown colour {ch:?}");
-                    }
+        let mut tables: Vec<(usize, &[&str], Palette)> = Vec::new();
+        tables.extend(ART.iter().map(|(cell, rows)| (*cell, &rows[..], palette as Palette)));
+        tables.extend(FOLK.iter().map(|(cell, rows)| (*cell, &rows[..], folk_palette as Palette)));
+        tables.extend(HI.iter().map(|(cell, rows)| (*cell, &rows[..], folk_palette as Palette)));
+        for (cell, rows, pal) in tables {
+            assert_eq!(CELL % rows.len() as u32, 0, "cell {cell}: {} rows", rows.len());
+            for row in rows {
+                assert_eq!(row.chars().count(), rows.len(), "cell {cell}: {row:?}");
+                for ch in row.chars().filter(|&c| c != '.') {
+                    assert!(pal(ch).is_some(), "cell {cell}: unknown colour {ch:?}");
                 }
             }
         }
@@ -639,9 +676,9 @@ mod tests {
         // An old sheet with garbage in the player's cell gets the current art.
         let mut img = build_image(1);
         let fresh = img.clone();
-        for y in 0..T {
-            for x in 0..T {
-                put(&mut img, PLAYER, x, y, RED);
+        for y in 0..CELL {
+            for x in 0..CELL {
+                img.set_pixel(PLAYER as u32 * CELL + x, y, RED);
             }
         }
         draw_sprites(&mut img);

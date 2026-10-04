@@ -10,7 +10,7 @@ A small real-time roguelike prototype built on [macroquad](https://macroquad.rs)
   down; a rope on every dungeon level climbs back up.
 - **Generated levels**: odd depths are rooms-and-corridors crypts, even depths are
   cellular-automata caverns. Each opens with a sign painted into the surrounding darkness.
-- **Tileset graphics**: an 8x8 pixel-art sheet generated on first run and cached.
+- **Tileset graphics**: a 16x16 pixel-art sheet generated on first run and cached.
 - Shadowcast field of view with torch lighting, monsters that notice and chase you, potions,
   gold, XP and levels, a minimap, and an Esc menu with help, controls and options.
 
@@ -43,7 +43,7 @@ Later runs reuse it. **Esc → Developer → Regenerate assets & restart** delet
 rolls a new sheet, and starts a new run.
 
 For hand-made art, run with `--export-tileset` to get `tileset.png` as a template (a single
-row of 8x8 cells, in the order of the constants in `src/tileset.rs`). Save your version as
+row of 16x16 cells, in the order of the constants in `src/tileset.rs`). Save your version as
 `assets/tileset.png`; it takes precedence over the cache.
 
 ## Development

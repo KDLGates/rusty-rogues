@@ -286,12 +286,13 @@ fn draw_actors(g: &Game, tiles: &Tileset, v: &View) {
 
 /// A warm halo around the lantern hanging from the lamplighter's hook.
 fn draw_lantern_glow(g: &Game, s: Vec2, flip: bool, v: &View) {
-    // The lantern's glass is texel column 7 (0 when flipped), rows 2-3.
-    let x = if flip { 0.5 } else { 7.5 };
-    let (cx, cy) = (s.x + x * v.zoom, s.y + 3.0 * v.zoom);
+    // The lantern's glass is around (14.5, 6) in the 16x16 sprite.
+    let x = if flip { 1.5 } else { 14.5 };
+    let texel = v.tpx / 16.0;
+    let (cx, cy) = (s.x + x * texel, s.y + 6.0 * texel);
     let flicker = 1.0 + (g.time * 9.1).sin() * 0.08 + (g.time * 15.3).sin() * 0.05;
-    for (radius, alpha) in [(3.2, 0.1), (1.9, 0.16)] {
-        draw_circle(cx, cy, radius * v.zoom * flicker, Color::new(1.0, 0.8, 0.4, alpha));
+    for (radius, alpha) in [(6.0, 0.1), (3.5, 0.16)] {
+        draw_circle(cx, cy, radius * texel * flicker, Color::new(1.0, 0.8, 0.4, alpha));
     }
 }
 
