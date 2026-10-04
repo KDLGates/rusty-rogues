@@ -1828,6 +1828,9 @@ mod tests {
         // Once it's taken, it doesn't come back.
         g.enter_level(WARDEN_DEPTH, false);
         assert!(!g.items.iter().any(|it| it.kind == ItemKind::Clapper));
+    }
+
+    #[test]
     fn the_clapper_rings_the_great_bell_once() {
         let heard = |g: &Game, sfx: Sfx| g.sounds.iter().any(|&(s, _)| s == sfx);
         let pull = Input { descend: true, ..Default::default() };
