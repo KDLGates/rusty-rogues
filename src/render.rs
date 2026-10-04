@@ -1,6 +1,6 @@
 //! Drawing: world (terrain, items, actors, effects) and the HUD.
 
-use crate::game::{Game, ItemKind, SIGN_BODY, SIGN_BODY_LINE, SIGN_TITLE, SIGN_TITLE_LINE, TEXT_LIFE};
+use crate::game::{Game, ItemKind, Kind, SIGN_BODY, SIGN_BODY_LINE, SIGN_TITLE, SIGN_TITLE_LINE, TEXT_LIFE};
 use crate::map::{Theme, Tile};
 use crate::menu::Settings;
 use crate::tileset::{self as ts, TILE, Tileset};
@@ -40,6 +40,7 @@ pub fn draw(g: &Game, tiles: &Tileset, settings: &Settings) {
     draw_actors(g, tiles, &view);
     draw_effects(g, &view);
     draw_hud(g);
+    draw_boss_bar(g);
     if settings.minimap {
         draw_minimap(g);
     }
@@ -212,6 +213,7 @@ fn draw_items(g: &Game, tiles: &Tileset, v: &View) {
         let sprite = match it.kind {
             ItemKind::Potion => ts::POTION,
             ItemKind::Gold(_) => ts::GOLD,
+            ItemKind::Clapper => ts::CLAPPER,
         };
         tiles.draw(sprite, s.x, s.y, v.zoom, torch(light(g, it.pos.as_vec2())), false);
     }
@@ -273,6 +275,13 @@ fn draw_actors(g: &Game, tiles: &Tileset, v: &View) {
         } else {
             torch(light(g, a.draw).max(0.6))
         };
+        if a.kind == Kind::Warden {
+            // The Warden looms half again as large, standing on its own tile.
+            let k = 1.5;
+            let (x, y) = (s.x - v.tpx * (k - 1.0) * 0.5, s.y - v.tpx * (k - 1.0));
+            tiles.draw(a.kind.stats().sprite, x, y, v.zoom * k, tint, a.flip);
+            continue; // Its health shows in the boss bar instead.
+        }
         tiles.draw(a.kind.stats().sprite, s.x, s.y, v.zoom, tint, a.flip);
 
         if i != 0 && a.hp < a.max_hp {
@@ -354,6 +363,17 @@ fn draw_hud(g: &Game) {
     };
     let dim = measure_text(help, None, 16, 1.0);
     draw_text(help, screen_width() - dim.width - 12.0, h - 10.0, 16.0, Color::new(1.0, 1.0, 1.0, 0.4));
+}
+
+/// A health bar across the top of the screen once the Warden is roused.
+fn draw_boss_bar(g: &Game) {
+    let Some(w) = g.actors.iter().find(|a| a.alive && a.kind == Kind::Warden && a.alert) else { return };
+    let width = 420.0_f32.min(screen_width() * 0.4);
+    let x = (screen_width() - width) * 0.5;
+    bar(x, 30.0, width, 12.0, w.hp.max(0) as f32 / w.max_hp as f32, Color::from_rgba(170, 160, 190, 255));
+    let title = "THE WARDEN";
+    let dim = measure_text(title, None, 22, 1.0);
+    shadow_text(title, (screen_width() - dim.width) * 0.5, 24.0, 22.0, Color::new(0.93, 0.76, 0.45, 1.0));
 }
 
 fn draw_minimap(g: &Game) {
