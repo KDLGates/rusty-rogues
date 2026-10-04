@@ -11,6 +11,7 @@ use crate::sounds::{Ambience, Sfx};
 use crate::tileset as ts;
 use crate::townsfolk::{self, Choice, Goto, Milestone, Progress, Slot, Townsperson};
 use macroquad::prelude::*;
+use std::collections::HashMap;
 
 pub const FOV_RADIUS: i32 = 9;
 /// Sight radius in town, which is lit by lanterns and windows.
@@ -364,17 +365,18 @@ pub struct Sign {
 }
 
 impl Sign {
-    fn place(map: &Map, lines: Vec<String>) -> Self {
-        let full = Self::fit(map, lines.clone());
+    /// Places the sign in the dark near `near`, where the player arrives.
+    fn place(map: &Map, near: IVec2, lines: Vec<String>) -> Self {
+        let full = Self::fit(map, near, lines.clone());
         if !full.covers_floor(map) {
             return full;
         }
         // Cramped start: fall back to just the title if that fits in the dark.
-        let title = Self::fit(map, lines[..1].to_vec());
+        let title = Self::fit(map, near, lines[..1].to_vec());
         if title.covers_floor(map) { full } else { title }
     }
 
-    fn fit(map: &Map, lines: Vec<String>) -> Self {
+    fn fit(map: &Map, near: IVec2, lines: Vec<String>) -> Self {
         let width = lines
             .iter()
             .enumerate()
@@ -383,7 +385,7 @@ impl Sign {
         let height = SIGN_TITLE * SIGN_TITLE_LINE + (lines.len() - 1) as f32 * SIGN_BODY * SIGN_BODY_LINE;
         // One tile of margin on every side.
         let size = ivec2(width.ceil() as i32 + 2, height.ceil() as i32 + 2);
-        Self { min: map.find_void(map.start, size, SIGN_SAFE, &SIGN_KEEP_OUT), size, lines }
+        Self { min: map.find_void(near, size, SIGN_SAFE, &SIGN_KEEP_OUT), size, lines }
     }
 
     /// Whether any open ground lies under the text (margins excluded).
@@ -427,6 +429,25 @@ impl Input {
             restart: pressed(&[KeyCode::R]),
         }
     }
+}
+
+/// A dungeon level the player has left, kept as it was for their return.
+struct Level {
+    map: Map,
+    /// Its monsters (never the player).
+    monsters: Vec<Actor>,
+    items: Vec<Item>,
+}
+
+/// Where the player comes out on entering a level.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Arrival {
+    /// At the ladder up, having come down the stairs (or at the town's own start).
+    Ladder,
+    /// At the stairs down, having climbed the ladder from the level below.
+    StairsDown,
+    /// At the rope, having come from town (or, in town, where the rope comes up).
+    Rope,
 }
 
 pub struct Message {
@@ -489,6 +510,9 @@ pub struct Game {
     pub level_up_at: Option<f32>,
     /// The town is regenerated from this seed on every visit so it stays the same.
     town_seed: u64,
+    /// Dungeon levels visited this run, by depth, as they were left. Each is
+    /// generated once and kept, so returning finds it as it was.
+    levels: HashMap<i32, Level>,
 }
 
 impl Game {
@@ -498,7 +522,7 @@ impl Game {
         let map = map::generate(0, &mut Rng::new(town_seed));
         let player = Actor::new(Kind::Player, map.start, 1);
         let camera = map.start.as_vec2();
-        let sign = Sign::place(&map, lore::level_sign(0, map.theme.name()));
+        let sign = Sign::place(&map, map.start, lore::level_sign(0, map.theme.name()));
         let mut game = Self {
             rng,
             map,
@@ -535,8 +559,9 @@ impl Game {
             bell_rung_at: None,
             level_up_at: None,
             town_seed,
+            levels: HashMap::new(),
         };
-        game.enter_level(0, false);
+        game.enter_level(0, Arrival::Ladder);
         game.log("Welcome to Hollowmere. The abbey stair to the north leads down.", GOLD);
         game
     }
@@ -576,12 +601,17 @@ impl Game {
 
     // ---------------------------------------------------------------- levels
 
-    /// Takes the stairs down: from town, the abbey stair leads back to the
-    /// deepest crypt level reached.
+    /// Takes the stairs down, arriving at the next level's ladder up. From
+    /// town, the abbey stair leads back to the deepest crypt level reached,
+    /// coming out by its rope.
     pub fn descend(&mut self) {
-        let next = if self.depth == 0 { self.deepest.clamp(1, map::LAST_CRYPT) } else { self.depth + 1 };
+        let (next, arrival) = if self.depth == 0 {
+            (self.deepest.clamp(1, map::LAST_CRYPT), Arrival::Rope)
+        } else {
+            (self.depth + 1, Arrival::Ladder)
+        };
         let first_cave = next == map::LAST_CRYPT + 1 && !self.well_found();
-        self.enter_level(next, false);
+        self.enter_level(next, arrival);
         self.sound(Sfx::Stairs);
         let theme = self.map.theme.name();
         self.log(format!("You descend to depth {next} - the {theme}."), GOLD);
@@ -596,19 +626,34 @@ impl Game {
         self.deepest > map::LAST_CRYPT
     }
 
-    /// Climbs down the old well, back to the deepest cavern level reached.
+    /// Climbs down the old well, back to the deepest cavern level reached,
+    /// coming out by its rope.
     pub fn descend_well(&mut self) {
         let next = self.deepest.max(map::LAST_CRYPT + 1);
-        self.enter_level(next, false);
+        self.enter_level(next, Arrival::Rope);
         self.sound(Sfx::Rope);
         let theme = self.map.theme.name();
         self.log(format!("You climb down the old well to depth {next} - the {theme}."), GOLD);
     }
 
+    /// Climbs the ladder to the level above, arriving at its stairs down (or,
+    /// from the first level, at the foot of the abbey stair in town).
+    pub fn ascend(&mut self) {
+        let next = self.depth - 1;
+        self.enter_level(next, Arrival::StairsDown);
+        self.sound(Sfx::Stairs);
+        if next == 0 {
+            self.log("You climb the ladder back up to Hollowmere.", GOLD);
+        } else {
+            let theme = self.map.theme.name();
+            self.log(format!("You climb the ladder up to depth {next} - the {theme}."), GOLD);
+        }
+    }
+
     /// Climbs the rope back to town, arriving at the foot of the abbey stair,
     /// or beside the old well when climbing up from the caverns.
-    pub fn ascend(&mut self) {
-        self.enter_level(0, true);
+    pub fn climb_rope(&mut self) {
+        self.enter_level(0, Arrival::Rope);
         self.sound(Sfx::Rope);
         self.log("You climb the rope back up to Hollowmere.", GOLD);
     }
@@ -636,52 +681,114 @@ impl Game {
         }
     }
 
-    fn enter_level(&mut self, depth: i32, from_below: bool) {
+    fn enter_level(&mut self, depth: i32, arrival: Arrival) {
         let below = self.depth;
+        // Keep the level being left, monsters, loot and all, for the way back.
+        let town = map::generate(0, &mut Rng::new(self.town_seed));
+        let left = std::mem::replace(&mut self.map, town);
+        if below > 0 {
+            let monsters = self.actors.drain(1..).filter(|a| a.alive).collect();
+            let items = std::mem::take(&mut self.items);
+            self.levels.insert(below, Level { map: left, monsters, items });
+        }
+        self.actors.truncate(1);
+        self.items.clear();
         self.depth = depth;
         self.deepest = self.deepest.max(depth);
-        self.map = if depth == 0 {
-            map::generate(0, &mut Rng::new(self.town_seed))
-        } else {
-            map::generate(depth, &mut self.rng)
-        };
         self.npcs.clear();
         self.stride = None;
-        if depth == 0 {
+        if depth > 0 {
+            match self.levels.remove(&depth) {
+                Some(level) => {
+                    self.map = level.map;
+                    self.items = level.items;
+                    self.actors.extend(level.monsters);
+                    self.settle_returning_monsters();
+                }
+                None => {
+                    self.map = map::generate(depth, &mut self.rng);
+                    self.populate();
+                }
+            }
+        } else {
             self.town_visits += 1;
             if self.well_found() {
                 let well = self.map.well;
                 self.map.set(well, Tile::Well);
             }
-            if from_below {
-                self.map.start =
-                    if below > map::LAST_CRYPT { self.map.well + ivec2(0, -1) } else { self.map.exit + ivec2(0, 1) };
-            }
             self.spawn_townsfolk();
         }
-        self.actors.truncate(1);
-        let start = self.map.start;
+        let at = match (depth, arrival) {
+            (0, Arrival::Ladder) => self.map.start,
+            (0, Arrival::Rope) if below > map::LAST_CRYPT => self.map.well + ivec2(0, -1),
+            (0, _) => self.map.exit + ivec2(0, 1),
+            (_, Arrival::Ladder) => self.map.start,
+            (_, Arrival::StairsDown) => self.map.exit,
+            (_, Arrival::Rope) => self.map.rope,
+        };
+        self.make_room(at);
         let p = &mut self.actors[0];
-        p.pos = start;
-        p.draw = start.as_vec2();
+        p.pos = at;
+        p.draw = at.as_vec2();
         p.bump = Vec2::ZERO;
-        self.camera = start.as_vec2();
-        self.items.clear();
+        self.camera = at.as_vec2();
         self.texts.clear();
         self.particles.clear();
         self.talk = None;
         self.flow_origin = ivec2(-1, -1);
-        if depth > 0 {
-            self.populate();
-        }
         let lines = if self.warden_alive() {
             lore::WARDEN_SIGN.iter().map(|l| l.to_string()).collect()
         } else {
             lore::level_sign(depth, self.map.theme.name())
         };
-        self.sign = Sign::place(&self.map, lines);
+        self.sign = Sign::place(&self.map, at, lines);
         self.level_start = self.time;
         self.refresh_view();
+    }
+
+    /// Monsters on a level the player returns to pick up where they were left,
+    /// but get the same moment's grace as on a fresh level. The Warden goes back
+    /// to its post beside the stair with its wounds closed: it can't be worn down
+    /// a trip at a time.
+    fn settle_returning_monsters(&mut self) {
+        let post = (self.depth == WARDEN_DEPTH).then(|| self.warden_post());
+        for i in 1..self.actors.len() {
+            if self.actors[i].kind == Kind::Warden
+                && let Some(post) = post
+                && self.occupant(post).is_none_or(|j| j == i)
+            {
+                self.actors[i].pos = post;
+            }
+            let a = &mut self.actors[i];
+            if a.kind == Kind::Warden {
+                a.hp = a.max_hp;
+                a.alert = false;
+            }
+            a.draw = a.pos.as_vec2();
+            a.bump = Vec2::ZERO;
+            a.flash = 0.0;
+            a.windup = 0.0;
+            a.exposed = 0.0;
+            a.cooldown = a.cooldown.max(0.5);
+        }
+    }
+
+    /// Moves any monster standing on `at` to the nearest free tile, so the
+    /// player can arrive there.
+    fn make_room(&mut self, at: IVec2) {
+        let Some(i) = self.actors.iter().skip(1).position(|a| a.alive && a.pos == at).map(|i| i + 1) else {
+            return;
+        };
+        let dist = self.map.distances(at);
+        let spot = (0..dist.len())
+            .filter(|&j| dist[j] > 0 && dist[j] != i32::MAX)
+            .map(|j| self.map.pos(j))
+            .filter(|&p| self.occupant(p).is_none() && !matches!(self.map.tile(p), Tile::Water))
+            .min_by_key(|&p| dist[self.map.idx(p)]);
+        if let Some(p) = spot {
+            self.actors[i].pos = p;
+            self.actors[i].draw = p.as_vec2();
+        }
     }
 
     fn spawn_townsfolk(&mut self) {
@@ -709,27 +816,27 @@ impl Game {
         self.actors.iter().any(|a| a.alive && a.kind == Kind::Warden)
     }
 
+    /// The Warden's post: a reachable tile beside the stair down on its level.
+    fn warden_post(&self) -> IVec2 {
+        let dist = self.map.distances(self.map.start);
+        let exit = self.map.exit;
+        DIRS8
+            .into_iter()
+            .map(|d| exit + d)
+            .find(|&p| {
+                self.map.tile(p).walkable()
+                    && !matches!(self.map.tile(p), Tile::StairsUp | Tile::Rope)
+                    && dist[self.map.idx(p)] != i32::MAX
+            })
+            .unwrap_or(exit)
+    }
+
     fn populate(&mut self) {
         let dist = self.map.distances(self.map.start);
-        if self.depth == WARDEN_DEPTH {
-            // A reachable tile beside the stair down.
-            let exit = self.map.exit;
-            let beside = DIRS8
-                .into_iter()
-                .map(|d| exit + d)
-                .find(|&p| {
-                    self.map.tile(p).walkable()
-                        && self.map.tile(p) != Tile::StairsUp
-                        && dist[self.map.idx(p)] != i32::MAX
-                })
-                .unwrap_or(exit);
-            if !self.has(Milestone::WardenLaidToRest) {
-                // The Warden keeps the door: it stands beside the stair down.
-                self.actors.push(Actor::new(Kind::Warden, beside, self.depth));
-            } else if !self.has(Milestone::BellClapperFound) {
-                // Left behind on an earlier visit: it waits by the stair, so it can't be lost.
-                self.items.push(Item { kind: ItemKind::Clapper, pos: beside });
-            }
+        if self.depth == WARDEN_DEPTH && !self.has(Milestone::WardenLaidToRest) {
+            // The Warden keeps the door: it stands beside the stair down.
+            let post = self.warden_post();
+            self.actors.push(Actor::new(Kind::Warden, post, self.depth));
         }
         let to_exit = self.map.distances(self.map.exit);
         let monsters = ((4 + self.depth * 2) * 4 / 3).min(40);
@@ -772,7 +879,7 @@ impl Game {
             let tile = self.map.tile(p);
             if d != i32::MAX
                 && d >= min_dist
-                && !matches!(tile, Tile::Stairs | Tile::StairsUp)
+                && !matches!(tile, Tile::Stairs | Tile::StairsUp | Tile::Rope)
                 && self.occupant(p).is_none()
                 && !self.items.iter().any(|it| it.pos == p)
             {
@@ -830,15 +937,9 @@ impl Game {
                     self.sound(Sfx::Denied);
                     self.log("The Warden keeps this stair. It will not let you pass.", RED);
                 }
-                Tile::Stairs if self.items.iter().any(|it| it.kind == ItemKind::Clapper) => {
-                    self.sound(Sfx::Denied);
-                    self.log(
-                        "The bell's clapper still lies where the Warden fell. Take it up before you go deeper.",
-                        GOLD,
-                    );
-                }
                 Tile::Stairs => return self.descend(),
                 Tile::StairsUp => return self.ascend(),
+                Tile::Rope => return self.climb_rope(),
                 Tile::BellRope => self.ring_bell(),
                 Tile::Well => return self.descend_well(),
                 _ => self.log("There are no stairs here.", GRAY),
@@ -910,7 +1011,14 @@ impl Game {
                 self.log("The abbey stair leads into the Underkeep. Press [Space] to descend.", GOLD)
             }
             Tile::Stairs => self.log("Stairs lead down. Press [Space] to descend.", GOLD),
-            Tile::StairsUp => self.log("A rope climbs back to Hollowmere. Press [Space] to climb.", GOLD),
+            Tile::StairsUp if self.depth == 1 => {
+                self.log("A ladder climbs back up to Hollowmere. Press [Space] to climb.", GOLD)
+            }
+            Tile::StairsUp => {
+                let above = self.depth - 1;
+                self.log(format!("A ladder climbs to depth {above}. Press [Space] to climb."), GOLD)
+            }
+            Tile::Rope => self.log("A rope climbs straight up to Hollowmere. Press [Space] to climb.", GOLD),
             Tile::BellRope if self.has(Milestone::BellRung) => {
                 self.log("The great bell hangs quiet above you, its voice returned.", GOLD)
             }
@@ -1708,7 +1816,7 @@ mod tests {
         assert!(heard(&g, Sfx::Swing) && heard(&g, Sfx::RatDeath));
         assert!(heard(&g, Sfx::Hit) || heard(&g, Sfx::Crit));
 
-        g.ascend();
+        g.climb_rope();
         assert!(heard(&g, Sfx::Rope));
         assert_eq!(g.ambience(), Ambience::Town);
         g.sounds.clear();
@@ -1752,14 +1860,94 @@ mod tests {
         let mut g = Game::new(3);
         assert_eq!((g.depth, g.town_visits, g.npcs.len()), (0, 1, townsfolk::ALL.len()));
         g.descend();
+        assert_eq!(g.map.tile(g.player().pos), Tile::Rope, "the abbey stair comes down by the rope");
         g.descend();
         assert_eq!(g.depth, 2);
         assert_eq!(g.map.tile(g.player().pos), Tile::StairsUp);
-        g.ascend();
+        g.climb_rope();
         assert_eq!((g.depth, g.town_visits), (0, 2));
         assert_eq!(g.player().pos, g.map.exit + ivec2(0, 1));
         g.descend();
         assert_eq!(g.depth, 2, "the abbey stair returns to the deepest level");
+        assert_eq!(g.player().pos, g.map.rope);
+    }
+
+    #[test]
+    fn the_ladder_climbs_one_level_and_the_rope_goes_to_town() {
+        let mut g = Game::new(3);
+        for _ in 0..3 {
+            g.descend();
+        }
+        let up = g.player().pos;
+        assert_eq!(g.map.tile(up), Tile::StairsUp);
+        let rope = g.map.rope;
+        assert!((rope - up).abs().max_element() <= 2, "the rope hangs beside the ladder");
+
+        // Standing on the ladder and climbing comes out on the stairs down above.
+        g.update(DT, &Input { descend: true, ..Default::default() });
+        assert_eq!(g.depth, 2);
+        assert_eq!(g.player().pos, g.map.exit);
+        g.ascend();
+        assert_eq!(g.depth, 1);
+        assert_eq!(g.player().pos, g.map.exit);
+        // From the first level the ladder leads up to the abbey stair.
+        g.ascend();
+        assert_eq!(g.depth, 0);
+        assert_eq!(g.player().pos, g.map.exit + ivec2(0, 1));
+
+        // The abbey stair comes back down by the deepest crypt's rope, which
+        // goes straight back to town.
+        g.descend();
+        assert_eq!(g.depth, 3);
+        assert_eq!(g.player().pos, g.map.rope);
+        g.update(DT, &Input { descend: true, ..Default::default() });
+        assert_eq!(g.depth, 0);
+        assert!(g.sounds.iter().any(|&(s, _)| s == Sfx::Rope));
+    }
+
+    #[test]
+    fn levels_are_kept_as_they_were_left() {
+        let mut g = Game::new(5);
+        g.descend();
+        g.descend();
+        // Change the level: wound a monster, kill another and take some loot.
+        let tiles = g.map.tiles.clone();
+        let explored = g.map.explored.iter().filter(|&&e| e).count();
+        g.actors[1].hp = 1;
+        let wounded = g.actors[1].pos;
+        g.kill(2);
+        g.actors.retain(|a| a.alive);
+        g.items.pop().expect("loot on the floor");
+        let monsters: Vec<(Kind, IVec2)> = g.actors[1..].iter().map(|a| (a.kind, a.pos)).collect();
+        let items: Vec<IVec2> = g.items.iter().map(|it| it.pos).collect();
+
+        // Down a level and back up the ladder: the same level, as it was.
+        g.descend();
+        assert_eq!(g.depth, 3);
+        g.ascend();
+        assert_eq!(g.depth, 2);
+        assert_eq!(g.map.tiles, tiles, "the level was regenerated");
+        assert!(g.map.explored.iter().filter(|&&e| e).count() >= explored, "the map was forgotten");
+        let back: Vec<(Kind, IVec2)> = g.actors[1..].iter().map(|a| (a.kind, a.pos)).collect();
+        assert_eq!(back, monsters, "the slain stay dead, the rest stay put, and nothing new spawns");
+        let a = g.actors.iter().find(|a| a.pos == wounded).unwrap();
+        assert_eq!(a.hp, 1, "wounds are kept");
+        let left: Vec<IVec2> = g.items.iter().map(|it| it.pos).collect();
+        assert_eq!(left, items, "loot taken stays taken, and what was left is still there");
+
+        // Via town and the abbey stair, the deepest crypt level is kept too.
+        g.descend();
+        let deeper = g.map.tiles.clone();
+        g.climb_rope();
+        g.descend();
+        assert_eq!(g.depth, 3);
+        assert_eq!(g.map.tiles, deeper);
+        assert_eq!(g.player().pos, g.map.rope);
+
+        // A new run starts afresh.
+        g.restart();
+        g.descend();
+        assert_ne!(g.map.tiles, tiles);
     }
 
     #[test]
@@ -1772,7 +1960,7 @@ mod tests {
         for _ in 0..map::LAST_CRYPT {
             g.descend();
         }
-        g.ascend();
+        g.climb_rope();
         assert_eq!(g.map.tile(well), Tile::Water, "the well opened before the caverns were reached");
 
         // Reaching the caverns through the crypts finds the rope up the well.
@@ -1781,7 +1969,7 @@ mod tests {
         g.descend();
         assert!(g.map.theme.is_cave() && g.well_found());
         g.descend();
-        g.ascend();
+        g.climb_rope();
         assert_eq!(g.map.tile(well), Tile::Well);
         assert_eq!(g.player().pos, well + ivec2(0, -1), "the rope from the caverns comes up by the well");
 
@@ -1789,7 +1977,8 @@ mod tests {
         g.actors[0].pos = well;
         g.update(DT, &Input { descend: true, ..Default::default() });
         assert_eq!(g.depth, map::LAST_CRYPT + 2);
-        g.ascend();
+        assert_eq!(g.player().pos, g.map.rope, "the well comes down by the rope");
+        g.climb_rope();
         g.actors[0].pos = g.map.exit;
         g.update(DT, &Input { descend: true, ..Default::default() });
         assert_eq!(g.depth, map::LAST_CRYPT);
@@ -1815,7 +2004,7 @@ mod tests {
         let mut g = Game::new(3);
         g.descend();
         g.descend();
-        g.ascend();
+        g.climb_rope();
         let edric = g.npcs.iter().position(|n| n.person().name == "Brother Edric").unwrap();
         g.talk_to(edric);
         let talk = g.talk.as_ref().unwrap();
@@ -1976,11 +2165,12 @@ mod tests {
         g.actors[0].pos = g.map.exit;
         g.update(DT, &Input { descend: true, ..Default::default() });
         assert_eq!(g.depth, WARDEN_DEPTH + 1);
-        g.enter_level(WARDEN_DEPTH, false);
+        g.ascend();
+        assert_eq!(g.depth, WARDEN_DEPTH);
         assert!(!g.warden_alive());
 
         // Back in town, Brother Edric asks for the clapper.
-        g.ascend();
+        g.climb_rope();
         let edric = g.npcs.iter().position(|n| n.person().name == "Brother Edric").unwrap();
         g.talk_to(edric);
         let talk = g.talk.as_ref().unwrap();
@@ -1991,33 +2181,47 @@ mod tests {
     }
 
     #[test]
-    fn the_clapper_cannot_be_left_behind() {
+    fn the_clapper_waits_where_it_fell() {
         let (mut g, w) = warden_level(3);
+        let at = g.actors[w].pos;
         g.actors[w].hp = 1;
         g.attack(0, w);
         g.actors.retain(|a| a.alive);
 
-        // The stair down won't take you past it while it lies on the floor.
+        // Leaving it on the floor, by the stair down or the rope, it is still there on the way back.
         g.actors[0].pos = g.map.exit;
-        g.sounds.clear();
         g.update(DT, &Input { descend: true, ..Default::default() });
-        assert_eq!(g.depth, WARDEN_DEPTH, "descended without the clapper");
-        assert!(g.sounds.iter().any(|&(s, _)| s == Sfx::Denied));
-
-        // Climbing the rope instead, it waits by the stair down on the way back.
-        g.ascend();
-        g.descend();
-        assert_eq!(g.depth, WARDEN_DEPTH);
+        assert_eq!(g.depth, WARDEN_DEPTH + 1);
+        g.climb_rope();
+        g.actors[0].pos = g.map.exit;
+        g.update(DT, &Input { descend: true, ..Default::default() });
+        assert_eq!(g.depth, WARDEN_DEPTH, "the abbey stair returns to the last crypt");
         assert!(!g.warden_alive());
-        let at = g.items.iter().find(|it| it.kind == ItemKind::Clapper).expect("the clapper waits below").pos;
-        assert_eq!((at - g.map.exit).abs().max_element(), 1, "the clapper is beside the stair down");
+        assert!(g.items.iter().any(|it| it.kind == ItemKind::Clapper && it.pos == at), "the clapper waits");
         g.actors[0].pos = at;
         g.on_player_moved();
         assert!(g.milestones.contains(&Milestone::BellClapperFound));
 
         // Once it's taken, it doesn't come back.
-        g.enter_level(WARDEN_DEPTH, false);
+        g.descend();
+        g.ascend();
         assert!(!g.items.iter().any(|it| it.kind == ItemKind::Clapper));
+    }
+
+    #[test]
+    fn the_warden_recovers_while_you_are_away() {
+        let (mut g, w) = warden_level(4);
+        let post = g.actors[w].pos;
+        g.actors[w].hp = 10;
+        g.actors[w].alert = true;
+        g.actors[w].pos = g.map.start + ivec2(1, 0);
+        g.climb_rope();
+        g.descend();
+        assert_eq!(g.depth, WARDEN_DEPTH);
+        let w = g.actors.iter().position(|a| a.kind == Kind::Warden).unwrap();
+        assert_eq!(g.actors[w].hp, g.actors[w].max_hp, "the Warden's wounds close");
+        assert_eq!(g.actors[w].pos, post, "the Warden goes back to its post");
+        assert!(!g.actors[w].alert);
     }
 
     #[test]
@@ -2067,8 +2271,8 @@ mod tests {
                 over_floor += sign.covers_floor(m) as i32;
 
                 let text = Rect::new(
-                    (sign.min.x - m.start.x) as f32 + 0.5,
-                    (sign.min.y - m.start.y) as f32 + 0.5,
+                    (sign.min.x - g.player().pos.x) as f32 + 0.5,
+                    (sign.min.y - g.player().pos.y) as f32 + 0.5,
                     (sign.size.x - 2) as f32,
                     (sign.size.y - 2) as f32,
                 );
@@ -2102,10 +2306,10 @@ mod tests {
                     input.dir = if rng.chance(0.33) { IVec2::ZERO } else { ivec2(rng.range(-1, 2), rng.range(-1, 2)) };
                 }
                 input.quaff = frame % 240 == 0;
-                // Take stairs down whenever standing on them; climb the rope now and then.
-                input.descend = frame % 60 == 0 && g.map.tile(g.player().pos) != Tile::StairsUp;
-                if frame % 2500 == 2499 && g.depth > 0 && !g.dead {
-                    g.ascend();
+                // Take stairs down whenever standing on them; climb the ladder or rope now and then.
+                input.descend = frame % 60 == 0 && !matches!(g.map.tile(g.player().pos), Tile::StairsUp | Tile::Rope);
+                if frame % 1250 == 1249 && g.depth > 0 && !g.dead {
+                    if rng.chance(0.5) { g.ascend() } else { g.climb_rope() }
                 }
                 input.restart = g.dead;
                 if g.dead {
