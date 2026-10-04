@@ -164,7 +164,7 @@ pub fn draw(g: &Game, tiles: &Tileset, settings: &Settings, post: &mut Post) {
         // Focus on the player's feet; the band and blur scale with the window.
         let h = screen_height();
         let focus = view.at(g.player().draw + vec2(0.5, 0.8)).y;
-        post.finish(&Lens { focus, band: 0.07, ramp: 0.34, blur: h * 0.016, bloom: 1.1 });
+        post.finish(&Lens { focus, band: 0.07, ramp: 0.34, blur: h * 0.007, bloom: 1.1 });
     }
     // Words and bars stay sharp whatever the lens does.
     draw_sign(g, &view);
