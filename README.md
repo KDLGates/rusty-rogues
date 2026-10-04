@@ -1,5 +1,7 @@
 # Rusty Rogues
 
+[![CI](https://github.com/KDLGates/rusty-rogues/actions/workflows/ci.yml/badge.svg)](https://github.com/KDLGates/rusty-rogues/actions/workflows/ci.yml)
+
 A small real-time roguelike prototype built on [macroquad](https://macroquad.rs).
 
 - **Real-time, grid-based**: every creature acts on its own cooldown; nothing waits for your turn.
@@ -43,6 +45,20 @@ rolls a new sheet, and starts a new run.
 For hand-made art, run with `--export-tileset` to get `tileset.png` as a template (a single
 row of 8x8 cells, in the order of the constants in `src/tileset.rs`). Save your version as
 `assets/tileset.png`; it takes precedence over the cache.
+
+## Development
+
+Changes land on `main` through pull requests. CI checks formatting and clippy, then builds and
+tests on Linux, Windows MSVC and Windows GNU. Run the same checks locally before pushing:
+
+```bash
+cargo fmt --check
+cargo clippy --all-targets -- -D warnings
+cargo test
+```
+
+Dependabot opens weekly PRs for crate and GitHub Actions updates. `CLAUDE.md` holds the
+project conventions for Claude Code sessions.
 
 ## Writing content
 

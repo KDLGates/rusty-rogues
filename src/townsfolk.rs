@@ -211,7 +211,9 @@ pub const ALL: [Townsperson; 5] = [
             },
             Topic {
                 when: When::Milestone(Milestone::BellClapperFound),
-                greetings: &["Is that... the clapper of the great bell? Bring it to the tower. Let Hollowmere hear its voice again."],
+                greetings: &[
+                    "Is that... the clapper of the great bell? Bring it to the tower. Let Hollowmere hear its voice again.",
+                ],
                 choices: &[],
                 nodes: &[],
             },
@@ -298,10 +300,7 @@ pub const ALL: [Townsperson; 5] = [
                     "Welcome back! Did you see any sheep down there? Asking for a friend.",
                 ],
                 choices: &[choice("No sheep, sorry.", Goto::Node(0)), choice("Bye, Pell.", Goto::End)],
-                nodes: &[Node {
-                    text: "Ah well. Shout if you do. Her name's Clover.",
-                    choices: &[],
-                }],
+                nodes: &[Node { text: "Ah well. Shout if you do. Her name's Clover.", choices: &[] }],
             },
             Topic {
                 when: When::Deepest(8),
@@ -335,10 +334,7 @@ pub const ALL: [Townsperson; 5] = [
                         text: "Promise? The rats down there hoard gold, you know. I've seen them carry it!",
                         choices: &[],
                     },
-                    Node {
-                        text: "That's what grown-ups always say.",
-                        choices: &[],
-                    },
+                    Node { text: "That's what grown-ups always say.", choices: &[] },
                 ],
             },
             Topic {
@@ -387,9 +383,30 @@ pub struct Gear {
 
 pub const GEAR: [Gear; 4] = [
     Gear { name: "Iron Sword", slot: Slot::Weapon, tier: 1, bonus: 2, price: 30, blurb: "Honest iron. +2 damage." },
-    Gear { name: "Leather Armor", slot: Slot::Armor, tier: 1, bonus: 1, price: 30, blurb: "Boiled leather. Blocks 1 damage per hit." },
-    Gear { name: "Steel Sword", slot: Slot::Weapon, tier: 2, bonus: 4, price: 90, blurb: "Keen and balanced. +4 damage." },
-    Gear { name: "Chainmail", slot: Slot::Armor, tier: 2, bonus: 2, price: 90, blurb: "Riveted rings. Blocks 2 damage per hit." },
+    Gear {
+        name: "Leather Armor",
+        slot: Slot::Armor,
+        tier: 1,
+        bonus: 1,
+        price: 30,
+        blurb: "Boiled leather. Blocks 1 damage per hit.",
+    },
+    Gear {
+        name: "Steel Sword",
+        slot: Slot::Weapon,
+        tier: 2,
+        bonus: 4,
+        price: 90,
+        blurb: "Keen and balanced. +4 damage.",
+    },
+    Gear {
+        name: "Chainmail",
+        slot: Slot::Armor,
+        tier: 2,
+        bonus: 2,
+        price: 90,
+        blurb: "Riveted rings. Blocks 2 damage per hit.",
+    },
 ];
 
 pub fn gear(slot: Slot, tier: u8) -> Option<&'static Gear> {

@@ -179,7 +179,13 @@ fn shop(g: &mut Game, tiles: &Tileset) {
         tiles.draw(ware.sprite(), rect.x + 14.0, rect.y + 13.0, 4.0, icon_tint, false);
 
         let dim = matches!(stock, Stock::Owned | Stock::Locked(_));
-        let name_color = if dim { DIM_TEXT } else if active { GOLD_TEXT } else { BODY_TEXT };
+        let name_color = if dim {
+            DIM_TEXT
+        } else if active {
+            GOLD_TEXT
+        } else {
+            BODY_TEXT
+        };
         shadow_text(ware.name(), rect.x + 62.0, rect.y + 26.0, 22.0, name_color);
         shadow_text(ware.blurb(), rect.x + 62.0, rect.y + 47.0, 16.0, DIM_TEXT);
 

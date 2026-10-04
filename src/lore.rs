@@ -57,7 +57,13 @@ const TIPS: &[[&str; 2]] = &[
 /// Lines painted into the void near the start of a level: a title, then a hint.
 pub fn level_sign(depth: i32, theme: &str) -> Vec<String> {
     let fixed: &[&str] = match depth {
-        ..=0 => &["HOLLOWMERE", "WASD or arrows to move", "Walk into people to talk", "The abbey stair lies north", "Esc for menu and help"],
+        ..=0 => &[
+            "HOLLOWMERE",
+            "WASD or arrows to move",
+            "Walk into people to talk",
+            "The abbey stair lies north",
+            "Esc for menu and help",
+        ],
         1 => &[TITLE, "Walk into foes to attack", "The rope here climbs to town"],
         _ => &[],
     };
