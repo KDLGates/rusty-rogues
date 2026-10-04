@@ -20,6 +20,10 @@ const STARTING_GOLD: i32 = 35;
 pub const TEXT_LIFE: f32 = 0.9;
 const MAX_MESSAGES: usize = 6;
 const WATER_SLOWDOWN: f32 = 1.8;
+/// Sparks in the ring that bursts from the player on a level-up.
+const LEVEL_UP_SPARKS: usize = 16;
+/// Seconds the level-up halo and HUD glow last.
+pub const LEVEL_UP_GLOW: f32 = 1.4;
 /// After being knocked back, a monster loses this long before it can act.
 const KNOCKBACK_STAGGER: f32 = 0.25;
 /// How fast a knocked-back actor slides to its new tile, in tiles per second.
@@ -185,7 +189,7 @@ impl Actor {
     fn new(kind: Kind, pos: IVec2, depth: i32) -> Self {
         let s = kind.stats();
         let bonus = if kind == Kind::Player { 0 } else { (depth - s.min_depth).max(0) };
-        let hp = s.hp + bonus * 2;
+        let hp = s.hp + bonus * 3;
         Self {
             kind,
             pos,
@@ -477,6 +481,12 @@ pub struct Game {
     /// Ignore movement until the keys are released after a conversation, so
     /// a held direction doesn't immediately re-open it.
     hold_after_talk: bool,
+    /// Footfalls keep time with the walk rather than with tiles, so diagonal
+    /// steps (which take sqrt(2) as long) sound as brisk as straight ones. While
+    /// walking, `stride` holds the footfall sound and the time between footfalls,
+    /// and `footfall` counts down to the next one.
+    stride: Option<(Sfx, f32)>,
+    footfall: f32,
     /// Equipped gear tiers (0 = starting kit).
     pub weapon: u8,
     pub armor: u8,
@@ -487,6 +497,8 @@ pub struct Game {
     pub milestones: Vec<Milestone>,
     /// Value of `time` when the bell was rung, for the ending card.
     pub bell_rung_at: Option<f32>,
+    /// Value of `time` at the last level-up, for the halo and HUD glow.
+    pub level_up_at: Option<f32>,
     /// The town is regenerated from this seed on every visit so it stays the same.
     town_seed: u64,
     /// Dungeon levels visited this run, by depth, as they were left. Each is
@@ -528,12 +540,15 @@ impl Game {
             talk: None,
             sounds: Vec::new(),
             hold_after_talk: false,
+            stride: None,
+            footfall: 0.0,
             weapon: 0,
             armor: 0,
             deepest: 0,
             town_visits: 0,
             milestones: Vec::new(),
             bell_rung_at: None,
+            level_up_at: None,
             town_seed,
             levels: HashMap::new(),
         };
@@ -547,7 +562,12 @@ impl Game {
     }
 
     pub fn xp_next(&self) -> i32 {
-        self.level * 6
+        self.level * 8
+    }
+
+    /// How strongly the last level-up still shows, from 1 as it happens down to 0.
+    pub fn level_up_glow(&self) -> f32 {
+        self.level_up_at.map_or(0.0, |at| (1.0 - (self.time - at) / LEVEL_UP_GLOW).clamp(0.0, 1.0))
     }
 
     pub fn update(&mut self, dt: f32, input: &Input) {
@@ -667,6 +687,7 @@ impl Game {
         self.depth = depth;
         self.deepest = self.deepest.max(depth);
         self.npcs.clear();
+        self.stride = None;
         if depth > 0 {
             match self.levels.remove(&depth) {
                 Some(level) => {
@@ -888,6 +909,15 @@ impl Game {
         let p = &mut self.actors[0];
         p.cooldown = (p.cooldown - dt).max(0.0);
         let (pos, ready) = (p.pos, p.cooldown <= 0.0);
+        if let Some((sfx, pace)) = self.stride {
+            self.footfall -= dt;
+            // A footfall due partway through a step (a diagonal one) lands here;
+            // one due as the step ends waits for the next step to begin.
+            if !ready && self.footfall <= 0.0 {
+                self.sound(sfx);
+                self.footfall = pace;
+            }
+        }
 
         if input.quaff {
             self.quaff();
@@ -916,6 +946,9 @@ impl Game {
             if !self.try_act(0, dir) && dir.x != 0 && dir.y != 0 && !self.try_act(0, ivec2(dir.x, 0)) {
                 self.try_act(0, ivec2(0, dir.y));
             }
+        }
+        if self.actors[0].cooldown <= 0.0 {
+            self.stride = None;
         }
     }
 
@@ -1166,6 +1199,7 @@ impl Game {
         }
         if let Some(n) = self.npc_at(to) {
             if i == 0 {
+                self.stride = None;
                 self.talk_to(n);
                 self.actors[0].cooldown = 0.2;
                 return true;
@@ -1176,6 +1210,9 @@ impl Game {
         match self.occupant(to) {
             // Only the player and monsters fight each other; monsters don't infight.
             Some(j) if (i == 0) != (j == 0) => {
+                if i == 0 {
+                    self.stride = None;
+                }
                 self.actors[i].cooldown = stats.attack_delay;
                 self.attack(i, j);
                 true
@@ -1191,12 +1228,24 @@ impl Game {
                 self.actors[i].cooldown = delay;
                 self.actors[i].step_speed = length / delay;
                 if i == 0 {
-                    self.sound(if slow > 1.0 { Sfx::Splash } else { Sfx::Step });
+                    self.step_sound(if slow > 1.0 { Sfx::Splash } else { Sfx::Step }, stats.move_delay * slow);
                     self.on_player_moved();
                 }
                 true
             }
         }
+    }
+
+    /// The player starts a step taking `pace` seconds per tile walked straight.
+    /// Setting off from a standstill sounds a footfall at once; mid-walk, only
+    /// once the last one is `pace` behind. Like step cooldowns, the beat restarts
+    /// on the frame a footfall lands, so straight walking gets one per step.
+    fn step_sound(&mut self, sfx: Sfx, pace: f32) {
+        if self.stride.is_none() || self.footfall <= 0.0 {
+            self.sound(sfx);
+            self.footfall = pace;
+        }
+        self.stride = Some((sfx, pace));
     }
 
     fn attack(&mut self, a: usize, t: usize) {
@@ -1305,9 +1354,17 @@ impl Game {
             p.hp = p.max_hp;
             p.atk = (p.atk.0 + 1, p.atk.1 + 1);
             let at = p.draw;
-            self.float_text(at - vec2(0.0, 0.4), "LEVEL UP", GOLD);
+            self.float_text(at - vec2(0.0, 0.4), format!("LEVEL {}", self.level), GOLD);
+            // An even ring of rising sparks; no dice, so it leaves the run's rolls alone.
+            for k in 0..LEVEL_UP_SPARKS {
+                let angle = k as f32 / LEVEL_UP_SPARKS as f32 * std::f32::consts::TAU;
+                let vel = vec2(angle.cos(), angle.sin()) * 3.0 - vec2(0.0, 1.5);
+                self.particles.push(Particle { pos: at + vec2(0.5, 0.5), vel, color: GOLD, life: 0.7 });
+            }
+            self.level_up_at = Some(self.time);
+            self.shake = self.shake.max(0.12);
             self.sound(Sfx::LevelUp);
-            self.log(format!("You reach level {}! You feel stronger.", self.level), GOLD);
+            self.log(format!("You reach level {}! +6 health, +1 attack.", self.level), GOLD);
         }
     }
 
@@ -1704,6 +1761,41 @@ mod tests {
     }
 
     #[test]
+    fn diagonal_walking_keeps_the_footstep_beat() {
+        let mut g = Game::new(11);
+        g.descend();
+        g.actors.truncate(1);
+        g.items.clear();
+        let start = ivec2(5, 5);
+        for y in 4..20 {
+            for x in 4..20 {
+                g.map.set(ivec2(x, y), Tile::Floor);
+            }
+        }
+        // Walks one way for 1.3 seconds, then stands still for as long, and
+        // returns the footfalls heard while walking.
+        let mut walk = |d: IVec2| {
+            g.actors[0].pos = start;
+            g.actors[0].cooldown = 0.0;
+            g.stride = None;
+            let mut heard = 0;
+            for frame in 0..156 {
+                g.sounds.clear();
+                let dir = if frame < 78 { d } else { IVec2::ZERO };
+                g.update(DT, &Input { dir, ..Default::default() });
+                let n = g.sounds.iter().filter(|&&(s, _)| s == Sfx::Step).count();
+                assert!(n <= 1, "footfalls bunched up walking {d}");
+                assert!(frame < 78 + 8 || n == 0, "footfall while standing still");
+                heard += n;
+            }
+            heard
+        };
+        let (straight, diagonal) = (walk(ivec2(1, 0)), walk(ivec2(1, 1)));
+        assert_eq!(straight, 10);
+        assert!(diagonal.abs_diff(straight) <= 1, "straight {straight} vs diagonal {diagonal} footfalls");
+    }
+
+    #[test]
     fn game_events_request_sounds() {
         let heard = |g: &Game, sfx: Sfx| g.sounds.iter().any(|&(s, _)| s == sfx);
         let mut g = duel(Kind::Rat, 1);
@@ -1734,6 +1826,24 @@ mod tests {
         g.update(DT, &Input { dir, ..Default::default() });
         assert_eq!(g.actors.len(), 1);
         assert_eq!((g.kills, g.xp), (1, 1));
+    }
+
+    #[test]
+    fn level_up_glows_briefly() {
+        let mut g = duel(Kind::Rat, 1);
+        g.xp = g.xp_next() - 1;
+        g.actors[1].hp = 1;
+        g.actors[1].cooldown = 100.0;
+        let dir = g.actors[1].pos - g.actors[0].pos;
+        g.update(DT, &Input { dir, ..Default::default() });
+        assert_eq!((g.level, g.xp), (2, 0));
+        assert!(g.level_up_glow() > 0.9, "the glow starts at once");
+        assert!(g.sounds.iter().any(|&(s, _)| s == Sfx::LevelUp));
+        assert!(g.particles.len() >= LEVEL_UP_SPARKS, "a ring of sparks");
+        for _ in 0..(LEVEL_UP_GLOW / DT) as i32 + 2 {
+            g.update(DT, &Input::default());
+        }
+        assert_eq!(g.level_up_glow(), 0.0, "and fades");
     }
 
     #[test]
