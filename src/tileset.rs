@@ -51,13 +51,13 @@ pub const GLOAMWING: usize = 37;
 pub const CRAGBACK: usize = 38;
 pub const BELL: usize = 39; // The great bell and its rope, drawn over floor.
 pub const WELL: usize = 40; // The old well with a rope down it, drawn over grass.
-// Floor decor, drawn over floor: crypt bones, and the Black Hollows' glowing cracks.
-pub const SKULL: usize = 41;
-pub const BONE: usize = 42;
-pub const BONE_SLANT: usize = 43;
-pub const CRACK: usize = 44;
 pub const ROPE: usize = 41; // The rope to town, hanging from a shaft, drawn over floor.
-const COUNT: usize = 42;
+// Floor decor, drawn over floor: crypt bones, and the Black Hollows' glowing cracks.
+pub const SKULL: usize = 42;
+pub const BONE: usize = 43;
+pub const BONE_SLANT: usize = 44;
+pub const CRACK: usize = 45;
+const COUNT: usize = 46;
 
 pub const CUSTOM_PATH: &str = "assets/tileset.png";
 pub const CACHE_DIR: &str = "cache";
@@ -229,7 +229,7 @@ const ART: [(usize, [&str; 8]); 0] = [];
 /// The 16x16 sprites, drawn in `hi_palette` with dark outlines. Creatures and
 /// people face right.
 #[rustfmt::skip]
-const HI: [(usize, [&str; 16]); 28] = [
+const HI: [(usize, [&str; 16]); 29] = [
     // Steps down into the dark.
     (STAIRS, [
         "dddddddddddddddd",
