@@ -167,13 +167,13 @@ fn shop(g: &mut Game) {
     }
 }
 
-fn report(style: Style) -> Vec<i32> {
+fn report(style: Style) -> (Vec<i32>, Vec<i32>) {
     let runs: Vec<Outcome> = (0..SEEDS).map(|s| play(s, style, TUNED)).collect();
     let depths: Vec<i32> = runs.iter().map(|o| o.depth).collect();
     let levels: Vec<i32> = runs.iter().map(|o| o.level).collect();
     let deaths = runs.iter().filter(|o| o.died).count();
     println!("{style:?}: depths {depths:?}, levels {levels:?}, {deaths}/{SEEDS} died");
-    depths
+    (depths, levels)
 }
 
 fn median(depths: &[i32]) -> i32 {
@@ -182,18 +182,21 @@ fn median(depths: &[i32]) -> i32 {
     v[v.len() / 2]
 }
 
-/// The curve as tuned: clearing bots die around depth 14, and divers at the
-/// Warden on depth 5. The bounds leave a few levels of slack for changes to combat feel.
+/// The curve as tuned: clearing bots die around depth 11 at about level 13, and
+/// divers at the Warden on depth 5. The bounds leave a few levels of slack for
+/// changes to combat feel.
 #[test]
 fn clearing_levels_pays_and_diving_falls_behind() {
-    let (clear, dive) = (report(Style::Clear), report(Style::Dive));
+    let ((clear, clear_levels), (dive, _)) = (report(Style::Clear), report(Style::Dive));
     let (c, d) = (median(&clear), median(&dive));
     let share = |depths: &[i32], min: i32| depths.iter().filter(|&&x| x >= min).count() as f32 / depths.len() as f32;
     let mean = |depths: &[i32]| depths.iter().sum::<i32>() as f32 / depths.len() as f32;
     println!("median depth: clear {c}, dive {d}; mean clear {:.1}, dive {:.1}", mean(&clear), mean(&dive));
-    assert!((9..=15).contains(&c), "clearers should die in the deep caverns, not at depth {c}");
+    assert!((9..=13).contains(&c), "clearers should die in the deep caverns, not at depth {c}");
+    let l = median(&clear_levels);
+    assert!(l <= 15, "levelling should stay slow: clearers reached a median of level {l}");
     assert!(c - d >= 3, "diving (median {d}) should fall well behind clearing (median {c})");
-    assert!(share(&clear, 8) >= 0.66, "most clearers should reach depth 8");
+    assert!(share(&clear, 8) >= 0.6, "most clearers should get past the Warden to depth 8");
     assert!(share(&dive, 10) <= 0.25, "few divers should reach depth 10");
 }
 

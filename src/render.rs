@@ -151,6 +151,7 @@ pub fn draw(g: &Game, tiles: &Tileset, settings: &Settings) {
     draw_townsfolk(g, tiles, &view);
     draw_actors(g, tiles, &view);
     draw_motes(g, &view, &pal);
+    draw_level_up_halo(g, &view);
     draw_effects(g, &view);
     draw_vignette(pal.vignette);
     draw_hud(g);
@@ -554,6 +555,28 @@ fn draw_lantern_glow(g: &Game, s: Vec2, flip: bool, v: &View) {
     }
 }
 
+/// Golden rings that swell outward from the player just after a level-up.
+fn draw_level_up_halo(g: &Game, v: &View) {
+    let glow = g.level_up_glow();
+    if glow <= 0.0 {
+        return;
+    }
+    let c = v.at(g.player().draw + 0.5);
+    let grow = 1.0 - glow;
+    draw_circle(c.x, c.y, v.tpx * (0.6 + grow * 0.6), Color::new(1.0, 0.85, 0.4, glow * 0.18));
+    // Two rings, the second trailing the first.
+    for (delay, width) in [(0.0, 3.0), (0.3, 2.0)] {
+        let t = ((grow - delay) / (1.0 - delay)).clamp(0.0, 1.0);
+        let color = Color::new(1.0, 0.85, 0.4, glow.min(1.0 - t));
+        draw_circle_lines(c.x, c.y, v.tpx * (0.5 + t * 1.8), width, color);
+    }
+}
+
+/// Blends from `a` to `b` as `t` goes from 0 to 1.
+fn mix(a: Color, b: Color, t: f32) -> Color {
+    Color::new(a.r + (b.r - a.r) * t, a.g + (b.g - a.g) * t, a.b + (b.b - a.b) * t, a.a + (b.a - a.a) * t)
+}
+
 fn draw_effects(g: &Game, v: &View) {
     for p in &g.particles {
         let s = v.at(p.pos);
@@ -585,12 +608,20 @@ fn bar(x: f32, y: f32, w: f32, h: f32, frac: f32, fill: Color) {
 fn draw_hud(g: &Game) {
     let p = g.player();
     draw_rectangle(12.0, 12.0, 280.0, 132.0, Color::new(0.0, 0.0, 0.0, 0.6));
+    // The panel glows gold for a moment after a level-up.
+    let glow = g.level_up_glow();
+    if glow > 0.0 {
+        draw_rectangle(12.0, 12.0, 280.0, 132.0, Color::new(1.0, 0.8, 0.3, glow * 0.12));
+        draw_rectangle_lines(12.0, 12.0, 280.0, 132.0, 2.0, Color::new(1.0, 0.85, 0.4, glow));
+    }
 
     let hp_frac = p.hp.max(0) as f32 / p.max_hp as f32;
     bar(24.0, 24.0, 256.0, 20.0, hp_frac, Color::from_rgba(200, 50, 60, 255));
     shadow_text(&format!("HP {}/{}", p.hp.max(0), p.max_hp), 32.0, 39.0, 20.0, WHITE);
 
-    bar(24.0, 50.0, 256.0, 6.0, g.xp as f32 / g.xp_next() as f32, Color::from_rgba(230, 190, 70, 255));
+    // The XP bar shows full while the glow lasts, then drains to the new level's progress.
+    let xp = (g.xp as f32 / g.xp_next() as f32).max(glow);
+    bar(24.0, 50.0, 256.0, 6.0, xp, Color::from_rgba(230, 190, 70, 255));
 
     let place =
         if g.depth == 0 { "Hollowmere".to_string() } else { format!("Depth {}  {}", g.depth, g.map.theme.name()) };
@@ -601,7 +632,9 @@ fn draw_hud(g: &Game) {
         format!("Atk {}-{}   Def {}", p.atk.0 + bonus, p.atk.1 + bonus, g.gear_bonus(Slot::Armor)),
     ];
     for (k, line) in lines.iter().enumerate() {
-        shadow_text(line, 24.0, 80.0 + k as f32 * 24.0, 22.0, LIGHTGRAY);
+        // The line with the level flashes from gold back to grey.
+        let color = if k == 1 { mix(LIGHTGRAY, GOLD, glow) } else { LIGHTGRAY };
+        shadow_text(line, 24.0, 80.0 + k as f32 * 24.0, 22.0, color);
     }
 
     // Message log, newest at the bottom, fading out with age.

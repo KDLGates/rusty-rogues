@@ -19,6 +19,10 @@ const STARTING_GOLD: i32 = 35;
 pub const TEXT_LIFE: f32 = 0.9;
 const MAX_MESSAGES: usize = 6;
 const WATER_SLOWDOWN: f32 = 1.8;
+/// Sparks in the ring that bursts from the player on a level-up.
+const LEVEL_UP_SPARKS: usize = 16;
+/// Seconds the level-up halo and HUD glow last.
+pub const LEVEL_UP_GLOW: f32 = 1.4;
 /// After being knocked back, a monster loses this long before it can act.
 const KNOCKBACK_STAGGER: f32 = 0.25;
 /// How fast a knocked-back actor slides to its new tile, in tiles per second.
@@ -184,7 +188,7 @@ impl Actor {
     fn new(kind: Kind, pos: IVec2, depth: i32) -> Self {
         let s = kind.stats();
         let bonus = if kind == Kind::Player { 0 } else { (depth - s.min_depth).max(0) };
-        let hp = s.hp + bonus * 2;
+        let hp = s.hp + bonus * 3;
         Self {
             kind,
             pos,
@@ -472,6 +476,8 @@ pub struct Game {
     pub milestones: Vec<Milestone>,
     /// Value of `time` when the bell was rung, for the ending card.
     pub bell_rung_at: Option<f32>,
+    /// Value of `time` at the last level-up, for the halo and HUD glow.
+    pub level_up_at: Option<f32>,
     /// The town is regenerated from this seed on every visit so it stays the same.
     town_seed: u64,
 }
@@ -518,6 +524,7 @@ impl Game {
             town_visits: 0,
             milestones: Vec::new(),
             bell_rung_at: None,
+            level_up_at: None,
             town_seed,
         };
         game.enter_level(0, false);
@@ -530,7 +537,12 @@ impl Game {
     }
 
     pub fn xp_next(&self) -> i32 {
-        self.level * 6
+        self.level * 8
+    }
+
+    /// How strongly the last level-up still shows, from 1 as it happens down to 0.
+    pub fn level_up_glow(&self) -> f32 {
+        self.level_up_at.map_or(0.0, |at| (1.0 - (self.time - at) / LEVEL_UP_GLOW).clamp(0.0, 1.0))
     }
 
     pub fn update(&mut self, dt: f32, input: &Input) {
@@ -1234,9 +1246,17 @@ impl Game {
             p.hp = p.max_hp;
             p.atk = (p.atk.0 + 1, p.atk.1 + 1);
             let at = p.draw;
-            self.float_text(at - vec2(0.0, 0.4), "LEVEL UP", GOLD);
+            self.float_text(at - vec2(0.0, 0.4), format!("LEVEL {}", self.level), GOLD);
+            // An even ring of rising sparks; no dice, so it leaves the run's rolls alone.
+            for k in 0..LEVEL_UP_SPARKS {
+                let angle = k as f32 / LEVEL_UP_SPARKS as f32 * std::f32::consts::TAU;
+                let vel = vec2(angle.cos(), angle.sin()) * 3.0 - vec2(0.0, 1.5);
+                self.particles.push(Particle { pos: at + vec2(0.5, 0.5), vel, color: GOLD, life: 0.7 });
+            }
+            self.level_up_at = Some(self.time);
+            self.shake = self.shake.max(0.12);
             self.sound(Sfx::LevelUp);
-            self.log(format!("You reach level {}! You feel stronger.", self.level), GOLD);
+            self.log(format!("You reach level {}! +6 health, +1 attack.", self.level), GOLD);
         }
     }
 
@@ -1698,6 +1718,24 @@ mod tests {
         g.update(DT, &Input { dir, ..Default::default() });
         assert_eq!(g.actors.len(), 1);
         assert_eq!((g.kills, g.xp), (1, 1));
+    }
+
+    #[test]
+    fn level_up_glows_briefly() {
+        let mut g = duel(Kind::Rat, 1);
+        g.xp = g.xp_next() - 1;
+        g.actors[1].hp = 1;
+        g.actors[1].cooldown = 100.0;
+        let dir = g.actors[1].pos - g.actors[0].pos;
+        g.update(DT, &Input { dir, ..Default::default() });
+        assert_eq!((g.level, g.xp), (2, 0));
+        assert!(g.level_up_glow() > 0.9, "the glow starts at once");
+        assert!(g.sounds.iter().any(|&(s, _)| s == Sfx::LevelUp));
+        assert!(g.particles.len() >= LEVEL_UP_SPARKS, "a ring of sparks");
+        for _ in 0..(LEVEL_UP_GLOW / DT) as i32 + 2 {
+            g.update(DT, &Input::default());
+        }
+        assert_eq!(g.level_up_glow(), 0.0, "and fades");
     }
 
     #[test]
