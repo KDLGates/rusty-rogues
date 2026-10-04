@@ -22,6 +22,25 @@ restarting. Record every file in `assets/sounds/CREDITS.md`.
 
 ## Generating with ElevenLabs
 
+### Automatically, with the API
+
+`tools/generate_sounds.py` generates every missing sound from the tables below in one go
+(Python 3, no extra packages). It needs an ElevenLabs API key in the `ELEVENLABS_API_KEY`
+environment variable.
+
+```
+python tools/generate_sounds.py --dry-run          # list what's missing and estimate credits
+python tools/generate_sounds.py                    # generate it
+python tools/generate_sounds.py --only hit --force # regenerate a sound you don't like
+```
+
+It saves MP3s (with the ambience in loop mode), skips files that already exist, and logs each
+new file in `assets/sounds/CREDITS.md`. The first full run, 35 files including takes, used
+870 of the free plan's 10,000 monthly credits. The API returns one variation per request, so
+listen in game and regenerate any sound you don't like with `--only`.
+
+### By hand, on the website
+
 Open **Sound Effects** in the ElevenLabs app (under Playground in the sidebar), then for each
 sound:
 

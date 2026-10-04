@@ -65,7 +65,8 @@ project conventions for Claude Code sessions.
 Sound effects and ambient loops load from `assets/sounds/`. They're created with
 [ElevenLabs](https://elevenlabs.io) Sound Effects from the prompts in
 [resources/audio.md](resources/audio.md), which also gives each file name and duration
-setting. Files work exactly as downloaded (WAV at any sample rate, MP3 or Ogg): the game
+setting; `python tools/generate_sounds.py` generates any missing ones through the ElevenLabs
+API (it needs `ELEVENLABS_API_KEY` set). Files work exactly as downloaded (WAV at any sample rate, MP3 or Ogg): the game
 resamples, trims, levels and loops them itself. Any sound without a file is silent. Volumes
 are in **Esc → Options**, and **Esc → Developer → Reload sounds** picks up new files
 without restarting.

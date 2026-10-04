@@ -101,8 +101,11 @@ impl Sfx {
             Sfx::Splash | Sfx::Talk | Sfx::MenuBack => 0.4,
             Sfx::Swing | Sfx::Coin | Sfx::PotionPickup | Sfx::Alert | Sfx::MenuConfirm | Sfx::Denied => 0.5,
             Sfx::Hit | Sfx::Drink | Sfx::Stairs | Sfx::Rope | Sfx::Purchase => 0.6,
-            Sfx::RatDeath | Sfx::SlimeDeath | Sfx::GoblinDeath | Sfx::SkeletonDeath => 0.6,
-            Sfx::Crit | Sfx::Hurt | Sfx::LevelUp => 0.75,
+            Sfx::RatDeath | Sfx::SlimeDeath | Sfx::GoblinDeath => 0.6,
+            // Bony clatter and sharp crits are spiky and level quieter, so they sit higher.
+            Sfx::SkeletonDeath => 0.9,
+            Sfx::Hurt | Sfx::LevelUp => 0.75,
+            Sfx::Crit => 1.0,
             Sfx::PlayerDeath => 0.9,
         }
     }

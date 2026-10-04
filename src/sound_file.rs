@@ -9,7 +9,9 @@
 //!   triggered;
 //! - loops: trims encoder padding and crossfades the end into the start, so the
 //!   seam doesn't click;
-//! - normalizes peaks, so `sounds.rs` mix levels mean the same for every file.
+//! - levels average loudness (RMS) to a common target without letting peaks
+//!   clip, so `sounds.rs` mix levels mean the same for every file. Leveling
+//!   peaks instead would leave dense sounds far louder than sparse ones.
 //!
 //! The result is a 16-bit PCM WAV in memory, the only thing macroquad's audio
 //! backend is ever given. Decoding errors come back as `Err`; the backend's own
@@ -25,8 +27,13 @@ use symphonia::core::meta::MetadataOptions;
 
 /// The sample rate the audio backend mixes at.
 pub const RATE: u32 = 44_100;
-/// Peak level after normalizing (about -1 dBFS).
+/// Loudest a peak may get when leveling (about -1 dBFS).
 const PEAK: f32 = 0.9;
+/// Target average loudness (RMS, in dBFS) for effects and for ambience loops. Set
+/// low enough that most files reach it before the peak cap; spiky sounds such
+/// as clicks and footsteps still stop short at the cap.
+const EFFECT_LOUDNESS: f32 = -22.0;
+const LOOP_LOUDNESS: f32 = -25.0;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Usage {
@@ -64,7 +71,7 @@ pub fn prepare(bytes: &[u8], ext: &str, usage: Usage) -> Result<Vec<u8>, String>
     if pcm.frames() == 0 {
         return Err("the file is silent".into());
     }
-    normalize(&mut pcm);
+    level(&mut pcm, if usage == Usage::Loop { LOOP_LOUDNESS } else { EFFECT_LOUDNESS });
     Ok(encode_wav(&pcm))
 }
 
@@ -190,10 +197,12 @@ fn crossfade_seam(mut pcm: Pcm) -> Pcm {
     pcm
 }
 
-fn normalize(pcm: &mut Pcm) {
+/// Scales to `target_db` average loudness, or less if a peak would pass `PEAK`.
+fn level(pcm: &mut Pcm, target_db: f32) {
     let peak = pcm.samples.iter().fold(0.0f32, |m, s| m.max(s.abs()));
-    if peak > 1e-6 {
-        let gain = PEAK / peak;
+    let rms = (pcm.samples.iter().map(|s| s * s).sum::<f32>() / pcm.samples.len() as f32).sqrt();
+    if peak > 1e-6 && rms > 1e-6 {
+        let gain = (10f32.powf(target_db / 20.0) / rms).min(PEAK / peak);
         pcm.samples.iter_mut().for_each(|s| *s *= gain);
     }
 }
@@ -269,7 +278,7 @@ mod tests {
     }
 
     #[test]
-    fn a_48khz_effect_is_resampled_trimmed_and_normalized() {
+    fn a_48khz_effect_is_resampled_trimmed_and_leveled() {
         let mut samples = vec![0.0; 9_600]; // 0.2 s of leading silence.
         samples.extend(sine(48_000, 1_000.0, 0.5));
         let (rate, channels, out) = read(&prepare(&wav(48_000, 1, 16, false, &samples), "wav", Usage::Effect).unwrap());
@@ -279,8 +288,21 @@ mod tests {
         assert!((0.49..0.52).contains(&seconds), "{seconds} s");
         let per_second = zero_crossings(&out) as f32 / seconds;
         assert!((1_960.0..2_040.0).contains(&per_second), "{per_second} crossings/s");
+        // Leveled to the effect loudness target.
+        let rms = (out.iter().map(|s| s * s).sum::<f32>() / out.len() as f32).sqrt();
+        let db = 20.0 * rms.log10();
+        assert!((EFFECT_LOUDNESS - 0.5..EFFECT_LOUDNESS + 0.5).contains(&db), "{db} dBFS");
+    }
+
+    #[test]
+    fn leveling_never_lets_peaks_clip() {
+        // A lone click: reaching the loudness target would need a huge gain.
+        let mut samples = vec![0.0; 4_410];
+        samples[100] = 0.5;
+        samples[101] = -0.5;
+        let (_, _, out) = read(&prepare(&wav(44_100, 1, 16, false, &samples), "wav", Usage::Effect).unwrap());
         let peak = out.iter().fold(0.0f32, |m, s| m.max(s.abs()));
-        assert!((PEAK - 0.01..PEAK + 0.01).contains(&peak));
+        assert!(peak <= PEAK + 0.001, "peak {peak}");
     }
 
     #[test]
