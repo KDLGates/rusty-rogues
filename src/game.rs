@@ -103,6 +103,9 @@ pub struct Actor {
     /// Attack lunge offset, decays to zero.
     pub bump: Vec2,
     pub flip: bool,
+    /// Speed of the current step in tiles per second, so `draw` glides at the
+    /// same pace the step takes.
+    step_speed: f32,
 }
 
 impl Actor {
@@ -125,6 +128,7 @@ impl Actor {
             flash: 0.0,
             bump: Vec2::ZERO,
             flip: false,
+            step_speed: 1.0 / s.move_delay,
         }
     }
 }
@@ -826,8 +830,13 @@ impl Game {
             Some(_) => false,
             None => {
                 let slow = if self.map.tile(to) == Tile::Water { WATER_SLOWDOWN } else { 1.0 };
+                // Diagonal steps cover sqrt(2) tiles, so they take that much longer:
+                // moving diagonally is never faster than moving straight.
+                let length = d.as_vec2().length();
+                let delay = stats.move_delay * slow * length;
                 self.actors[i].pos = to;
-                self.actors[i].cooldown = stats.move_delay * slow;
+                self.actors[i].cooldown = delay;
+                self.actors[i].step_speed = length / delay;
                 if i == 0 {
                     self.on_player_moved();
                 }
@@ -986,8 +995,8 @@ impl Game {
 
     fn update_effects(&mut self, dt: f32) {
         for a in &mut self.actors {
-            // Slightly faster than the move rate so diagonal steps keep up.
-            let speed = 1.45 / a.kind.stats().move_delay;
+            // Glide at the step's own pace, a touch faster to absorb frame jitter.
+            let speed = a.step_speed * 1.05;
             let delta = a.pos.as_vec2() - a.draw;
             let dist = delta.length();
             if dist > 3.0 || dist <= speed * dt {
@@ -1107,6 +1116,25 @@ mod tests {
         }
         assert!(g.actors[1].alert);
         assert!(g.actors[0].hp < g.actors[0].max_hp, "goblin never landed a hit");
+    }
+
+    #[test]
+    fn diagonal_steps_are_no_faster_than_straight_ones() {
+        let mut g = Game::new(3);
+        // Open cobbles in town with room to step right, down, and diagonally.
+        let open = |g: &Game, p: IVec2| g.map.tile(p) == Tile::Floor && g.npc_at(p).is_none();
+        let start = (0..g.map.tiles.len())
+            .map(|i| g.map.pos(i))
+            .find(|&p| [ivec2(0, 0), ivec2(1, 0), ivec2(0, 1), ivec2(1, 1)].iter().all(|&d| open(&g, p + d)))
+            .expect("a 2x2 patch of open floor");
+
+        let mut speed = |d: IVec2| {
+            g.actors[0].pos = start;
+            assert!(g.try_act(0, d));
+            d.as_vec2().length() / g.actors[0].cooldown
+        };
+        let (straight, diagonal) = (speed(ivec2(1, 0)), speed(ivec2(1, 1)));
+        assert!((straight - diagonal).abs() < 1e-4, "straight {straight} vs diagonal {diagonal} tiles/s");
     }
 
     #[test]
