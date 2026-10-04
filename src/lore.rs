@@ -19,7 +19,9 @@ pub const SETTING: &[&str] = &[
 pub const TUTORIAL: &[&str] = &[
     "Everything happens in real time: monsters don't wait for your move. Hold a direction to \
      walk, and walk into a monster to attack it. Every swing needs a moment to recover, so \
-     pick your fights, and use corridors to face one foe at a time.",
+     pick your fights, and use corridors to face one foe at a time. Monsters draw back and \
+     glow before they strike: step off your tile and the blow misses, and a hit while they \
+     recover drives them back a step.",
     "Your descent begins in Hollowmere. Walk into townsfolk to talk to them; Mara the \
      provisioner sells potions and better weapons and armor for the gold you bring back. The \
      stair in the ruined abbey leads down. Every level has a rope where you arrive that climbs \

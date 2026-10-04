@@ -262,10 +262,14 @@ fn draw_actors(g: &Game, tiles: &Tileset, v: &View) {
         if i != 0 && !g.map.is_visible(a.pos) {
             continue;
         }
-        let s = v.at(a.draw + a.bump);
+        // A winding-up monster draws back from its target and glows hotter until it strikes.
+        let windup = if a.windup > 0.0 { 1.0 - a.windup / a.kind.stats().windup } else { 0.0 };
+        let s = v.at(a.draw + a.bump - a.windup_dir.as_vec2() * 0.2 * windup);
         draw_shadow(s, v);
         let tint = if a.flash > 0.0 {
             Color::new(1.0, 0.25, 0.25, 1.0)
+        } else if windup > 0.0 {
+            Color::new(1.0, 1.0 - 0.3 * windup, 0.55 - 0.4 * windup, 1.0)
         } else if i == 0 && g.dead {
             Color::new(0.45, 0.1, 0.1, 1.0)
         } else {
