@@ -158,7 +158,7 @@ impl Actor {
             draw: pos.as_vec2(),
             hp,
             max_hp: hp,
-            atk: (s.atk.0 + bonus / 2, s.atk.1 + bonus / 2),
+            atk: (s.atk.0 + bonus * 2 / 3, s.atk.1 + bonus * 2 / 3),
             // Monsters get a grace period on spawn; the player can act at once.
             cooldown: if kind == Kind::Player { 0.0 } else { 0.5 },
             alive: true,

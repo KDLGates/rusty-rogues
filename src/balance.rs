@@ -6,20 +6,48 @@
 use super::*;
 
 const SIM_DT: f32 = 1.0 / 30.0;
-const SEEDS: u64 = 24;
+const SEEDS: u64 = 32;
 /// Sim seconds a run may last before it is cut off.
 const RUN_TIME: f32 = 3000.0;
 /// Deepest level a run aims for.
 const GOAL: i32 = 20;
-/// Fraction of a level's starting monsters a clearer kills before moving on.
-const CLEAR_SHARE: f32 = 0.75;
-
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Style {
     /// Hunts down most of the monsters on each level, then takes the stairs.
     Clear,
     /// Heads straight for the stairs, fighting only what gets in the way.
     Dive,
+}
+
+/// How the bot plays. `TUNED`'s reflexes came from `tune_bot`, a random search
+/// that keeps whichever knobs play clearing runs deepest on a separate set of
+/// seeds. `clear_share` is fixed at "most but not all" of each level.
+#[derive(Clone, Copy, Debug)]
+struct Policy {
+    /// Drink a potion below this fraction of health.
+    quaff_below: f32,
+    /// Fraction of a level's starting monsters a clearer kills before moving on.
+    clear_share: f32,
+    /// Detour for gold and potions up to this many steps away.
+    loot_range: i32,
+    /// Below this fraction of health with no potions left, stop hunting and make
+    /// for the stairs (and the shop).
+    disengage_below: f32,
+    /// When two or more monsters are in reach, step to where fewer can reach.
+    back_off: bool,
+}
+
+const TUNED: Policy =
+    Policy { quaff_below: 0.57, clear_share: 0.75, loot_range: 7, disengage_below: 0.48, back_off: false };
+
+impl Policy {
+    fn for_style(self, style: Style) -> Self {
+        match style {
+            Style::Clear => self,
+            // A diver uses the same reflexes but never hunts, and only grabs loot on its way.
+            Style::Dive => Self { clear_share: 0.0, loot_range: self.loot_range.min(3), ..self },
+        }
+    }
 }
 
 struct Outcome {
@@ -29,8 +57,14 @@ struct Outcome {
     level: i32,
 }
 
+/// Monsters within reach of `at`.
+fn in_reach(g: &Game, at: IVec2) -> usize {
+    g.actors[1..].iter().filter(|a| (a.pos - at).abs().max_element() <= 1).count()
+}
+
 /// Plays one run in `style` and reports how deep it got.
-fn play(seed: u64, style: Style) -> Outcome {
+fn play(seed: u64, style: Style, policy: Policy) -> Outcome {
+    let policy = policy.for_style(style);
     let mut g = Game::new(seed);
     g.descend();
     let mut target_field: Option<(IVec2, Vec<i32>)> = None;
@@ -45,26 +79,49 @@ fn play(seed: u64, style: Style) -> Outcome {
         }
         let p = g.actors[0].pos;
         let mut input = Input::default();
-        let (hp, max) = (g.actors[0].hp, g.actors[0].max_hp);
-        input.quaff = hp * 5 < max * 2 && g.potions > 0 && g.actors[0].cooldown <= 0.0;
+        let health = g.actors[0].hp as f32 / g.actors[0].max_hp as f32;
+        input.quaff = health < policy.quaff_below && g.potions > 0 && g.actors[0].cooldown <= 0.0;
 
         let remaining = g.actors.len() - 1;
         let cleared = level_monsters - remaining.min(level_monsters);
-        let hunting = style == Style::Clear && (cleared as f32) < CLEAR_SHARE * level_monsters as f32 && remaining > 0;
+        let spent = g.potions == 0 && health < policy.disengage_below;
+        let hunting = !spent && (cleared as f32) < policy.clear_share * level_monsters as f32 && remaining > 0;
+        // `flow` is the distance to the player along open ground.
+        let steps = |at: IVec2| g.flow[g.map.idx(at)];
 
-        // Fight anything adjacent first (a diver only if it blocks the way, below).
         let adjacent = (1..g.actors.len()).find(|&i| (g.actors[i].pos - p).abs().max_element() <= 1);
-        if style == Style::Clear
+        let crowded = policy.back_off && in_reach(&g, p) >= 2;
+        let escape = crowded
+            .then(|| {
+                DIRS8
+                    .into_iter()
+                    .filter(|&d| g.map.can_step(p, d) && g.occupant(p + d).is_none())
+                    .min_by_key(|&d| in_reach(&g, p + d))
+                    .filter(|&d| in_reach(&g, p + d) < in_reach(&g, p))
+            })
+            .flatten();
+        if let Some(d) = escape {
+            input.dir = d;
+        } else if style == Style::Clear
             && let Some(i) = adjacent
         {
+            // Fight anything in reach first (a diver only if it blocks the way, below).
             input.dir = g.actors[i].pos - p;
         } else {
-            let target = if hunting {
-                g.actors[1..].iter().map(|a| a.pos).min_by_key(|&m| (m - p).abs().max_element()).unwrap()
+            let loot = g
+                .items
+                .iter()
+                .map(|it| it.pos)
+                .filter(|&at| steps(at) <= policy.loot_range)
+                .min_by_key(|&at| steps(at));
+            let target = if let Some(at) = loot {
+                at
+            } else if hunting {
+                g.actors[1..].iter().map(|a| a.pos).min_by_key(|&m| steps(m)).unwrap()
             } else {
                 g.map.exit
             };
-            if p == target && !hunting {
+            if p == g.map.exit && target == g.map.exit {
                 shop(&mut g);
                 input.descend = true;
             } else {
@@ -111,7 +168,7 @@ fn shop(g: &mut Game) {
 }
 
 fn report(style: Style) -> Vec<i32> {
-    let runs: Vec<Outcome> = (0..SEEDS).map(|s| play(s, style)).collect();
+    let runs: Vec<Outcome> = (0..SEEDS).map(|s| play(s, style, TUNED)).collect();
     let depths: Vec<i32> = runs.iter().map(|o| o.depth).collect();
     let levels: Vec<i32> = runs.iter().map(|o| o.level).collect();
     let deaths = runs.iter().filter(|o| o.died).count();
@@ -125,16 +182,45 @@ fn median(depths: &[i32]) -> i32 {
     v[v.len() / 2]
 }
 
-/// The curve as tuned: clearing bots die around depth 12 and divers around
+/// The curve as tuned: clearing bots die around depth 13 and divers around
 /// depth 7. The bounds leave a few levels of slack for changes to combat feel.
 #[test]
 fn clearing_levels_pays_and_diving_falls_behind() {
     let (clear, dive) = (report(Style::Clear), report(Style::Dive));
     let (c, d) = (median(&clear), median(&dive));
     let share = |depths: &[i32], min: i32| depths.iter().filter(|&&x| x >= min).count() as f32 / depths.len() as f32;
-    println!("median depth: clear {c}, dive {d}");
+    let mean = |depths: &[i32]| depths.iter().sum::<i32>() as f32 / depths.len() as f32;
+    println!("median depth: clear {c}, dive {d}; mean clear {:.1}, dive {:.1}", mean(&clear), mean(&dive));
     assert!((9..=15).contains(&c), "clearers should die in the deep caverns, not at depth {c}");
     assert!(c - d >= 3, "diving (median {d}) should fall well behind clearing (median {c})");
     assert!(share(&clear, 8) >= 0.66, "most clearers should reach depth 8");
     assert!(share(&dive, 10) <= 0.25, "few divers should reach depth 10");
+}
+
+/// Random search over the bot's knobs, scored by mean clearing depth on seeds
+/// the balance test doesn't use. Slow, so run it by hand when the game changes:
+/// `cargo test tune_bot -- --ignored --nocapture`, then copy the winner into `TUNED`.
+#[test]
+#[ignore]
+fn tune_bot() {
+    let score = |policy: Policy| (1000..1016).map(|s| play(s, Style::Clear, policy).depth).sum::<i32>() as f32 / 16.0;
+    let mut rng = Rng::new(42);
+    let mut best = (score(TUNED), TUNED);
+    println!("start {:.2} {:?}", best.0, best.1);
+    for _ in 0..48 {
+        let candidate = Policy {
+            quaff_below: 0.2 + rng.f32() * 0.5,
+            // The clearing style is the point of the test, so this stays fixed.
+            clear_share: TUNED.clear_share,
+            loot_range: rng.range(0, 25),
+            disengage_below: rng.f32() * 0.6,
+            back_off: rng.chance(0.5),
+        };
+        let s = score(candidate);
+        if s > best.0 {
+            best = (s, candidate);
+            println!("better {s:.2} {candidate:?}");
+        }
+    }
+    println!("best {:.2} {:?}", best.0, best.1);
 }
