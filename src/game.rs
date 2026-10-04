@@ -644,13 +644,25 @@ impl Game {
 
     fn populate(&mut self) {
         let dist = self.map.distances(self.map.start);
-        if self.depth == WARDEN_DEPTH && !self.has(Milestone::WardenLaidToRest) {
-            // The Warden keeps the door: it stands beside the stair down.
+        if self.depth == WARDEN_DEPTH {
+            // A reachable tile beside the stair down.
             let exit = self.map.exit;
-            let beside = DIRS8.into_iter().map(|d| exit + d).find(|&p| {
-                self.map.tile(p).walkable() && self.map.tile(p) != Tile::StairsUp && dist[self.map.idx(p)] != i32::MAX
-            });
-            self.actors.push(Actor::new(Kind::Warden, beside.unwrap_or(exit), self.depth));
+            let beside = DIRS8
+                .into_iter()
+                .map(|d| exit + d)
+                .find(|&p| {
+                    self.map.tile(p).walkable()
+                        && self.map.tile(p) != Tile::StairsUp
+                        && dist[self.map.idx(p)] != i32::MAX
+                })
+                .unwrap_or(exit);
+            if !self.has(Milestone::WardenLaidToRest) {
+                // The Warden keeps the door: it stands beside the stair down.
+                self.actors.push(Actor::new(Kind::Warden, beside, self.depth));
+            } else if !self.has(Milestone::BellClapperFound) {
+                // Left behind on an earlier visit: it waits by the stair, so it can't be lost.
+                self.items.push(Item { kind: ItemKind::Clapper, pos: beside });
+            }
         }
         let to_exit = self.map.distances(self.map.exit);
         let monsters = ((4 + self.depth * 2) * 4 / 3).min(40);
@@ -738,6 +750,13 @@ impl Game {
                 Tile::Stairs if self.warden_alive() => {
                     self.sound(Sfx::Denied);
                     self.log("The Warden keeps this stair. It will not let you pass.", RED);
+                }
+                Tile::Stairs if self.items.iter().any(|it| it.kind == ItemKind::Clapper) => {
+                    self.sound(Sfx::Denied);
+                    self.log(
+                        "The bell's clapper still lies where the Warden fell. Take it up before you go deeper.",
+                        GOLD,
+                    );
                 }
                 Tile::Stairs => return self.descend(),
                 Tile::StairsUp => return self.ascend(),
@@ -1749,6 +1768,36 @@ mod tests {
             talk.person().topics[talk.topic].when,
             townsfolk::When::Milestone(Milestone::BellClapperFound)
         ));
+    }
+
+    #[test]
+    fn the_clapper_cannot_be_left_behind() {
+        let (mut g, w) = warden_level(3);
+        g.actors[w].hp = 1;
+        g.attack(0, w);
+        g.actors.retain(|a| a.alive);
+
+        // The stair down won't take you past it while it lies on the floor.
+        g.actors[0].pos = g.map.exit;
+        g.sounds.clear();
+        g.update(DT, &Input { descend: true, ..Default::default() });
+        assert_eq!(g.depth, WARDEN_DEPTH, "descended without the clapper");
+        assert!(g.sounds.iter().any(|&(s, _)| s == Sfx::Denied));
+
+        // Climbing the rope instead, it waits by the stair down on the way back.
+        g.ascend();
+        g.descend();
+        assert_eq!(g.depth, WARDEN_DEPTH);
+        assert!(!g.warden_alive());
+        let at = g.items.iter().find(|it| it.kind == ItemKind::Clapper).expect("the clapper waits below").pos;
+        assert_eq!((at - g.map.exit).abs().max_element(), 1, "the clapper is beside the stair down");
+        g.actors[0].pos = at;
+        g.on_player_moved();
+        assert!(g.milestones.contains(&Milestone::BellClapperFound));
+
+        // Once it's taken, it doesn't come back.
+        g.enter_level(WARDEN_DEPTH, false);
+        assert!(!g.items.iter().any(|it| it.kind == ItemKind::Clapper));
     }
 
     /// Signs should float over darkness on the opening screen, clear of the
