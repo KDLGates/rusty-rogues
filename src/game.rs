@@ -20,6 +20,11 @@ const STARTING_GOLD: i32 = 35;
 pub const TEXT_LIFE: f32 = 0.9;
 const MAX_MESSAGES: usize = 6;
 const WATER_SLOWDOWN: f32 = 1.8;
+/// Each level costs this much XP times the current level.
+const XP_PER_LEVEL: i32 = 16;
+/// What a level-up adds: max health, and both ends of the attack roll.
+const LEVEL_HP: i32 = 12;
+const LEVEL_ATK: i32 = 2;
 /// Sparks in the ring that bursts from the player on a level-up.
 const LEVEL_UP_SPARKS: usize = 16;
 /// Seconds the level-up halo and HUD glow last.
@@ -121,7 +126,7 @@ impl Kind {
             Kind::Skeleton => Stats { name: "skeleton", sprite: ts::SKELETON, hp: 15, atk: (3, 6), move_delay: 0.36, attack_delay: 0.9, windup: 0.38, sight: 9, xp: 5, min_depth: 3, weight: 3 },
             Kind::Gloamwing => Stats { name: "gloamwing", sprite: ts::GLOAMWING, hp: 12, atk: (3, 6), move_delay: 0.15, attack_delay: 0.8, windup: 0.2, sight: 10, xp: 6, min_depth: 6, weight: 3 },
             Kind::Cragback => Stats { name: "cragback", sprite: ts::CRAGBACK, hp: 28, atk: (5, 9), move_delay: 0.5, attack_delay: 1.2, windup: 0.5, sight: 6, xp: 10, min_depth: 8, weight: 2 },
-            Kind::Warden => Stats { name: "Warden", sprite: ts::WARDEN, hp: 140, atk: (7, 12), move_delay: 0.42, attack_delay: 1.0, windup: 0.55, sight: 10, xp: 40, min_depth: i32::MAX, weight: 0 },
+            Kind::Warden => Stats { name: "Warden", sprite: ts::WARDEN, hp: 160, atk: (7, 13), move_delay: 0.42, attack_delay: 1.0, windup: 0.55, sight: 10, xp: 40, min_depth: i32::MAX, weight: 0 },
         };
         s
     }
@@ -571,7 +576,7 @@ impl Game {
     }
 
     pub fn xp_next(&self) -> i32 {
-        self.level * 8
+        self.level * XP_PER_LEVEL
     }
 
     /// How strongly the last level-up still shows, from 1 as it happens down to 0.
@@ -1359,9 +1364,9 @@ impl Game {
             self.xp -= self.xp_next();
             self.level += 1;
             let p = &mut self.actors[0];
-            p.max_hp += 6;
+            p.max_hp += LEVEL_HP;
             p.hp = p.max_hp;
-            p.atk = (p.atk.0 + 1, p.atk.1 + 1);
+            p.atk = (p.atk.0 + LEVEL_ATK, p.atk.1 + LEVEL_ATK);
             let at = p.draw;
             self.float_text(at - vec2(0.0, 0.4), format!("LEVEL {}", self.level), GOLD);
             // An even ring of rising sparks; no dice, so it leaves the run's rolls alone.
@@ -1373,7 +1378,7 @@ impl Game {
             self.level_up_at = Some(self.time);
             self.shake = self.shake.max(0.12);
             self.sound(Sfx::LevelUp);
-            self.log(format!("You reach level {}! +6 health, +1 attack.", self.level), GOLD);
+            self.log(format!("You reach level {}! +{LEVEL_HP} health, +{LEVEL_ATK} attack.", self.level), GOLD);
         }
     }
 
