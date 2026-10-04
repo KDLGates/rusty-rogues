@@ -47,3 +47,4 @@ the one in `resources/audio.md` unchanged.
 | `ambience_town.mp3` | ElevenLabs Sound Effects API | free plan | 2026-10-03 | see audio.md | |
 | `ambience_crypt.mp3` | ElevenLabs Sound Effects API | free plan | 2026-10-03 | see audio.md | |
 | `ambience_caverns.mp3` | ElevenLabs Sound Effects API | free plan | 2026-10-03 | see audio.md | |
+| `bell.mp3` | ElevenLabs Sound Effects API | free plan | 2026-10-04 | see audio.md | |
