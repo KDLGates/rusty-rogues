@@ -26,7 +26,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            zoom: 4.0,
+            zoom: crate::tileset::DEFAULT_ZOOM,
             minimap: true,
             screen_shake: true,
             fullscreen: false,
