@@ -4,6 +4,7 @@
 use crate::game::{Game, Stock, WARES, Ware};
 use crate::menu::{BODY_TEXT, DIM_TEXT, GOLD_TEXT, Keys, PAD, centered, footer, panel, wrap};
 use crate::render::shadow_text;
+use crate::sounds::Sfx;
 use crate::tileset::Tileset;
 use crate::townsfolk::{self, Slot};
 use macroquad::prelude::*;
@@ -115,8 +116,11 @@ fn conversation(g: &mut Game, tiles: &Tileset) {
     }
     footer(x, y, w, h, "W/S: select   Enter or 1-9: reply   Esc: leave");
 
-    if let Some(talk) = &mut g.talk {
+    if let Some(talk) = &mut g.talk
+        && talk.selected != selected
+    {
         talk.selected = selected;
+        g.sounds.push((Sfx::MenuMove, 1.0));
     }
     if let Some(i) = chosen {
         g.talk_choose(i);
@@ -215,7 +219,10 @@ fn shop(g: &mut Game, tiles: &Tileset) {
             });
         }
     }
-    if let Some(talk) = &mut g.talk {
+    if let Some(talk) = &mut g.talk
+        && talk.selected != selected
+    {
         talk.selected = selected;
+        g.sounds.push((Sfx::MenuMove, 1.0));
     }
 }
