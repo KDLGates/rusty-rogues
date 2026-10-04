@@ -1,0 +1,32 @@
+Rusty Rogues
+Copyright (c) 2026 Kristopher Gates
+
+Rusty Rogues is licensed in two parts: one for the software and one for the creative content.
+
+1. Software: MIT License (see LICENSE-MIT)
+
+   The program code: Rust source code, build scripts, tests, and project and CI
+   configuration, excluding the creative content described in part 2.
+
+2. Creative content: CC BY-NC-ND 4.0 (see LICENSE-CONTENT)
+
+   The game's creative content, wherever it appears, including where it is
+   embedded in source files:
+
+   - the setting, world, history, story, characters, and the names of characters
+     and places;
+   - dialogue, level signs, help text, item names and descriptions, and other
+     player-facing text (for example, the text in src/lore.rs and
+     src/townsfolk.rs);
+   - pixel art and palettes, including the sprite data in src/tileset.rs and the
+     tilesets the game generates from it;
+   - everything under resources/.
+
+   You may share this content unchanged, with attribution, for non-commercial
+   purposes. You may not use it commercially or distribute adapted versions,
+   such as new stories, characters, or art based on it, without written
+   permission from the copyright holder.
+
+Where a file contains both kinds of material, each part is licensed as described
+above. The MIT License does not grant any rights to the creative content or to
+the Rusty Rogues name.

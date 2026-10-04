@@ -90,3 +90,13 @@ The MinGW that ships with Rust's `x86_64-pc-windows-gnu` toolchain has no `libim
 which miniquad needs. `build.rs` handles this by generating a one-line linker script that
 points at the equivalent library bundled with the `winapi` crate. MSVC and other platforms
 are unaffected.
+
+## License
+
+Rusty Rogues is licensed in two parts (see [LICENSE](LICENSE)):
+
+- **Code** is under the [MIT License](LICENSE-MIT).
+- **Creative content** is under [CC BY-NC-ND 4.0](LICENSE-CONTENT): the setting, story,
+  characters, names, dialogue and other in-game text, and pixel art, including where they're
+  embedded in source files, plus everything in `resources/`. You can share it unchanged with
+  credit for non-commercial use, but not sell it or build new works from it without permission.

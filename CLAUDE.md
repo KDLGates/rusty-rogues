@@ -45,3 +45,6 @@ cargo run -- --seed 7 [--depth N | --menu PAGE | --talk N | --shop] --screenshot
   without the user's direction.
 - Player-facing text lives in `src/lore.rs` (help text, controls, level signs) and
   `src/townsfolk.rs` (dialogue topics and shop stock).
+- Licensing (see LICENSE): code is MIT; creative content (setting, story, characters, names,
+  in-game text, pixel art, `resources/`) is CC BY-NC-ND 4.0, even inside source files. Write
+  original content only; never copy third-party text, art or code into the project.
