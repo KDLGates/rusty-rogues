@@ -116,7 +116,7 @@ fn material(t: Tile) -> fn(&Palette) -> [f32; 3] {
         Tile::Wall => |p| p.wall,
         Tile::Grass | Tile::Tree | Tile::Well => |p| p.moss,
         Tile::Water => |p| p.water,
-        Tile::Floor | Tile::Stairs | Tile::StairsUp | Tile::BellRope => |p| p.floor,
+        Tile::Floor | Tile::Stairs | Tile::StairsUp | Tile::Rope | Tile::BellRope => |p| p.floor,
         Tile::Wood | Tile::Door => |_| PLAIN,
     }
 }
@@ -196,6 +196,7 @@ fn tile_sprites(g: &Game, p: IVec2) -> (usize, Option<usize>) {
         Tile::Tree => (ts::GRASS + v % 2, Some(ts::TREE)),
         Tile::Door => (ts::WOOD, Some(ts::DOOR)),
         Tile::StairsUp => (floor, Some(ts::STAIRS_UP)),
+        Tile::Rope => (floor, Some(ts::ROPE)),
         Tile::BellRope => (floor, Some(ts::BELL)),
         Tile::Well => (ts::GRASS + v % 2, Some(ts::WELL)),
         _ => (tile_sprite(g, p), None),
@@ -224,7 +225,7 @@ fn tile_sprite(g: &Game, p: IVec2) -> usize {
         Tile::Stairs => ts::STAIRS,
         Tile::Wood | Tile::Door => ts::WOOD,
         Tile::Tree => ts::GRASS + v % 2,
-        Tile::StairsUp | Tile::BellRope => ts::FLOOR_STONE + v,
+        Tile::StairsUp | Tile::Rope | Tile::BellRope => ts::FLOOR_STONE + v,
         Tile::Well => ts::GRASS + v % 2,
     }
 }
@@ -652,7 +653,7 @@ fn draw_hud(g: &Game) {
     let help = if g.depth == 0 {
         "WASD/Arrows: move   Walk into people: talk   Space: use stairs   Esc: menu & help"
     } else {
-        "WASD/Arrows: move & attack   Q: potion   Space: stairs / rope   Esc: menu & help"
+        "WASD/Arrows: move & attack   Q: potion   Space: stairs / climb   Esc: menu & help"
     };
     let dim = measure_text(help, None, 16, 1.0);
     draw_text(help, screen_width() - dim.width - 12.0, h - 10.0, 16.0, Color::new(1.0, 1.0, 1.0, 0.4));
@@ -684,7 +685,9 @@ fn draw_minimap(g: &Game) {
             Tile::Floor => Color::from_rgba(55, 50, 62, 255),
             Tile::Grass => Color::from_rgba(45, 75, 40, 255),
             Tile::Water => Color::from_rgba(40, 70, 130, 255),
-            Tile::Stairs | Tile::StairsUp | Tile::BellRope | Tile::Well => Color::from_rgba(250, 210, 80, 255),
+            Tile::Stairs | Tile::StairsUp | Tile::Rope | Tile::BellRope | Tile::Well => {
+                Color::from_rgba(250, 210, 80, 255)
+            }
             Tile::Tree => Color::from_rgba(28, 52, 30, 255),
             Tile::Wood | Tile::Door => Color::from_rgba(96, 70, 48, 255),
         };
