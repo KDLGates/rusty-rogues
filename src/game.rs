@@ -455,8 +455,11 @@ pub struct Game {
     pub armor: u8,
     pub deepest: i32,
     pub town_visits: u32,
-    /// Story events reached: laying the Warden to rest, then taking up the clapper it drops.
+    /// Story events reached: laying the Warden to rest, taking up the clapper it
+    /// drops, then ringing the great bell with it.
     pub milestones: Vec<Milestone>,
+    /// Value of `time` when the bell was rung, for the ending card.
+    pub bell_rung_at: Option<f32>,
     /// The town is regenerated from this seed on every visit so it stays the same.
     town_seed: u64,
 }
@@ -500,6 +503,7 @@ impl Game {
             deepest: 0,
             town_visits: 0,
             milestones: Vec::new(),
+            bell_rung_at: None,
             town_seed,
         };
         game.enter_level(0, false);
@@ -741,6 +745,7 @@ impl Game {
                 }
                 Tile::Stairs => return self.descend(),
                 Tile::StairsUp => return self.ascend(),
+                Tile::BellRope => self.ring_bell(),
                 _ => self.log("There are no stairs here.", GRAY),
             }
         }
@@ -808,11 +813,36 @@ impl Game {
             }
             Tile::Stairs => self.log("Stairs lead down. Press [Space] to descend.", GOLD),
             Tile::StairsUp => self.log("A rope climbs back to Hollowmere. Press [Space] to climb.", GOLD),
+            Tile::BellRope if self.has(Milestone::BellRung) => {
+                self.log("The great bell hangs quiet above you, its voice returned.", GOLD)
+            }
+            Tile::BellRope if self.has(Milestone::BellClapperFound) => {
+                self.log("The great bell's rope. Press [Space] to hang the clapper and ring it.", GOLD)
+            }
+            Tile::BellRope => self.log("The great bell of Hollowmere hangs silent above you. It has no clapper.", GRAY),
             _ => {}
         }
     }
 
     // ---------------------------------------------------------------- town
+
+    /// Pulls the great bell's rope. With the clapper, the bell rings for the
+    /// first time since the winter it fell silent: the run's ending beat.
+    fn ring_bell(&mut self) {
+        if self.has(Milestone::BellRung) {
+            self.log("The bell has spoken. Brother Edric will ring it at dusk now.", GRAY);
+        } else if !self.has(Milestone::BellClapperFound) {
+            self.sound(Sfx::Denied);
+            self.log("The rope moves, but the bell has no clapper. It makes no sound.", GRAY);
+        } else {
+            self.reach(Milestone::BellRung);
+            self.bell_rung_at = Some(self.time);
+            self.sound(Sfx::Bell);
+            self.shake = 0.6;
+            self.actors[0].cooldown = 1.5;
+            self.log("You hang the clapper and pull. The great bell rings out over Hollowmere.", GOLD);
+        }
+    }
 
     fn npc_at(&self, p: IVec2) -> Option<usize> {
         self.npcs.iter().position(|n| n.pos == p)
@@ -832,7 +862,7 @@ impl Game {
             let to = pos + d;
             let ok = self.map.can_step(pos, d)
                 && (to - home).abs().max_element() <= wander
-                && !matches!(self.map.tile(to), Tile::Door | Tile::Stairs | Tile::Water)
+                && !matches!(self.map.tile(to), Tile::Door | Tile::Stairs | Tile::Water | Tile::BellRope)
                 && self.occupant(to).is_none()
                 && self.npc_at(to).is_none();
             if ok {
@@ -1749,6 +1779,38 @@ mod tests {
             talk.person().topics[talk.topic].when,
             townsfolk::When::Milestone(Milestone::BellClapperFound)
         ));
+    }
+
+    #[test]
+    fn the_clapper_rings_the_great_bell_once() {
+        let heard = |g: &Game, sfx: Sfx| g.sounds.iter().any(|&(s, _)| s == sfx);
+        let pull = Input { descend: true, ..Default::default() };
+        let mut g = Game::new(3);
+        g.actors[0].pos = g.map.bell;
+
+        g.update(DT, &pull);
+        assert!(heard(&g, Sfx::Denied) && !heard(&g, Sfx::Bell), "no clapper, no sound");
+        assert!(g.bell_rung_at.is_none());
+
+        g.milestones.push(Milestone::BellClapperFound);
+        g.sounds.clear();
+        g.update(DT, &pull);
+        assert!(heard(&g, Sfx::Bell));
+        assert!(g.milestones.contains(&Milestone::BellRung));
+        let rung = g.bell_rung_at.expect("ending card shown");
+
+        g.sounds.clear();
+        g.update(DT, &pull);
+        assert!(!heard(&g, Sfx::Bell), "it rings only once");
+        assert_eq!(g.bell_rung_at, Some(rung));
+
+        for name in ["Mara", "Brother Edric", "Captain Hask", "Pell", "Wren"] {
+            let n = g.npcs.iter().position(|n| n.person().name == name).unwrap();
+            g.talk_to(n);
+            let talk = g.talk.take().unwrap();
+            let when = talk.person().topics[talk.topic].when;
+            assert!(matches!(when, townsfolk::When::Milestone(Milestone::BellRung)), "{name} didn't hear the bell");
+        }
     }
 
     /// Signs should float over darkness on the opening screen, clear of the

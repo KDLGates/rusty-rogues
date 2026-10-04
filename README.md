@@ -15,7 +15,8 @@ A small real-time roguelike prototype built on [macroquad](https://macroquad.rs)
   sign painted into the surrounding darkness.
 - **Tileset graphics**: a 16x16 pixel-art sheet generated on first run and cached.
 - **The Warden**: a boss standing over the stair at depth 7. Lay it to rest to go deeper
-  and recover the clapper of the abbey's silent bell, and the townsfolk notice.
+  and recover the clapper of the abbey's silent bell, then ring the great bell in the town's
+  bell tower for the run's ending beat.
 - Shadowcast field of view with torch lighting, monsters that notice and chase you, potions,
   gold, XP and levels, a minimap, and an Esc menu with help, controls and options.
 

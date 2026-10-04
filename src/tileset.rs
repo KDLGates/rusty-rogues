@@ -47,7 +47,8 @@ pub const WARDEN: usize = 35;
 pub const CLAPPER: usize = 36;
 pub const GLOAMWING: usize = 37;
 pub const CRAGBACK: usize = 38;
-const COUNT: usize = 39;
+pub const BELL: usize = 39; // The great bell and its rope, drawn over floor.
+const COUNT: usize = 40;
 
 pub const CUSTOM_PATH: &str = "assets/tileset.png";
 pub const CACHE_DIR: &str = "cache";
@@ -219,7 +220,7 @@ const ART: [(usize, [&str; 8]); 0] = [];
 /// The 16x16 sprites, drawn in `hi_palette` with dark outlines. Creatures and
 /// people face right.
 #[rustfmt::skip]
-const HI: [(usize, [&str; 16]); 22] = [
+const HI: [(usize, [&str; 16]); 23] = [
     // Steps down into the dark.
     (STAIRS, [
         "dddddddddddddddd",
@@ -421,6 +422,25 @@ const HI: [(usize, [&str; 16]); 22] = [
         "kGGgGGdGGdGGgGGk",
         "kGGGgGGddGGgGGGk",
         ".kkkkkkkkkkkkkk.",
+    ]),
+    // The great bronze bell in its tower, with its rope hanging below.
+    (BELL, [
+        ".......kk.......",
+        "......kNNk......",
+        ".....kkkkkk.....",
+        "....kYyyyyAk....",
+        "...kYyywyyyAk...",
+        "...kYywyyyyAk...",
+        "...kYyyyyyyAk...",
+        "..kYyyyyyyyyAk..",
+        "..kYyyyyyyyyAk..",
+        ".kYyyyyyyyyyyAk.",
+        "kAAAAAAAAAAAAAAk",
+        ".kkkkkkttkkkkkk.",
+        ".......tt.......",
+        ".......tt.......",
+        "......kttk......",
+        "......kttk......",
     ]),
     // The iron clapper of the great bell.
     (CLAPPER, [

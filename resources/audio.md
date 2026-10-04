@@ -67,7 +67,9 @@ elevenlabs.io. The game credits ElevenLabs on its How to Play page, and the READ
 From [lore.md](lore.md): melancholy folk-horror with warmth; grounded, earthy, slightly
 muffled sounds, as if heard by torchlight underground.
 
-- **No bells or chimes anywhere.** The abbey's bells fell silent, and that silence is canon.
+- **No bells or chimes anywhere, except `bell`.** The abbey's bells fell silent, and that
+  silence is canon until the lamplighter rings the great bell. That one toll is the only
+  bell in the game.
 - **No music or melody** in ambience, and **no intelligible words** in any sound.
 - The player is never gendered, so player vocal sounds (grunts, breaths) should be
   gender-neutral.
@@ -128,6 +130,11 @@ Every prompt below already ends with the right exclusions, so paste it as is.
 | `purchase` | 1 s |  | Coins counted onto a wooden shop counter, then a small cloth sack set down with a soft clunk. No music. |
 | `denied` | 0.5 s |  | A short, low wooden thud, like a palm pressed flat on a counter in refusal. No music. |
 
+## Story
+
+| File | Duration | Notes | Prompt |
+| --- | --- | --- | --- |
+| `bell` | 6 s |  | One single toll of a huge, very old bronze abbey bell, heard from just below the tower: a deep, slightly dull strike that swells and hangs in the cold evening air, then fades slowly with a long, warm hum. One strike only, no melody, no voices, no music. |
 A sound with no files yet plays a stand-in from `Sfx::stand_in` in `src/sounds.rs`
 (currently `death_skeleton` for `death_warden` and `coin` for `clapper`); remove the stand-in
 once the real files are in.

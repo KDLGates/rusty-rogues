@@ -39,9 +39,10 @@ pub enum Sfx {
     Talk,
     Purchase,
     Denied,
+    Bell,
 }
 
-pub const ALL_SFX: [Sfx; 29] = [
+pub const ALL_SFX: [Sfx; 30] = [
     Sfx::Step,
     Sfx::Splash,
     Sfx::Swing,
@@ -71,6 +72,7 @@ pub const ALL_SFX: [Sfx; 29] = [
     Sfx::Talk,
     Sfx::Purchase,
     Sfx::Denied,
+    Sfx::Bell,
 ];
 
 impl Sfx {
@@ -106,6 +108,7 @@ impl Sfx {
             Sfx::Talk => "talk",
             Sfx::Purchase => "purchase",
             Sfx::Denied => "denied",
+            Sfx::Bell => "bell",
         }
     }
 
@@ -123,6 +126,7 @@ impl Sfx {
             Sfx::Hurt | Sfx::LevelUp => 0.75,
             Sfx::Crit => 1.0,
             Sfx::PlayerDeath => 0.9,
+            Sfx::Bell => 1.0,
         }
     }
 
