@@ -41,7 +41,8 @@ cargo run --release
 
 Command-line flags: `--seed <n>` (reproducible run), `--depth <n>` (start n levels down),
 `--export-tileset`, and for development, `--screenshot <file.png>` (render briefly, save a frame,
-exit), `--menu <main|help|controls|options|dev>`, `--talk <n>` and `--shop`.
+exit), `--warden` (stand in the Warden's hall), `--menu <main|help|controls|options|dev>`,
+`--talk <n>` and `--shop`.
 
 ## Assets
 

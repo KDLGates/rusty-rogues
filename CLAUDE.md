@@ -38,7 +38,7 @@ A real-time roguelike in Rust on macroquad. See README.md for features, controls
 Run the game to render a frame and save it, then view the PNG:
 
 ```
-cargo run -- --seed 7 [--depth N | --menu PAGE | --talk N | --shop] --screenshot out.png
+cargo run -- --seed 7 [--depth N | --warden | --menu PAGE | --talk N | --shop] --screenshot out.png
 ```
 
 `PAGE` is one of main, help, controls, options or dev; `N` for `--talk` is an index into

@@ -126,6 +126,9 @@ pub struct Map {
     /// Town only: the old well, which becomes a way down to the caverns once
     /// they have been reached through the crypts (see `Game::enter_level`).
     pub well: IVec2,
+    /// The last crypt level only: the Warden's hall, as (min corner, size), an
+    /// open room around the stair down where the Warden is met.
+    pub hall: Option<(IVec2, IVec2)>,
 }
 
 impl Map {
@@ -148,6 +151,7 @@ impl Map {
             npc_spots: Vec::new(),
             bell: IVec2::ZERO,
             well: IVec2::ZERO,
+            hall: None,
         }
     }
 
@@ -172,6 +176,11 @@ impl Map {
             let i = self.idx(p);
             self.tiles[i] = t;
         }
+    }
+
+    /// Whether `p` lies in the Warden's hall.
+    pub fn in_hall(&self, p: IVec2) -> bool {
+        self.hall.is_some_and(|(min, size)| p.cmpge(min).all() && p.cmplt(min + size).all())
     }
 
     pub fn is_visible(&self, p: IVec2) -> bool {
@@ -285,8 +294,11 @@ pub fn generate(depth: i32, rng: &mut Rng) -> Map {
         .max_by_key(|&i| dist[i])
         .map(|i| map.pos(i))
         .unwrap_or(map.start);
-    map.set(far, Tile::Stairs);
     map.exit = far;
+    if depth == LAST_CRYPT {
+        warden_hall(&mut map);
+    }
+    map.set(map.exit, Tile::Stairs);
     map.set(map.start, Tile::StairsUp);
 
     for v in map.variant.iter_mut() {
@@ -534,6 +546,40 @@ fn ossuary(rng: &mut Rng) -> Map {
     let (mut m, rooms) = rooms_and_corridors(rng, Theme::Ossuary, &spec);
     niches(&mut m, rng, &rooms, 0.6);
     m
+}
+
+pub const HALL_SIZE: IVec2 = IVec2::new(15, 11);
+
+/// Clears the Warden's hall: a wide, open room around the stair down, so the
+/// Warden is met with space to dodge it. Four pillars stand in it, each alone
+/// in open floor, to duck behind. The stair moves to the far side of the hall.
+fn warden_hall(m: &mut Map) {
+    let size = HALL_SIZE;
+    let min = (m.exit - size / 2).clamp(ivec2(1, 1), ivec2(m.w - 1, m.h - 1) - size);
+    // Never swallow the arrival point: the hall is somewhere to walk into.
+    let max = min + size - 1;
+    let s = m.start;
+    if s.x >= min.x - 1 && s.x <= max.x + 1 && s.y >= min.y - 1 && s.y <= max.y + 1 {
+        return;
+    }
+    for y in min.y..min.y + size.y {
+        for x in min.x..min.x + size.x {
+            m.set(ivec2(x, y), Tile::Floor);
+        }
+    }
+    for p in [ivec2(3, 3), ivec2(size.x - 4, 3), ivec2(3, size.y - 4), ivec2(size.x - 4, size.y - 4)] {
+        m.set(min + p, Tile::Wall);
+    }
+    // The stair goes in the middle of whichever wall of the hall lies farthest
+    // from the start, so the Warden stands guard with the hall spread before it.
+    let dist = m.distances(m.start);
+    let mid = min + size / 2;
+    m.exit = [ivec2(mid.x, min.y), ivec2(mid.x, max.y), ivec2(min.x, mid.y), ivec2(max.x, mid.y)]
+        .into_iter()
+        .filter(|&p| dist[m.idx(p)] != i32::MAX)
+        .max_by_key(|&p| dist[m.idx(p)])
+        .unwrap_or(m.exit);
+    m.hall = Some((min, size));
 }
 
 /// Scatters moss over a room.
@@ -800,6 +846,24 @@ mod tests {
         };
         assert!(share(7, Tile::Water) > 2.0 * share(6, Tile::Water), "drowned caves aren't much wetter");
         assert!(share(8, Tile::Wall) < share(6, Tile::Wall), "the hollows aren't more open");
+    }
+
+    #[test]
+    fn the_last_crypt_has_an_open_hall_around_the_stair() {
+        for seed in 0..40 {
+            let m = generate(LAST_CRYPT, &mut Rng::new(seed));
+            let (min, size) = m.hall.unwrap_or_else(|| panic!("seed {seed}: no Warden's hall"));
+            assert!(m.in_hall(m.exit), "seed {seed}: the stair isn't in the hall");
+            assert!(!m.in_hall(m.start), "seed {seed}: the hall swallowed the arrival point");
+            let walls = (min.y..min.y + size.y)
+                .flat_map(|y| (min.x..min.x + size.x).map(move |x| ivec2(x, y)))
+                .filter(|&p| !m.tile(p).walkable())
+                .count();
+            assert_eq!(walls, 4, "seed {seed}: the hall should be open floor but for its four pillars");
+        }
+        for depth in (1..LAST_CRYPT).chain(LAST_CRYPT + 1..=10) {
+            assert!(generate(depth, &mut Rng::new(1)).hall.is_none(), "depth {depth} has a Warden's hall");
+        }
     }
 
     #[test]

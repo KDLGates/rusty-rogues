@@ -24,6 +24,7 @@ pub enum Sfx {
     CragbackDeath,
     Deflect,
     WardenDeath,
+    WardenChain,
     Alert,
     Coin,
     PotionPickup,
@@ -42,7 +43,7 @@ pub enum Sfx {
     Bell,
 }
 
-pub const ALL_SFX: [Sfx; 30] = [
+pub const ALL_SFX: [Sfx; 31] = [
     Sfx::Step,
     Sfx::Splash,
     Sfx::Swing,
@@ -57,6 +58,7 @@ pub const ALL_SFX: [Sfx; 30] = [
     Sfx::CragbackDeath,
     Sfx::Deflect,
     Sfx::WardenDeath,
+    Sfx::WardenChain,
     Sfx::Alert,
     Sfx::Coin,
     Sfx::PotionPickup,
@@ -93,6 +95,7 @@ impl Sfx {
             Sfx::CragbackDeath => "death_cragback",
             Sfx::Deflect => "deflect",
             Sfx::WardenDeath => "death_warden",
+            Sfx::WardenChain => "warden_chain",
             Sfx::Alert => "alert",
             Sfx::Coin => "coin",
             Sfx::PotionPickup => "potion_pickup",
@@ -122,7 +125,7 @@ impl Sfx {
             Sfx::RatDeath | Sfx::SlimeDeath | Sfx::GoblinDeath | Sfx::GloamwingDeath | Sfx::CragbackDeath => 0.6,
             // Bony clatter and sharp crits are spiky and level quieter, so they sit higher.
             Sfx::SkeletonDeath | Sfx::WardenDeath => 0.9,
-            Sfx::Clapper => 0.7,
+            Sfx::Clapper | Sfx::WardenChain => 0.7,
             Sfx::Hurt | Sfx::LevelUp => 0.75,
             Sfx::Crit => 1.0,
             Sfx::PlayerDeath => 0.9,
@@ -136,6 +139,7 @@ impl Sfx {
         match self {
             Sfx::WardenDeath => Some(Sfx::SkeletonDeath),
             Sfx::Clapper => Some(Sfx::Coin),
+            Sfx::WardenChain => Some(Sfx::Swing),
             _ => None,
         }
     }

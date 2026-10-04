@@ -40,6 +40,15 @@ const POTION_DROP: f32 = 0.12;
 const GOLD_DROP: f32 = 0.5;
 /// The last crypt level, where the Warden stands over the stair down to the caverns.
 pub const WARDEN_DEPTH: i32 = map::LAST_CRYPT;
+/// The Warden's chain: seconds it swings the chain overhead before casting it,
+/// how many tiles it reaches, and how long until it can cast again.
+pub const CHAIN_WINDUP: f32 = 0.9;
+const CHAIN_REACH: i32 = 5;
+const CHAIN_COOLDOWN: f32 = 6.0;
+/// The chain hits for this fraction (1 / n) of a normal blow.
+const CHAIN_SHARE: i32 = 3;
+/// Seconds the player reels after being dragged in by the chain.
+const CHAIN_STAGGER: f32 = 0.3;
 
 /// Level-sign font sizes and line heights, in tiles (shared with the renderer).
 pub const SIGN_TITLE: f32 = 1.0;
@@ -126,6 +135,11 @@ impl Kind {
         self == Kind::Warden
     }
 
+    /// Casts a chain at a distant foe to drag them in (see `Game::cast_chain`).
+    fn casts_chain(self) -> bool {
+        self == Kind::Warden
+    }
+
     /// Darts back out of reach after each bite, so it has to be caught as it comes in.
     fn flits(self) -> bool {
         self == Kind::Gloamwing
@@ -179,6 +193,12 @@ pub struct Actor {
     /// Time left in which a hit knocks this monster back: the opening after
     /// its blow whiffs.
     exposed: f32,
+    /// Remaining wind-up of a cast chain, which lashes along `chain_path` when it
+    /// runs out. Stepping off the path dodges it.
+    pub chain: f32,
+    pub chain_path: Vec<IVec2>,
+    /// Seconds until the chain can be cast again.
+    chain_ready: f32,
     /// Speed of the current step in tiles per second, so `draw` glides at the
     /// same pace the step takes.
     step_speed: f32,
@@ -207,6 +227,9 @@ impl Actor {
             windup: 0.0,
             windup_dir: IVec2::ZERO,
             exposed: 0.0,
+            chain: 0.0,
+            chain_path: Vec::new(),
+            chain_ready: 1.5,
             step_speed: 1.0 / s.move_delay,
         }
     }
@@ -696,6 +719,27 @@ impl Game {
         }
     }
 
+    /// Goes down to the Warden's hall and stands a few paces from the Warden,
+    /// in the open where its chain can reach (for `--warden` screenshots).
+    pub fn meet_warden(&mut self) {
+        while self.depth < WARDEN_DEPTH {
+            self.descend();
+        }
+        let Some(w) = self.actors.iter().position(|a| a.kind == Kind::Warden) else { return };
+        let post = self.actors[w].pos;
+        let spot = (0..self.map.tiles.len())
+            .map(|i| self.map.pos(i))
+            .filter(|&p| self.map.in_hall(p) && self.map.tile(p) == Tile::Floor && (p - post).abs().max_element() == 4)
+            .find(|&p| self.chain_path(post, p).contains(&p));
+        if let Some(p) = spot {
+            let player = &mut self.actors[0];
+            player.pos = p;
+            player.draw = p.as_vec2();
+            self.camera = p.as_vec2();
+            self.refresh_view();
+        }
+    }
+
     pub fn warden_alive(&self) -> bool {
         self.actors.iter().any(|a| a.alive && a.kind == Kind::Warden)
     }
@@ -703,16 +747,18 @@ impl Game {
     fn populate(&mut self) {
         let dist = self.map.distances(self.map.start);
         if self.depth == WARDEN_DEPTH {
-            // A reachable tile beside the stair down.
+            // A reachable tile beside the stair down, facing into the hall.
             let exit = self.map.exit;
+            let middle = self.map.hall.map_or(exit, |(min, size)| min + size / 2);
             let beside = DIRS8
                 .into_iter()
                 .map(|d| exit + d)
-                .find(|&p| {
+                .filter(|&p| {
                     self.map.tile(p).walkable()
                         && self.map.tile(p) != Tile::StairsUp
                         && dist[self.map.idx(p)] != i32::MAX
                 })
+                .min_by_key(|&p| (p - middle).length_squared())
                 .unwrap_or(exit);
             if !self.has(Milestone::WardenLaidToRest) {
                 // The Warden keeps the door: it stands beside the stair down.
@@ -733,6 +779,16 @@ impl Game {
                     Some(p) if guard && to_exit[self.map.idx(p)] > GUARD_RANGE => spot = self.free_tile(&dist, 7),
                     _ => break,
                 }
+            }
+            // Only the guards keep watch in the Warden's hall; the rest roam elsewhere.
+            for _ in 0..80 {
+                match spot {
+                    Some(p) if !guard && self.map.in_hall(p) => spot = self.free_tile(&dist, 7),
+                    _ => break,
+                }
+            }
+            if !guard && spot.is_some_and(|p| self.map.in_hall(p)) {
+                spot = None;
             }
             if let Some(p) = spot {
                 let kind = self.pick_monster();
@@ -1141,6 +1197,11 @@ impl Game {
     }
 
     fn attack(&mut self, a: usize, t: usize) {
+        self.attack_for(a, t, 1);
+    }
+
+    /// An attack dealing `1 / share` of a normal blow's damage.
+    fn attack_for(&mut self, a: usize, t: usize, share: i32) {
         let (mut lo, mut hi) = self.actors[a].atk;
         if a == 0 {
             let bonus = self.gear_bonus(Slot::Weapon);
@@ -1148,6 +1209,7 @@ impl Game {
         }
         let crit = a == 0 && self.rng.chance(0.12);
         let mut dmg = self.rng.range(lo, hi + 1) * if crit { 2 } else { 1 };
+        dmg /= share;
         let block = if t == 0 { self.gear_bonus(Slot::Armor) } else { self.actors[t].kind.shell() };
         dmg = (dmg - block).max(1);
         let dir = (self.actors[t].pos - self.actors[a].pos).as_vec2();
@@ -1278,6 +1340,7 @@ impl Game {
 
             let a = &mut self.actors[i];
             a.cooldown -= dt;
+            a.chain_ready -= dt;
             let noticed = sees && !a.alert;
             if sees {
                 a.alert = true;
@@ -1299,6 +1362,13 @@ impl Game {
                 }
                 continue;
             }
+            if self.actors[i].chain > 0.0 {
+                self.actors[i].chain -= dt;
+                if self.actors[i].chain <= 0.0 {
+                    self.lash(i);
+                }
+                continue;
+            }
             // Next to the player: wind up a blow at their tile rather than striking
             // at once, so they get a moment to step out of the way. The wind-up
             // starts as recovery runs out, so the blow lands when it would have.
@@ -1317,6 +1387,9 @@ impl Game {
             }
 
             if alert {
+                if sees && self.actors[i].kind.casts_chain() && self.cast_chain(i) {
+                    continue;
+                }
                 if let Some(step) = self.flow_step(pos)
                     && self.try_act(i, step)
                 {
@@ -1352,6 +1425,93 @@ impl Game {
         a.bump = d.as_vec2() * 0.35;
         self.sound_at(Sfx::Swing, at);
         self.float_text(at.as_vec2(), "miss", LIGHTGRAY);
+    }
+
+    /// The tiles a chain cast from `from` toward `at` would sweep, nearest first:
+    /// a straight line out to `CHAIN_REACH`, stopped by walls and pillars.
+    pub fn chain_path(&self, from: IVec2, at: IVec2) -> Vec<IVec2> {
+        let dir = (at - from).as_vec2().normalize_or_zero();
+        let mut path: Vec<IVec2> = Vec::new();
+        let mut last = from;
+        for k in 1..=CHAIN_REACH * 4 {
+            let p = from + (dir * k as f32 * 0.25).round().as_ivec2();
+            if p == last {
+                continue;
+            }
+            if (p - from).abs().max_element() > CHAIN_REACH || !self.map.can_step(last, p - last) {
+                break;
+            }
+            path.push(p);
+            last = p;
+        }
+        path
+    }
+
+    /// Monster `i` starts swinging its chain overhead to cast at the player, if
+    /// they stand in the open within reach but not next to it, and the chain is
+    /// ready. The cast is locked to the line it aims along when the swing starts.
+    fn cast_chain(&mut self, i: usize) -> bool {
+        let (from, at) = (self.actors[i].pos, self.actors[0].pos);
+        let range = (at - from).abs().max_element();
+        if self.actors[i].chain_ready > 0.0 || !(2..=CHAIN_REACH).contains(&range) {
+            return false;
+        }
+        let path = self.chain_path(from, at);
+        if !path.contains(&at) {
+            return false;
+        }
+        let a = &mut self.actors[i];
+        a.chain = CHAIN_WINDUP;
+        a.chain_path = path;
+        a.chain_ready = CHAIN_COOLDOWN;
+        if at.x != from.x {
+            a.flip = at.x < from.x;
+        }
+        self.sound_at(Sfx::WardenChain, from);
+        true
+    }
+
+    /// A cast chain lashes out along its path. It strikes the player if they are
+    /// still on the path and drags them to the caster's feet; otherwise it falls
+    /// slack and the caster has to haul it back, leaving an opening.
+    fn lash(&mut self, i: usize) {
+        let path = std::mem::take(&mut self.actors[i].chain_path);
+        self.actors[i].chain = 0.0;
+        let (from, ppos) = (self.actors[i].pos, self.actors[0].pos);
+        // Iron links rattle out along the whole path either way.
+        for &p in &path {
+            let vel = (p - from).as_vec2().normalize_or_zero() * 2.0 - vec2(0.0, 1.0);
+            self.particles.push(Particle { pos: p.as_vec2() + 0.5, vel, color: GRAY, life: 0.4 });
+        }
+        let Some(&end) = path.last() else { return };
+        let stats = self.actors[i].kind.stats();
+        if !path.contains(&ppos) {
+            let a = &mut self.actors[i];
+            a.cooldown = stats.attack_delay + WHIFF_RECOVERY;
+            a.exposed = a.cooldown;
+            self.sound_at(Sfx::Swing, end);
+            self.float_text(end.as_vec2(), "miss", LIGHTGRAY);
+            return;
+        }
+        // The chain's bite is light; the danger is where it leaves you.
+        self.attack_for(i, 0, CHAIN_SHARE);
+        let d = (ppos - from).signum();
+        self.actors[i].bump = d.as_vec2() * 0.35;
+        self.actors[i].cooldown = stats.attack_delay;
+        if self.dead {
+            return;
+        }
+        let to = path[0];
+        if to != ppos && self.occupant(to).is_none() {
+            let p = &mut self.actors[0];
+            p.pos = to;
+            p.step_speed = KNOCKBACK_SPEED;
+            self.stride = None;
+            self.on_player_moved();
+        }
+        let p = &mut self.actors[0];
+        p.cooldown = p.cooldown.max(CHAIN_STAGGER);
+        self.log("The Warden's chain catches you and drags you in!", RED);
     }
 
     /// Steps monster `i` to the free neighbouring tile furthest from the player,
@@ -1944,6 +2104,68 @@ mod tests {
         for _ in 0..WARDEN_DEPTH - 1 {
             g.descend();
             assert!(!g.warden_alive(), "the Warden only appears at depth {WARDEN_DEPTH}");
+        }
+    }
+
+    #[test]
+    fn the_warden_is_met_in_its_hall_with_only_its_guards() {
+        for seed in 0..8 {
+            let (g, w) = warden_level(seed);
+            assert!(g.map.in_hall(g.actors[w].pos), "seed {seed}: Warden outside its hall");
+            let guards = (g.actors.len() - 2) / GUARD_SHARE as usize + 1;
+            let others = g.actors[1..].iter().filter(|a| a.kind != Kind::Warden && g.map.in_hall(a.pos)).count();
+            assert!(others <= guards, "seed {seed}: {others} monsters waiting in the Warden's hall");
+        }
+    }
+
+    /// The Warden's hall with only the player and the Warden in it, the player
+    /// a few paces off in the chain's reach, the Warden roused and its chain ready.
+    fn chain_duel(seed: u64) -> (Game, usize) {
+        let mut g = Game::new(seed);
+        g.meet_warden();
+        g.actors.retain(|a| matches!(a.kind, Kind::Player | Kind::Warden));
+        let w = 1;
+        g.actors[w].alert = true;
+        g.actors[w].chain_ready = 0.0;
+        g.actors[w].cooldown = 0.0;
+        g.update(DT, &Input::default());
+        assert!(g.actors[w].chain > 0.0, "seed {seed}: the Warden should start swinging its chain");
+        assert!(g.actors[w].chain_path.contains(&g.actors[0].pos));
+        (g, w)
+    }
+
+    #[test]
+    fn the_warden_chain_drags_you_in() {
+        for seed in 0..6 {
+            let (mut g, w) = chain_duel(seed);
+            let hp = g.actors[0].hp;
+            for _ in 0..(CHAIN_WINDUP / DT) as usize + 2 {
+                g.update(DT, &Input::default());
+            }
+            assert!(g.actors[0].hp < hp, "seed {seed}: the chain should hurt");
+            let gap = (g.actors[0].pos - g.actors[w].pos).abs().max_element();
+            assert_eq!(gap, 1, "seed {seed}: the chain should drag you to the Warden's feet");
+            assert!(g.actors[w].chain_path.is_empty());
+        }
+    }
+
+    #[test]
+    fn stepping_off_the_chain_dodges_it() {
+        for seed in 0..6 {
+            let (mut g, w) = chain_duel(seed);
+            let (hp, p) = (g.actors[0].hp, g.actors[0].pos);
+            let path = g.actors[w].chain_path.clone();
+            let d = DIRS8
+                .into_iter()
+                .find(|&d| g.map.can_step(p, d) && !path.contains(&(p + d)))
+                .expect("somewhere to step");
+            g.update(DT, &Input { dir: d, ..Default::default() });
+            for _ in 0..(CHAIN_WINDUP / DT) as usize + 2 {
+                g.update(DT, &Input::default());
+            }
+            assert_eq!(g.actors[0].hp, hp, "seed {seed}: a dodged chain shouldn't hurt");
+            assert_eq!(g.actors[0].pos, p + d, "seed {seed}: a dodged chain shouldn't drag");
+            assert!(g.actors[w].exposed > 0.0, "seed {seed}: a slack chain leaves an opening");
         }
     }
 
