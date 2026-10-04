@@ -11,6 +11,8 @@ const SEEDS: u64 = 32;
 const RUN_TIME: f32 = 3000.0;
 /// Deepest level a run aims for.
 const GOAL: i32 = 20;
+/// Seconds a player takes to react to a telegraph.
+const REACTION: f32 = 0.2;
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Style {
     /// Hunts down most of the monsters on each level, then takes the stairs.
@@ -100,8 +102,13 @@ fn play(seed: u64, style: Style, policy: Policy) -> Outcome {
                     .filter(|&d| in_reach(&g, p + d) < in_reach(&g, p))
             })
             .flatten();
-        // Anyone can see a chain coming down its reddened path: step off it.
-        let chained = |at: IVec2| g.actors[1..].iter().any(|a| a.chain > 0.0 && a.chain_path.contains(&at));
+        // A chain's reddened path can be seen coming: once a player would have
+        // reacted to it, step off it.
+        let chained = |at: IVec2| {
+            g.actors[1..]
+                .iter()
+                .any(|a| a.chain > 0.0 && a.chain < CHAIN_WINDUP - REACTION && a.chain_path.contains(&at))
+        };
         let sidestep = chained(p)
             .then(|| {
                 DIRS8.into_iter().find(|&d| g.map.can_step(p, d) && g.occupant(p + d).is_none() && !chained(p + d))
