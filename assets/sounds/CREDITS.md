@@ -47,6 +47,8 @@ the one in `resources/audio.md` unchanged.
 | `ambience_town.mp3` | ElevenLabs Sound Effects API | free plan | 2026-10-03 | see audio.md | |
 | `ambience_crypt.mp3` | ElevenLabs Sound Effects API | free plan | 2026-10-03 | see audio.md | |
 | `ambience_caverns.mp3` | ElevenLabs Sound Effects API | free plan | 2026-10-03 | see audio.md | |
+| `death_warden.mp3` | ElevenLabs Sound Effects API | free plan | 2026-10-04 | see audio.md | |
+| `clapper.mp3` | ElevenLabs Sound Effects API | free plan | 2026-10-04 | see audio.md | |
 | `death_gloamwing.mp3` | ElevenLabs Sound Effects API | free plan | 2026-10-04 | see audio.md | |
 | `death_cragback.mp3` | ElevenLabs Sound Effects API | free plan | 2026-10-04 | see audio.md | |
 | `deflect_1.mp3` | ElevenLabs Sound Effects API | free plan | 2026-10-04 | see audio.md | |
