@@ -1,5 +1,7 @@
 # Rusty Rogues
 
+[![CI](https://github.com/KDLGates/rusty-rogues/actions/workflows/ci.yml/badge.svg)](https://github.com/KDLGates/rusty-rogues/actions/workflows/ci.yml)
+
 A small real-time roguelike prototype built on [macroquad](https://macroquad.rs).
 
 - **Real-time, grid-based**: every creature acts on its own cooldown; nothing waits for your turn.
@@ -44,6 +46,20 @@ For hand-made art, run with `--export-tileset` to get `tileset.png` as a templat
 row of 8x8 cells, in the order of the constants in `src/tileset.rs`). Save your version as
 `assets/tileset.png`; it takes precedence over the cache.
 
+## Development
+
+Changes land on `main` through pull requests. CI checks formatting and clippy, then builds and
+tests on Linux, Windows MSVC and Windows GNU. Run the same checks locally before pushing:
+
+```bash
+cargo fmt --check
+cargo clippy --all-targets -- -D warnings
+cargo test
+```
+
+Dependabot opens weekly PRs for crate and GitHub Actions updates. `CLAUDE.md` holds the
+project conventions for Claude Code sessions.
+
 ## Writing content
 
 [resources/lore.md](resources/lore.md) is the world bible: setting, people, creatures,
@@ -74,3 +90,13 @@ The MinGW that ships with Rust's `x86_64-pc-windows-gnu` toolchain has no `libim
 which miniquad needs. `build.rs` handles this by generating a one-line linker script that
 points at the equivalent library bundled with the `winapi` crate. MSVC and other platforms
 are unaffected.
+
+## License
+
+Rusty Rogues is licensed in two parts (see [LICENSE](LICENSE)):
+
+- **Code** is under the [MIT License](LICENSE-MIT).
+- **Creative content** is under [CC BY-NC-ND 4.0](LICENSE-CONTENT): the setting, story,
+  characters, names, dialogue and other in-game text, and pixel art, including where they're
+  embedded in source files, plus everything in `resources/`. You can share it unchanged with
+  credit for non-commercial use, but not sell it or build new works from it without permission.

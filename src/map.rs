@@ -136,8 +136,7 @@ impl Map {
         self.tile(from + d).walkable()
             && (d.x == 0
                 || d.y == 0
-                || (self.tile(from + ivec2(d.x, 0)).walkable()
-                    && self.tile(from + ivec2(0, d.y)).walkable()))
+                || (self.tile(from + ivec2(d.x, 0)).walkable() && self.tile(from + ivec2(0, d.y)).walkable()))
     }
 
     /// BFS step distance from `from` to every tile (`i32::MAX` if unreachable).
@@ -213,9 +212,7 @@ impl Map {
     }
 
     pub fn random_tile(&self, rng: &mut Rng, pred: impl Fn(Tile) -> bool) -> Option<IVec2> {
-        (0..1000)
-            .map(|_| ivec2(rng.range(0, self.w), rng.range(0, self.h)))
-            .find(|&p| pred(self.tile(p)))
+        (0..1000).map(|_| ivec2(rng.range(0, self.w), rng.range(0, self.h))).find(|&p| pred(self.tile(p)))
     }
 }
 
@@ -341,9 +338,9 @@ fn town(rng: &mut Rng) -> Map {
 
     // Fill any pockets the ragged forest edge sealed off.
     let dist = m.distances(m.start);
-    for i in 0..m.tiles.len() {
-        if m.tiles[i].walkable() && dist[i] == i32::MAX {
-            m.tiles[i] = Tile::Tree;
+    for (tile, &d) in m.tiles.iter_mut().zip(&dist) {
+        if tile.walkable() && d == i32::MAX {
+            *tile = Tile::Tree;
         }
     }
 
@@ -379,10 +376,7 @@ fn crypt(rng: &mut Rng) -> Map {
         let size = ivec2(rng.range(5, 13), rng.range(4, 9));
         let min = ivec2(rng.range(1, m.w - size.x - 1), rng.range(1, m.h - size.y - 1));
         let overlaps = rooms.iter().any(|&(o, s)| {
-            min.x - 2 < o.x + s.x
-                && o.x - 2 < min.x + size.x
-                && min.y - 2 < o.y + s.y
-                && o.y - 2 < min.y + size.y
+            min.x - 2 < o.x + s.x && o.x - 2 < min.x + size.x && min.y - 2 < o.y + s.y && o.y - 2 < min.y + size.y
         });
         if overlaps {
             continue;
@@ -531,9 +525,9 @@ fn keep_largest_region(m: &mut Map) -> usize {
     let Some((best, &best_size)) = sizes.iter().enumerate().max_by_key(|&(_, s)| *s) else {
         return 0;
     };
-    for i in 0..m.tiles.len() {
-        if m.tiles[i] != Tile::Wall && label[i] != best {
-            m.tiles[i] = Tile::Wall;
+    for (tile, &l) in m.tiles.iter_mut().zip(&label) {
+        if *tile != Tile::Wall && l != best {
+            *tile = Tile::Wall;
         }
     }
     best_size

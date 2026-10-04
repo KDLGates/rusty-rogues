@@ -399,12 +399,7 @@ fn rgb(r: u8, g: u8, b: u8) -> Color {
 
 fn shade(c: Color, amt: f32) -> Color {
     let k = 1.0 + amt;
-    Color::new(
-        (c.r * k).clamp(0.0, 1.0),
-        (c.g * k).clamp(0.0, 1.0),
-        (c.b * k).clamp(0.0, 1.0),
-        c.a,
-    )
+    Color::new((c.r * k).clamp(0.0, 1.0), (c.g * k).clamp(0.0, 1.0), (c.b * k).clamp(0.0, 1.0), c.a)
 }
 
 fn noisy(c: Color, rng: &mut Rng, amt: f32) -> Color {
@@ -519,7 +514,7 @@ fn water(img: &mut Image, cell: usize, frame: u32) {
         for x in 0..T {
             let c = if y % 4 == 1 && (x + frame * 2 + (y / 4) * 3) % 8 < 3 {
                 crest
-            } else if (x + y + frame) % 7 == 0 {
+            } else if (x + y + frame).is_multiple_of(7) {
                 shade(base, 0.12)
             } else {
                 base

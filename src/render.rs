@@ -1,12 +1,10 @@
 //! Drawing: world (terrain, items, actors, effects) and the HUD.
 
-use crate::game::{
-    Game, ItemKind, SIGN_BODY, SIGN_BODY_LINE, SIGN_TITLE, SIGN_TITLE_LINE, TEXT_LIFE,
-};
-use crate::menu::Settings;
-use crate::townsfolk::Slot;
+use crate::game::{Game, ItemKind, SIGN_BODY, SIGN_BODY_LINE, SIGN_TITLE, SIGN_TITLE_LINE, TEXT_LIFE};
 use crate::map::{Theme, Tile};
+use crate::menu::Settings;
 use crate::tileset::{self as ts, TILE, Tileset};
+use crate::townsfolk::Slot;
 use macroquad::prelude::*;
 
 /// Maps world positions (tile units) to screen pixels.
@@ -33,11 +31,7 @@ pub fn draw(g: &Game, tiles: &Tileset, settings: &Settings) {
     } else {
         Vec2::ZERO
     };
-    let view = View {
-        origin: (screen * 0.5 - (g.camera + 0.5) * tpx + shake).round(),
-        tpx,
-        zoom: settings.zoom,
-    };
+    let view = View { origin: (screen * 0.5 - (g.camera + 0.5) * tpx + shake).round(), tpx, zoom: settings.zoom };
 
     draw_terrain(g, tiles, &view);
     draw_sign(g, &view);
@@ -165,7 +159,8 @@ fn draw_sign(g: &Game, v: &View) {
     let fade = ((g.time - g.level_start) / 1.2).clamp(0.0, 1.0);
     let min = v.at(sign.min.as_vec2());
     let size = sign.size.as_vec2() * v.tpx;
-    if fade <= 0.0 || min.x > screen_width() || min.y > screen_height() || min.x + size.x < 0.0 || min.y + size.y < 0.0 {
+    if fade <= 0.0 || min.x > screen_width() || min.y > screen_height() || min.x + size.x < 0.0 || min.y + size.y < 0.0
+    {
         return;
     }
 
@@ -187,17 +182,20 @@ fn draw_sign(g: &Game, v: &View) {
         let w = measure_text(line, None, fs as u16, 1.0).width;
         let x = (min.x + (size.x - w) / 2.0).round();
         let baseline = (top + fs * 0.8).round();
-        let color = if i == 0 {
-            Color::new(0.93, 0.76, 0.45, 0.9 * fade)
-        } else {
-            Color::new(0.74, 0.71, 0.68, 0.75 * fade)
-        };
+        let color =
+            if i == 0 { Color::new(0.93, 0.76, 0.45, 0.9 * fade) } else { Color::new(0.74, 0.71, 0.68, 0.75 * fade) };
         shadow_text(line, x, baseline, fs, color);
         if i == 0 {
             // A thin rule under the title.
             let rule_w = w * 0.7;
             let y = top + fs * SIGN_TITLE_LINE - fs * 0.25;
-            draw_rectangle(min.x + (size.x - rule_w) / 2.0, y, rule_w, (v.zoom * 0.5).max(1.0), Color::new(0.93, 0.76, 0.45, 0.35 * fade));
+            draw_rectangle(
+                min.x + (size.x - rule_w) / 2.0,
+                y,
+                rule_w,
+                (v.zoom * 0.5).max(1.0),
+                Color::new(0.93, 0.76, 0.45, 0.35 * fade),
+            );
         }
         top += line_h(i);
     }
@@ -220,7 +218,14 @@ fn draw_items(g: &Game, tiles: &Tileset, v: &View) {
 }
 
 fn draw_shadow(s: Vec2, v: &View) {
-    draw_ellipse(s.x + v.tpx * 0.5, s.y + v.tpx * 0.92, v.tpx * 0.32, v.tpx * 0.1, 0.0, Color::new(0.0, 0.0, 0.0, 0.35));
+    draw_ellipse(
+        s.x + v.tpx * 0.5,
+        s.y + v.tpx * 0.92,
+        v.tpx * 0.32,
+        v.tpx * 0.1,
+        0.0,
+        Color::new(0.0, 0.0, 0.0, 0.35),
+    );
 }
 
 /// Townsfolk, with name tags once the player is close.
@@ -238,7 +243,13 @@ fn draw_townsfolk(g: &Game, tiles: &Tileset, v: &View) {
             let alpha = ((4.5 - near) / 1.5).clamp(0.0, 1.0);
             let name = n.person().name;
             let w = measure_text(name, None, size as u16, 1.0).width;
-            shadow_text(name, (s.x + (v.tpx - w) / 2.0).round(), s.y - v.zoom * 2.0, size, Color::new(0.95, 0.85, 0.6, alpha));
+            shadow_text(
+                name,
+                (s.x + (v.tpx - w) / 2.0).round(),
+                s.y - v.zoom * 2.0,
+                size,
+                Color::new(0.95, 0.85, 0.6, alpha),
+            );
         }
     }
 }
@@ -308,7 +319,8 @@ fn draw_hud(g: &Game) {
 
     bar(24.0, 50.0, 256.0, 6.0, g.xp as f32 / g.xp_next() as f32, Color::from_rgba(230, 190, 70, 255));
 
-    let place = if g.depth == 0 { "Hollowmere".to_string() } else { format!("Depth {}  {}", g.depth, g.map.theme.name()) };
+    let place =
+        if g.depth == 0 { "Hollowmere".to_string() } else { format!("Depth {}  {}", g.depth, g.map.theme.name()) };
     let bonus = g.gear_bonus(Slot::Weapon);
     let lines = [
         place,

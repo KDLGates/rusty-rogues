@@ -31,7 +31,7 @@ fn arg_value(flag: &str) -> Option<String> {
 fn save_screenshot(path: &str) {
     let mut img = get_screen_data();
     // The framebuffer's alpha isn't meaningful; make the PNG fully opaque.
-    for px in img.bytes.chunks_exact_mut(4) {
+    for px in img.bytes.as_chunks_mut::<4>().0 {
         px[3] = 255;
     }
     img.export_png(path);
@@ -46,9 +46,9 @@ async fn main() {
     }
 
     let mut tiles = tileset::Tileset::load();
-    let seed = arg_value("--seed").and_then(|s| s.parse().ok()).unwrap_or_else(|| {
-        SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(1)
-    });
+    let seed = arg_value("--seed")
+        .and_then(|s| s.parse().ok())
+        .unwrap_or_else(|| SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(1));
     println!("seed: {seed}");
     let mut game = game::Game::new(seed);
     // `--depth <n>`: start n levels below town, handy for checking the generators.
@@ -103,11 +103,11 @@ async fn main() {
         }
 
         frames += 1;
-        if let Some(path) = &auto_shot {
-            if frames == 90 {
-                save_screenshot(path);
-                break;
-            }
+        if let Some(path) = &auto_shot
+            && frames == 90
+        {
+            save_screenshot(path);
+            break;
         }
         if is_key_pressed(KeyCode::F12) {
             let path = format!("screenshot-{}.png", game.time as u32);
