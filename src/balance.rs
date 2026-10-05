@@ -173,9 +173,10 @@ fn play(seed: u64, style: Style, policy: Policy) -> Outcome {
                     repath = 15;
                 }
                 let field = &target_field.as_ref().unwrap().1;
+                // Through shut doors too: walking into one opens it.
                 input.dir = DIRS8
                     .into_iter()
-                    .filter(|&d| g.map.can_step(p, d))
+                    .filter(|&d| g.map.can_path(p, d))
                     .min_by_key(|&d| field[g.map.idx(p + d)])
                     .unwrap_or(IVec2::ZERO);
             }
