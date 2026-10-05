@@ -4,10 +4,12 @@
 //! Immediate-mode: each frame handles input and draws in one pass, so the
 //! layout used for mouse hit-testing is exactly what's on screen.
 
+use crate::class::{self, Class};
 use crate::game::Game;
 use crate::lore;
 use crate::render::shadow_text;
 use crate::sounds::Sfx;
+use crate::tileset::Tileset;
 use macroquad::prelude::*;
 
 const MIN_ZOOM: f32 = 2.0;
@@ -85,6 +87,8 @@ pub enum Page {
     Title,
     /// The pause menu.
     Main,
+    /// Picking a class for a new run.
+    Class,
     Help,
     Controls,
     Options,
@@ -96,6 +100,7 @@ impl Page {
         Some(match name {
             "title" => Page::Title,
             "main" => Page::Main,
+            "class" => Page::Class,
             "help" => Page::Help,
             "controls" => Page::Controls,
             "options" => Page::Options,
@@ -109,7 +114,8 @@ pub enum Action {
     None,
     /// Leave the title screen for the run beneath it.
     Resume,
-    NewRun,
+    /// Start a new run as `class::ALL[i]`.
+    NewRun(usize),
     SaveAndQuit,
     /// Load `assets/sounds/` again, picking up files added since startup.
     ReloadSounds,
@@ -194,6 +200,8 @@ pub struct Menu {
     /// A line for the player on the title screen, such as why a save couldn't be loaded.
     pub notice: Option<String>,
     selected: usize,
+    /// The class showing on the class page, an index into `class::ALL`.
+    class: usize,
     /// Mouse position last frame; `None` right after opening, so a resting
     /// cursor doesn't steal the selection.
     last_mouse: Option<Vec2>,
@@ -209,6 +217,7 @@ impl Menu {
             resumable: false,
             notice: None,
             selected: 0,
+            class: 0,
             last_mouse: None,
         }
     }
@@ -217,7 +226,7 @@ impl Menu {
     pub fn show(&mut self, page: Page) {
         self.open = true;
         self.page = page;
-        self.root = if page == Page::Title { Page::Title } else { Page::Main };
+        self.root = if matches!(page, Page::Title | Page::Class) { Page::Title } else { Page::Main };
         self.selected = 0;
         self.last_mouse = None;
     }
@@ -249,7 +258,14 @@ impl Menu {
     /// Handles input for and draws the open menu over the (paused) game.
     /// `assets` and `sounds` describe the loaded tileset and sounds, for the
     /// developer page.
-    pub fn frame(&mut self, game: &Game, settings: &mut Settings, assets: &str, sounds: &str) -> Action {
+    pub fn frame(
+        &mut self,
+        game: &Game,
+        tiles: &Tileset,
+        settings: &mut Settings,
+        assets: &str,
+        sounds: &str,
+    ) -> Action {
         let keys = Keys::read();
         let before = (self.open, self.page, self.selected, settings.clone());
         let (w, h) = (screen_width(), screen_height());
@@ -257,6 +273,7 @@ impl Menu {
         let action = match self.page {
             Page::Title => self.title_page(&keys, game),
             Page::Main => self.main_page(&keys),
+            Page::Class => self.class_page(&keys, tiles),
             Page::Options => self.options_page(&keys, settings),
             Page::Help => self.help_page(&keys),
             Page::Controls => self.controls_page(&keys),
@@ -285,6 +302,7 @@ impl Menu {
             Page::Controls => Entry::Controls,
             Page::Options => Entry::Options,
             Page::Developer => Entry::Developer,
+            Page::Class => Entry::NewRun,
             Page::Main | Page::Title => Entry::Resume,
         };
         self.page = self.root;
@@ -299,8 +317,8 @@ impl Menu {
                 return Action::Resume;
             }
             Entry::NewRun => {
-                self.open = false;
-                return Action::NewRun;
+                self.class = self.class.min(class::ALL.len() - 1);
+                self.goto(Page::Class);
             }
             Entry::Help => self.goto(Page::Help),
             Entry::Controls => self.goto(Page::Controls),
@@ -404,6 +422,66 @@ impl Menu {
             Some(i) => {
                 self.notice = None;
                 self.choose(entries[i])
+            }
+            None => Action::None,
+        }
+    }
+
+    /// The class page: an overview of each class and what it starts with, and the
+    /// way into a new run. Left and right switch class once there is more than one.
+    fn class_page(&mut self, keys: &Keys, tiles: &Tileset) -> Action {
+        if keys.back {
+            self.back_to_main();
+            return Action::None;
+        }
+        let count = class::ALL.len();
+        self.class = (self.class + keys.right as usize + count - keys.left as usize) % count;
+        self.navigate(keys, 2);
+        let class = &class::ALL[self.class];
+
+        let pw = (screen_width() - 32.0).min(720.0);
+        let inner = pw - 2.0 * PAD;
+        // Shrink the text until the page fits the window.
+        let mut size = 19.0;
+        let (ops, content_h) = loop {
+            let (ops, h) = class_layout(class, count, inner, size);
+            if HEADER_H + h + 2.0 * ROW_H + FOOTER_H <= screen_height() - 16.0 || size <= 13.0 {
+                break (ops, h);
+            }
+            size -= 1.0;
+        };
+        let ph = HEADER_H + content_h + 2.0 * ROW_H + FOOTER_H;
+        let (x, y) = panel(pw, ph);
+        page_title("CHOOSE YOUR CALLING", x, y, pw);
+        let top = y + HEADER_H;
+        for op in &ops {
+            let tx = if op.center {
+                x + PAD + ((inner - measure_text(&op.text, None, op.size as u16, 1.0).width) / 2.0).round()
+            } else {
+                x + PAD + op.x
+            };
+            shadow_text(&op.text, tx, top + op.y, op.size, op.color);
+        }
+        // The class's figure beside its overview.
+        let scale = 6.0;
+        tiles.draw(class.sprite, x + PAD + 4.0, top + size * 4.4, scale, WHITE, false);
+
+        let rows = [("Begin".to_string(), None), ("Back".to_string(), None)];
+        let clicked = self.list(x + PAD, top + content_h, inner, &rows);
+        let hint = if count > 1 {
+            "A/D: class   W/S: select   Enter: choose   Esc: back"
+        } else {
+            "W/S: select   Enter: choose   Esc: back"
+        };
+        footer(x, y, pw, ph, hint);
+        match clicked.or(keys.confirm.then_some(self.selected)) {
+            Some(0) => {
+                self.open = false;
+                Action::NewRun(self.class)
+            }
+            Some(_) => {
+                self.back_to_main();
+                Action::None
             }
             None => Action::None,
         }
@@ -597,6 +675,93 @@ impl Menu {
         }
         clicked
     }
+}
+
+/// A line of text placed on the class page: `y` is the baseline below the page's
+/// top, `x` the offset from its left edge (unless `center`ed on the page).
+struct Op {
+    x: f32,
+    y: f32,
+    text: String,
+    size: f32,
+    color: Color,
+    center: bool,
+}
+
+/// Lays out the class page's text at font `size`: the class and its overview, its
+/// starting template, kit and traits. Returns the lines and the height used.
+fn class_layout(class: &Class, count: usize, inner: f32, size: f32) -> (Vec<Op>, f32) {
+    let mut ops = Vec::new();
+    let mut y = 0.0;
+    let line_h = size * 1.35;
+    let put = |ops: &mut Vec<Op>, x: f32, y: f32, text: &str, size: f32, color: Color, center: bool| {
+        ops.push(Op { x, y, text: text.to_string(), size, color, center });
+    };
+
+    // Which class, with arrows to the others once there are some.
+    y += size * 1.9;
+    let name = if count > 1 { format!("<   {}   >", class.name) } else { class.name.to_string() };
+    put(&mut ops, 0.0, y, &name, size * 1.5, GOLD_TEXT, true);
+    y += line_h;
+    put(&mut ops, 0.0, y, class.role, size, DIM_TEXT, true);
+
+    // Overview, with room for the class's figure on the left.
+    let figure = 16.0 * 6.0 + 16.0;
+    let top = y + size * 0.6;
+    let mut text_y = top;
+    for (i, paragraph) in class.overview.iter().enumerate() {
+        if i > 0 {
+            text_y += size * 0.5;
+        }
+        for line in wrap(paragraph, inner - figure, size) {
+            text_y += line_h;
+            put(&mut ops, figure, text_y, &line, size, BODY_TEXT, false);
+        }
+    }
+    y = text_y.max(top + figure + size) + size * 0.5;
+
+    // The starting template.
+    y += size * 1.2;
+    put(&mut ops, 0.0, y, "Starting template", size * 1.15, GOLD_TEXT, false);
+    y += size * 0.35;
+    let t = &class.start;
+    let stats = [
+        ("Health", t.hp.to_string()),
+        ("Attack", format!("{}-{}", t.atk.0, t.atk.1)),
+        ("Gold", t.gold.to_string()),
+        ("Potions", t.potions.to_string()),
+    ];
+    for pair in stats.chunks(2) {
+        y += line_h;
+        for (i, (label, value)) in pair.iter().enumerate() {
+            let x = i as f32 * inner * 0.5;
+            put(&mut ops, x, y, label, size, DIM_TEXT, false);
+            put(&mut ops, x + inner * 0.2, y, value, size, BODY_TEXT, false);
+        }
+    }
+    y += line_h;
+    let growth = format!("Each level: +{} health, +{} attack, and a full heal", t.hp_per_level, t.atk_per_level);
+    put(&mut ops, 0.0, y, &growth, size, DIM_TEXT, false);
+    for item in class.kit {
+        y += line_h;
+        put(&mut ops, 0.0, y, &format!("-  {item}"), size, BODY_TEXT, false);
+    }
+
+    // What sets it apart.
+    y += size * 0.8;
+    for (name, what) in class.traits {
+        let lead = measure_text(name, None, size as u16, 1.0).width + 12.0;
+        let lines = wrap(what, inner - lead, size);
+        y += line_h;
+        put(&mut ops, 0.0, y, name, size, GOLD_TEXT, false);
+        for (i, line) in lines.iter().enumerate() {
+            if i > 0 {
+                y += line_h;
+            }
+            put(&mut ops, lead, y, line, size, BODY_TEXT, false);
+        }
+    }
+    (ops, y + size * 0.8)
 }
 
 /// Draws a centered panel and returns its top-left corner.

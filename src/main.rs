@@ -1,4 +1,5 @@
 mod audio;
+mod class;
 mod fov;
 mod game;
 mod lore;
@@ -128,7 +129,7 @@ async fn main() {
         game.die();
     }
     let mut menu = menu::Menu::new();
-    // `--menu <page>`: open the menu at a page (main, help, controls, options, dev), or
+    // `--menu <page>`: open the menu at a page (main, class, help, controls, options, dev), or
     // the title screen: `title` as for a fresh run, `resume` over a suspended one.
     match arg_value("--menu").as_deref() {
         Some("resume") => menu.show_title(true),
@@ -175,11 +176,13 @@ async fn main() {
         if menu.open {
             // The game is paused while the menu is up.
             render::draw(&game, &tiles, &settings, &mut post, menu.on_title());
-            match menu.frame(&game, &mut settings, tiles.describe(), &audio.describe()) {
+            match menu.frame(&game, &tiles, &mut settings, tiles.describe(), &audio.describe()) {
                 menu::Action::Resume => {}
-                menu::Action::NewRun => {
-                    if !fresh {
-                        game.restart();
+                menu::Action::NewRun(chosen) => {
+                    // An unplayed run is kept if it's already as the class chosen.
+                    let class = &class::ALL[chosen];
+                    if !fresh || game.class().id != class.id {
+                        game.restart_as(class);
                     }
                     fresh = false;
                     if can_save {

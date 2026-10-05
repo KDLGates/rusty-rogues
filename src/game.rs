@@ -3,6 +3,7 @@
 //! Movement is grid-based but not turn-based: every actor has a cooldown that
 //! ticks down in real time, and acts (moves or attacks) whenever it reaches zero.
 
+use crate::class::{self, Class};
 use crate::fov;
 use crate::lore;
 use crate::map::{self, DIRS8, Map, Theme, Tile};
@@ -17,15 +18,11 @@ use std::collections::BTreeMap;
 pub const FOV_RADIUS: i32 = 9;
 /// Sight radius in town, which is lit by lanterns and windows.
 const TOWN_LIGHT: i32 = 18;
-const STARTING_GOLD: i32 = 35;
 pub const TEXT_LIFE: f32 = 0.9;
 const MAX_MESSAGES: usize = 6;
 const WATER_SLOWDOWN: f32 = 1.8;
 /// Each level costs this much XP times the current level.
 const XP_PER_LEVEL: i32 = 16;
-/// What a level-up adds: max health, and both ends of the attack roll.
-const LEVEL_HP: i32 = 12;
-const LEVEL_ATK: i32 = 2;
 /// Sparks in the ring that bursts from the player on a level-up.
 const LEVEL_UP_SPARKS: usize = 16;
 /// Townsfolk hold still while the player is within this many tiles.
@@ -678,6 +675,8 @@ pub struct Game {
     stride: Option<(Sfx, f32)>,
     #[serde(skip)]
     footfall: f32,
+    /// Key of the class being played (see `class::ALL`).
+    class: String,
     /// Equipped gear tiers (0 = starting kit).
     pub weapon: u8,
     pub armor: u8,
@@ -713,10 +712,18 @@ fn no_flow() -> IVec2 {
 
 impl Game {
     pub fn new(seed: u64) -> Self {
+        Self::with_class(seed, class::DEFAULT)
+    }
+
+    /// A new run, as `class` with its starting template.
+    pub fn with_class(seed: u64, class: &Class) -> Self {
         let mut rng = Rng::new(seed);
         let town_seed = rng.next_u64();
         let map = map::generate(0, &mut Rng::new(town_seed));
-        let player = Actor::new(Kind::Player, map.start, 1);
+        let mut player = Actor::new(Kind::Player, map.start, 1);
+        player.hp = class.start.hp;
+        player.max_hp = class.start.hp;
+        player.atk = class.start.atk;
         let camera = map.start.as_vec2();
         let sign = Sign::place(&map, map.start, lore::level_sign(0, map.theme.name()));
         let mut game = Self {
@@ -732,8 +739,8 @@ impl Game {
             flow_origin: no_flow(),
             level: 1,
             xp: 0,
-            gold: STARTING_GOLD,
-            potions: 1,
+            gold: class.start.gold,
+            potions: class.start.potions,
             drinking: 0.0,
             kills: 0,
             dead: false,
@@ -751,8 +758,9 @@ impl Game {
             hold_after_talk: false,
             stride: None,
             footfall: 0.0,
-            weapon: 0,
-            armor: 0,
+            class: class.id.to_string(),
+            weapon: class.start.weapon,
+            armor: class.start.armor,
             deepest: 0,
             town_visits: 0,
             milestones: Vec::new(),
@@ -825,7 +833,17 @@ impl Game {
 
     /// Starts a fresh run, seeded from this one.
     pub fn restart(&mut self) {
-        *self = Game::new(self.rng.next_u64());
+        *self = Game::with_class(self.rng.next_u64(), self.class());
+    }
+
+    /// Starts a fresh run as `class`.
+    pub fn restart_as(&mut self, class: &Class) {
+        *self = Game::with_class(self.rng.next_u64(), class);
+    }
+
+    /// The class being played.
+    pub fn class(&self) -> &'static Class {
+        class::by_id(&self.class).unwrap_or(class::DEFAULT)
     }
 
     // ---------------------------------------------------------------- levels
@@ -1922,10 +1940,12 @@ impl Game {
         while self.xp >= self.xp_next() {
             self.xp -= self.xp_next();
             self.level += 1;
+            let grow = &self.class().start;
+            let (hp, atk) = (grow.hp_per_level, grow.atk_per_level);
             let p = &mut self.actors[0];
-            p.max_hp += LEVEL_HP;
+            p.max_hp += hp;
             p.hp = p.max_hp;
-            p.atk = (p.atk.0 + LEVEL_ATK, p.atk.1 + LEVEL_ATK);
+            p.atk = (p.atk.0 + atk, p.atk.1 + atk);
             let at = p.draw;
             self.float_text(at - vec2(0.0, 0.4), format!("LEVEL {}", self.level), GOLD);
             // An even ring of rising sparks; no dice, so it leaves the run's rolls alone.
@@ -1937,7 +1957,7 @@ impl Game {
             self.level_up_at = Some(self.time);
             self.shake = self.shake.max(0.12);
             self.sound(Sfx::LevelUp);
-            self.log(format!("You reach level {}! +{LEVEL_HP} health, +{LEVEL_ATK} attack.", self.level), GOLD);
+            self.log(format!("You reach level {}! +{hp} health, +{atk} attack.", self.level), GOLD);
         }
     }
 
@@ -2502,6 +2522,25 @@ mod tests {
     }
 
     #[test]
+    fn a_run_starts_from_its_class_template() {
+        let c = class::DEFAULT;
+        let g = Game::new(4);
+        let p = g.player();
+        assert_eq!((p.hp, p.max_hp, p.atk), (c.start.hp, c.start.hp, c.start.atk));
+        assert_eq!(
+            (g.gold, g.potions, g.weapon, g.armor),
+            (c.start.gold, c.start.potions, c.start.weapon, c.start.armor)
+        );
+        assert_eq!(g.class().id, c.id);
+        // Restarting keeps the class, and a saved run remembers it.
+        let mut g = crate::save::from_json(&crate::save::to_json(&g)).expect("loads");
+        g.restart();
+        assert_eq!(g.class().id, c.id);
+        g.restart_as(c);
+        assert_eq!(g.player().max_hp, c.start.hp);
+    }
+
+    #[test]
     fn walking_strides_on_alternate_legs_and_stands_at_rest() {
         let mut g = duel(Kind::Slime, 4);
         g.actors.truncate(1);
@@ -2954,7 +2993,7 @@ mod tests {
         let mut g = Game::new(3);
         assert_eq!(g.stock(Ware::Gear(2)), Stock::Locked("Iron Sword"));
         assert!(g.buy(Ware::Gear(0)).is_ok());
-        assert_eq!((g.weapon, g.gold), (1, STARTING_GOLD - 30));
+        assert_eq!((g.weapon, g.gold), (1, class::DEFAULT.start.gold - 30));
         assert_eq!(g.stock(Ware::Gear(0)), Stock::Owned);
         assert_eq!(g.stock(Ware::Gear(2)), Stock::TooDear);
         g.gold = 500;
