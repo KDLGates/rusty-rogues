@@ -57,6 +57,10 @@ struct Outcome {
     depth: i32,
     died: bool,
     level: i32,
+    /// Potions picked up off the floor or from kills (not bought).
+    found: i32,
+    /// Potions in hand on first arriving at the Warden's level, if reached.
+    at_warden: Option<i32>,
 }
 
 /// Monsters within reach of `at`.
@@ -73,9 +77,13 @@ fn play(seed: u64, style: Style, policy: Policy) -> Outcome {
     let mut level_monsters = g.actors.len() - 1;
     let mut level_depth = g.depth;
     let mut repath = 0;
+    let (mut found, mut at_warden) = (0, None);
     while g.time < RUN_TIME && !g.dead && g.depth < GOAL {
         if g.depth != level_depth {
             level_depth = g.depth;
+            if g.depth == WARDEN_DEPTH && at_warden.is_none() {
+                at_warden = Some(g.potions);
+            }
             level_monsters = g.actors.len() - 1;
             target_field = None;
         }
@@ -155,9 +163,12 @@ fn play(seed: u64, style: Style, policy: Policy) -> Outcome {
                     .unwrap_or(IVec2::ZERO);
             }
         }
+        let (potions, drinking) = (g.potions, g.drinking > 0.0);
         g.update(SIM_DT, &input);
+        let drank = !drinking && g.drinking > 0.0;
+        found += (g.potions - potions + drank as i32).max(0);
     }
-    Outcome { depth: g.deepest, died: g.dead, level: g.level }
+    Outcome { depth: g.deepest, died: g.dead, level: g.level, found, at_warden }
 }
 
 /// Buys the next gear tier when affordable, then tops up potions. Shopping is
@@ -189,6 +200,10 @@ fn report(style: Style) -> (Vec<i32>, Vec<i32>) {
     let levels: Vec<i32> = runs.iter().map(|o| o.level).collect();
     let deaths = runs.iter().filter(|o| o.died).count();
     println!("{style:?}: depths {depths:?}, levels {levels:?}, {deaths}/{SEEDS} died");
+    let found = runs.iter().map(|o| o.found).sum::<i32>() as f32 / runs.iter().map(|o| o.depth).sum::<i32>() as f32;
+    let held: Vec<i32> = runs.iter().filter_map(|o| o.at_warden).collect();
+    let held = held.iter().sum::<i32>() as f32 / held.len().max(1) as f32;
+    println!("{style:?}: {found:.2} potions found per level, {held:.1} in hand on reaching the Warden");
     (depths, levels)
 }
 
