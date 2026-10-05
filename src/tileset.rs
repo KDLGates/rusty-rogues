@@ -57,16 +57,6 @@ pub const SKULL: usize = 42;
 pub const BONE: usize = 43;
 pub const BONE_SLANT: usize = 44;
 pub const CRACK: usize = 45;
-// Room furnishings (see `map::Decor`): flat ones drawn over floor, then loose
-// ones, then two hung on wall faces.
-pub const SLAB: usize = 46;
-pub const RUG: usize = 47;
-pub const CANDLES: usize = 48;
-pub const COBWEB: usize = 49; // In a room's top-left corner; mirrored for the right.
-pub const RUBBLE: usize = 50;
-pub const MUSHROOMS: usize = 51;
-pub const BANNER: usize = 52;
-pub const SHELF: usize = 53;
 // The village: the bell with its clapper hung, the bell's rope, the belfry
 // trapdoor, the shop's open door and sign, and the folk who pass through town.
 pub const BELL_RUNG: usize = 46;
@@ -77,7 +67,17 @@ pub const SHOP_SIGN: usize = 50;
 pub const WOODCUTTER: usize = 51;
 pub const WASHERWOMAN: usize = 52;
 pub const SHEEP: usize = 53;
-const COUNT: usize = 54;
+// Room furnishings (see `map::Decor`): flat ones drawn over floor, then loose
+// ones, then two hung on wall faces.
+pub const SLAB: usize = 54;
+pub const RUG: usize = 55;
+pub const CANDLES: usize = 56;
+pub const COBWEB: usize = 57; // In a room's top-left corner; mirrored for the right.
+pub const RUBBLE: usize = 58;
+pub const MUSHROOMS: usize = 59;
+pub const BANNER: usize = 60;
+pub const SHELF: usize = 61;
+const COUNT: usize = 62;
 
 pub const CUSTOM_PATH: &str = "assets/tileset.png";
 pub const CACHE_DIR: &str = "cache";
@@ -261,7 +261,7 @@ const ART: [(usize, [&str; 8]); 0] = [];
 /// The 16x16 sprites, drawn in `hi_palette` with dark outlines. Creatures and
 /// people face right.
 #[rustfmt::skip]
-const HI: [(usize, [&str; 16]); 37] = [
+const HI: [(usize, [&str; 16]); 45] = [
     // Steps down into the dark.
     (STAIRS, [
         "dddddddddddddddd",

@@ -301,14 +301,14 @@ fn draw_terrain(g: &Game, tiles: &Tileset, v: &View, pal: &Palette) {
             }
             if map.tiles[i] == Tile::Wall {
                 draw_wall_edges(g, p, s, v, tint, pal);
+                if g.depth == 0 && !g.in_belfry() && p == map.shop_sign {
+                    tiles.draw(ts::SHOP_SIGN, s.x, s.y, v.zoom, tint, false);
+                }
                 let face = matches!(base, ts::WALL_FACE_BRICK | ts::WALL_FACE_ROCK);
                 match map.decor[i] {
                     Decor::Banner if face => tiles.draw(ts::BANNER, s.x, s.y, v.zoom, tint, false),
                     Decor::Shelf if face => tiles.draw(ts::SHELF, s.x, s.y, v.zoom, tint, false),
                     _ => {}
-                }
-                if g.depth == 0 && !g.in_belfry() && p == map.shop_sign {
-                    tiles.draw(ts::SHOP_SIGN, s.x, s.y, v.zoom, tint, false);
                 }
             } else {
                 let floor = map.tiles[i] == Tile::Floor;
