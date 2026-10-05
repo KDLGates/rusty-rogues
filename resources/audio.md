@@ -47,15 +47,15 @@ sound:
 1. Paste the prompt from the tables below.
 2. Turn off automatic duration and set the **Duration** listed. A set duration costs
    40 credits a second, versus 200 for an automatic one, so short sounds are much cheaper.
-3. For the three **ambience** tracks, also turn on **Loop**.
+3. For the **ambience** tracks, also turn on **Loop**.
 4. Generate. Each generation gives you **four variations**; pick the best (or two or three,
    for takes).
 5. Download from your History: **WAV** for effects, **MP3** for the ambience loops (looping
    sounds download as MP3 only).
 
 **Budget:** the free plan has 10,000 credits a month. At the durations below, one pass over
-all 28 effects costs about 1,150 credits and the three 30-second loops about 3,600, leaving
-roughly half the month's credits for retries. Prices are as published by ElevenLabs at the
+all 28 effects costs about 1,150 credits and each 30-second loop about 1,200, so the
+ambience is best made with the API, which costs far less per second. Prices are as published by ElevenLabs at the
 time of writing; check the app if they've changed.
 
 **Licensing:** the free plan allows non-commercial use only and requires attribution to
@@ -147,14 +147,35 @@ once the real files are in.
 The game trims trailing silence, so short sounds like `ui_move` can be generated at
 0.5 seconds and still play as a quick click.
 
-## Ambience (Loop on, 30 s, download as MP3)
+## Ambience (Loop on, download as MP3)
+
+Each kind of place has its own **bed**, which plays throughout it and crossfades to the
+next on the way up or down. A place whose bed has no file yet plays the nearest one that
+does (`Ambience::stand_in` in `src/sounds.rs`): the Undercroft and Ossuary fall back to
+`ambience_crypt`, the Drowned Caves and Black Hollows to `ambience_caverns`.
 
 | File | Duration | Prompt |
 | --- | --- | --- |
 | `ambience_town` | 30 s | Evening in a small, fading village in a forest clearing: gentle wind in the trees, crickets, an occasional distant owl, the faint crackle of a lantern, and, barely audible beneath it all, a low steady hum. Calm and slightly melancholy. No music, no voices, no bells. |
+| `ambience_undercroft` | 30 s | The broad cellars beneath an old ruined abbey: dry, still air in wide pillared sandstone halls with a soft, roomy hollowness, a faint breath of wind sighing down a stair far above, the occasional creak of old timber and a light patter of falling grit. Quiet and almost calm, with a faint unease beneath. No music, no voices, no bells. |
 | `ambience_crypt` | 30 s | Inside an ancient stone crypt: still, cold air, slow water drips echoing in the distance, faint settling of dust and stone, and a very low underground drone. Eerie, sparse and quiet. No music, no voices, no bells. |
+| `ambience_ossuary` | 30 s | Deep in a cramped ossuary of heaped bones and narrow stone passages: close, dead, dry air with no water at all, the occasional soft clatter of a bone settling on a pile, a dry rattle somewhere down a passage, faint trickling grit, and a low, heavy drone beneath it all. Claustrophobic and full of dread. No music, no voices, no bells. |
 | `ambience_caverns` | 30 s | Deep inside a vast natural cave: hollow wind moaning through tunnels, water drips with long echoes, distant shifting rock, and the occasional faint skitter. Dark, deep and lonely. No music, no voices, no bells. |
+| `ambience_drowned` | 30 s | Caves half flooded with still, black, cold water: slow heavy lapping against rock, deep hollow plunks of drops falling into water with long echoes, the occasional gurgle of water draining somewhere unseen, and cold damp air. Dark, cold and lonely. No music, no voices, no bells. |
+| `ambience_hollows` | 30 s | A vast, open underground darkness of red-black rock: a very deep, slow rumble far below, low dry wind moving across a huge empty space, and the faint, sparse crackle and tick of embers drifting up out of cracks in the stone floor. Immense and ominous. No music, no voices, no bells. |
+
+**Layers** play on top of the bed, louder the closer the lamplighter is to what makes them
+and muffled when it is out of sight. They are silent until generated.
+
+| File | Duration | Prompt |
+| --- | --- | --- |
+| `ambience_water` | 20 s | Close by, shallow water lying in a stone chamber: gentle lapping, a soft trickle and the occasional drip into a still pool. Quiet and intimate, with little echo. No music, no voices, no bells. |
+| `ambience_candles` | 20 s | A few candles burning in a small, still stone shrine: the soft flutter and breathing of small flames and an occasional tiny sputter of wax. Very quiet and close. No music, no voices, no bells, no chimes. |
+| `ambience_warden_hall` | 30 s | A wide, pillared stone hall where something huge waits in the dark: a low, oppressive drone, the slow creak and occasional faint clink of a heavy iron chain hanging still, a dull rattle of old iron keys, and cold air moving between the pillars. Tense and foreboding. No music, no voices, no ringing, no bells. |
 
 The low hum in `ambience_town` is the humming well that Pell mentions (see lore.md's
-Phenomena section). Keep it subtle. Occasional sounds like the owl will repeat every
-30 seconds, so if one stands out too much, regenerate or pick a quieter variation.
+Phenomena section). Keep it subtle. Occasional sounds like the owl will repeat every loop,
+so if one stands out too much, regenerate or pick a quieter variation. `ambience_water`
+plays near the town pond, the crypts' flooded rooms and the cave pools, and quietly all
+through the Drowned Caves; `ambience_candles` near shrine candles; `ambience_warden_hall`
+in and around the Warden's hall until the Warden is laid to rest.

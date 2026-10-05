@@ -250,7 +250,7 @@ async fn main() {
         for (sfx, gain) in game.sounds.drain(..) {
             audio.play(sfx, gain, &settings);
         }
-        audio.update(game.ambience(), &settings, get_frame_time());
+        audio.update(&game.ambience(), &settings, get_frame_time());
 
         frames += 1;
         if let Some(path) = &auto_shot
