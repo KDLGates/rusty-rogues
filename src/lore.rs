@@ -49,7 +49,7 @@ pub const CONTROLS: &[(&str, &str)] = &[
     ("F11", "Toggle fullscreen"),
     ("F12", "Save a screenshot"),
     ("R", "New run (after death)"),
-    ("Esc", "Menu"),
+    ("Esc", "Menu, and Save & Quit"),
 ];
 
 const TIPS: &[[&str; 2]] = &[

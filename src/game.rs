@@ -3,6 +3,7 @@
 //! Movement is grid-based but not turn-based: every actor has a cooldown that
 //! ticks down in real time, and acts (moves or attacks) whenever it reaches zero.
 
+use crate::class::{self, Class};
 use crate::fov;
 use crate::lore;
 use crate::map::{self, DIRS8, Map, Theme, Tile};
@@ -11,20 +12,17 @@ use crate::sounds::{Ambience, Sfx};
 use crate::tileset as ts;
 use crate::townsfolk::{self, Choice, Goto, Milestone, Passerby, Progress, Slot, Townsperson};
 use macroquad::prelude::*;
-use std::collections::HashMap;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 pub const FOV_RADIUS: i32 = 9;
 /// Sight radius in town, which is lit by lanterns and windows.
 const TOWN_LIGHT: i32 = 18;
-const STARTING_GOLD: i32 = 35;
 pub const TEXT_LIFE: f32 = 0.9;
 const MAX_MESSAGES: usize = 6;
 const WATER_SLOWDOWN: f32 = 1.8;
 /// Each level costs this much XP times the current level.
 const XP_PER_LEVEL: i32 = 16;
-/// What a level-up adds: max health, and both ends of the attack roll.
-const LEVEL_HP: i32 = 12;
-const LEVEL_ATK: i32 = 2;
 /// Sparks in the ring that bursts from the player on a level-up.
 const LEVEL_UP_SPARKS: usize = 16;
 /// Townsfolk hold still while the player is within this many tiles.
@@ -117,7 +115,7 @@ const SIGN_KEEP_OUT: [Rect; 4] = [
     view_rect(688.0, 768.0, 592.0, 32.0), // Controls hint, bottom right.
 ];
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub enum Kind {
     Player,
     Rat,
@@ -213,6 +211,7 @@ impl Kind {
     }
 }
 
+#[derive(Serialize, Deserialize)]
 pub struct Actor {
     pub kind: Kind,
     /// Logical tile position.
@@ -296,7 +295,7 @@ impl Actor {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ItemKind {
     Potion,
     Gold(i32),
@@ -304,12 +303,14 @@ pub enum ItemKind {
     Clapper,
 }
 
+#[derive(Serialize, Deserialize)]
 pub struct Item {
     pub kind: ItemKind,
     pub pos: IVec2,
 }
 
 /// The Warden's last moments, played out where it fell (drawn by `render.rs`).
+#[derive(Serialize, Deserialize)]
 pub struct Fall {
     pub pos: IVec2,
     pub draw: Vec2,
@@ -367,6 +368,7 @@ pub fn stride_frame(stride: f32, draw: Vec2, pos: IVec2) -> Option<usize> {
 }
 
 /// A resident of Hollowmere, walking about the town.
+#[derive(Serialize, Deserialize)]
 pub struct Npc {
     /// Index into `townsfolk::ALL`.
     pub who: usize,
@@ -385,6 +387,7 @@ impl Npc {
 }
 
 /// Someone (or some sheep) going about their business in town.
+#[derive(Serialize, Deserialize)]
 pub struct Walker {
     /// Index into `townsfolk::PASSERSBY`.
     pub what: usize,
@@ -408,6 +411,7 @@ impl Walker {
 }
 
 /// The town as it was left while the player is up in the belfry.
+#[derive(Serialize, Deserialize)]
 struct GroundFloor {
     map: Map,
     npcs: Vec<Npc>,
@@ -506,6 +510,7 @@ pub enum Stock {
 }
 
 /// Text painted into the darkness near the start of a level, anchored to the map.
+#[derive(Serialize, Deserialize)]
 pub struct Sign {
     /// Top-left tile and size of the block of void the text is centered in.
     pub min: IVec2,
@@ -582,6 +587,7 @@ impl Input {
 }
 
 /// A dungeon level the player has left, kept as it was for their return.
+#[derive(Serialize, Deserialize)]
 struct Level {
     map: Map,
     /// Its monsters (never the player).
@@ -600,12 +606,17 @@ pub enum Arrival {
     Rope,
 }
 
+#[derive(Serialize, Deserialize)]
 pub struct Message {
     pub text: String,
+    #[serde(with = "crate::save::color")]
     pub color: Color,
     pub age: f32,
 }
 
+/// Everything about a run that a save keeps. Fields marked `skip` are fleeting
+/// (effects, sounds, an open conversation) and start empty when a run is loaded.
+#[derive(Serialize, Deserialize)]
 pub struct Game {
     rng: Rng,
     pub map: Map,
@@ -613,11 +624,15 @@ pub struct Game {
     /// Index 0 is always the player.
     pub actors: Vec<Actor>,
     pub items: Vec<Item>,
+    #[serde(skip)]
     pub texts: Vec<FloatText>,
+    #[serde(skip)]
     pub particles: Vec<Particle>,
     pub messages: Vec<Message>,
     /// Distance-to-player field that monsters descend to chase the player.
+    #[serde(skip)]
     flow: Vec<i32>,
+    #[serde(skip, default = "no_flow")]
     flow_origin: IVec2,
     pub level: i32,
     pub xp: i32,
@@ -642,19 +657,26 @@ pub struct Game {
     /// Drives the townsfolk's wandering, apart from `rng` so that town life
     /// doesn't change how the dungeon generates.
     folk_rng: Rng,
+    #[serde(skip)]
     pub talk: Option<Talk>,
     /// Sounds requested this frame, with a gain (0 to 1). The game never plays
     /// audio itself; the main loop drains this into the audio player.
+    #[serde(skip)]
     pub sounds: Vec<(Sfx, f32)>,
     /// Ignore movement until the keys are released after a conversation, so
     /// a held direction doesn't immediately re-open it.
+    #[serde(skip)]
     hold_after_talk: bool,
     /// Footfalls keep time with the walk rather than with tiles, so diagonal
     /// steps (which take sqrt(2) as long) sound as brisk as straight ones. While
     /// walking, `stride` holds the footfall sound and the time between footfalls,
     /// and `footfall` counts down to the next one.
+    #[serde(skip)]
     stride: Option<(Sfx, f32)>,
+    #[serde(skip)]
     footfall: f32,
+    /// Key of the class being played (see `class::ALL`).
+    class: String,
     /// Equipped gear tiers (0 = starting kit).
     pub weapon: u8,
     pub armor: u8,
@@ -670,20 +692,38 @@ pub struct Game {
     /// The Warden falling, from the killing blow until it is gone.
     pub fall: Option<Fall>,
     /// The last story banner put up.
+    #[serde(skip)]
     pub banner: Option<Banner>,
     /// The town is regenerated from this seed on every visit so it stays the same.
     town_seed: u64,
     /// Dungeon levels visited this run, by depth, as they were left. Each is
     /// generated once and kept, so returning finds it as it was.
-    levels: HashMap<i32, Level>,
+    levels: BTreeMap<i32, Level>,
+    /// Set on arriving somewhere new (another level, the belfry): a good moment to
+    /// save. The main loop clears it.
+    #[serde(skip)]
+    pub checkpoint: bool,
+}
+
+/// `Game::flow_origin` before any flow field has been worked out.
+fn no_flow() -> IVec2 {
+    ivec2(-1, -1)
 }
 
 impl Game {
     pub fn new(seed: u64) -> Self {
+        Self::with_class(seed, class::DEFAULT)
+    }
+
+    /// A new run, as `class` with its starting template.
+    pub fn with_class(seed: u64, class: &Class) -> Self {
         let mut rng = Rng::new(seed);
         let town_seed = rng.next_u64();
         let map = map::generate(0, &mut Rng::new(town_seed));
-        let player = Actor::new(Kind::Player, map.start, 1);
+        let mut player = Actor::new(Kind::Player, map.start, 1);
+        player.hp = class.start.hp;
+        player.max_hp = class.start.hp;
+        player.atk = class.start.atk;
         let camera = map.start.as_vec2();
         let sign = Sign::place(&map, map.start, lore::level_sign(0, map.theme.name()));
         let mut game = Self {
@@ -696,11 +736,11 @@ impl Game {
             particles: Vec::new(),
             messages: Vec::new(),
             flow: Vec::new(),
-            flow_origin: ivec2(-1, -1),
+            flow_origin: no_flow(),
             level: 1,
             xp: 0,
-            gold: STARTING_GOLD,
-            potions: 1,
+            gold: class.start.gold,
+            potions: class.start.potions,
             drinking: 0.0,
             kills: 0,
             dead: false,
@@ -718,8 +758,9 @@ impl Game {
             hold_after_talk: false,
             stride: None,
             footfall: 0.0,
-            weapon: 0,
-            armor: 0,
+            class: class.id.to_string(),
+            weapon: class.start.weapon,
+            armor: class.start.armor,
             deepest: 0,
             town_visits: 0,
             milestones: Vec::new(),
@@ -728,7 +769,8 @@ impl Game {
             fall: None,
             banner: None,
             town_seed,
-            levels: HashMap::new(),
+            levels: BTreeMap::new(),
+            checkpoint: false,
         };
         game.enter_level(0, Arrival::Ladder);
         game.log("Welcome to Hollowmere. The abbey stair to the north leads down.", GOLD);
@@ -737,6 +779,22 @@ impl Game {
 
     pub fn player(&self) -> &Actor {
         &self.actors[0]
+    }
+
+    /// Whether a loaded run is whole: the player first among the actors, standing on
+    /// the map, and every map's layers the right size. A save that isn't is refused.
+    pub fn is_consistent(&self) -> bool {
+        let whole = |m: &Map| {
+            let n = (m.w.max(0) * m.h.max(0)) as usize;
+            n > 0 && [m.tiles.len(), m.variant.len(), m.explored.len(), m.visible.len(), m.decor.len()] == [n; 5]
+        };
+        let player = self.actors.first().is_some_and(|p| p.kind == Kind::Player);
+        player
+            && self.actors[1..].iter().all(|a| a.kind != Kind::Player)
+            && whole(&self.map)
+            && self.map.in_bounds(self.player().pos)
+            && self.levels.values().all(|l| whole(&l.map))
+            && self.ground_floor.as_ref().is_none_or(|b| whole(&b.map))
     }
 
     pub fn xp_next(&self) -> i32 {
@@ -775,7 +833,17 @@ impl Game {
 
     /// Starts a fresh run, seeded from this one.
     pub fn restart(&mut self) {
-        *self = Game::new(self.rng.next_u64());
+        *self = Game::with_class(self.rng.next_u64(), self.class());
+    }
+
+    /// Starts a fresh run as `class`.
+    pub fn restart_as(&mut self, class: &Class) {
+        *self = Game::with_class(self.rng.next_u64(), class);
+    }
+
+    /// The class being played.
+    pub fn class(&self) -> &'static Class {
+        class::by_id(&self.class).unwrap_or(class::DEFAULT)
     }
 
     // ---------------------------------------------------------------- levels
@@ -930,6 +998,7 @@ impl Game {
         self.sign = Sign::place(&self.map, at, lines);
         self.level_start = self.time;
         self.refresh_view();
+        self.checkpoint = true;
     }
 
     /// Monsters on a level the player returns to pick up where they were left,
@@ -1376,6 +1445,7 @@ impl Game {
             level_start: std::mem::replace(&mut self.level_start, self.time),
         });
         self.arrive(at);
+        self.checkpoint = true;
         self.sound(Sfx::Stairs);
         self.log("You climb up into the belfry, where the great bell hangs from its beam.", GOLD);
     }
@@ -1389,6 +1459,7 @@ impl Game {
         self.sign = below.sign;
         self.level_start = below.level_start;
         self.arrive(self.map.tower);
+        self.checkpoint = true;
         self.sound(Sfx::Stairs);
         self.log("You climb back down the tower.", GOLD);
     }
@@ -1869,10 +1940,12 @@ impl Game {
         while self.xp >= self.xp_next() {
             self.xp -= self.xp_next();
             self.level += 1;
+            let grow = &self.class().start;
+            let (hp, atk) = (grow.hp_per_level, grow.atk_per_level);
             let p = &mut self.actors[0];
-            p.max_hp += LEVEL_HP;
+            p.max_hp += hp;
             p.hp = p.max_hp;
-            p.atk = (p.atk.0 + LEVEL_ATK, p.atk.1 + LEVEL_ATK);
+            p.atk = (p.atk.0 + atk, p.atk.1 + atk);
             let at = p.draw;
             self.float_text(at - vec2(0.0, 0.4), format!("LEVEL {}", self.level), GOLD);
             // An even ring of rising sparks; no dice, so it leaves the run's rolls alone.
@@ -1884,7 +1957,7 @@ impl Game {
             self.level_up_at = Some(self.time);
             self.shake = self.shake.max(0.12);
             self.sound(Sfx::LevelUp);
-            self.log(format!("You reach level {}! +{LEVEL_HP} health, +{LEVEL_ATK} attack.", self.level), GOLD);
+            self.log(format!("You reach level {}! +{hp} health, +{atk} attack.", self.level), GOLD);
         }
     }
 
@@ -1963,6 +2036,12 @@ impl Game {
     }
 
     /// Steps onto the clapper where it lies (for `--fall --take` screenshots).
+    /// Ends the run where the player stands (the `--die` dev flag).
+    pub fn die(&mut self) {
+        self.actors[0].hp = 0;
+        self.kill(0);
+    }
+
     pub fn take_clapper_for_screenshot(&mut self) {
         if let Some(at) = self.items.iter().find(|it| it.kind == ItemKind::Clapper).map(|it| it.pos) {
             self.arrive(at);
@@ -2443,6 +2522,25 @@ mod tests {
     }
 
     #[test]
+    fn a_run_starts_from_its_class_template() {
+        let c = class::DEFAULT;
+        let g = Game::new(4);
+        let p = g.player();
+        assert_eq!((p.hp, p.max_hp, p.atk), (c.start.hp, c.start.hp, c.start.atk));
+        assert_eq!(
+            (g.gold, g.potions, g.weapon, g.armor),
+            (c.start.gold, c.start.potions, c.start.weapon, c.start.armor)
+        );
+        assert_eq!(g.class().id, c.id);
+        // Restarting keeps the class, and a saved run remembers it.
+        let mut g = crate::save::from_json(&crate::save::to_json(&g)).expect("loads");
+        g.restart();
+        assert_eq!(g.class().id, c.id);
+        g.restart_as(c);
+        assert_eq!(g.player().max_hp, c.start.hp);
+    }
+
+    #[test]
     fn walking_strides_on_alternate_legs_and_stands_at_rest() {
         let mut g = duel(Kind::Slime, 4);
         g.actors.truncate(1);
@@ -2895,7 +2993,7 @@ mod tests {
         let mut g = Game::new(3);
         assert_eq!(g.stock(Ware::Gear(2)), Stock::Locked("Iron Sword"));
         assert!(g.buy(Ware::Gear(0)).is_ok());
-        assert_eq!((g.weapon, g.gold), (1, STARTING_GOLD - 30));
+        assert_eq!((g.weapon, g.gold), (1, class::DEFAULT.start.gold - 30));
         assert_eq!(g.stock(Ware::Gear(0)), Stock::Owned);
         assert_eq!(g.stock(Ware::Gear(2)), Stock::TooDear);
         g.gold = 500;
@@ -3538,6 +3636,10 @@ mod tests {
                 }
                 if frame % 1500 == 1499 && !g.dead {
                     g.descend();
+                }
+                // Suspend and resume the run now and then: it must carry on from any moment.
+                if frame % 1000 == 999 {
+                    g = crate::save::from_json(&crate::save::to_json(&g)).expect("a saved run loads");
                 }
                 let hp = g.actors[0].hp;
                 g.update(DT, &input);

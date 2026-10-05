@@ -1,0 +1,207 @@
+//! Saving a run between sessions. The run is written on Save & Quit, on closing
+//! the window, and whenever the player arrives somewhere new; dying deletes it,
+//! so a run can be suspended but never replayed from an earlier point.
+//!
+//! The save is JSON in the per-user data directory. A save the current build
+//! can't read (from an older version, or damaged) is set aside rather than
+//! crashing the game.
+
+use crate::game::Game;
+use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
+
+/// Bump when a change would make older saves load wrongly rather than fail to
+/// load; saves of any other version are discarded.
+const VERSION: u32 = 1;
+
+const FILE_NAME: &str = "save.json";
+
+#[derive(Serialize)]
+struct Out<'a> {
+    version: u32,
+    game: &'a Game,
+}
+
+#[derive(Deserialize)]
+struct Header {
+    version: u32,
+}
+
+#[derive(Deserialize)]
+struct In {
+    game: Game,
+}
+
+pub fn to_json(game: &Game) -> String {
+    serde_json::to_string(&Out { version: VERSION, game }).expect("a run always serializes")
+}
+
+/// Reads a run back, or says why it can't be.
+pub fn from_json(json: &str) -> Result<Game, String> {
+    let header: Header = serde_json::from_str(json).map_err(|e| e.to_string())?;
+    if header.version != VERSION {
+        return Err(format!("save format {} (this build reads {VERSION})", header.version));
+    }
+    let run: In = serde_json::from_str(json).map_err(|e| e.to_string())?;
+    if !run.game.is_consistent() {
+        return Err("the saved run doesn't hold together".to_string());
+    }
+    Ok(run.game)
+}
+
+/// What was found where the save should be.
+pub enum Load {
+    Nothing,
+    Run(Box<Game>),
+    /// There was a save, but it couldn't be read and has been removed; the
+    /// reason is for the player.
+    Discarded(String),
+}
+
+pub struct SaveFile {
+    path: PathBuf,
+}
+
+impl SaveFile {
+    /// The save at `path`, or in the per-user data directory if `None`.
+    pub fn new(path: Option<String>) -> Self {
+        Self { path: path.map(PathBuf::from).unwrap_or_else(|| data_dir().join(FILE_NAME)) }
+    }
+
+    pub fn load(&self) -> Load {
+        let Ok(json) = std::fs::read_to_string(&self.path) else { return Load::Nothing };
+        match from_json(&json) {
+            Ok(game) => Load::Run(Box::new(game)),
+            Err(why) => {
+                eprintln!("Discarding unreadable save {}: {why}", self.path.display());
+                self.delete();
+                Load::Discarded("Your saved run was from an older version and couldn't be resumed.".to_string())
+            }
+        }
+    }
+
+    /// Writes the run, replacing any earlier save only once the new one is complete.
+    pub fn write(&self, game: &Game) -> std::io::Result<()> {
+        if let Some(dir) = self.path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        let partial = self.path.with_extension("json.part");
+        std::fs::write(&partial, to_json(game))?;
+        std::fs::rename(&partial, &self.path)
+    }
+
+    pub fn delete(&self) {
+        let _ = std::fs::remove_file(&self.path);
+    }
+}
+
+/// Where per-user game data lives on this platform.
+fn data_dir() -> PathBuf {
+    let env = |key: &str| std::env::var_os(key).filter(|v| !v.is_empty()).map(PathBuf::from);
+    let base = if cfg!(windows) {
+        env("APPDATA")
+    } else if cfg!(target_os = "macos") {
+        env("HOME").map(|h| h.join("Library/Application Support"))
+    } else {
+        env("XDG_DATA_HOME").or_else(|| env("HOME").map(|h| h.join(".local/share")))
+    };
+    let name = if cfg!(any(windows, target_os = "macos")) { "Rusty Rogues" } else { "rusty-rogues" };
+    base.map_or_else(|| PathBuf::from("."), |b| b.join(name))
+}
+
+/// Saves colours as `[r, g, b, a]`, for `#[serde(with = "crate::save::color")]`.
+pub mod color {
+    use macroquad::color::Color;
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    pub fn serialize<S: Serializer>(c: &Color, s: S) -> Result<S::Ok, S::Error> {
+        [c.r, c.g, c.b, c.a].serialize(s)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Color, D::Error> {
+        let [r, g, b, a] = <[f32; 4]>::deserialize(d)?;
+        Ok(Color::new(r, g, b, a))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::game::Input;
+    use macroquad::prelude::ivec2;
+
+    /// A run some way in: a few levels deep, having been back up one, with
+    /// monsters roused and time passed.
+    fn run_in_progress() -> Game {
+        let mut g = Game::new(11);
+        g.descend();
+        g.descend();
+        g.descend();
+        g.ascend();
+        let input = Input { dir: ivec2(1, 0), ..Default::default() };
+        for _ in 0..120 {
+            g.update(1.0 / 60.0, &input);
+        }
+        g
+    }
+
+    #[test]
+    fn a_saved_run_loads_exactly_as_it_was() {
+        let g = run_in_progress();
+        let json = to_json(&g);
+        let loaded = from_json(&json).expect("loads");
+        assert_eq!(to_json(&loaded), json, "nothing kept is lost or changed on the way through");
+        assert_eq!((loaded.depth, loaded.player().pos, loaded.gold), (g.depth, g.player().pos, g.gold));
+    }
+
+    #[test]
+    fn a_loaded_run_plays_on() {
+        let mut g = from_json(&to_json(&run_in_progress())).expect("loads");
+        let input = Input { dir: ivec2(0, 1), ..Default::default() };
+        for _ in 0..300 {
+            g.update(1.0 / 60.0, &input);
+        }
+        g.descend();
+        g.climb_rope();
+        assert_eq!(g.depth, 0);
+    }
+
+    #[test]
+    fn the_belfry_and_the_town_below_it_are_kept() {
+        let mut g = Game::new(5);
+        g.climb_tower();
+        let mut loaded = from_json(&to_json(&g)).expect("loads");
+        assert!(loaded.in_belfry());
+        loaded.leave_belfry();
+        assert_eq!(loaded.player().pos, loaded.map.tower);
+    }
+
+    #[test]
+    fn saves_of_another_version_or_garbled_ones_are_refused() {
+        let json = to_json(&Game::new(3));
+        let older = json.replacen(&format!("\"version\":{VERSION}"), "\"version\":0", 1);
+        assert!(from_json(&older).is_err());
+        assert!(from_json(&json[..json.len() / 2]).is_err());
+        // A field this build expects has gone missing, as when a newer build added it.
+        assert!(from_json(&json.replacen("\"gold\":", "\"coins\":", 1)).is_err());
+    }
+
+    #[test]
+    fn the_save_file_is_written_read_and_deleted() {
+        let dir = std::env::temp_dir().join(format!("rusty-rogues-save-test-{}", std::process::id()));
+        let file = SaveFile::new(Some(dir.join("nested/save.json").to_string_lossy().into_owned()));
+        assert!(matches!(file.load(), Load::Nothing));
+        let g = run_in_progress();
+        file.write(&g).expect("writes");
+        assert!(file.path.exists());
+        let Load::Run(loaded) = file.load() else { panic!("loads") };
+        assert_eq!(to_json(&loaded), to_json(&g));
+        file.delete();
+        assert!(!file.path.exists());
+
+        std::fs::write(&file.path, "{\"version\":0}").unwrap();
+        assert!(matches!(file.load(), Load::Discarded(_)));
+        assert!(!file.path.exists(), "an unreadable save is set aside");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
