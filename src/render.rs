@@ -4,7 +4,7 @@ use crate::game::{
     CHAIN_WINDUP, Game, ItemKind, Kind, SIGN_BODY, SIGN_BODY_LINE, SIGN_TITLE, SIGN_TITLE_LINE, TEXT_LIFE,
 };
 use crate::lore;
-use crate::map::{Theme, Tile};
+use crate::map::{Decor, Theme, Tile};
 use crate::menu::Settings;
 use crate::post::{self, Lens, Post};
 use crate::tileset::{self as ts, TILE, Tileset};
@@ -304,9 +304,22 @@ fn draw_terrain(g: &Game, tiles: &Tileset, v: &View, pal: &Palette) {
                 if g.depth == 0 && !g.in_belfry() && p == map.shop_sign {
                     tiles.draw(ts::SHOP_SIGN, s.x, s.y, v.zoom, tint, false);
                 }
+                let face = matches!(base, ts::WALL_FACE_BRICK | ts::WALL_FACE_ROCK);
+                match map.decor[i] {
+                    Decor::Banner if face => tiles.draw(ts::BANNER, s.x, s.y, v.zoom, tint, false),
+                    Decor::Shelf if face => tiles.draw(ts::SHELF, s.x, s.y, v.zoom, tint, false),
+                    _ => {}
+                }
             } else {
+                let floor = map.tiles[i] == Tile::Floor;
+                // Rugs and slabs lie flat, so wall shadows fall across them.
+                match map.decor[i] {
+                    Decor::Rug if floor => tiles.draw(ts::RUG, s.x, s.y, v.zoom, tint, false),
+                    Decor::Slab if floor => tiles.draw(ts::SLAB, s.x, s.y, v.zoom, tint, false),
+                    _ => {}
+                }
                 draw_wall_shade(g, p, s, v);
-                if map.tiles[i] == Tile::Floor {
+                if floor {
                     draw_decor(g, p, s, v, tiles, tint, map.visible[i]);
                 }
             }
@@ -378,9 +391,10 @@ fn draw_wall_shade(g: &Game, p: IVec2, s: Vec2, v: &View) {
     }
 }
 
-/// Small things lying on the floor: scattered bones in the crypts (heaped in
-/// the ossuary), and in the Black Hollows, cracks that glow from below whether
-/// or not the torch is near. Each is a sprite nudged a little off centre.
+/// Small things lying on the floor: a room's furnishings (see `map::Decor`),
+/// otherwise scattered bones in the crypts (heaped in the ossuary), and in the
+/// Black Hollows, cracks that glow from below whether or not the torch is near.
+/// Loose things are nudged a little off centre.
 fn draw_decor(g: &Game, p: IVec2, s: Vec2, v: &View, tiles: &Tileset, tint: Color, visible: bool) {
     let h = hash(p, 0x0DD5);
     // One sheet pixel is half a world unit; shift by up to one of them each way,
@@ -388,6 +402,30 @@ fn draw_decor(g: &Game, p: IVec2, s: Vec2, v: &View, tiles: &Tileset, tint: Colo
     let nudge = |bits: u32| (((h >> bits) % 3) as f32 - 1.0) * 0.5 * v.zoom;
     let (x, y) = (s.x + nudge(8), s.y + nudge(11));
     let flip = (h >> 6).is_multiple_of(2);
+    match g.map.decor(p) {
+        Decor::Candles => {
+            // Candlelight shows even beyond the torch, flickering a little.
+            let f = 0.85 + 0.15 * (g.time * 9.0 + (h % 31) as f32).sin();
+            let lit = if visible { f } else { 0.5 * f };
+            let c = Color::new(tint.r.max(lit), tint.g.max(lit * 0.9), tint.b.max(lit * 0.75), 1.0);
+            tiles.draw(ts::CANDLES, s.x, s.y, v.zoom, c, flip);
+            return;
+        }
+        Decor::Cobweb { right } => {
+            tiles.draw(ts::COBWEB, s.x, s.y, v.zoom, tint, right);
+            return;
+        }
+        Decor::Rubble => {
+            tiles.draw(ts::RUBBLE, x, y, v.zoom, tint, flip);
+            return;
+        }
+        Decor::Mushrooms => {
+            tiles.draw(ts::MUSHROOMS, x, y, v.zoom, tint, flip);
+            return;
+        }
+        Decor::Rug | Decor::Slab => return,
+        Decor::None | Decor::Banner | Decor::Shelf => {}
+    }
     let bone_odds = match g.map.theme {
         Theme::Crypt => 40,
         Theme::Ossuary => 5,

@@ -8,7 +8,8 @@
 
 use crate::rng::Rng;
 use macroquad::prelude::{IVec2, Rect, ivec2, vec2};
-use std::collections::VecDeque;
+use std::cmp::Reverse;
+use std::collections::{BinaryHeap, VecDeque};
 
 pub const MAP_W: i32 = 72;
 /// The deepest level of worked stone; every level below it is natural cave.
@@ -66,6 +67,28 @@ impl Tile {
     pub fn opaque(self) -> bool {
         matches!(self, Tile::Wall | Tile::Door)
     }
+}
+
+/// Furnishings drawn over a tile, there only to set rooms apart: none of them
+/// is in the way. Floor decor lies on `Tile::Floor`; `Banner` and `Shelf` hang
+/// on the face of a wall above a room.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Decor {
+    None,
+    /// A grave slab set into the floor.
+    Slab,
+    Candles,
+    /// Cobwebs in a room's top corner, mirrored for the right-hand one.
+    Cobweb {
+        right: bool,
+    },
+    Rubble,
+    /// A worn runner down the middle of a cellar hall.
+    Rug,
+    Mushrooms,
+    Banner,
+    /// A shelf of skulls cut into the wall.
+    Shelf,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -150,6 +173,12 @@ pub struct Map {
     /// The last crypt level only: the Warden's hall, as (min corner, size), an
     /// open room around the stair down where the Warden is met.
     pub hall: Option<(IVec2, IVec2)>,
+    /// Worked-stone levels only: the rooms, as (min corner, size).
+    pub rooms: Vec<(IVec2, IVec2)>,
+    /// Monster closets, as (min corner, size): small dead-end chambers behind a
+    /// one-tile mouth where a pack lies in wait (see `Game::populate`).
+    pub closets: Vec<(IVec2, IVec2)>,
+    pub decor: Vec<Decor>,
 }
 
 impl Map {
@@ -178,6 +207,9 @@ impl Map {
             pasture: IVec2::ZERO,
             well: IVec2::ZERO,
             hall: None,
+            rooms: Vec::new(),
+            closets: Vec::new(),
+            decor: vec![Decor::None; n],
         }
     }
 
@@ -207,6 +239,15 @@ impl Map {
     /// Whether `p` lies in the Warden's hall.
     pub fn in_hall(&self, p: IVec2) -> bool {
         self.hall.is_some_and(|(min, size)| p.cmpge(min).all() && p.cmplt(min + size).all())
+    }
+
+    /// Whether `p` lies in a monster closet.
+    pub fn in_closet(&self, p: IVec2) -> bool {
+        self.closets.iter().any(|&(min, size)| p.cmpge(min).all() && p.cmplt(min + size).all())
+    }
+
+    pub fn decor(&self, p: IVec2) -> Decor {
+        if self.in_bounds(p) { self.decor[self.idx(p)] } else { Decor::None }
     }
 
     pub fn is_visible(&self, p: IVec2) -> bool {
@@ -328,6 +369,14 @@ pub fn generate(depth: i32, rng: &mut Rng) -> Map {
     map.set(map.start, Tile::StairsUp);
     map.rope = rope_spot(&map, &dist);
     map.set(map.rope, Tile::Rope);
+    // Now and then a pack lies in wait in a closet off the beaten path.
+    if rng.chance(CLOSET_CHANCE) {
+        closet(&mut map, rng, &dist);
+        if rng.chance(0.25) {
+            closet(&mut map, rng, &dist);
+        }
+    }
+    furnish(&mut map, rng);
 
     for v in map.variant.iter_mut() {
         *v = rng.range(0, 4) as u8;
@@ -526,7 +575,8 @@ struct Rooms {
     winding: bool,
 }
 
-/// Rooms joined in sequence by corridors, plus a few extra links for loops.
+/// Rooms first, then corridors: each room is joined to the nearest room
+/// already linked, and a few extra links between near neighbours make loops.
 /// Returns the rooms as (min corner, size); the player starts in the first.
 fn rooms_and_corridors(rng: &mut Rng, theme: Theme, spec: &Rooms) -> (Map, Vec<(IVec2, IVec2)>) {
     let mut m = Map::filled(theme);
@@ -549,20 +599,38 @@ fn rooms_and_corridors(rng: &mut Rng, theme: Theme, spec: &Rooms) -> (Map, Vec<(
                 m.set(ivec2(x, y), Tile::Floor);
             }
         }
-        if let Some(&(pm, ps)) = rooms.last() {
-            corridor(&mut m, rng, pm + ps / 2, min + size / 2, spec.winding);
-        }
         rooms.push((min, size));
     }
 
-    // A few extra connections so the layout has loops.
+    let centre = |r: (IVec2, IVec2)| r.0 + r.1 / 2;
+    let gap = |a: (IVec2, IVec2), b: (IVec2, IVec2)| (centre(a) - centre(b)).abs().element_sum();
+    let mut linked = vec![0];
+    let mut links: Vec<(usize, usize)> = Vec::new();
+    while linked.len() < rooms.len() {
+        let (from, to) = linked
+            .iter()
+            .flat_map(|&i| (0..rooms.len()).filter(|j| !linked.contains(j)).map(move |j| (i, j)))
+            .min_by_key(|&(i, j)| gap(rooms[i], rooms[j]))
+            .expect("an unlinked room");
+        corridor(&mut m, rng, centre(rooms[from]), centre(rooms[to]), spec.winding);
+        links.push((from, to));
+        linked.push(to);
+    }
+    // A few loops, each between a room and one of its nearer neighbours that
+    // it isn't already joined to.
     for _ in 0..3 {
-        let a = rooms[rng.range(0, rooms.len() as i32) as usize];
-        let b = rooms[rng.range(0, rooms.len() as i32) as usize];
-        corridor(&mut m, rng, a.0 + a.1 / 2, b.0 + b.1 / 2, spec.winding);
+        let a = rng.range(0, rooms.len() as i32) as usize;
+        let mut near: Vec<usize> =
+            (0..rooms.len()).filter(|&b| b != a && !links.contains(&(a, b)) && !links.contains(&(b, a))).collect();
+        near.sort_by_key(|&b| gap(rooms[a], rooms[b]));
+        if let Some(&b) = near.get(rng.range(0, 3) as usize) {
+            corridor(&mut m, rng, centre(rooms[a]), centre(rooms[b]), spec.winding);
+            links.push((a, b));
+        }
     }
 
-    m.start = rooms[0].0 + rooms[0].1 / 2;
+    m.start = centre(rooms[0]);
+    m.rooms = rooms.clone();
     (m, rooms)
 }
 
@@ -634,13 +702,22 @@ pub const HALL_SIZE: IVec2 = IVec2::new(15, 11);
 /// in open floor, to duck behind. The stair moves to the far side of the hall.
 fn warden_hall(m: &mut Map) {
     let size = HALL_SIZE;
-    let min = (m.exit - size / 2).clamp(ivec2(1, 1), ivec2(m.w - 1, m.h - 1) - size);
-    // Never swallow the arrival point: the hall is somewhere to walk into.
-    let max = min + size - 1;
-    let s = m.start;
-    if s.x >= min.x - 1 && s.x <= max.x + 1 && s.y >= min.y - 1 && s.y <= max.y + 1 {
+    // Centred on the stair if it can be, but never swallowing the arrival
+    // point: the hall is somewhere to walk into. Failing that, shift it off.
+    let centred = (m.exit - size / 2).clamp(ivec2(1, 1), ivec2(m.w - 1, m.h - 1) - size);
+    let (s, exit, edge) = (m.start, m.exit, ivec2(m.w - 1, m.h - 1));
+    let Some(min) = (0..size.y)
+        .flat_map(|y| (0..size.x).map(move |x| exit - ivec2(x, y)))
+        .filter(|&min| min.cmpge(ivec2(1, 1)).all() && (min + size).cmple(edge).all())
+        .filter(|&min| {
+            let max = min + size - 1;
+            s.x < min.x - 1 || s.x > max.x + 1 || s.y < min.y - 1 || s.y > max.y + 1
+        })
+        .min_by_key(|&min| (min - centred).length_squared())
+    else {
         return;
-    }
+    };
+    let max = min + size - 1;
     for y in min.y..min.y + size.y {
         for x in min.x..min.x + size.x {
             m.set(ivec2(x, y), Tile::Floor);
@@ -659,6 +736,161 @@ fn warden_hall(m: &mut Map) {
         .max_by_key(|&p| dist[m.idx(p)])
         .unwrap_or(m.exit);
     m.hall = Some((min, size));
+}
+
+/// Share of dungeon levels with a monster closet (a few of those get two).
+const CLOSET_CHANCE: f32 = 0.35;
+/// A closet's mouth is at least this many steps from the arrival point.
+const CLOSET_MIN_DIST: i32 = 14;
+
+/// Cuts a monster closet into solid rock beside open floor: a chamber of two or
+/// three tiles each way behind a one-tile mouth, out of sight until the player
+/// stands in the doorway. Gives up quietly if no spot fits.
+fn closet(m: &mut Map, rng: &mut Rng, dist: &[i32]) {
+    for _ in 0..400 {
+        let Some(at) = m.random_tile(rng, |t| t == Tile::Floor) else {
+            return;
+        };
+        if dist[m.idx(at)] < CLOSET_MIN_DIST || m.in_hall(at) || m.in_closet(at) {
+            continue;
+        }
+        let out = DIRS8[rng.range(0, 4) as usize];
+        let side = ivec2(out.y, out.x).abs();
+        let mouth = at + out;
+        let (deep, wide) = (rng.range(2, 4), rng.range(2, 4));
+        let first = mouth + out - side * rng.range(0, wide);
+        let last = first + out * (deep - 1) + side * (wide - 1);
+        let (min, size) = (first.min(last), (first - last).abs() + 1);
+        // Solid rock all round, clear of the map's edge, but for the mouth.
+        let solid = (min.y - 1..=min.y + size.y).all(|y| {
+            (min.x - 1..=min.x + size.x).all(|x| {
+                let q = ivec2(x, y);
+                q == mouth || (q.x > 0 && q.y > 0 && q.x < m.w - 1 && q.y < m.h - 1 && m.tile(q) == Tile::Wall)
+            })
+        });
+        if !solid || m.tile(mouth) != Tile::Wall {
+            continue;
+        }
+        for y in min.y..min.y + size.y {
+            for x in min.x..min.x + size.x {
+                m.set(ivec2(x, y), Tile::Floor);
+            }
+        }
+        m.set(mouth, Tile::Floor);
+        m.closets.push((min, size));
+        return;
+    }
+}
+
+/// How a worked-stone room is furnished.
+#[derive(Clone, Copy)]
+enum Furnishing {
+    Bare,
+    /// A runner down the hall (the undercroft's cellars).
+    Rug,
+    /// Rows of grave slabs.
+    Tomb,
+    /// Candles in the corners under a banner.
+    Shrine,
+    /// Cobwebs and fallen stone: long forgotten.
+    Webbed,
+    /// Shelves of skulls along the wall.
+    Charnel,
+}
+
+/// Dresses each room by theme so rooms read apart, and scatters a little
+/// growth and fallen rock through the caves. Purely for show.
+fn furnish(m: &mut Map, rng: &mut Rng) {
+    use Furnishing::*;
+    if m.theme.is_cave() {
+        let mushrooms = match m.theme {
+            Theme::Caverns => 0.05,
+            Theme::DrownedCaves => 0.02,
+            _ => 0.0,
+        };
+        for i in 0..m.tiles.len() {
+            let p = m.pos(i);
+            let walls = DIRS8.iter().filter(|&&d| m.tile(p + d) == Tile::Wall).count();
+            if m.tiles[i] != Tile::Floor || walls < 3 {
+                continue;
+            }
+            if rng.chance(mushrooms) {
+                m.decor[i] = Decor::Mushrooms;
+            } else if rng.chance(0.025) {
+                m.decor[i] = Decor::Rubble;
+            }
+        }
+        return;
+    }
+    // (style, weight) per theme; the weights needn't sum to anything.
+    let styles: &[(Furnishing, i32)] = match m.theme {
+        Theme::Undercroft => &[(Rug, 4), (Shrine, 2), (Webbed, 2), (Bare, 3)],
+        Theme::Crypt => &[(Tomb, 4), (Shrine, 2), (Webbed, 3), (Bare, 2)],
+        _ => &[(Charnel, 4), (Shrine, 1), (Webbed, 3), (Bare, 2)],
+    };
+    let total: i32 = styles.iter().map(|s| s.1).sum();
+    for (min, size) in m.rooms.clone() {
+        let mut roll = rng.range(0, total);
+        let style = styles.iter().find(|s| {
+            roll -= s.1;
+            roll < 0
+        });
+        let max = min + size - 1;
+        let mid = min + size / 2;
+        match style.map_or(Bare, |s| s.0) {
+            Bare => {}
+            Rug => {
+                for x in min.x + 1..max.x {
+                    put(m, ivec2(x, mid.y), Decor::Rug);
+                }
+            }
+            Tomb => {
+                for y in (min.y + 1..max.y).step_by(2) {
+                    for x in (min.x + 1..max.x).step_by(2) {
+                        put(m, ivec2(x, y), Decor::Slab);
+                    }
+                }
+            }
+            Shrine => {
+                for p in [min, ivec2(max.x, min.y), ivec2(min.x, max.y), max] {
+                    put(m, p, Decor::Candles);
+                }
+                hang(m, ivec2(mid.x, min.y - 1), Decor::Banner);
+                if size.x >= 9 {
+                    hang(m, ivec2(min.x + size.x / 4, min.y - 1), Decor::Banner);
+                    hang(m, ivec2(max.x - size.x / 4, min.y - 1), Decor::Banner);
+                }
+            }
+            Webbed => {
+                put(m, min, Decor::Cobweb { right: false });
+                put(m, ivec2(max.x, min.y), Decor::Cobweb { right: true });
+                for _ in 0..rng.range(2, 5) {
+                    put(m, min + ivec2(rng.range(0, size.x), rng.range(0, size.y)), Decor::Rubble);
+                }
+            }
+            Charnel => {
+                for x in (min.x..=max.x).filter(|x| (x - min.x) % 2 == 1) {
+                    hang(m, ivec2(x, min.y - 1), Decor::Shelf);
+                }
+            }
+        }
+    }
+}
+
+/// Lays floor decor on bare floor outside the Warden's hall.
+fn put(m: &mut Map, p: IVec2, d: Decor) {
+    if m.tile(p) == Tile::Floor && m.decor(p) == Decor::None && !m.in_hall(p) {
+        let i = m.idx(p);
+        m.decor[i] = d;
+    }
+}
+
+/// Hangs wall decor on the face of the wall at `p`, if it is one.
+fn hang(m: &mut Map, p: IVec2, d: Decor) {
+    if m.tile(p) == Tile::Wall && m.tile(p + ivec2(0, 1)) == Tile::Floor && !m.in_hall(p + ivec2(0, 1)) {
+        let i = m.idx(p);
+        m.decor[i] = d;
+    }
 }
 
 /// Scatters moss over a room.
@@ -710,21 +942,71 @@ fn corridor(m: &mut Map, rng: &mut Rng, a: IVec2, b: IVec2, winding: bool) {
     tunnel(m, rng, from, b);
 }
 
-/// L-shaped corridor between two points.
+/// Digs a corridor from `a` to `b` along the cheapest path. Open ground is
+/// cheapest to reuse and fresh rock dearer, while rock beside open ground costs
+/// far more, so a corridor joins or crosses those already dug rather than
+/// running alongside them or along a room's wall. Turns cost a little, so it
+/// runs straight where it can.
 fn tunnel(m: &mut Map, rng: &mut Rng, a: IVec2, b: IVec2) {
-    let corner = if rng.chance(0.5) { ivec2(b.x, a.y) } else { ivec2(a.x, b.y) };
-    for (from, to) in [(a, corner), (corner, b)] {
-        let step = (to - from).signum();
-        let mut p = from;
-        loop {
-            if m.tile(p) == Tile::Wall {
-                m.set(p, Tile::Floor);
+    let open = |p: IVec2| m.tile(p) != Tile::Wall;
+    let cost: Vec<i32> = (0..m.tiles.len())
+        .map(|i| {
+            let p = m.pos(i);
+            if p.x < 1 || p.y < 1 || p.x > m.w - 2 || p.y > m.h - 2 {
+                return i32::MAX;
             }
-            if p == to {
-                break;
+            if open(p) {
+                return 2;
             }
-            p += step;
+            let beside = DIRS8.iter().filter(|&&d| open(p + d)).count() as i32;
+            let near = DIRS8[..4].iter().filter(|&&d| open(p + d * 2)).count() as i32;
+            5 + rng.range(0, 3) + beside * 30 + near * 6
+        })
+        .collect();
+    // Dijkstra over (tile, heading), so turns can be charged for.
+    let node = |p: IVec2, dir: usize| m.idx(p) * 4 + dir;
+    let mut best = vec![i32::MAX; m.tiles.len() * 4];
+    let mut came = vec![usize::MAX; m.tiles.len() * 4];
+    let mut heap = BinaryHeap::new();
+    for dir in 0..4 {
+        best[node(a, dir)] = 0;
+        heap.push(Reverse((0, node(a, dir))));
+    }
+    let mut end = None;
+    while let Some(Reverse((c, n))) = heap.pop() {
+        if c > best[n] {
+            continue;
         }
+        let (p, dir) = (m.pos(n / 4), n % 4);
+        if p == b {
+            end = Some(n);
+            break;
+        }
+        for (next_dir, &d) in DIRS8[..4].iter().enumerate() {
+            let q = p + d;
+            if !m.in_bounds(q) || cost[m.idx(q)] == i32::MAX {
+                continue;
+            }
+            let turn = if next_dir == dir { 0 } else { 4 };
+            let nc = c + cost[m.idx(q)] + turn;
+            let k = node(q, next_dir);
+            if nc < best[k] {
+                best[k] = nc;
+                came[k] = n;
+                heap.push(Reverse((nc, k)));
+            }
+        }
+    }
+    let mut n = end.expect("the map interior is always connected for digging");
+    loop {
+        let p = m.pos(n / 4);
+        if m.tile(p) == Tile::Wall {
+            m.set(p, Tile::Floor);
+        }
+        if came[n] == usize::MAX {
+            break;
+        }
+        n = came[n];
     }
 }
 
@@ -995,6 +1277,97 @@ mod tests {
                 assert_eq!(m.tile(m.rope), Tile::Rope, "seed {seed} depth {depth}: no rope");
                 let steps = m.distances(m.start)[m.idx(m.rope)];
                 assert!((1..=2).contains(&steps), "seed {seed} depth {depth}: rope {steps} steps from the ladder");
+            }
+        }
+    }
+
+    /// 2x2 blocks of open ground outside every room, closet and hall: where two
+    /// corridors run side by side, or one hugs a room's wall.
+    fn side_by_side(m: &Map) -> usize {
+        let inside = |p: IVec2| {
+            m.in_hall(p) || m.in_closet(p) || m.rooms.iter().any(|&(o, s)| p.cmpge(o).all() && p.cmplt(o + s).all())
+        };
+        (0..m.tiles.len())
+            .map(|i| m.pos(i))
+            .filter(|&p| {
+                let block = [p, p + ivec2(1, 0), p + ivec2(0, 1), p + ivec2(1, 1)];
+                block.iter().all(|&q| m.tile(q).walkable()) && !block.iter().any(|&q| inside(q))
+            })
+            .count()
+    }
+
+    #[test]
+    fn corridors_never_run_side_by_side() {
+        let mut total = 0;
+        for seed in 0..40 {
+            for depth in 1..=LAST_CRYPT {
+                let m = generate(depth, &mut Rng::new(seed));
+                total += side_by_side(&m);
+            }
+        }
+        // Only the odd junction of a winding ossuary passage (main had over 10,000).
+        assert!(total <= 50, "{total} side-by-side corridor blocks over 200 crypt levels");
+    }
+
+    #[test]
+    fn some_levels_have_a_monster_closet_behind_a_narrow_mouth() {
+        let mut levels = 0;
+        let mut with = 0;
+        for seed in 0..40 {
+            for depth in 1..=12 {
+                let m = generate(depth, &mut Rng::new(seed * 100 + depth as u64));
+                levels += 1;
+                with += !m.closets.is_empty() as i32;
+                let dist = m.distances(m.start);
+                for &(min, size) in &m.closets {
+                    assert!(size.cmpge(ivec2(2, 2)).all() && size.cmple(ivec2(3, 3)).all(), "closet of {size}");
+                    // Every tile inside is open and reachable; exactly one tile
+                    // of the ring around it is open: the mouth.
+                    let ring: Vec<IVec2> = (min.y - 1..=min.y + size.y)
+                        .flat_map(|y| (min.x - 1..=min.x + size.x).map(move |x| ivec2(x, y)))
+                        .filter(|&p| !(p.cmpge(min).all() && p.cmplt(min + size).all()))
+                        .collect();
+                    let mouths: Vec<&IVec2> = ring.iter().filter(|&&p| m.tile(p).walkable()).collect();
+                    assert_eq!(mouths.len(), 1, "seed {seed} depth {depth}: closet mouths {mouths:?}");
+                    assert!(dist[m.idx(*mouths[0])] >= CLOSET_MIN_DIST, "seed {seed} depth {depth}: closet too near");
+                    assert!(!m.in_hall(*mouths[0] + ivec2(1, 0)) || !m.in_hall(*mouths[0] - ivec2(1, 0)));
+                }
+            }
+        }
+        let share = with as f32 / levels as f32;
+        assert!((0.15..=0.5).contains(&share), "{share:.2} of levels have a closet");
+    }
+
+    #[test]
+    fn crypt_rooms_are_furnished_and_decor_sits_where_it_belongs() {
+        for seed in 0..20 {
+            for depth in 1..=10 {
+                let m = generate(depth, &mut Rng::new(seed));
+                for (i, &d) in m.decor.iter().enumerate() {
+                    let p = m.pos(i);
+                    match d {
+                        Decor::None => {}
+                        Decor::Banner | Decor::Shelf => {
+                            assert_eq!(m.tiles[i], Tile::Wall);
+                            assert!(m.tile(p + ivec2(0, 1)).walkable(), "seed {seed} depth {depth}: wall decor at {p}");
+                        }
+                        _ => assert_eq!(m.tiles[i], Tile::Floor, "seed {seed} depth {depth}: decor at {p}"),
+                    }
+                }
+                let furnished = m
+                    .rooms
+                    .iter()
+                    .filter(|&&(min, size)| {
+                        (min.y - 1..min.y + size.y)
+                            .flat_map(|y| (min.x..min.x + size.x).map(move |x| ivec2(x, y)))
+                            .any(|p| m.decor(p) != Decor::None)
+                    })
+                    .count();
+                if depth <= LAST_CRYPT {
+                    assert!(furnished * 2 >= m.rooms.len(), "seed {seed} depth {depth}: {furnished} furnished rooms");
+                } else {
+                    assert!(m.rooms.is_empty());
+                }
             }
         }
     }

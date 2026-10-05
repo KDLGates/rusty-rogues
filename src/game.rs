@@ -203,6 +203,8 @@ pub struct Actor {
     pub cooldown: f32,
     pub alive: bool,
     pub alert: bool,
+    /// Lies in wait in a monster closet, not wandering, until roused.
+    lurking: bool,
     /// Seconds since an alert monster last saw the player.
     lost: f32,
     /// Remaining time of the red hit flash.
@@ -244,6 +246,7 @@ impl Actor {
             cooldown: if kind == Kind::Player { 0.0 } else { 0.5 },
             alive: true,
             alert: false,
+            lurking: false,
             lost: 0.0,
             flash: 0.0,
             bump: Vec2::ZERO,
@@ -952,6 +955,24 @@ impl Game {
         }
     }
 
+    /// Goes down to the first level with a monster closet and stands in its
+    /// mouth, face to face with the pack (for `--closet` screenshots).
+    pub fn peek_into_closet(&mut self) {
+        while self.map.closets.is_empty() && self.depth < 12 {
+            self.descend();
+        }
+        let Some(&(min, size)) = self.map.closets.first() else { return };
+        let ring = (min.y - 1..=min.y + size.y).flat_map(|y| (min.x - 1..=min.x + size.x).map(move |x| ivec2(x, y)));
+        let mouth = ring.filter(|&p| !self.map.in_closet(p)).find(|&p| self.map.tile(p).walkable());
+        if let Some(p) = mouth {
+            let player = &mut self.actors[0];
+            player.pos = p;
+            player.draw = p.as_vec2();
+            self.camera = p.as_vec2();
+            self.refresh_view();
+        }
+    }
+
     pub fn warden_alive(&self) -> bool {
         self.actors.iter().any(|a| a.alive && a.kind == Kind::Warden)
     }
@@ -983,6 +1004,22 @@ impl Game {
         }
         let to_exit = self.map.distances(self.map.exit);
         let monsters = ((4 + self.depth * 2) * 4 / 3).min(40);
+        // Each closet packs in a few more monsters, all of one kind, with a
+        // little gold they were sitting on.
+        for (min, size) in self.map.closets.clone() {
+            let kind = self.pick_monster();
+            let mut spots: Vec<IVec2> = (0..size.y).flat_map(|y| (0..size.x).map(move |x| min + ivec2(x, y))).collect();
+            let pack = size.x * size.y / 2 + 1;
+            for _ in 0..pack {
+                let p = spots.swap_remove(self.rng.range(0, spots.len() as i32) as usize);
+                let mut a = Actor::new(kind, p, self.depth);
+                a.lurking = true;
+                self.actors.push(a);
+            }
+            let pos = spots[self.rng.range(0, spots.len() as i32) as usize];
+            let amount = self.rng.range(5, 15) + self.depth * 4;
+            self.items.push(Item { kind: ItemKind::Gold(amount), pos });
+        }
         for n in 0..monsters {
             // Some keep watch near the way down, so it can't be reached unopposed.
             let guard = n < monsters / GUARD_SHARE;
@@ -1033,6 +1070,7 @@ impl Game {
             if d != i32::MAX
                 && d >= min_dist
                 && !matches!(tile, Tile::Stairs | Tile::StairsUp | Tile::Rope)
+                && !self.map.in_closet(p)
                 && self.occupant(p).is_none()
                 && !self.items.iter().any(|it| it.pos == p)
             {
@@ -1752,6 +1790,7 @@ impl Game {
             let noticed = sees && !a.alert;
             if sees {
                 a.alert = true;
+                a.lurking = false;
                 a.lost = 0.0;
             } else if a.alert {
                 a.lost += dt;
@@ -1805,8 +1844,10 @@ impl Game {
                 }
                 self.actors[i].cooldown = 0.2; // Blocked; try again shortly.
             } else {
-                // The Warden stands its post until roused; the rest wander.
-                if self.actors[i].kind != Kind::Warden && self.rng.chance(0.6) {
+                // The Warden stands its post and closet packs lie in wait until
+                // roused; the rest wander.
+                let stays = self.actors[i].kind == Kind::Warden || self.actors[i].lurking;
+                if !stays && self.rng.chance(0.6) {
                     let dir = DIRS8[self.rng.range(0, 8) as usize];
                     self.try_act(i, dir);
                 }
@@ -2629,6 +2670,33 @@ mod tests {
     }
 
     /// A fresh game at the Warden's level, and the Warden's index.
+    #[test]
+    fn closet_packs_lie_in_wait_until_roused() {
+        let mut checked = 0;
+        for seed in 0..30 {
+            let mut g = Game::new(seed);
+            for _ in 0..3 {
+                g.descend();
+            }
+            for (min, size) in g.map.closets.clone() {
+                let inside = |p: IVec2| p.cmpge(min).all() && p.cmplt(min + size).all();
+                let pack: Vec<usize> = (1..g.actors.len()).filter(|&i| inside(g.actors[i].pos)).collect();
+                assert!(pack.len() >= 3, "seed {seed}: a pack of {}", pack.len());
+                let kind = g.actors[pack[0]].kind;
+                assert!(pack.iter().all(|&i| g.actors[i].kind == kind), "seed {seed}: a mixed pack");
+                assert!(g.items.iter().any(|it| inside(it.pos)), "seed {seed}: nothing to guard");
+                // Unroused, they stay in the closet rather than wandering off.
+                for _ in 0..(6.0 / DT) as usize {
+                    g.update(DT, &Input::default());
+                }
+                let still = pack.iter().filter(|&&i| inside(g.actors[i].pos)).count();
+                assert_eq!(still, pack.len(), "seed {seed}: the pack wandered out");
+                checked += 1;
+            }
+        }
+        assert!(checked >= 3, "only {checked} closets on depth 3 over 30 seeds");
+    }
+
     fn warden_level(seed: u64) -> (Game, usize) {
         let mut g = Game::new(seed);
         for _ in 0..WARDEN_DEPTH {

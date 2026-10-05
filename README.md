@@ -10,8 +10,10 @@ A small real-time roguelike prototype built on [macroquad](https://macroquad.rs)
   going about their business, and Mara's shop with tiered weapons and armor (15% off once the Warden falls). The ruined abbey's stair leads
   down. On every dungeon level a ladder climbs to the level above, and a rope beside it
   climbs straight back to town.
-- **Generated levels**: rooms-and-corridors crypts down to depth 5, then cellular-automata
-  caves below. Each band of depths has its own layout and palette, getting darker and less
+- **Generated levels**: rooms-and-corridors crypts down to depth 5 (corridors join or cross
+  rather than run side by side, and rooms are furnished by theme: grave slabs, shrines,
+  cobwebs, skull shelves), then cellular-automata caves below. Now and then a pack lies in
+  wait in a monster closet. Each band of depths has its own layout and palette, getting darker and less
   welcoming on the way down: the pillared Undercroft (1), Crypt (2-3), Ossuary (4-5), Caverns
   (6), Drowned Caves (7) and Black Hollows (8+). Reaching the caverns opens Hollowmere's old
   well as a second way down, straight to them. Each level opens with a
@@ -51,8 +53,9 @@ cargo run --release
 Command-line flags: `--seed <n>` (reproducible run), `--depth <n>` (start n levels down),
 `--flat` (start with the tilt-shift lens off), `--export-tileset`, and for development,
 `--screenshot <file.png>` (render briefly, save a frame, exit), `--warden` (stand in the Warden's
-hall), `--at <x>,<y>` (stand on that tile), `--belfry` (climb the bell tower),
-`--menu <main|help|controls|options|dev>`, `--talk <n>` and `--shop`.
+hall), `--closet` (stand in the mouth of the first monster closet below), `--at <x>,<y>` (stand
+on that tile), `--belfry` (climb the bell tower), `--menu <main|help|controls|options|dev>`,
+`--talk <n>` and `--shop`.
 
 ## Assets
 
