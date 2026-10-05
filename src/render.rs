@@ -2,6 +2,7 @@
 
 use crate::game::{
     CHAIN_WINDUP, Game, ItemKind, Kind, Npc, SIGN_BODY, SIGN_BODY_LINE, SIGN_TITLE, SIGN_TITLE_LINE, TEXT_LIFE, Walker,
+    stride_frame,
 };
 use crate::lore;
 use crate::map::{self, Decor, Map, Theme, Tile};
@@ -410,8 +411,11 @@ fn draw_town_below(g: &Game, town: &Map, npcs: &[Npc], walkers: &[Walker], tiles
             }
         }
     }
-    let folk = npcs.iter().map(|n| (n.draw, n.person().sprite, n.flip));
-    for (at, sprite, flip) in folk.chain(walkers.iter().map(|w| (w.draw, w.kind().sprite, w.flip))) {
+    let folk = npcs.iter().map(|n| (n.pos, n.draw, n.person().sprite, n.flip, n.stride));
+    for (pos, at, sprite, flip, stride) in
+        folk.chain(walkers.iter().map(|w| (w.pos, w.draw, w.kind().sprite, w.flip, w.stride)))
+    {
+        let sprite = pose(sprite, stride_frame(stride, at, pos));
         let s = v.at(at);
         draw_ellipse(s.x + tpx * 0.5, s.y + tpx * 0.92, tpx * 0.32, tpx * 0.1, 0.0, Color::new(0.0, 0.0, 0.0, 0.35));
         tiles.draw(sprite, s.x, s.y, v.zoom, Color::new(0.75, 0.75, 0.82, 1.0), flip);
@@ -863,12 +867,13 @@ fn lay_shadow(
 
 /// Townsfolk and passers-by.
 fn draw_townsfolk(g: &Game, tiles: &Tileset, v: &View) {
-    let folk = g.npcs.iter().map(|n| (n.pos, n.draw, n.person().sprite, n.flip));
-    let walkers = g.walkers.iter().map(|w| (w.pos, w.draw, w.kind().sprite, w.flip));
-    for (pos, draw, sprite, flip) in folk.chain(walkers) {
+    let folk = g.npcs.iter().map(|n| (n.pos, n.draw, n.person().sprite, n.flip, n.stride));
+    let walkers = g.walkers.iter().map(|w| (w.pos, w.draw, w.kind().sprite, w.flip, w.stride));
+    for (pos, draw, sprite, flip, stride) in folk.chain(walkers) {
         if !g.map.is_visible(pos) {
             continue;
         }
+        let sprite = pose(sprite, stride_frame(stride, draw, pos));
         let s = v.at(draw);
         draw_shadow(g, tiles, sprite, draw, flip, false, v);
         tiles.draw(sprite, s.x, s.y, v.zoom, torch(light(g, draw).max(0.7)), flip);
@@ -909,7 +914,15 @@ fn draw_actors(g: &Game, tiles: &Tileset, v: &View) {
         let (windup, aim) = windup_of(a);
         let at = a.draw + a.bump - aim * 0.2 * windup;
         let s = v.at(at);
-        draw_shadow(g, tiles, a.kind.stats().sprite, at, a.flip, i == 0, v);
+        let frame = if a.kind == Kind::Gloamwing {
+            // Always on the wing: base, wings up, base, wings down.
+            let beat = (g.time * 14.0) as usize;
+            beat.is_multiple_of(2).then_some(beat / 2 % 2)
+        } else {
+            stride_frame(a.stride, a.draw, a.pos)
+        };
+        let sprite = pose(a.kind.stats().sprite, frame);
+        draw_shadow(g, tiles, sprite, at, a.flip, i == 0, v);
         let tint = if a.flash > 0.0 {
             Color::new(1.0, 0.25, 0.25, 1.0)
         } else if windup > 0.0 {
@@ -923,10 +936,10 @@ fn draw_actors(g: &Game, tiles: &Tileset, v: &View) {
             // The Warden looms half again as large, standing on its own tile.
             let k = 1.5;
             let (x, y) = (s.x - v.tpx * (k - 1.0) * 0.5, s.y - v.tpx * (k - 1.0));
-            tiles.draw(a.kind.stats().sprite, x, y, v.zoom * k, tint, a.flip);
+            tiles.draw(sprite, x, y, v.zoom * k, tint, a.flip);
             continue; // Its health shows in the boss bar instead.
         }
-        tiles.draw(a.kind.stats().sprite, s.x, s.y, v.zoom, tint, a.flip);
+        tiles.draw(sprite, s.x, s.y, v.zoom, tint, a.flip);
         if i == 0 && !g.dead {
             draw_lantern_glow(g, s, a.flip, v);
             if let Some(t) = g.drink_progress() {
@@ -934,6 +947,11 @@ fn draw_actors(g: &Game, tiles: &Tileset, v: &View) {
             }
         }
     }
+}
+
+/// A figure's sprite, or one of its walk frames.
+fn pose(sprite: usize, frame: Option<usize>) -> usize {
+    frame.map_or(sprite, |f| ts::walk_frame(sprite, f))
 }
 
 /// How far through its wind-up a monster is, from 0 to 1.
