@@ -148,29 +148,76 @@ impl Sfx {
     }
 }
 
-/// The looping background for each kind of place.
+/// The looping backgrounds. Each kind of place has a bed that plays throughout
+/// it; layers play on top of it near what makes them (see `Game::ambience`).
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 pub enum Ambience {
     Town,
+    Undercroft,
     Crypt,
+    Ossuary,
     Caverns,
+    DrownedCaves,
+    BlackHollows,
+    /// Layer: lapping and trickling near water.
+    Water,
+    /// Layer: the flutter of shrine candles.
+    Candles,
+    /// Layer: the Warden's hall, while the Warden still stands.
+    WardenHall,
 }
 
 impl Ambience {
-    pub const ALL: [Ambience; 3] = [Ambience::Town, Ambience::Crypt, Ambience::Caverns];
+    pub const ALL: [Ambience; 10] = [
+        Ambience::Town,
+        Ambience::Undercroft,
+        Ambience::Crypt,
+        Ambience::Ossuary,
+        Ambience::Caverns,
+        Ambience::DrownedCaves,
+        Ambience::BlackHollows,
+        Ambience::Water,
+        Ambience::Candles,
+        Ambience::WardenHall,
+    ];
 
     pub fn file(self) -> &'static str {
         match self {
             Ambience::Town => "ambience_town",
+            Ambience::Undercroft => "ambience_undercroft",
             Ambience::Crypt => "ambience_crypt",
+            Ambience::Ossuary => "ambience_ossuary",
             Ambience::Caverns => "ambience_caverns",
+            Ambience::DrownedCaves => "ambience_drowned",
+            Ambience::BlackHollows => "ambience_hollows",
+            Ambience::Water => "ambience_water",
+            Ambience::Candles => "ambience_candles",
+            Ambience::WardenHall => "ambience_warden_hall",
         }
     }
 
     pub fn volume(self) -> f32 {
         match self {
-            Ambience::Town => 0.5,
-            Ambience::Crypt | Ambience::Caverns => 0.6,
+            Ambience::Town | Ambience::Water => 0.5,
+            Ambience::Candles => 0.4,
+            _ => 0.6,
+        }
+    }
+
+    /// Whether this plays throughout a kind of place, rather than near something in it.
+    #[cfg(test)]
+    pub fn is_bed(self) -> bool {
+        !matches!(self, Ambience::Water | Ambience::Candles | Ambience::WardenHall)
+    }
+
+    /// A bed to play instead while this one has no file yet, so a newly
+    /// catalogued place isn't silent before its track has been generated.
+    /// Layers have none: they are only ever extra.
+    pub fn stand_in(self) -> Option<Ambience> {
+        match self {
+            Ambience::Undercroft | Ambience::Ossuary => Some(Ambience::Crypt),
+            Ambience::DrownedCaves | Ambience::BlackHollows => Some(Ambience::Caverns),
+            _ => None,
         }
     }
 }
@@ -189,20 +236,36 @@ mod tests {
         assert_eq!(names.len(), count);
     }
 
+    fn has_file(name: &str) -> bool {
+        let stems = std::iter::once(name.to_string()).chain((1..=9).map(|n| format!("{name}_{n}")));
+        stems
+            .flat_map(|s| ["wav", "mp3", "ogg"].map(|e| format!("assets/sounds/{s}.{e}")))
+            .any(|p| std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(p).exists())
+    }
+
     /// Every effect has a file in `assets/sounds/`, or a stand-in that does.
     #[test]
     fn every_effect_can_be_heard() {
-        let has_file = |name: &str| {
-            let stems = std::iter::once(name.to_string()).chain((1..=9).map(|n| format!("{name}_{n}")));
-            stems
-                .flat_map(|s| ["wav", "mp3", "ogg"].map(|e| format!("assets/sounds/{s}.{e}")))
-                .any(|p| std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(p).exists())
-        };
         for sfx in ALL_SFX {
             let heard = has_file(sfx.file()) || sfx.stand_in().is_some_and(|s| has_file(s.file()));
             assert!(heard, "no file or stand-in file for `{}`", sfx.file());
             assert!(sfx.stand_in().is_none_or(|s| s.stand_in().is_none()), "`{}` stands in for a stand-in", sfx.file());
         }
+    }
+
+    /// Every place has a bed with a file, or a stand-in bed that has one.
+    #[test]
+    fn every_place_has_a_bed() {
+        for amb in Ambience::ALL.into_iter().filter(|a| a.is_bed()) {
+            let heard = has_file(amb.file()) || amb.stand_in().is_some_and(|s| has_file(s.file()));
+            assert!(heard, "no file or stand-in file for `{}`", amb.file());
+            assert!(
+                amb.stand_in().is_none_or(|s| s.is_bed() && s.stand_in().is_none()),
+                "bad stand-in for `{}`",
+                amb.file()
+            );
+        }
+        assert!(Ambience::ALL.iter().all(|a| a.is_bed() || a.stand_in().is_none()));
     }
 
     #[test]

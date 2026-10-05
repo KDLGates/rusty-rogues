@@ -29,6 +29,8 @@ const LEVEL_ATK: i32 = 2;
 const LEVEL_UP_SPARKS: usize = 16;
 /// Townsfolk hold still while the player is within this many tiles.
 const TALK_RANGE: i32 = 4;
+/// Tiles away at which a nearby ambience layer (water, candles) fades to nothing.
+const AMBIENT_REACH: i32 = 6;
 /// How far Pell's sheep stray from the middle of their pasture.
 const PASTURE: i32 = 3;
 /// Seconds a passer-by waits before passing remark again.
@@ -837,13 +839,47 @@ impl Game {
         self.log("You climb the rope back up to Hollowmere.", GOLD);
     }
 
-    /// The background loop for the current kind of place.
-    pub fn ambience(&self) -> Ambience {
-        match self.map.theme {
+    /// The background loops to play and how loud (0 to 1): the bed for this
+    /// kind of place in full, plus a layer for each thing close by that makes
+    /// its own sound.
+    pub fn ambience(&self) -> Vec<(Ambience, f32)> {
+        let bed = match self.map.theme {
             Theme::Town => Ambience::Town,
-            Theme::Undercroft | Theme::Crypt | Theme::Ossuary => Ambience::Crypt,
-            Theme::Caverns | Theme::DrownedCaves | Theme::BlackHollows => Ambience::Caverns,
+            Theme::Undercroft => Ambience::Undercroft,
+            Theme::Crypt => Ambience::Crypt,
+            Theme::Ossuary => Ambience::Ossuary,
+            Theme::Caverns => Ambience::Caverns,
+            Theme::DrownedCaves => Ambience::DrownedCaves,
+            Theme::BlackHollows => Ambience::BlackHollows,
+        };
+        // The drowned caves' bed is already all water; the layer only brings it closer.
+        let water = if bed == Ambience::DrownedCaves { 0.5 } else { 1.0 };
+        let hall = if self.warden_alive() { self.nearness(|p| self.map.in_hall(p)) } else { 0.0 };
+        let layers = [
+            (Ambience::Water, water * self.nearness(|p| self.map.tile(p) == Tile::Water)),
+            (Ambience::Candles, self.nearness(|p| self.map.decor(p) == map::Decor::Candles)),
+            (Ambience::WardenHall, hall),
+        ];
+        std::iter::once((bed, 1.0)).chain(layers.into_iter().filter(|&(_, gain)| gain > 0.0)).collect()
+    }
+
+    /// How close the nearest spot matching `is` lies to the player: 1 underfoot,
+    /// falling to 0 at `AMBIENT_REACH` tiles. A spot out of sight counts half,
+    /// muffled by the rock between.
+    fn nearness(&self, is: impl Fn(IVec2) -> bool) -> f32 {
+        let me = self.actors[0].pos;
+        let mut best = 0.0f32;
+        for dy in -AMBIENT_REACH..=AMBIENT_REACH {
+            for dx in -AMBIENT_REACH..=AMBIENT_REACH {
+                let p = me + ivec2(dx, dy);
+                if !self.map.in_bounds(p) || !is(p) {
+                    continue;
+                }
+                let near = 1.0 - ivec2(dx, dy).as_vec2().length() / (AMBIENT_REACH + 1) as f32;
+                best = best.max(if self.map.is_visible(p) { near } else { near / 2.0 });
+            }
         }
+        best
     }
 
     fn sound(&mut self, sfx: Sfx) {
@@ -2696,12 +2732,58 @@ mod tests {
 
         g.climb_rope();
         assert!(heard(&g, Sfx::Rope));
-        assert_eq!(g.ambience(), Ambience::Town);
+        assert_eq!(g.ambience()[0], (Ambience::Town, 1.0));
         g.sounds.clear();
         assert!(g.buy(Ware::Gear(2)).is_err());
         assert!(heard(&g, Sfx::Denied));
         assert!(g.buy(Ware::Potion).is_ok());
         assert!(heard(&g, Sfx::Purchase));
+    }
+
+    #[test]
+    fn each_kind_of_place_has_its_own_ambience_with_layers_nearby() {
+        let mut g = Game::new(7);
+        let mut beds = Vec::new();
+        for _ in 0..=8 {
+            let (bed, gain) = g.ambience()[0];
+            assert_eq!(gain, 1.0);
+            if beds.last() != Some(&bed) {
+                beds.push(bed);
+            }
+            g.descend();
+        }
+        use Ambience::*;
+        assert_eq!(beds, [Town, Undercroft, Crypt, Ossuary, Caverns, DrownedCaves, BlackHollows]);
+        assert!(beds.iter().all(|b| b.is_bed()));
+
+        let gain = |g: &Game, amb: Ambience| g.ambience().iter().find(|a| a.0 == amb).map_or(0.0, |a| a.1);
+        let mut g = Game::new(7);
+        g.descend();
+        g.descend();
+        let me = g.actors[0].pos;
+        for t in g.map.tiles.iter_mut().filter(|t| **t == Tile::Water) {
+            *t = Tile::Floor;
+        }
+        g.map.decor.fill(map::Decor::None);
+        assert_eq!(g.ambience().len(), 1, "nothing nearby, so only the bed");
+        g.map.set(me + ivec2(0, 3), Tile::Water);
+        g.refresh_view();
+        let far = gain(&g, Water);
+        g.map.set(me + ivec2(1, 0), Tile::Water);
+        g.refresh_view();
+        assert!(0.0 < far && far < gain(&g, Water), "water is louder up close");
+        let i = g.map.idx(me);
+        g.map.decor[i] = map::Decor::Candles;
+        assert_eq!(gain(&g, Candles), 1.0);
+
+        let mut g = Game::new(7);
+        g.meet_warden();
+        assert_eq!(gain(&g, WardenHall), 1.0, "the Warden's hall has its own sound");
+        assert_eq!(g.ambience()[0].0, Ossuary);
+        for a in g.actors.iter_mut().filter(|a| a.kind == Kind::Warden) {
+            a.alive = false;
+        }
+        assert_eq!(gain(&g, WardenHall), 0.0, "and falls quiet once the Warden is laid to rest");
     }
 
     #[test]

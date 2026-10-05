@@ -13,7 +13,8 @@ use std::collections::HashMap;
 pub const SOUND_DIR: &str = "assets/sounds";
 /// In order of preference when a sound exists in several formats.
 const EXTENSIONS: [&str; 3] = ["wav", "mp3", "ogg"];
-/// Seconds for ambience to crossfade when the kind of place changes.
+/// Seconds for an ambience loop to fade fully in or out, as when crossfading
+/// between places.
 const FADE: f32 = 1.5;
 
 pub struct Audio {
@@ -87,21 +88,31 @@ impl Audio {
         }
     }
 
-    /// Keeps the ambience for `place` playing, crossfading from any other, at
-    /// the current volume settings. Call once per frame.
-    pub fn update(&mut self, place: Ambience, settings: &Settings, dt: f32) {
-        if let Some(sound) = self.ambience.get(&place)
-            && !self.playing.contains_key(&place)
-        {
-            play_sound(sound, PlaySoundParams { looped: true, volume: 0.0 });
-            self.playing.insert(place, 0.0);
+    /// Keeps the requested ambience loops playing, each fading toward its gain
+    /// (0 to 1) and any others fading out, at the current volume settings. A
+    /// bed with no file plays its stand-in. Call once per frame.
+    pub fn update(&mut self, wanted: &[(Ambience, f32)], settings: &Settings, dt: f32) {
+        let mut targets: HashMap<Ambience, f32> = HashMap::new();
+        for &(amb, gain) in wanted {
+            let Some(have) = std::iter::once(amb).chain(amb.stand_in()).find(|a| self.ambience.contains_key(a)) else {
+                continue;
+            };
+            let target = targets.entry(have).or_insert(0.0);
+            *target = target.max(gain);
+        }
+        for (&amb, &gain) in &targets {
+            if gain > 0.0 && !self.playing.contains_key(&amb) {
+                play_sound(&self.ambience[&amb], PlaySoundParams { looped: true, volume: 0.0 });
+                self.playing.insert(amb, 0.0);
+            }
         }
         let step = dt / FADE;
         let ambience = &self.ambience;
         self.playing.retain(|&amb, fade| {
             let sound = &ambience[&amb];
-            *fade = if amb == place { (*fade + step).min(1.0) } else { (*fade - step).max(0.0) };
-            if *fade <= 0.0 && amb != place {
+            let target = targets.get(&amb).copied().unwrap_or(0.0);
+            *fade = if *fade < target { (*fade + step).min(target) } else { (*fade - step).max(target) };
+            if *fade <= 0.0 && target <= 0.0 {
                 stop_sound(sound);
                 return false;
             }
