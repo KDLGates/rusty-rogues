@@ -28,9 +28,11 @@ A small real-time roguelike prototype built on [macroquad](https://macroquad.rs)
   a table. Candles, bones, grave slabs, rubble and mushrooms are small voxel models that stand
   up off the floor and show a side as you walk past, while the figures stay flat sprites.
   Turn the lens off in Esc → Options → Tilt-shift.
-- **The Warden**: a boss standing over the stair at depth 5, the last of the crypts. Lay it to rest to go deeper
-  and recover the clapper of the abbey's silent bell, then climb the town's bell tower and ring
-  the great bell in its belfry, high over the village, for the run's ending beat.
+- **The Warden**: a boss standing over the stair at depth 5, the last of the crypts. It casts its
+  chain to drag you in from afar and, up close, heaves it back to cleave the three tiles in front
+  of it; step out of the reddened tiles to dodge either. Lay it to rest to go deeper and recover
+  the clapper of the abbey's silent bell, then climb the town's bell tower and ring the great
+  bell in its belfry, high over the village, for the run's ending beat.
 - Shadowcast field of view with torch lighting, monsters that notice and chase you, potions,
   gold, XP and levels, a minimap, and an Esc menu with help, controls and options.
 
