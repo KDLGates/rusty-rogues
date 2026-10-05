@@ -228,6 +228,8 @@ pub struct Actor {
     /// Speed of the current step in tiles per second, so `draw` glides at the
     /// same pace the step takes.
     step_speed: f32,
+    /// Steps walked, counting part-way through the current one; picks the walk frame.
+    pub stride: f32,
 }
 
 impl Actor {
@@ -258,6 +260,7 @@ impl Actor {
             chain_path: Vec::new(),
             chain_ready: 1.5,
             step_speed: 1.0 / s.move_delay,
+            stride: 0.0,
         }
     }
 }
@@ -290,6 +293,28 @@ pub struct Particle {
     pub life: f32,
 }
 
+/// Counts a glide from `before` to `after`, on the way to `pos`, into `stride`
+/// in steps: a diagonal step is as long as a straight one. Arriving rounds it
+/// off, so every step starts on a whole number.
+fn walk(stride: &mut f32, before: Vec2, after: Vec2, pos: IVec2) {
+    let moved = (after - before).length();
+    let left = pos.as_vec2() - before;
+    if moved > 0.0 && moved <= 1.5 {
+        let diagonal = left.x.abs() > 1e-4 && left.y.abs() > 1e-4;
+        *stride += moved / if diagonal { std::f32::consts::SQRT_2 } else { 1.0 };
+    }
+    if after == pos.as_vec2() {
+        *stride = stride.round();
+    }
+}
+
+/// Which of its two walk frames a figure shows: mid-step it strides on one leg,
+/// the next step on the other, and at rest or between steps it stands.
+pub fn stride_frame(stride: f32, draw: Vec2, pos: IVec2) -> Option<usize> {
+    let mid = (0.2..0.8).contains(&stride.fract());
+    (draw != pos.as_vec2() && mid).then_some(stride as usize % 2)
+}
+
 /// A resident of Hollowmere, walking about the town.
 pub struct Npc {
     /// Index into `townsfolk::ALL`.
@@ -297,6 +322,7 @@ pub struct Npc {
     pub pos: IVec2,
     pub draw: Vec2,
     pub flip: bool,
+    pub stride: f32,
     home: IVec2,
     timer: f32,
 }
@@ -314,6 +340,7 @@ pub struct Walker {
     pub pos: IVec2,
     pub draw: Vec2,
     pub flip: bool,
+    pub stride: f32,
     timer: f32,
     /// The errand being walked to.
     goal: IVec2,
@@ -884,7 +911,7 @@ impl Game {
     fn spawn_townsfolk(&mut self) {
         for (who, &home) in self.map.npc_spots.iter().enumerate().take(townsfolk::ALL.len()) {
             let timer = 1.0 + self.folk_rng.f32() * 2.0;
-            self.npcs.push(Npc { who, pos: home, draw: home.as_vec2(), flip: false, home, timer });
+            self.npcs.push(Npc { who, pos: home, draw: home.as_vec2(), flip: false, stride: 0.0, home, timer });
         }
         for (what, kind) in townsfolk::PASSERSBY.iter().enumerate() {
             let at = if kind.grazes {
@@ -900,6 +927,7 @@ impl Game {
                 pos: at,
                 draw: at.as_vec2(),
                 flip: self.folk_rng.chance(0.5),
+                stride: 0.0,
                 timer,
                 goal: at,
                 blocked: 0,
@@ -2013,26 +2041,30 @@ impl Game {
             let speed = a.step_speed * 1.05;
             let delta = a.pos.as_vec2() - a.draw;
             let dist = delta.length();
+            let before = a.draw;
             if dist > 3.0 || dist <= speed * dt {
                 a.draw = a.pos.as_vec2();
             } else {
                 a.draw += delta / dist * speed * dt;
             }
+            walk(&mut a.stride, before, a.draw, a.pos);
             a.bump *= (1.0 - dt * 14.0).max(0.0);
             a.flash = (a.flash - dt).max(0.0);
             a.exposed = (a.exposed - dt).max(0.0);
         }
 
-        let glide = |draw: &mut Vec2, pos: IVec2| {
+        let glide = |draw: &mut Vec2, stride: &mut f32, pos: IVec2| {
             let delta = pos.as_vec2() - *draw;
             let step = dt * 4.0;
+            let before = *draw;
             *draw = if delta.length() <= step { pos.as_vec2() } else { *draw + delta.normalize() * step };
+            walk(stride, before, *draw, pos);
         };
         for n in &mut self.npcs {
-            glide(&mut n.draw, n.pos);
+            glide(&mut n.draw, &mut n.stride, n.pos);
         }
         for w in &mut self.walkers {
-            glide(&mut w.draw, w.pos);
+            glide(&mut w.draw, &mut w.stride, w.pos);
         }
 
         let follow = 1.0 - (-dt * 10.0).exp();
@@ -2129,6 +2161,31 @@ mod tests {
             .expect("a visible tile at that distance");
         g.actors.push(Actor::new(kind, g.map.pos(i), 1));
         g
+    }
+
+    #[test]
+    fn walking_strides_on_alternate_legs_and_stands_at_rest() {
+        let mut g = duel(Kind::Slime, 4);
+        g.actors.truncate(1);
+        let p = g.actors[0].pos;
+        let dir =
+            DIRS8.into_iter().find(|&d| (1..=2).all(|k| g.map.can_step(p + d * (k - 1), d))).expect("room to walk");
+        assert_eq!(stride_frame(g.actors[0].stride, g.actors[0].draw, g.actors[0].pos), None);
+        let mut seen = Vec::new();
+        for _ in 0..200 {
+            let me = &g.actors[0];
+            if let Some(f) = stride_frame(me.stride, me.draw, me.pos)
+                && seen.last() != Some(&f)
+            {
+                seen.push(f);
+            }
+            let held = if (me.pos - p).abs().max_element() < 2 { dir } else { IVec2::ZERO };
+            g.update(DT, &Input { dir: held, ..Default::default() });
+        }
+        assert_eq!(seen, vec![0, 1], "one stride per step, on alternate legs");
+        let me = &g.actors[0];
+        assert_eq!(me.stride, 2.0, "two steps walked, diagonal or not");
+        assert_eq!(stride_frame(me.stride, me.draw, me.pos), None, "stands still once arrived");
     }
 
     #[test]
