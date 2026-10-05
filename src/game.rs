@@ -1154,10 +1154,9 @@ impl Game {
             let kind = self.pick_monster();
             if let Some(haunt) = kind.haunt()
                 && self.rng.chance(CLOSET_DRESSED)
+                && map::dress(&mut self.map, &mut self.rng, min, size, haunt)
             {
-                if map::dress(&mut self.map, &mut self.rng, min, size, haunt) {
-                    self.map.haunts.push((min, size, haunt));
-                }
+                self.map.haunts.push((min, size, haunt));
             }
             let mut spots: Vec<IVec2> = (0..size.y).flat_map(|y| (0..size.x).map(move |x| min + ivec2(x, y))).collect();
             let pack = size.x * size.y / 2 + 1;
