@@ -212,8 +212,8 @@ fn median(depths: &[i32]) -> i32 {
     v[v.len() / 2]
 }
 
-/// The curve as tuned: clearing bots die around depth 10 at about level 8, though
-/// about two in five fall to the Warden on depth 5, where all divers die. The bounds leave a few levels of slack for
+/// The curve as tuned: clearing bots die around depth 11 at about level 9, though
+/// nearly half fall to the Warden on depth 5, where all divers die. The bounds leave a few levels of slack for
 /// changes to combat feel.
 #[test]
 fn clearing_levels_pays_and_diving_falls_behind() {

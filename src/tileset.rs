@@ -98,6 +98,8 @@ pub struct Tileset {
     pub texture: Texture2D,
     pub image: Image,
     pub source: Source,
+    /// The voxel props that stand on the floor, sliced for stacking.
+    pub props: crate::voxel::Sheet,
 }
 
 impl Tileset {
@@ -132,7 +134,7 @@ impl Tileset {
     fn from_image(image: Image, source: Source) -> Self {
         let texture = Texture2D::from_image(&image);
         texture.set_filter(FilterMode::Nearest);
-        Self { texture, image, source }
+        Self { texture, image, source, props: crate::voxel::Sheet::new() }
     }
 
     pub fn describe(&self) -> &'static str {

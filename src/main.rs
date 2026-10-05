@@ -12,6 +12,7 @@ mod sounds;
 mod talk;
 mod tileset;
 mod townsfolk;
+mod voxel;
 
 use macroquad::prelude::*;
 use std::time::{SystemTime, UNIX_EPOCH};

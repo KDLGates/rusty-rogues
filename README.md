@@ -25,7 +25,9 @@ A small real-time roguelike prototype built on [macroquad](https://macroquad.rs)
 - **Miniature look**: a tilt-shift lens keeps a band around you sharp and blurs towards the top
   and bottom of the screen, the ground tilts slightly away as if seen from an angle, bright
   light glows, and figures, trees and walls cast shadows, so the dungeon reads like a model on
-  a table. Turn it off in Esc → Options → Tilt-shift.
+  a table. Candles, bones, grave slabs, rubble and mushrooms are small voxel models that stand
+  up off the floor and show a side as you walk past, while the figures stay flat sprites.
+  Turn the lens off in Esc → Options → Tilt-shift.
 - **The Warden**: a boss standing over the stair at depth 5, the last of the crypts. It casts its
   chain to drag you in from afar and, up close, heaves it back to cleave the three tiles in front
   of it; step out of the reddened tiles to dodge either. Lay it to rest to go deeper and recover
@@ -114,6 +116,7 @@ and update it when the canon changes.
 | `src/post.rs` | Tilt-shift lens: blur, tilt, glow and colour applied to the drawn world |
 | `src/fov.rs` | Recursive shadowcasting |
 | `src/tileset.rs` | Procedural tileset and its cache |
+| `src/voxel.rs` | Voxel models for the props on the floor (candles, bones, slabs, rubble, mushrooms), drawn as stacked slices |
 | `src/sounds.rs` | Sound catalog: every effect and ambience loop, and its file name |
 | `src/audio.rs` | Loads and plays sounds, crossfades ambience |
 | `src/sound_file.rs` | Decodes WAV/MP3/Ogg and resamples, trims, levels and loops it for playback |
