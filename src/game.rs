@@ -48,7 +48,7 @@ const WHIFF_RECOVERY: f32 = 0.4;
 const GUARD_SHARE: i32 = 4;
 const GUARD_RANGE: i32 = 8;
 /// Share of potion spawns kept, on the floor and in monster drops (the shop is unaffected).
-const POTION_RATE: f32 = 0.7;
+const POTION_RATE: f32 = 0.35;
 /// Chance a slain monster drops a potion, before `POTION_RATE`.
 const POTION_DROP: f32 = 0.12;
 /// A slain monster drops gold on a roll from `POTION_DROP` up to this.
@@ -3277,9 +3277,9 @@ mod tests {
                 potions_on_floor(&g)
             })
             .sum();
-        // 1 to 3 potions a level, each kept at POTION_RATE: about 1.4 on average.
+        // 1 to 3 potions a level, each kept at POTION_RATE: about 0.7 on average.
         let mean = total as f32 / seeds as f32;
-        assert!((1.25..1.55).contains(&mean), "mean potions per level {mean}");
+        assert!((0.6..0.8).contains(&mean), "mean potions per level {mean}");
     }
 
     #[test]
