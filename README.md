@@ -30,7 +30,7 @@ A small real-time roguelike prototype built on [macroquad](https://macroquad.rs)
   Turn the lens off in Esc → Options → Tilt-shift.
 - **The Warden**: a boss standing over the stair at depth 5, the last of the crypts. Lay it to rest to go deeper
   and recover the clapper of the abbey's silent bell, then climb the town's bell tower and ring
-  the great bell in its belfry for the run's ending beat.
+  the great bell in its belfry, high over the village, for the run's ending beat.
 - Shadowcast field of view with torch lighting, monsters that notice and chase you, potions,
   gold, XP and levels, a minimap, and an Esc menu with help, controls and options.
 

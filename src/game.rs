@@ -702,6 +702,14 @@ impl Game {
             self.update_monsters(dt);
             self.update_npcs(dt);
             self.update_walkers(dt);
+            if self.in_belfry() {
+                // Town life goes on below, in view from up here.
+                self.with_town_below(|g| {
+                    g.update_npcs(dt);
+                    g.update_walkers(dt);
+                    g.glide_folk(dt);
+                });
+            }
             self.actors.retain(|a| a.alive);
         }
         self.update_effects(dt);
@@ -1327,6 +1335,28 @@ impl Game {
     /// Whether the player is up in the belfry.
     pub fn in_belfry(&self) -> bool {
         self.ground_floor.is_some()
+    }
+
+    /// While the player is up in the belfry, the town below and its people,
+    /// for the view down from the tower.
+    pub fn town_below(&self) -> Option<(&Map, &[Npc], &[Walker])> {
+        self.ground_floor.as_ref().map(|b| (&b.map, &b.npcs[..], &b.walkers[..]))
+    }
+
+    /// Runs `f` with the town below swapped back in and the player standing at
+    /// the foot of the tower, as if they had never climbed it.
+    fn with_town_below(&mut self, f: impl FnOnce(&mut Self)) {
+        let Some(mut below) = self.ground_floor.take() else { return };
+        std::mem::swap(&mut self.map, &mut below.map);
+        std::mem::swap(&mut self.npcs, &mut below.npcs);
+        std::mem::swap(&mut self.walkers, &mut below.walkers);
+        let up = std::mem::replace(&mut self.actors[0].pos, self.map.tower);
+        f(self);
+        self.actors[0].pos = up;
+        std::mem::swap(&mut self.map, &mut below.map);
+        std::mem::swap(&mut self.npcs, &mut below.npcs);
+        std::mem::swap(&mut self.walkers, &mut below.walkers);
+        self.ground_floor = Some(below);
     }
 
     /// Puts the player at `at` on the current map, as on arriving there. Also
@@ -2035,6 +2065,23 @@ impl Game {
 
     // ---------------------------------------------------------------- effects
 
+    /// Townsfolk and passers-by slide from tile to tile as they walk.
+    fn glide_folk(&mut self, dt: f32) {
+        let glide = |draw: &mut Vec2, stride: &mut f32, pos: IVec2| {
+            let delta = pos.as_vec2() - *draw;
+            let step = dt * 4.0;
+            let before = *draw;
+            *draw = if delta.length() <= step { pos.as_vec2() } else { *draw + delta.normalize() * step };
+            walk(stride, before, *draw, pos);
+        };
+        for n in &mut self.npcs {
+            glide(&mut n.draw, &mut n.stride, n.pos);
+        }
+        for w in &mut self.walkers {
+            glide(&mut w.draw, &mut w.stride, w.pos);
+        }
+    }
+
     fn update_effects(&mut self, dt: f32) {
         for a in &mut self.actors {
             // Glide at the step's own pace, a touch faster to absorb frame jitter.
@@ -2053,19 +2100,7 @@ impl Game {
             a.exposed = (a.exposed - dt).max(0.0);
         }
 
-        let glide = |draw: &mut Vec2, stride: &mut f32, pos: IVec2| {
-            let delta = pos.as_vec2() - *draw;
-            let step = dt * 4.0;
-            let before = *draw;
-            *draw = if delta.length() <= step { pos.as_vec2() } else { *draw + delta.normalize() * step };
-            walk(stride, before, *draw, pos);
-        };
-        for n in &mut self.npcs {
-            glide(&mut n.draw, &mut n.stride, n.pos);
-        }
-        for w in &mut self.walkers {
-            glide(&mut w.draw, &mut w.stride, w.pos);
-        }
+        self.glide_folk(dt);
 
         let follow = 1.0 - (-dt * 10.0).exp();
         self.camera += (self.actors[0].draw - self.camera) * follow;
@@ -2952,6 +2987,27 @@ mod tests {
         assert_eq!((g.map.w, g.map.h), town_size);
         assert_eq!(g.npcs.len() + g.walkers.len(), folk);
         assert_eq!(g.depth, 0);
+    }
+
+    #[test]
+    fn the_town_goes_about_its_day_below_the_belfry() {
+        let mut g = Game::new(8);
+        g.climb_tower();
+        let walkers = |g: &Game| -> Vec<(IVec2, Vec2)> {
+            g.town_below().expect("up in the belfry").2.iter().map(|w| (w.pos, w.draw)).collect()
+        };
+        let start = walkers(&g);
+        for _ in 0..60 * 30 {
+            g.update(DT, &Input::default());
+        }
+        assert!(g.in_belfry());
+        assert_eq!((g.map.w, g.map.h), (map::BELFRY_W, map::BELFRY_H), "the belfry stays underfoot");
+        let now = walkers(&g);
+        assert!(now.iter().zip(&start).any(|(w, s)| w.0 != s.0), "nobody moved down in town");
+        assert!(now.iter().all(|&(pos, draw)| (draw - pos.as_vec2()).length() < 1.5), "sprites left behind");
+        g.leave_belfry();
+        assert_eq!(g.player().pos, g.map.tower);
+        assert_invariants(&g);
     }
 
     #[test]
