@@ -12,7 +12,7 @@ use std::path::PathBuf;
 
 /// Bump when a change would make older saves load wrongly rather than fail to
 /// load; saves of any other version are discarded.
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 
 const FILE_NAME: &str = "save.json";
 
@@ -152,6 +152,26 @@ mod tests {
         let loaded = from_json(&json).expect("loads");
         assert_eq!(to_json(&loaded), json, "nothing kept is lost or changed on the way through");
         assert_eq!((loaded.depth, loaded.player().pos, loaded.gold), (g.depth, g.player().pos, g.gold));
+    }
+
+    #[test]
+    fn doors_and_patrols_survive_a_save() {
+        let mut g = Game::new(5);
+        for _ in 0..3 {
+            g.descend();
+        }
+        assert!(!g.map.doors.is_empty() && g.actors.iter().any(|a| a.patrol), "nothing to keep");
+        // Mid-patrol, with a door opened by the player and another about to be shut.
+        for _ in 0..600 {
+            g.update(1.0 / 60.0, &Input::default());
+        }
+        g.map.doors[0].tampered = true;
+        g.map.doors[0].closing = 1.5;
+        let loaded = from_json(&to_json(&g)).expect("loads");
+        assert_eq!(loaded.map.doors, g.map.doors);
+        assert_eq!(loaded.map.tiles, g.map.tiles);
+        assert!(loaded.actors.iter().filter(|a| a.patrol).count() == g.actors.iter().filter(|a| a.patrol).count());
+        assert_eq!(to_json(&loaded), to_json(&g));
     }
 
     #[test]

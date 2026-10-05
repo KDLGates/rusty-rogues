@@ -100,7 +100,7 @@ pub enum Decor {
 /// A door set in the wall of a dungeon room, where a corridor comes in. Whether
 /// it is shut or open is its tile (`Tile::Door` or `Tile::OpenDoor`); this is
 /// what the level remembers about it besides.
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
 pub struct Doorway {
     pub pos: IVec2,
     /// Opened by the lamplighter and not shut since. A patroller who sees it
