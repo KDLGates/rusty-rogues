@@ -774,7 +774,7 @@ fn draw_cleaves(g: &Game, v: &View) {
         let spread = 0.6 + 0.9 * t;
         for n in 0..7 {
             let angle = back + spread * (n as f32 / 3.0 - 1.0);
-            let r = v.tpx * (0.7 + 0.05 * n as f32);
+            let r = v.tpx * (0.95 + 0.04 * n as f32);
             let at = centre + vec2(angle.cos(), angle.sin()) * r;
             draw_rectangle(at.x, at.y, v.zoom * 1.5, v.zoom * 1.5, Color::new(0.62, 0.6, 0.58, 1.0));
         }
