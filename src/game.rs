@@ -64,6 +64,13 @@ const CHAIN_COOLDOWN: f32 = 3.5;
 const CHAIN_SHARE: i32 = 3;
 /// Seconds the player reels after being dragged in by the chain.
 const CHAIN_STAGGER: f32 = 0.3;
+/// The Warden's cleave: up close it heaves the chain back, then sweeps it through the
+/// tile it aims at and the two beside it. Seconds of wind-up, and the wait before
+/// it can cleave again.
+pub const CLEAVE_WINDUP: f32 = 0.4;
+const CLEAVE_COOLDOWN: f32 = 4.0;
+/// A cleave hits half again as hard as a normal blow (3 / 2), and throws the player back a pace.
+const CLEAVE_DAMAGE: (i32, i32) = (3, 2);
 
 /// Screen pixels per tile at the default zoom; sign layout is designed for that view.
 const VIEW_TPX: f32 = ts::TILE * ts::DEFAULT_ZOOM;
@@ -164,6 +171,11 @@ impl Kind {
         self == Kind::Warden
     }
 
+    /// Every few seconds, up close, sweeps a wide arc (see `Game::heave`).
+    fn cleaves(self) -> bool {
+        self == Kind::Warden
+    }
+
     /// Darts back out of reach after each bite, so it has to be caught as it comes in.
     fn flits(self) -> bool {
         self == Kind::Gloamwing
@@ -225,6 +237,12 @@ pub struct Actor {
     pub chain_path: Vec<IVec2>,
     /// Seconds until the chain can be cast again.
     chain_ready: f32,
+    /// Remaining wind-up of a cleave, which sweeps across `cleave_arc` when it
+    /// runs out. Stepping out of the arc dodges it.
+    pub cleave: f32,
+    pub cleave_arc: Vec<IVec2>,
+    /// Seconds until the next cleave.
+    cleave_ready: f32,
     /// Speed of the current step in tiles per second, so `draw` glides at the
     /// same pace the step takes.
     step_speed: f32,
@@ -257,6 +275,9 @@ impl Actor {
             chain: 0.0,
             chain_path: Vec::new(),
             chain_ready: 1.5,
+            cleave: 0.0,
+            cleave_arc: Vec::new(),
+            cleave_ready: 1.5,
             step_speed: 1.0 / s.move_delay,
         }
     }
@@ -858,6 +879,8 @@ impl Game {
             a.windup = 0.0;
             a.chain = 0.0;
             a.chain_path.clear();
+            a.cleave = 0.0;
+            a.cleave_arc.clear();
             a.exposed = 0.0;
             a.cooldown = a.cooldown.max(0.5);
         }
@@ -1643,11 +1666,11 @@ impl Game {
     }
 
     fn attack(&mut self, a: usize, t: usize) {
-        self.attack_for(a, t, 1);
+        self.attack_for(a, t, (1, 1));
     }
 
-    /// An attack dealing `1 / share` of a normal blow's damage.
-    fn attack_for(&mut self, a: usize, t: usize, share: i32) {
+    /// An attack dealing `num / den` of a normal blow's damage.
+    fn attack_for(&mut self, a: usize, t: usize, (num, den): (i32, i32)) {
         let (mut lo, mut hi) = self.actors[a].atk;
         if a == 0 {
             let bonus = self.gear_bonus(Slot::Weapon);
@@ -1655,7 +1678,7 @@ impl Game {
         }
         let crit = a == 0 && self.rng.chance(0.12);
         let mut dmg = self.rng.range(lo, hi + 1) * if crit { 2 } else { 1 };
-        dmg /= share;
+        dmg = dmg * num / den;
         let block = if t == 0 { self.gear_bonus(Slot::Armor) } else { self.actors[t].kind.shell() };
         dmg = (dmg - block).max(1);
         let dir = (self.actors[t].pos - self.actors[a].pos).as_vec2();
@@ -1787,6 +1810,7 @@ impl Game {
             let a = &mut self.actors[i];
             a.cooldown -= dt;
             a.chain_ready -= dt;
+            a.cleave_ready -= dt;
             let noticed = sees && !a.alert;
             if sees {
                 a.alert = true;
@@ -1816,11 +1840,26 @@ impl Game {
                 }
                 continue;
             }
+            if self.actors[i].cleave > 0.0 {
+                self.actors[i].cleave -= dt;
+                if self.actors[i].cleave <= 0.0 {
+                    self.sweep(i);
+                }
+                continue;
+            }
             // Next to the player: wind up a blow at their tile rather than striking
             // at once, so they get a moment to step out of the way. The wind-up
             // starts as recovery runs out, so the blow lands when it would have.
             let primed = self.actors[i].cooldown <= stats.windup;
-            if alert && primed && to_player.abs().max_element() <= 1 && self.map.can_step(pos, to_player) {
+            let close = alert && to_player.abs().max_element() <= 1 && self.map.can_step(pos, to_player);
+            // A cleave doesn't wait on recovery: it can follow straight on from a blow
+            // that lands, though not from one that whiffed and left an opening.
+            let a = &self.actors[i];
+            if close && a.kind.cleaves() && a.cleave_ready <= 0.0 && a.exposed <= 0.0 {
+                self.heave(i, to_player);
+                continue;
+            }
+            if close && primed {
                 let a = &mut self.actors[i];
                 a.windup = stats.windup;
                 a.windup_dir = to_player;
@@ -1943,7 +1982,7 @@ impl Game {
             return;
         }
         // The chain's bite is light; the danger is where it leaves you.
-        self.attack_for(i, 0, CHAIN_SHARE);
+        self.attack_for(i, 0, (1, CHAIN_SHARE));
         let d = (ppos - from).signum();
         self.actors[i].bump = d.as_vec2() * 0.35;
         self.actors[i].cooldown = stats.attack_delay;
@@ -1961,6 +2000,90 @@ impl Game {
         let p = &mut self.actors[0];
         p.cooldown = p.cooldown.max(CHAIN_STAGGER);
         self.log("The Warden's chain catches you and drags you in!", RED);
+    }
+
+    /// The tiles a cleave from `from` aimed along `d` sweeps: the one it aims at and
+    /// its two neighbours around the caster, wherever a blow could reach.
+    fn cleave_arc(&self, from: IVec2, d: IVec2) -> Vec<IVec2> {
+        // The eight neighbours in order around the compass.
+        const RING: [IVec2; 8] = [
+            IVec2::new(0, -1),
+            IVec2::new(1, -1),
+            IVec2::new(1, 0),
+            IVec2::new(1, 1),
+            IVec2::new(0, 1),
+            IVec2::new(-1, 1),
+            IVec2::new(-1, 0),
+            IVec2::new(-1, -1),
+        ];
+        let k = RING.iter().position(|&x| x == d).expect("a cleave aims at a neighbouring tile");
+        [7, 0, 1]
+            .map(|turn| RING[(k + turn) % 8])
+            .into_iter()
+            .filter(|&d| self.map.can_step(from, d))
+            .map(|d| from + d)
+            .collect()
+    }
+
+    /// Monster `i` heaves its chain back to cleave across the player's side of it,
+    /// aimed along `d`.
+    fn heave(&mut self, i: usize, d: IVec2) {
+        let arc = self.cleave_arc(self.actors[i].pos, d);
+        let a = &mut self.actors[i];
+        a.cleave = CLEAVE_WINDUP;
+        a.cleave_arc = arc;
+        a.cleave_ready = CLEAVE_COOLDOWN;
+        if d.x != 0 {
+            a.flip = d.x < 0;
+        }
+        let at = a.pos;
+        self.sound_at(Sfx::WardenCleave, at);
+    }
+
+    /// A cleave sweeps its arc. It strikes the player hard if they are still in it
+    /// and throws them back a pace; otherwise it whiffs, leaving an opening.
+    fn sweep(&mut self, i: usize) {
+        let arc = std::mem::take(&mut self.actors[i].cleave_arc);
+        self.actors[i].cleave = 0.0;
+        let (from, ppos) = (self.actors[i].pos, self.actors[0].pos);
+        // Links whip across the arc, hit or miss.
+        let across = match (arc.first(), arc.last()) {
+            (Some(&f), Some(&l)) => (l - f).as_vec2().normalize_or_zero(),
+            _ => Vec2::ZERO,
+        };
+        for &p in &arc {
+            let vel = across * 3.0 + (p - from).as_vec2() - vec2(0.0, 0.5);
+            self.particles.push(Particle { pos: p.as_vec2() + 0.5, vel, color: GRAY, life: 0.35 });
+        }
+        let stats = self.actors[i].kind.stats();
+        let d = arc.get(arc.len() / 2).map_or(ppos - from, |&p| p - from);
+        self.actors[i].bump = d.as_vec2() * 0.45;
+        if !arc.contains(&ppos) {
+            let a = &mut self.actors[i];
+            a.cooldown = stats.attack_delay + WHIFF_RECOVERY;
+            a.exposed = a.cooldown;
+            self.sound_at(Sfx::Swing, from + d);
+            self.float_text((from + d).as_vec2(), "miss", LIGHTGRAY);
+            return;
+        }
+        self.attack_for(i, 0, CLEAVE_DAMAGE);
+        self.actors[i].cooldown = stats.attack_delay;
+        self.shake = self.shake.max(0.35);
+        if self.dead {
+            return;
+        }
+        let back = (ppos - from).signum();
+        let to = ppos + back;
+        if self.map.can_step(ppos, back) && self.occupant(to).is_none() && self.npc_at(to).is_none() {
+            let p = &mut self.actors[0];
+            p.pos = to;
+            p.step_speed = KNOCKBACK_SPEED;
+            self.stride = None;
+            self.on_player_moved();
+        }
+        let p = &mut self.actors[0];
+        p.cooldown = p.cooldown.max(CHAIN_STAGGER);
+        self.log("The Warden's chain cleaves into you and throws you back!", RED);
     }
 
     /// Steps monster `i` to the free neighbouring tile furthest from the player,
@@ -2794,6 +2917,91 @@ mod tests {
             assert_eq!(g.actors[0].hp, hp, "seed {seed}: a dodged chain shouldn't hurt");
             assert_eq!(g.actors[0].pos, p + d, "seed {seed}: a dodged chain shouldn't drag");
             assert!(g.actors[w].exposed > 0.0, "seed {seed}: a slack chain leaves an opening");
+        }
+    }
+
+    /// The Warden's hall with only the player and the Warden in it, the player at
+    /// the Warden's side with room behind them, and the Warden roused and its
+    /// cleave ready. Returns the game and the Warden's index, before the heave.
+    fn cleave_duel(seed: u64) -> (Game, usize) {
+        let mut g = Game::new(seed);
+        g.meet_warden();
+        g.actors.retain(|a| matches!(a.kind, Kind::Player | Kind::Warden));
+        let w = 1;
+        let post = g.actors[w].pos;
+        let d = DIRS8
+            .into_iter()
+            .find(|&d| g.map.can_step(post, d) && g.map.can_step(post + d, d))
+            .expect("room beside the Warden");
+        let p = &mut g.actors[0];
+        p.pos = post + d;
+        p.draw = p.pos.as_vec2();
+        g.refresh_view();
+        let a = &mut g.actors[w];
+        a.alert = true;
+        a.cleave_ready = 0.0;
+        a.chain_ready = 10.0;
+        a.cooldown = 1.0;
+        (g, w)
+    }
+
+    #[test]
+    fn the_warden_cleaves_across_the_tiles_beside_you() {
+        for seed in 0..6 {
+            let (mut g, w) = cleave_duel(seed);
+            g.update(DT, &Input::default());
+            let (a, p) = (&g.actors[w], g.actors[0].pos);
+            assert!(a.cleave > 0.0, "seed {seed}: the Warden should heave for a cleave, even mid-recovery");
+            assert!(a.cleave_arc.contains(&p), "seed {seed}: the cleave should be aimed at you");
+            assert!(a.cleave_arc.len() <= 3);
+            assert!(a.cleave_arc.iter().all(|&t| (t - a.pos).abs().max_element() == 1));
+        }
+        // In the open, aimed east, it sweeps north-east, east and south-east.
+        let (g, _) = cleave_duel(1);
+        let from = (0..g.map.tiles.len())
+            .map(|i| g.map.pos(i))
+            .find(|&p| g.map.in_hall(p) && DIRS8.iter().all(|&d| g.map.can_step(p, d)))
+            .expect("open floor in the Warden's hall");
+        let arc = g.cleave_arc(from, ivec2(1, 0));
+        assert_eq!(arc, vec![from + ivec2(1, -1), from + ivec2(1, 0), from + ivec2(1, 1)]);
+    }
+
+    #[test]
+    fn the_warden_cleave_hits_hard_and_throws_you_back() {
+        for seed in 0..6 {
+            let (mut g, w) = cleave_duel(seed);
+            let (hp, p) = (g.actors[0].hp, g.actors[0].pos);
+            let back = (p - g.actors[w].pos).signum();
+            for _ in 0..(CLEAVE_WINDUP / DT) as usize + 2 {
+                g.update(DT, &Input::default());
+            }
+            let (lo, _) = g.actors[w].atk;
+            let floor = lo * CLEAVE_DAMAGE.0 / CLEAVE_DAMAGE.1 - g.gear_bonus(Slot::Armor);
+            assert!(hp - g.actors[0].hp >= floor, "seed {seed}: a cleave should hit harder than a blow");
+            assert_eq!(g.actors[0].pos, p + back, "seed {seed}: the cleave should throw you back a pace");
+            assert!(g.actors[w].cleave_arc.is_empty());
+        }
+    }
+
+    #[test]
+    fn stepping_out_of_the_cleave_dodges_it() {
+        for seed in 0..6 {
+            let (mut g, w) = cleave_duel(seed);
+            g.update(DT, &Input::default());
+            let (hp, p) = (g.actors[0].hp, g.actors[0].pos);
+            let arc = g.actors[w].cleave_arc.clone();
+            let d = DIRS8
+                .into_iter()
+                .find(|&d| g.map.can_step(p, d) && g.occupant(p + d).is_none() && !arc.contains(&(p + d)))
+                .expect("somewhere to step");
+            g.update(DT, &Input { dir: d, ..Default::default() });
+            for _ in 0..(CLEAVE_WINDUP / DT) as usize + 2 {
+                g.update(DT, &Input::default());
+            }
+            assert_eq!(g.actors[0].hp, hp, "seed {seed}: a dodged cleave shouldn't hurt");
+            assert_eq!(g.actors[0].pos, p + d, "seed {seed}: a dodged cleave shouldn't throw you");
+            assert!(g.actors[w].exposed > 0.0, "seed {seed}: a whiffed cleave leaves an opening");
+            assert_eq!(g.actors[w].cleave, 0.0, "seed {seed}: no second cleave straight after a whiff");
         }
     }
 

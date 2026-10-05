@@ -1,7 +1,8 @@
 //! Drawing: world (terrain, items, actors, effects) and the HUD.
 
 use crate::game::{
-    CHAIN_WINDUP, Game, ItemKind, Kind, SIGN_BODY, SIGN_BODY_LINE, SIGN_TITLE, SIGN_TITLE_LINE, TEXT_LIFE,
+    CHAIN_WINDUP, CLEAVE_WINDUP, Game, ItemKind, Kind, SIGN_BODY, SIGN_BODY_LINE, SIGN_TITLE, SIGN_TITLE_LINE,
+    TEXT_LIFE,
 };
 use crate::lore;
 use crate::map::{Decor, Theme, Tile};
@@ -168,6 +169,7 @@ pub fn draw(g: &Game, tiles: &Tileset, settings: &Settings, post: &mut Post) {
     draw_items(g, tiles, &view);
     draw_townsfolk(g, tiles, &view);
     draw_chains(g, &view);
+    draw_cleaves(g, &view);
     draw_actors(g, tiles, &view);
     draw_motes(g, &view, &pal);
     draw_level_up_halo(g, &view);
@@ -704,6 +706,10 @@ fn windup_of(a: &crate::game::Actor) -> (f32, Vec2) {
         // Swinging a chain: it draws back from the line it is about to cast along.
         let aim = a.chain_path.first().map_or(Vec2::ZERO, |p| (*p - a.pos).as_vec2());
         (1.0 - a.chain / CHAIN_WINDUP, aim)
+    } else if a.cleave > 0.0 {
+        // Heaving for a cleave: it draws back from the middle of the arc.
+        let aim = a.cleave_arc.iter().fold(Vec2::ZERO, |sum, p| sum + (*p - a.pos).as_vec2());
+        (1.0 - a.cleave / CLEAVE_WINDUP, aim.normalize_or_zero())
     } else {
         (0.0, Vec2::ZERO)
     }
@@ -744,6 +750,32 @@ fn draw_chains(g: &Game, v: &View) {
             let angle = spin + n as f32 * std::f32::consts::TAU / 6.0;
             let r = v.tpx * 0.55;
             let at = head + vec2(angle.cos() * r, angle.sin() * r * 0.35);
+            draw_rectangle(at.x, at.y, v.zoom * 1.5, v.zoom * 1.5, Color::new(0.62, 0.6, 0.58, 1.0));
+        }
+    }
+}
+
+/// The arc a cleave is about to sweep, reddening as the blow comes, with the
+/// chain hauled back in a curve behind the caster.
+fn draw_cleaves(g: &Game, v: &View) {
+    for a in g.actors.iter().filter(|a| a.cleave > 0.0 && g.map.is_visible(a.pos)) {
+        let t = 1.0 - a.cleave / CLEAVE_WINDUP;
+        let pulse = 0.5 + 0.5 * (g.time * 18.0).sin();
+        for p in &a.cleave_arc {
+            let s = v.at(p.as_vec2());
+            let inset = v.tpx * 0.08;
+            let c = Color::new(0.95, 0.3, 0.1, 0.25 + 0.3 * t + 0.1 * pulse);
+            draw_rectangle(s.x + inset, s.y + inset, v.tpx - inset * 2.0, v.tpx - inset * 2.0, c);
+        }
+        // Links trailing round behind the caster, swinging further back as the heave builds.
+        let aim = a.cleave_arc.iter().fold(Vec2::ZERO, |sum, p| sum + (*p - a.pos).as_vec2()).normalize_or_zero();
+        let centre = v.at(a.draw + a.bump) + vec2(v.tpx * 0.5, v.tpx * 0.35);
+        let back = (-aim.y).atan2(-aim.x);
+        let spread = 0.6 + 0.9 * t;
+        for n in 0..7 {
+            let angle = back + spread * (n as f32 / 3.0 - 1.0);
+            let r = v.tpx * (0.7 + 0.05 * n as f32);
+            let at = centre + vec2(angle.cos(), angle.sin()) * r;
             draw_rectangle(at.x, at.y, v.zoom * 1.5, v.zoom * 1.5, Color::new(0.62, 0.6, 0.58, 1.0));
         }
     }
