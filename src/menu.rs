@@ -1,8 +1,10 @@
-//! The Esc menu (which pauses the game) and the view settings it edits.
+//! The title screen, the Esc menu (which pauses the game), and the view
+//! settings they edit.
 //!
 //! Immediate-mode: each frame handles input and draws in one pass, so the
 //! layout used for mouse hit-testing is exactly what's on screen.
 
+use crate::game::Game;
 use crate::lore;
 use crate::render::shadow_text;
 use crate::sounds::Sfx;
@@ -79,6 +81,9 @@ impl Settings {
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Page {
+    /// The title screen, over a suspended, fresh or ended run.
+    Title,
+    /// The pause menu.
     Main,
     Help,
     Controls,
@@ -89,6 +94,7 @@ pub enum Page {
 impl Page {
     pub fn from_name(name: &str) -> Option<Self> {
         Some(match name {
+            "title" => Page::Title,
             "main" => Page::Main,
             "help" => Page::Help,
             "controls" => Page::Controls,
@@ -101,7 +107,10 @@ impl Page {
 
 pub enum Action {
     None,
+    /// Leave the title screen for the run beneath it.
+    Resume,
     NewRun,
+    SaveAndQuit,
     /// Load `assets/sounds/` again, picking up files added since startup.
     ReloadSounds,
     /// Clear the asset cache, regenerate the tileset, and start a new run.
@@ -109,7 +118,36 @@ pub enum Action {
     Quit,
 }
 
-const MAIN_ITEMS: [&str; 7] = ["Resume", "How to Play", "Controls", "Options", "Developer", "New Run", "Quit"];
+/// The choices on the pause menu and the title screen.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Entry {
+    Resume,
+    NewRun,
+    Help,
+    Controls,
+    Options,
+    Developer,
+    SaveAndQuit,
+    Quit,
+}
+
+impl Entry {
+    fn label(self) -> &'static str {
+        match self {
+            Entry::Resume => "Resume",
+            Entry::NewRun => "New Run",
+            Entry::Help => "How to Play",
+            Entry::Controls => "Controls",
+            Entry::Options => "Options",
+            Entry::Developer => "Developer",
+            Entry::SaveAndQuit => "Save & Quit",
+            Entry::Quit => "Quit",
+        }
+    }
+}
+
+const PAUSE_ENTRIES: [Entry; 6] =
+    [Entry::Resume, Entry::Help, Entry::Controls, Entry::Options, Entry::Developer, Entry::SaveAndQuit];
 
 const ROW_H: f32 = 40.0;
 pub(crate) const PAD: f32 = 32.0;
@@ -149,6 +187,12 @@ pub struct Menu {
     /// Interface sounds requested this frame; the main loop plays them.
     pub sounds: Vec<Sfx>,
     page: Page,
+    /// The page the others return to: the pause menu or the title screen.
+    root: Page,
+    /// The title screen offers to resume the run beneath it.
+    resumable: bool,
+    /// A line for the player on the title screen, such as why a save couldn't be loaded.
+    pub notice: Option<String>,
     selected: usize,
     /// Mouse position last frame; `None` right after opening, so a resting
     /// cursor doesn't steal the selection.
@@ -157,25 +201,61 @@ pub struct Menu {
 
 impl Menu {
     pub fn new() -> Self {
-        Self { open: false, sounds: Vec::new(), page: Page::Main, selected: 0, last_mouse: None }
+        Self {
+            open: false,
+            sounds: Vec::new(),
+            page: Page::Main,
+            root: Page::Main,
+            resumable: false,
+            notice: None,
+            selected: 0,
+            last_mouse: None,
+        }
     }
 
+    /// Opens the pause menu at `page`.
     pub fn show(&mut self, page: Page) {
         self.open = true;
         self.page = page;
+        self.root = if page == Page::Title { Page::Title } else { Page::Main };
         self.selected = 0;
         self.last_mouse = None;
+    }
+
+    /// Opens the title screen, offering to resume the run beneath it if `resumable`
+    /// (with Resume picked), else to start a new one.
+    pub fn show_title(&mut self, resumable: bool) {
+        self.show(Page::Title);
+        self.resumable = resumable;
+    }
+
+    pub fn on_title(&self) -> bool {
+        self.open && self.root == Page::Title
+    }
+
+    fn entries(&self) -> Vec<Entry> {
+        match self.root {
+            Page::Title => {
+                let resume = self.resumable.then_some(Entry::Resume);
+                resume
+                    .into_iter()
+                    .chain([Entry::NewRun, Entry::Help, Entry::Controls, Entry::Options, Entry::Quit])
+                    .collect()
+            }
+            _ => PAUSE_ENTRIES.to_vec(),
+        }
     }
 
     /// Handles input for and draws the open menu over the (paused) game.
     /// `assets` and `sounds` describe the loaded tileset and sounds, for the
     /// developer page.
-    pub fn frame(&mut self, settings: &mut Settings, assets: &str, sounds: &str) -> Action {
+    pub fn frame(&mut self, game: &Game, settings: &mut Settings, assets: &str, sounds: &str) -> Action {
         let keys = Keys::read();
         let before = (self.open, self.page, self.selected, settings.clone());
         let (w, h) = (screen_width(), screen_height());
         draw_rectangle(0.0, 0.0, w, h, Color::new(0.02, 0.02, 0.04, 0.72));
         let action = match self.page {
+            Page::Title => self.title_page(&keys, game),
             Page::Main => self.main_page(&keys),
             Page::Options => self.options_page(&keys, settings),
             Page::Help => self.help_page(&keys),
@@ -201,14 +281,35 @@ impl Menu {
     fn back_to_main(&mut self) {
         // Reselect the entry that led to this page.
         let from = match self.page {
-            Page::Help => 1,
-            Page::Controls => 2,
-            Page::Options => 3,
-            Page::Developer => 4,
-            Page::Main => 0,
+            Page::Help => Entry::Help,
+            Page::Controls => Entry::Controls,
+            Page::Options => Entry::Options,
+            Page::Developer => Entry::Developer,
+            Page::Main | Page::Title => Entry::Resume,
         };
-        self.page = Page::Main;
-        self.selected = from;
+        self.page = self.root;
+        self.selected = self.entries().iter().position(|&e| e == from).unwrap_or(0);
+    }
+
+    /// What picking `entry` on the pause menu or title screen does.
+    fn choose(&mut self, entry: Entry) -> Action {
+        match entry {
+            Entry::Resume => {
+                self.open = false;
+                return Action::Resume;
+            }
+            Entry::NewRun => {
+                self.open = false;
+                return Action::NewRun;
+            }
+            Entry::Help => self.goto(Page::Help),
+            Entry::Controls => self.goto(Page::Controls),
+            Entry::Options => self.goto(Page::Options),
+            Entry::Developer => self.goto(Page::Developer),
+            Entry::SaveAndQuit => return Action::SaveAndQuit,
+            Entry::Quit => return Action::Quit,
+        }
+        Action::None
     }
 
     fn navigate(&mut self, keys: &Keys, count: usize) {
@@ -225,34 +326,87 @@ impl Menu {
             self.open = false;
             return Action::None;
         }
-        self.navigate(keys, MAIN_ITEMS.len());
+        let entries = self.entries();
+        self.navigate(keys, entries.len());
 
         let pw = 420.0;
-        let ph = 120.0 + MAIN_ITEMS.len() as f32 * ROW_H + FOOTER_H;
+        let ph = 120.0 + entries.len() as f32 * ROW_H + FOOTER_H;
         let (x, y) = panel(pw, ph);
         // The game's name as the menu's title.
         centered(&lore::GAME_NAME.to_uppercase(), x, pw, y + 58.0, 44.0, GOLD_TEXT);
         centered("Paused", x, pw, y + 88.0, 20.0, DIM_TEXT);
         divider(x, pw, y + 104.0);
 
-        let rows: Vec<(String, Option<String>)> = MAIN_ITEMS.iter().map(|s| (s.to_string(), None)).collect();
+        let rows: Vec<(String, Option<String>)> = entries.iter().map(|e| (e.label().to_string(), None)).collect();
         let clicked = self.list(x + PAD, y + 116.0, pw - 2.0 * PAD, &rows);
         footer(x, y, pw, ph, "W/S or arrows: select   Enter: choose   Esc: resume");
 
         match clicked.or(keys.confirm.then_some(self.selected)) {
-            Some(0) => self.open = false,
-            Some(1) => self.goto(Page::Help),
-            Some(2) => self.goto(Page::Controls),
-            Some(3) => self.goto(Page::Options),
-            Some(4) => self.goto(Page::Developer),
-            Some(5) => {
-                self.open = false;
-                return Action::NewRun;
-            }
-            Some(6) => return Action::Quit,
-            _ => {}
+            Some(i) => self.choose(entries[i]),
+            None => Action::None,
         }
-        Action::None
+    }
+
+    /// The title screen: the game's name over the run beneath, which is suspended
+    /// (and can be resumed), fresh, or ended in death.
+    fn title_page(&mut self, keys: &Keys, game: &Game) -> Action {
+        // Esc returns to a run there is to return to: a suspended one, or the death screen.
+        if keys.back && (self.resumable || game.dead) {
+            self.open = false;
+            return if self.resumable { Action::Resume } else { Action::None };
+        }
+        let entries = self.entries();
+        self.navigate(keys, entries.len());
+
+        let (w, h) = (screen_width(), screen_height());
+        // Darker towards the top, behind the name.
+        for i in 0..12 {
+            let band = h * 0.5 / 12.0;
+            let a = 0.3 * (1.0 - i as f32 / 12.0);
+            draw_rectangle(0.0, i as f32 * band, w, band + 1.0, Color::new(0.0, 0.0, 0.02, a));
+        }
+        let name = lore::GAME_NAME.to_uppercase();
+        let size = (96.0f32).min(96.0 * (w - 48.0) / measure_text(&name, None, 96, 1.0).width).floor();
+        let mut y = (h * 0.24).max(size + 8.0);
+        centered(&name, 0.0, w, y, size, GOLD_TEXT);
+        y += 40.0;
+        centered(lore::TITLE, 0.0, w, y, 22.0, DIM_TEXT);
+
+        // What became of the run beneath.
+        let summary =
+            format!("Depth {}  -  Level {}  -  {} gold  -  {} kills", game.depth, game.level, game.gold, game.kills);
+        y += 52.0;
+        if game.dead {
+            centered("YOU DIED", 0.0, w, y, 40.0, Color::new(0.9, 0.2, 0.2, 1.0));
+            centered(&summary, 0.0, w, y + 30.0, 20.0, BODY_TEXT);
+        } else if self.resumable {
+            centered("Run suspended", 0.0, w, y, 24.0, BODY_TEXT);
+            centered(&summary, 0.0, w, y + 30.0, 20.0, DIM_TEXT);
+        }
+
+        let lw = 300.0;
+        let list_y = (y + 56.0).max(h * 0.5).min(h - FOOTER_H - entries.len() as f32 * ROW_H - 24.0);
+        let rows: Vec<(String, Option<String>)> = entries.iter().map(|e| (e.label().to_string(), None)).collect();
+        let clicked = self.list(((w - lw) / 2.0).round(), list_y, lw, &rows);
+        if let Some(notice) = &self.notice {
+            centered(notice, 0.0, w, list_y + entries.len() as f32 * ROW_H + 28.0, 18.0, GOLD_TEXT);
+        }
+        let hint = if self.resumable {
+            "W/S or arrows: select   Enter: choose   Esc: resume"
+        } else if game.dead {
+            "W/S or arrows: select   Enter: choose   Esc: back"
+        } else {
+            "W/S or arrows: select   Enter: choose"
+        };
+        centered(hint, 0.0, w, h - 18.0, 16.0, DIM_TEXT);
+
+        match clicked.or(keys.confirm.then_some(self.selected)) {
+            Some(i) => {
+                self.notice = None;
+                self.choose(entries[i])
+            }
+            None => Action::None,
+        }
     }
 
     fn goto(&mut self, page: Page) {
