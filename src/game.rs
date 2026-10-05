@@ -5,7 +5,7 @@
 
 use crate::fov;
 use crate::lore;
-use crate::map::{self, DIRS8, Map, Theme, Tile};
+use crate::map::{self, DIRS8, Haunt, Map, Theme, Tile};
 use crate::rng::Rng;
 use crate::sounds::{Ambience, Sfx};
 use crate::tileset as ts;
@@ -47,6 +47,12 @@ const WHIFF_RECOVERY: f32 = 0.4;
 /// One in this many of a level's monsters spawn within `GUARD_RANGE` steps of the stairs down.
 const GUARD_SHARE: i32 = 4;
 const GUARD_RANGE: i32 = 8;
+/// Chance a monster placed in a creature's haunt is of that kind, when it can
+/// be met at this depth; otherwise it is picked as anywhere else, so it may be
+/// that kind anyway.
+const HAUNT_PULL: f32 = 0.5;
+/// Chance a closet's pack has dressed it as their haunt.
+const CLOSET_DRESSED: f32 = 0.75;
 /// Share of potion spawns kept, on the floor and in monster drops (the shop is unaffected).
 const POTION_RATE: f32 = 0.35;
 /// Chance a slain monster drops a potion, before `POTION_RATE`.
@@ -189,6 +195,24 @@ impl Kind {
     /// Darts back out of reach after each bite, so it has to be caught as it comes in.
     fn flits(self) -> bool {
         self == Kind::Gloamwing
+    }
+
+    /// The kind of haunt it keeps (see `map::Haunt`).
+    fn haunt(self) -> Option<Haunt> {
+        match self {
+            Kind::Rat => Some(Haunt::Rats),
+            Kind::Slime => Some(Haunt::Slimes),
+            Kind::Goblin => Some(Haunt::Goblins),
+            Kind::Skeleton => Some(Haunt::Dead),
+            Kind::Gloamwing => Some(Haunt::Bats),
+            Kind::Cragback => Some(Haunt::Crawlers),
+            Kind::Player | Kind::Warden => None,
+        }
+    }
+
+    /// Who keeps a haunt of this kind.
+    fn keeper(haunt: Haunt) -> Kind {
+        MONSTERS.into_iter().find(|k| k.haunt() == Some(haunt)).expect("every haunt has a keeper")
     }
 
     fn death_sound(self) -> Sfx {
@@ -1074,6 +1098,25 @@ impl Game {
         }
     }
 
+    /// Stands in the middle of the `n`th haunt of the current level, wrapping
+    /// round, and says whose it is (for `--haunt` screenshots). Returns false
+    /// if the level has none.
+    pub fn visit_haunt(&mut self, n: usize) -> bool {
+        if self.map.haunts.is_empty() {
+            return false;
+        }
+        let (min, size, haunt) = self.map.haunts[n % self.map.haunts.len()];
+        let mid = min + size / 2;
+        let spot = (0..size.x.max(size.y))
+            .flat_map(|r| (-r..=r).flat_map(move |dy| (-r..=r).map(move |dx| mid + ivec2(dx, dy))))
+            .find(|&p| self.map.tile(p) == Tile::Floor && self.occupant(p).is_none());
+        println!("haunt {n} of {}: {haunt:?} at {mid}", self.map.haunts.len());
+        if let Some(p) = spot {
+            self.arrive(p);
+        }
+        spot.is_some()
+    }
+
     pub fn warden_alive(&self) -> bool {
         self.actors.iter().any(|a| a.alive && a.kind == Kind::Warden)
     }
@@ -1109,6 +1152,13 @@ impl Game {
         // little gold they were sitting on.
         for (min, size) in self.map.closets.clone() {
             let kind = self.pick_monster();
+            if let Some(haunt) = kind.haunt()
+                && self.rng.chance(CLOSET_DRESSED)
+            {
+                if map::dress(&mut self.map, &mut self.rng, min, size, haunt) {
+                    self.map.haunts.push((min, size, haunt));
+                }
+            }
             let mut spots: Vec<IVec2> = (0..size.y).flat_map(|y| (0..size.x).map(move |x| min + ivec2(x, y))).collect();
             let pack = size.x * size.y / 2 + 1;
             for _ in 0..pack {
@@ -1142,7 +1192,7 @@ impl Game {
                 spot = None;
             }
             if let Some(p) = spot {
-                let kind = self.pick_monster();
+                let kind = self.pick_monster_at(p);
                 self.actors.push(Actor::new(kind, p, self.depth));
             }
         }
@@ -1179,6 +1229,18 @@ impl Game {
             }
         }
         None
+    }
+
+    /// A monster for the tile `p`: in a creature's haunt, more often than not
+    /// one of its keepers.
+    fn pick_monster_at(&mut self, p: IVec2) -> Kind {
+        if let Some(haunt) = self.map.haunt(p) {
+            let keeper = Kind::keeper(haunt);
+            if keeper.stats().min_depth <= self.depth && self.rng.chance(HAUNT_PULL) {
+                return keeper;
+            }
+        }
+        self.pick_monster()
     }
 
     fn pick_monster(&mut self) -> Kind {
@@ -2939,6 +3001,83 @@ mod tests {
             g.attack(1, 0);
             assert_eq!(before - g.actors[0].hp, 1);
         }
+    }
+
+    /// Haunts pull their keepers in, but only about as often as `HAUNT_PULL`
+    /// says, and never before their keepers' depth.
+    #[test]
+    fn haunts_draw_their_own_kind_but_only_loosely() {
+        let mut g = Game::new(5);
+        g.depth = 6;
+        let spot = ivec2(10, 10);
+        g.map.haunts.push((spot - IVec2::ONE, IVec2::splat(3), Haunt::Goblins));
+        let n = 2000;
+        let share = |g: &mut Game, at: IVec2, kind: Kind| {
+            (0..n).filter(|_| g.pick_monster_at(at) == kind).count() as f32 / n as f32
+        };
+        let inside = share(&mut g, spot, Kind::Goblin);
+        let outside = share(&mut g, spot + ivec2(20, 0), Kind::Goblin);
+        assert!(inside > outside + 0.35 && inside < 0.8, "goblins: {inside} in their haunt, {outside} elsewhere");
+        // Not a promise: the rest of the room is still anyone's.
+        let others = (0..n).map(|_| g.pick_monster_at(spot)).filter(|&k| k != Kind::Goblin).count();
+        assert!(others as f32 > n as f32 * 0.2, "only {others} others in a goblin haunt");
+        // A haunt whose keepers haven't arrived yet draws no one.
+        g.depth = 3;
+        g.map.haunts.push((spot + ivec2(5, 0) - IVec2::ONE, IVec2::splat(3), Haunt::Bats));
+        assert!((0..n).all(|_| g.pick_monster_at(spot + ivec2(5, 0)) != Kind::Gloamwing));
+    }
+
+    /// Placed monsters really do favour the haunts they're in, over whole levels.
+    #[test]
+    fn populated_haunts_hold_more_of_their_keepers() {
+        let (mut inside, mut keepers) = (0, 0);
+        for seed in 0..40 {
+            let mut g = Game::new(seed);
+            for _ in 0..3 {
+                g.descend();
+            }
+            for a in &g.actors[1..] {
+                if g.map.in_closet(a.pos) {
+                    continue;
+                }
+                if let Some(haunt) = g.map.haunt(a.pos) {
+                    inside += 1;
+                    keepers += (a.kind.haunt() == Some(haunt)) as i32;
+                }
+            }
+        }
+        assert!(inside > 50, "only {inside} monsters in haunts");
+        let rate = keepers as f32 / inside as f32;
+        assert!(rate > 0.3, "keepers are only {rate} of those in their haunts");
+    }
+
+    /// A closet's pack mostly dresses it as their haunt, so the pack can be
+    /// guessed at from the doorway.
+    #[test]
+    fn closets_are_often_dressed_for_their_packs() {
+        let (mut closets, mut dressed) = (0, 0);
+        for seed in 0..60 {
+            let mut g = Game::new(seed);
+            for _ in 0..3 {
+                g.descend();
+            }
+            for &(min, size) in &g.map.closets {
+                closets += 1;
+                let lurkers: Vec<Kind> = g
+                    .actors
+                    .iter()
+                    .filter(|a| a.lurking && a.pos.cmpge(min).all() && a.pos.cmplt(min + size).all())
+                    .map(|a| a.kind)
+                    .collect();
+                assert!(!lurkers.is_empty() && lurkers.iter().all(|&k| k == lurkers[0]), "a closet's pack is one kind");
+                if let Some(h) = g.map.haunt(min) {
+                    dressed += 1;
+                    assert_eq!(lurkers[0].haunt(), Some(h), "the closet's dressing is its pack's");
+                }
+            }
+        }
+        assert!(closets >= 8, "only {closets} closets");
+        assert!(dressed * 10 >= closets * 5 && dressed < closets, "{dressed} of {closets} closets are dressed");
     }
 
     #[test]

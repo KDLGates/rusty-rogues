@@ -98,6 +98,13 @@ below), **deepest depth reached** (2, 5, 8 so far), then **story milestones**.
 | Cragback | Appears from depth 8. A slow, hulking crawler of the deep caverns whose stony shell turns 2 damage from every blow. Hits very hard. |
 | The Warden | Stands beside the stair down at depth 5, the last of the crypts, in the Warden's hall: the one wide, open room in the Ossuary, held up by four pillars, where a few of the dead keep watch with it. It looks like a jailer gone bad: a hulking figure in a brimmed iron helm with pale eyes in its shadow, a sickly grey scowl, rust-eaten pauldrons over mail, a faded red tabard, a ring of keys at its belt, and a length of chain ending in a shackle. It swings the chain overhead and casts it down a straight line; whoever is still on that line when it lands is struck and dragged to the Warden's feet, while a cast that misses leaves it hauling the chain back, open to blows. Walls and pillars stop the chain. Up close it heaves the chain back and sweeps it low across the ground before it and to either side, a heavier blow than any other that throws the lamplighter back a pace; only stepping clear of the sweep avoids it, and a sweep that finds no one leaves it open. It holds its post until roused, then never loses the trail, though if the lamplighter leaves its floor it returns to its post, its wounds closed. While it stands, it will not let the lamplighter take the stair. Struck down, it reels and topples, and as it hits the floor the clapper of the great bell falls from its robes; the body crumbles to dust while a pale shade rises from it and fades. Laid to rest, it does not rise again. (Open: what it was, why it held the clapper, and what lies beyond the door it kept.) |
 
+Creatures keep haunts, and furnish them to suit. Rats make nests of straw and rags and
+drag burst grain sacks against the wall; slimes pool in puddles of ooze beside cracked
+urns; goblins hoard what they scavenge in chests, heaps of coin and gilt cups; the
+risen dead lie among headstones, grave slabs and heaps of bones; gloamwings roost among
+stalagmites; cragbacks den among boulders. A haunt only leans one way: its own kind is
+likelier there than elsewhere, and other creatures wander in all the same.
+
 Monsters grow tougher with depth, and some always keep watch near the stairs down. Now and
 then a pack of one kind lies in wait in a small dead-end chamber, sitting on a little gold,
 and does not stir until it sees the lamplighter in the doorway. They notice the lamplighter by sight and lose the trail

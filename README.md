@@ -12,8 +12,12 @@ A small real-time roguelike prototype built on [macroquad](https://macroquad.rs)
   climbs straight back to town.
 - **Generated levels**: rooms-and-corridors crypts down to depth 5 (corridors join or cross
   rather than run side by side, and rooms are furnished by theme: grave slabs, shrines,
-  cobwebs, skull shelves), then cellular-automata caves below. Now and then a pack lies in
-  wait in a monster closet. Each band of depths has its own layout and palette, getting darker and less
+  cobwebs, skull shelves), then cellular-automata caves below. Rooms and cave lairs are dressed as
+  the haunts of the things that live there (nests and sacks for rats, ooze and urns for slimes,
+  chests and coin for goblins, headstones and bone heaps for the dead, stalagmites for bats,
+  boulders for crawlers), and their keepers turn up there more often than not, but not always.
+  Now and then a pack lies in
+  wait in a monster closet, often with its own dressing. Each band of depths has its own layout and palette, getting darker and less
   welcoming on the way down: the pillared Undercroft (1), Crypt (2-3), Ossuary (4-5), Caverns
   (6), Drowned Caves (7) and Black Hollows (8+). Reaching the caverns opens Hollowmere's old
   well as a second way down, straight to them. Each level opens with a
@@ -25,7 +29,7 @@ A small real-time roguelike prototype built on [macroquad](https://macroquad.rs)
 - **Miniature look**: a tilt-shift lens keeps a band around you sharp and blurs towards the top
   and bottom of the screen, the ground tilts slightly away as if seen from an angle, bright
   light glows, and figures, trees and walls cast shadows, so the dungeon reads like a model on
-  a table. Candles, bones, grave slabs, rubble and mushrooms are small voxel models that stand
+  a table. Candles, bones, headstones, chests, nests, stalagmites and the like are small voxel models that stand
   up off the floor and show a side as you walk past, while the figures stay flat sprites.
   Turn the lens off in Esc → Options → Tilt-shift.
 - **The Warden**: a boss standing over the stair at depth 5, the last of the crypts. It casts its
@@ -58,7 +62,8 @@ Command-line flags: `--seed <n>` (reproducible run), `--depth <n>` (start n leve
 `--flat` (start with the tilt-shift lens off), `--export-tileset`, and for development,
 `--screenshot <file.png>` (render briefly, save a frame, exit), `--warden` (stand in the Warden's
 hall), `--fall <secs>` (lay the Warden to rest and hold the frame that many seconds into its fall;
-add `--take` to then pick up the clapper), `--closet` (stand in the mouth of the first monster closet below), `--at <x>,<y>` (stand
+add `--take` to then pick up the clapper), `--closet` (stand in the mouth of the first monster closet below), `--haunt <n>` (stand in the
+middle of the nth haunt on the level), `--at <x>,<y>` (stand
 on that tile), `--belfry` (climb the bell tower), `--menu <main|help|controls|options|dev>`,
 `--talk <n>` and `--shop`.
 
