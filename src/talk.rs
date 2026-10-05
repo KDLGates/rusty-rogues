@@ -129,7 +129,8 @@ fn conversation(g: &mut Game, tiles: &Tileset) {
 
 fn shop(g: &mut Game, tiles: &Tileset) {
     let keys = Keys::read();
-    if keys.back {
+    // Q leaves too, like Esc.
+    if keys.back || is_key_pressed(KeyCode::Q) {
         return g.end_talk();
     }
     let mut selected = g.talk.as_ref().map_or(0, |t| t.selected);
@@ -220,7 +221,7 @@ fn shop(g: &mut Game, tiles: &Tileset) {
         let color = if *ok { Color::new(0.55, 0.85, 0.55, 1.0) } else { Color::new(0.9, 0.45, 0.4, 1.0) };
         centered(notice, x, w, rows_y + WARES.len() as f32 * row_h + 30.0, 20.0, color);
     }
-    footer(x, y, w, h, "W/S: select   Enter or click: buy   Esc: leave");
+    footer(x, y, w, h, "W/S: select   Enter, E or click: buy   Esc or Q: leave");
 
     if let Some(i) = chosen {
         let result = g.buy(WARES[i]);
