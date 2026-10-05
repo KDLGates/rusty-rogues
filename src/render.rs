@@ -1,7 +1,8 @@
 //! Drawing: world (terrain, items, actors, effects) and the HUD.
 
 use crate::game::{
-    CHAIN_WINDUP, Game, ItemKind, Kind, SIGN_BODY, SIGN_BODY_LINE, SIGN_TITLE, SIGN_TITLE_LINE, TEXT_LIFE,
+    CHAIN_WINDUP, FALL_DROP, FALL_END, FALL_TOPPLE, Fall, Game, ItemKind, Kind, SIGN_BODY, SIGN_BODY_LINE, SIGN_TITLE,
+    SIGN_TITLE_LINE, TEXT_LIFE,
 };
 use crate::lore;
 use crate::map::{Decor, Theme, Tile};
@@ -168,6 +169,9 @@ pub fn draw(g: &Game, tiles: &Tileset, settings: &Settings, post: &mut Post) {
     draw_items(g, tiles, &view);
     draw_townsfolk(g, tiles, &view);
     draw_chains(g, &view);
+    if let Some(f) = &g.fall {
+        draw_fall(g, f, tiles, &view);
+    }
     draw_actors(g, tiles, &view);
     draw_motes(g, &view, &pal);
     draw_level_up_halo(g, &view);
@@ -187,8 +191,9 @@ pub fn draw(g: &Game, tiles: &Tileset, settings: &Settings, post: &mut Post) {
     draw_health_bars(g, &over);
     draw_floating_text(g, &over);
     draw_vignette(pal.vignette);
-    draw_hud(g);
+    draw_hud(g, tiles);
     draw_boss_bar(g);
+    draw_banner(g, tiles);
     if settings.minimap {
         draw_minimap(g);
     }
@@ -571,14 +576,136 @@ fn draw_items(g: &Game, tiles: &Tileset, v: &View) {
             continue;
         }
         let phase = g.time * 3.0 + (it.pos.x * 7 + it.pos.y) as f32;
-        let bob = (phase.sin() * 0.5).round() / TILE; // One texel up/down.
+        let mut bob = (phase.sin() * 0.5).round() / TILE; // One texel up/down.
+        // What falls from the Warden's robes hits the floor and hops twice.
+        if let Some(f) = g.fall.as_ref().filter(|f| f.pos == it.pos && f.age >= FALL_DROP) {
+            let t = ((f.age - FALL_DROP) / 0.5).min(1.0);
+            bob -= (t * std::f32::consts::PI * 2.0).sin().abs() * (1.0 - t) * 0.35;
+        }
         let s = v.at(it.pos.as_vec2() + vec2(0.0, bob));
         let sprite = match it.kind {
             ItemKind::Potion => ts::POTION,
             ItemKind::Gold(_) => ts::GOLD,
-            ItemKind::Clapper => ts::CLAPPER,
+            ItemKind::Clapper => {
+                draw_clapper_gleam(g, s, phase, v);
+                ts::CLAPPER
+            }
         };
         tiles.draw(sprite, s.x, s.y, v.zoom, torch(light(g, it.pos.as_vec2())), false);
+    }
+}
+
+/// A warm pulse of light under the clapper, and a glint now and then, so the
+/// one item that matters is hard to miss lying in the dark.
+fn draw_clapper_gleam(g: &Game, s: Vec2, phase: f32, v: &View) {
+    let c = s + v.tpx * 0.5;
+    let pulse = 0.5 + 0.5 * (g.time * 2.5).sin();
+    draw_circle(c.x, c.y, v.tpx * (0.7 + 0.1 * pulse), Color::new(1.0, 0.8, 0.35, 0.1 + 0.06 * pulse));
+    draw_circle(c.x, c.y, v.tpx * 0.38, Color::new(1.0, 0.85, 0.45, 0.16 + 0.08 * pulse));
+    // A four-pointed glint flares on the rim every couple of seconds.
+    let cycle = (phase * 0.25).rem_euclid(1.0);
+    if cycle < 0.15 {
+        let k = (cycle / 0.15 * std::f32::consts::PI).sin();
+        let at = c + vec2(v.tpx * 0.18, -v.tpx * 0.22);
+        let (long, thin) = (v.tpx * 0.28 * k, v.zoom.max(1.0));
+        let color = Color::new(1.0, 0.95, 0.75, k);
+        draw_rectangle(at.x - long, at.y - thin * 0.5, long * 2.0, thin, color);
+        draw_rectangle(at.x - thin * 0.5, at.y - long, thin, long * 2.0, color);
+    }
+}
+
+/// The Warden's fall. It reels under the killing blow, dropping its chain;
+/// topples away from the player and hits the floor, where the clapper falls
+/// from its robes; then crumbles to dust while its shade rises and fades,
+/// laid to rest at last.
+fn draw_fall(g: &Game, f: &Fall, tiles: &Tileset, v: &View) {
+    if !g.map.is_visible(f.pos) {
+        return;
+    }
+    use std::f32::consts::PI;
+    let age = f.age;
+    let k = 1.5; // Drawn half again as large, as in life.
+    let size = v.tpx * k;
+    let s = v.at(f.draw);
+    let texel = v.tpx / 16.0;
+    let feet = vec2(s.x + v.tpx * 0.5, s.y + v.tpx);
+    let lit = light(g, f.draw).max(0.6);
+    // It falls away from the player.
+    let away = if f.draw.x < g.player().draw.x { -1.0 } else { 1.0 };
+
+    // The body: reeling, then toppling about its feet, then lying still and crumbling.
+    let (shove, angle, alpha, ash) = if age < FALL_TOPPLE {
+        let u = age / FALL_TOPPLE;
+        let shudder = (age * 55.0).sin() * (1.0 - u) * texel * 1.5;
+        (vec2(shudder, -(u * PI).sin() * texel * 2.0), 0.0, 1.0, 0.0)
+    } else if age < FALL_DROP {
+        let u = (age - FALL_TOPPLE) / (FALL_DROP - FALL_TOPPLE);
+        (Vec2::ZERO, away * u * u * 1.45, 1.0, u * 0.5)
+    } else {
+        let t = age - FALL_DROP;
+        let settle = (t * 30.0).sin() * (1.0 - t / 0.25).max(0.0) * 0.08;
+        let crumble = ((age - FALL_DROP - 0.5) / (FALL_END - FALL_DROP - 0.5)).clamp(0.0, 1.0);
+        (Vec2::ZERO, away * (1.45 - settle), 1.0 - crumble, 0.5 + crumble * 0.5)
+    };
+    if age < FALL_TOPPLE {
+        draw_shadow(g, tiles, ts::WARDEN, f.draw, f.flip, false, v);
+    }
+    let shade = lit * (1.0 - ash * 0.55);
+    let tint =
+        if age < 0.12 { Color::new(1.0, 0.25, 0.25, 1.0) } else { Color::new(shade, shade * 0.95, shade * 0.9, alpha) };
+    let pivot = feet + shove;
+    draw_texture_ex(
+        &tiles.texture,
+        pivot.x - size * 0.5,
+        pivot.y - size,
+        tint,
+        DrawTextureParams {
+            dest_size: Some(vec2(size, size)),
+            source: Some(tiles.source(ts::WARDEN)),
+            rotation: angle,
+            pivot: Some(pivot),
+            flip_x: f.flip,
+            ..Default::default()
+        },
+    );
+
+    // Its chain slips from its grip: links drop from overhead to its feet.
+    if age < FALL_TOPPLE + 0.3 {
+        let u = (age / (FALL_TOPPLE * 0.8)).min(1.0);
+        for n in 0..6 {
+            let spread = (n as f32 - 2.5) * texel * 2.5;
+            let x = feet.x + spread + (n as f32 * 1.7).sin() * texel * 2.0;
+            let y = feet.y - size * 0.9 * (1.0 - u * u) - texel;
+            let link = Color::new(0.62 * lit, 0.6 * lit, 0.58 * lit, 1.0);
+            draw_rectangle(x, y, v.zoom * 1.5, v.zoom * 1.5, link);
+        }
+    }
+
+    // Ash drifting up from the body as it crumbles.
+    if age > FALL_DROP + 0.3 {
+        for n in 0..12 {
+            let rise = ((age - FALL_DROP - 0.3) * 0.7 + n as f32 * 0.137).rem_euclid(1.0);
+            let x = feet.x + away * ((n as f32 * 2.3).sin() * 0.5 + 0.5) * size * 0.9;
+            let at = vec2(x + (age * 2.0 + n as f32).sin() * texel * 2.0, feet.y - texel * 3.0 - rise * size * 0.8);
+            let c = Color::new(0.5, 0.48, 0.46, (1.0 - rise) * 0.8 * (1.0 - age / FALL_END).min(0.6) / 0.6);
+            draw_rectangle(at.x, at.y, v.zoom, v.zoom, c);
+        }
+    }
+
+    // Its shade rises from where it fell, pale and quiet, and fades away.
+    let rise_from = FALL_TOPPLE + 0.2;
+    if age > rise_from {
+        let u = (age - rise_from) / (FALL_END - rise_from);
+        let a = (u * PI).sin();
+        let column = Color::new(0.75, 0.85, 1.0, 0.1 * a);
+        draw_rectangle(feet.x - v.tpx * 0.45, feet.y - v.tpx * 3.5, v.tpx * 0.9, v.tpx * 3.5, column);
+        draw_rectangle(feet.x - v.tpx * 0.2, feet.y - v.tpx * 3.5, v.tpx * 0.4, v.tpx * 3.5, column);
+        let grow = k + u * 0.3;
+        let sz = v.tpx * grow;
+        let lift = u * v.tpx * 1.8;
+        let sway = (age * 3.0).sin() * texel * 1.5;
+        let ghost = Color::new(0.7, 0.85, 1.0, 0.5 * a);
+        tiles.draw(ts::WARDEN, feet.x - sz * 0.5 + sway, feet.y - sz - lift, grow * v.zoom, ghost, f.flip);
     }
 }
 
@@ -841,14 +968,24 @@ fn bar(x: f32, y: f32, w: f32, h: f32, frac: f32, fill: Color) {
     draw_rectangle_lines(x, y, w, h, 1.0, Color::new(1.0, 1.0, 1.0, 0.25));
 }
 
-fn draw_hud(g: &Game) {
+fn draw_hud(g: &Game, tiles: &Tileset) {
     let p = g.player();
-    draw_rectangle(12.0, 12.0, 280.0, 132.0, Color::new(0.0, 0.0, 0.0, 0.6));
+    // While the clapper is carried, the panel grows a line to say so.
+    let carrying = g.carrying_clapper();
+    let panel_h = if carrying { 164.0 } else { 132.0 };
+    draw_rectangle(12.0, 12.0, 280.0, panel_h, Color::new(0.0, 0.0, 0.0, 0.6));
     // The panel glows gold for a moment after a level-up.
     let glow = g.level_up_glow();
     if glow > 0.0 {
-        draw_rectangle(12.0, 12.0, 280.0, 132.0, Color::new(1.0, 0.8, 0.3, glow * 0.12));
-        draw_rectangle_lines(12.0, 12.0, 280.0, 132.0, 2.0, Color::new(1.0, 0.85, 0.4, glow));
+        draw_rectangle(12.0, 12.0, 280.0, panel_h, Color::new(1.0, 0.8, 0.3, glow * 0.12));
+        draw_rectangle_lines(12.0, 12.0, 280.0, panel_h, 2.0, Color::new(1.0, 0.85, 0.4, glow));
+    }
+    if carrying {
+        let y = 80.0 + 3.0 * 24.0;
+        let pulse = 0.5 + 0.5 * (g.time * 2.5).sin();
+        draw_circle(38.0, y - 7.0, 15.0, Color::new(1.0, 0.8, 0.35, 0.14 + 0.1 * pulse));
+        tiles.draw(ts::CLAPPER, 24.0, y - 21.0, 28.0 / TILE, WHITE, false);
+        shadow_text(lore::CLAPPER_CARRIED, 56.0, y, 22.0, GOLD);
     }
 
     let hp_frac = p.hp.max(0) as f32 / p.max_hp as f32;
@@ -897,6 +1034,55 @@ fn draw_hud(g: &Game) {
     };
     let dim = measure_text(help, None, 16, 1.0);
     draw_text(help, screen_width() - dim.width - 12.0, h - 10.0, 16.0, Color::new(1.0, 1.0, 1.0, 0.4));
+}
+
+/// How long a story banner stays up, in seconds, including its fades.
+const BANNER_SECS: f32 = 4.5;
+
+/// A story banner across the upper screen: a band of dark with gold rules,
+/// a sprite above the title if it has one, fading in quickly and out slowly.
+fn draw_banner(g: &Game, tiles: &Tileset) {
+    let Some(b) = &g.banner else { return };
+    let t = g.time - b.at;
+    let fade = (t / 0.35).min((BANNER_SECS - t) / 1.2).clamp(0.0, 1.0);
+    if fade <= 0.0 || b.lines.is_empty() {
+        return;
+    }
+    let (w, h) = (screen_width(), screen_height());
+    let (title_size, body_size, gap) = (52.0, 24.0, 6.0);
+    let icon = if b.icon.is_some() { 80.0 + 8.0 } else { 0.0 };
+    let block = icon + title_size + (b.lines.len() - 1) as f32 * (body_size + gap);
+    let top = h * 0.11;
+    let pad = 22.0;
+    // The band keeps to the middle half, clear of the stats panel and minimap,
+    // and softens at its ends.
+    let half = w * 0.25;
+    for k in 0..4 {
+        let inset = k as f32 * w * 0.02;
+        let shade = Color::new(0.03, 0.02, 0.02, 0.16 * fade);
+        draw_rectangle(w * 0.5 - half + inset, top - pad, (half - inset) * 2.0, block + pad * 2.0, shade);
+    }
+    let gold = Color::new(0.93, 0.76, 0.45, fade);
+    // The rules draw out from the middle as it fades in.
+    let rule = half * (t / 0.5).min(1.0);
+    for y in [top - pad, top + block + pad] {
+        draw_line(w * 0.5 - rule, y, w * 0.5 + rule, y, 2.0, gold);
+    }
+    let mut y = top;
+    if let Some(sprite) = b.icon {
+        let pulse = 0.5 + 0.5 * (g.time * 3.0).sin();
+        draw_circle(w * 0.5, y + 40.0, 44.0 + 4.0 * pulse, Color::new(1.0, 0.8, 0.35, 0.14 * fade));
+        draw_circle(w * 0.5, y + 40.0, 28.0, Color::new(1.0, 0.85, 0.45, 0.14 * fade));
+        let scale = 80.0 / TILE;
+        tiles.draw(sprite, (w * 0.5 - 40.0).round(), y.round(), scale, Color::new(1.0, 1.0, 1.0, fade), false);
+        y += icon;
+    }
+    for (i, line) in b.lines.iter().enumerate() {
+        let (size, color) = if i == 0 { (title_size, gold) } else { (body_size, Color::new(0.85, 0.82, 0.78, fade)) };
+        let dim = measure_text(line, None, size as u16, 1.0);
+        y += if i == 0 { size * 0.8 } else { body_size + gap };
+        shadow_text(line, ((w - dim.width) * 0.5).round(), y.round(), size, color);
+    }
 }
 
 /// A health bar across the top of the screen once the Warden is roused.

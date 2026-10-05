@@ -64,6 +64,16 @@ const CHAIN_COOLDOWN: f32 = 3.5;
 const CHAIN_SHARE: i32 = 3;
 /// Seconds the player reels after being dragged in by the chain.
 const CHAIN_STAGGER: f32 = 0.3;
+/// The Warden's fall, in seconds from the killing blow: it reels until
+/// `FALL_TOPPLE`, topples until it hits the floor at `FALL_DROP` (when the
+/// clapper falls from its robes), and is gone at `FALL_END`.
+pub const FALL_TOPPLE: f32 = 0.7;
+pub const FALL_DROP: f32 = 1.4;
+pub const FALL_END: f32 = 3.2;
+/// Motes of dust thrown up where the Warden hits the floor.
+const FALL_DUST: usize = 20;
+/// Sparks in the ring that bursts from the player on taking up the clapper.
+const CLAPPER_SPARKS: usize = 24;
 
 /// Screen pixels per tile at the default zoom; sign layout is designed for that view.
 const VIEW_TPX: f32 = ts::TILE * ts::DEFAULT_ZOOM;
@@ -94,9 +104,9 @@ const SIGN_SAFE: Rect = Rect::new(
     SIGN_VIEW.h - 2.0 * SIGN_MARGIN,
 );
 const SIGN_KEEP_OUT: [Rect; 4] = [
-    view_rect(0.0, 0.0, 304.0, 152.0),    // Stats panel, top left.
+    view_rect(0.0, 0.0, 304.0, 184.0), // Stats panel, top left (taller while the clapper is carried).
     view_rect(1040.0, 0.0, 240.0, 168.0), // Minimap, top right.
-    view_rect(0.0, 656.0, 448.0, 144.0),  // Message log, bottom left.
+    view_rect(0.0, 656.0, 448.0, 144.0), // Message log, bottom left.
     view_rect(688.0, 768.0, 592.0, 32.0), // Controls hint, bottom right.
 ];
 
@@ -273,6 +283,26 @@ pub enum ItemKind {
 pub struct Item {
     pub kind: ItemKind,
     pub pos: IVec2,
+}
+
+/// The Warden's last moments, played out where it fell (drawn by `render.rs`).
+pub struct Fall {
+    pub pos: IVec2,
+    pub draw: Vec2,
+    pub flip: bool,
+    /// Seconds since the killing blow.
+    pub age: f32,
+    /// Whether the clapper and the gold have fallen from its robes yet.
+    dropped: bool,
+}
+
+/// Words held across the screen for a story moment, with an optional sprite above them.
+pub struct Banner {
+    /// A title line followed by smaller lines.
+    pub lines: &'static [&'static str],
+    pub icon: Option<usize>,
+    /// Value of `Game::time` when it went up.
+    pub at: f32,
 }
 
 /// World-space positions below are in tile units.
@@ -589,6 +619,10 @@ pub struct Game {
     pub bell_rung_at: Option<f32>,
     /// Value of `time` at the last level-up, for the halo and HUD glow.
     pub level_up_at: Option<f32>,
+    /// The Warden falling, from the killing blow until it is gone.
+    pub fall: Option<Fall>,
+    /// The last story banner put up.
+    pub banner: Option<Banner>,
     /// The town is regenerated from this seed on every visit so it stays the same.
     town_seed: u64,
     /// Dungeon levels visited this run, by depth, as they were left. Each is
@@ -643,6 +677,8 @@ impl Game {
             milestones: Vec::new(),
             bell_rung_at: None,
             level_up_at: None,
+            fall: None,
+            banner: None,
             town_seed,
             levels: HashMap::new(),
         };
@@ -676,6 +712,7 @@ impl Game {
             self.update_npcs(dt);
             self.update_walkers(dt);
             self.actors.retain(|a| a.alive);
+            self.update_fall(dt);
         }
         self.update_effects(dt);
     }
@@ -769,6 +806,11 @@ impl Game {
 
     fn enter_level(&mut self, depth: i32, arrival: Arrival) {
         let below = self.depth;
+        // A Warden still falling drops the clapper at once, so it stays with the level.
+        if self.fall.is_some() {
+            self.drop_from_robes();
+        }
+        self.fall = None;
         // Keep the level being left, monsters, loot and all, for the way back.
         let town = map::generate(0, &mut Rng::new(self.town_seed));
         let left = std::mem::replace(&mut self.map, town);
@@ -1210,11 +1252,7 @@ impl Game {
                     self.sound(Sfx::Coin);
                     self.float_text(pos.as_vec2(), format!("+{n}g"), GOLD);
                 }
-                ItemKind::Clapper => {
-                    self.reach(Milestone::BellClapperFound);
-                    self.sound(Sfx::Clapper);
-                    self.log("You take up the clapper of the great bell. Brother Edric will want to see it.", GOLD);
-                }
+                ItemKind::Clapper => self.take_clapper(),
             }
         }
         match self.map.tile(pos) {
@@ -1733,11 +1771,12 @@ impl Game {
 
         let roll = self.rng.f32();
         if kind == Kind::Warden {
+            // It reels and topples first; the clapper falls when it hits the floor.
             self.reach(Milestone::WardenLaidToRest);
             self.shake = 0.4;
-            self.items.push(Item { kind: ItemKind::Clapper, pos });
-            self.items.push(Item { kind: ItemKind::Gold(30 + self.depth * 3), pos });
-            self.log("The Warden is laid to rest. Something heavy and iron falls from its robes.", GOLD);
+            self.fall = Some(Fall { pos, draw: at, flip: self.actors[t].flip, age: 0.0, dropped: false });
+            self.banner = Some(Banner { lines: lore::WARDEN_FALLEN, icon: None, at: self.time });
+            self.log("The Warden is laid to rest.", GOLD);
         } else if roll < POTION_DROP * POTION_RATE {
             self.items.push(Item { kind: ItemKind::Potion, pos });
         } else if (POTION_DROP..GOLD_DROP).contains(&roll) {
@@ -1765,6 +1804,88 @@ impl Game {
             self.shake = self.shake.max(0.12);
             self.sound(Sfx::LevelUp);
             self.log(format!("You reach level {}! +{LEVEL_HP} health, +{LEVEL_ATK} attack.", self.level), GOLD);
+        }
+    }
+
+    /// Plays out the Warden's fall: the clapper drops when it hits the floor.
+    fn update_fall(&mut self, dt: f32) {
+        let Some(f) = &mut self.fall else { return };
+        f.age += dt;
+        let (age, dropped) = (f.age, f.dropped);
+        if age >= FALL_DROP && !dropped {
+            self.drop_from_robes();
+        }
+        if age >= FALL_END {
+            self.fall = None;
+        }
+    }
+
+    /// The clapper and the Warden's gold fall where it lies, with a clang and a cloud of dust.
+    fn drop_from_robes(&mut self) {
+        let Some(f) = &mut self.fall else { return };
+        if f.dropped {
+            return;
+        }
+        f.dropped = true;
+        let (pos, at) = (f.pos, f.draw);
+        self.items.push(Item { kind: ItemKind::Clapper, pos });
+        self.items.push(Item { kind: ItemKind::Gold(30 + self.depth * 3), pos });
+        self.sound_at(Sfx::Clapper, pos);
+        self.shake = self.shake.max(0.3);
+        self.log("Something heavy and iron falls from its robes.", GOLD);
+        // Dust rolls out low along the floor; no dice, so the run's rolls are untouched.
+        for k in 0..FALL_DUST {
+            let angle = k as f32 / FALL_DUST as f32 * std::f32::consts::TAU;
+            let vel = vec2(angle.cos() * 3.5, angle.sin() * 1.2);
+            let color = Color::new(0.55, 0.52, 0.48, 1.0);
+            self.particles.push(Particle { pos: at + vec2(0.5, 0.8), vel, color, life: 0.6 });
+        }
+    }
+
+    /// Takes up the clapper: a ring of sparks, a banner, and a marker in the HUD from now on.
+    fn take_clapper(&mut self) {
+        self.reach(Milestone::BellClapperFound);
+        self.sound(Sfx::Clapper);
+        self.log("You take up the clapper of the great bell. Brother Edric will want to see it.", GOLD);
+        let at = self.actors[0].draw;
+        for k in 0..CLAPPER_SPARKS {
+            let angle = k as f32 / CLAPPER_SPARKS as f32 * std::f32::consts::TAU;
+            let vel = vec2(angle.cos(), angle.sin()) * 4.0 - vec2(0.0, 1.0);
+            self.particles.push(Particle { pos: at + vec2(0.5, 0.5), vel, color: GOLD, life: 0.8 });
+        }
+        self.shake = self.shake.max(0.15);
+        self.banner = Some(Banner { lines: lore::CLAPPER_FOUND, icon: Some(ts::CLAPPER), at: self.time });
+    }
+
+    /// Whether the player is carrying the clapper home.
+    pub fn carrying_clapper(&self) -> bool {
+        self.has(Milestone::BellClapperFound) && !self.has(Milestone::BellRung)
+    }
+
+    /// Clears the Warden's guards, steps up beside it and lays it to rest with
+    /// one blow (for `--fall` screenshots).
+    pub fn lay_warden_to_rest(&mut self) {
+        self.actors.retain(|a| matches!(a.kind, Kind::Player | Kind::Warden));
+        let Some(w) = self.actors.iter().position(|a| a.kind == Kind::Warden) else { return };
+        let post = self.actors[w].pos;
+        // Strike from the west where there's room, so it falls away to the east.
+        let beside = [ivec2(-1, 0), ivec2(-1, 1), ivec2(-1, -1), ivec2(0, 1), ivec2(0, -1), ivec2(1, 0)]
+            .map(|d| post + d)
+            .into_iter()
+            .find(|&p| self.map.tile(p).walkable());
+        if let Some(at) = beside {
+            self.arrive(at);
+        }
+        self.actors[w].hp = 1;
+        self.attack(0, w);
+        self.actors.retain(|a| a.alive);
+    }
+
+    /// Steps onto the clapper where it lies (for `--fall --take` screenshots).
+    pub fn take_clapper_for_screenshot(&mut self) {
+        if let Some(at) = self.items.iter().find(|it| it.kind == ItemKind::Clapper).map(|it| it.pos) {
+            self.arrive(at);
+            self.on_player_moved();
         }
     }
 
@@ -2805,9 +2926,10 @@ mod tests {
         g.attack(0, w);
         assert!(!g.warden_alive());
         assert!(g.milestones.contains(&Milestone::WardenLaidToRest));
+        g.actors.retain(|a| a.alive);
+        g.update_fall(FALL_DROP);
         assert!(g.items.iter().any(|it| it.kind == ItemKind::Clapper && it.pos == at));
 
-        g.actors.retain(|a| a.alive);
         g.actors[0].pos = at;
         g.on_player_moved();
         assert!(g.milestones.contains(&Milestone::BellClapperFound));
@@ -2830,6 +2952,60 @@ mod tests {
             talk.person().topics[talk.topic].when,
             townsfolk::When::Milestone(Milestone::BellClapperFound)
         ));
+    }
+
+    /// The Warden reels and topples before the clapper falls from its robes,
+    /// with a clang, and is gone once the fall has played out.
+    #[test]
+    fn the_warden_falls_before_the_clapper_drops() {
+        let heard = |g: &Game, sfx: Sfx| g.sounds.iter().any(|&(s, _)| s == sfx);
+        let mut g = Game::new(3);
+        g.meet_warden();
+        g.actors.retain(|a| matches!(a.kind, Kind::Player | Kind::Warden));
+        let w = 1;
+        let at = g.actors[w].pos;
+        g.actors[w].hp = 1;
+        g.attack(0, w);
+        assert!(g.fall.as_ref().is_some_and(|f| f.pos == at), "the Warden should fall where it stood");
+        assert_eq!(g.banner.as_ref().map(|b| b.lines), Some(lore::WARDEN_FALLEN));
+        let clapper = |g: &Game| g.items.iter().any(|it| it.kind == ItemKind::Clapper);
+
+        g.sounds.clear();
+        while g.fall.as_ref().is_some_and(|f| f.age + DT < FALL_DROP) {
+            g.update(DT, &Input::default());
+            assert!(!clapper(&g), "the clapper falls only when the Warden hits the floor");
+        }
+        assert!(!heard(&g, Sfx::Clapper));
+        g.update(DT, &Input::default());
+        g.update(DT, &Input::default());
+        assert!(clapper(&g) && heard(&g, Sfx::Clapper), "the clapper drops with a clang");
+        assert_eq!(g.items.iter().filter(|it| it.kind == ItemKind::Clapper).count(), 1, "and only once");
+
+        for _ in 0..((FALL_END - FALL_DROP) / DT) as usize + 2 {
+            g.update(DT, &Input::default());
+        }
+        assert!(g.fall.is_none(), "the fall plays out");
+        assert_eq!(g.items.iter().filter(|it| it.kind == ItemKind::Clapper).count(), 1);
+    }
+
+    /// Taking up the clapper puts up its banner and marks it carried until the bell rings.
+    #[test]
+    fn taking_the_clapper_is_marked_until_the_bell_rings() {
+        let (mut g, w) = warden_level(3);
+        let at = g.actors[w].pos;
+        g.actors[w].hp = 1;
+        g.attack(0, w);
+        g.actors.retain(|a| a.alive);
+        g.update_fall(FALL_DROP);
+        assert!(!g.carrying_clapper());
+        g.actors[0].pos = at;
+        g.on_player_moved();
+        assert!(g.carrying_clapper());
+        let banner = g.banner.as_ref().expect("a banner goes up");
+        assert_eq!(banner.lines, lore::CLAPPER_FOUND);
+        assert_eq!(banner.icon, Some(ts::CLAPPER));
+        g.reach(Milestone::BellRung);
+        assert!(!g.carrying_clapper(), "once hung, it is no longer carried");
     }
 
     #[test]

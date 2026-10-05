@@ -53,7 +53,8 @@ cargo run --release
 Command-line flags: `--seed <n>` (reproducible run), `--depth <n>` (start n levels down),
 `--flat` (start with the tilt-shift lens off), `--export-tileset`, and for development,
 `--screenshot <file.png>` (render briefly, save a frame, exit), `--warden` (stand in the Warden's
-hall), `--closet` (stand in the mouth of the first monster closet below), `--at <x>,<y>` (stand
+hall), `--fall <secs>` (lay the Warden to rest and hold the frame that many seconds into its fall;
+add `--take` to then pick up the clapper), `--closet` (stand in the mouth of the first monster closet below), `--at <x>,<y>` (stand
 on that tile), `--belfry` (climb the bell tower), `--menu <main|help|controls|options|dev>`,
 `--talk <n>` and `--shop`.
 

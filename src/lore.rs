@@ -68,6 +68,13 @@ pub const ENDING: &[&str] = &[
     "Your lamp still burns, and the Underkeep is still below.",
 ];
 
+/// The banner as the Warden falls.
+pub const WARDEN_FALLEN: &[&str] = &["LAID TO REST", "The Warden will not rise again"];
+/// The banner on taking up the clapper, and the reminder in the HUD while it is carried.
+pub const CLAPPER_FOUND: &[&str] =
+    &["THE BELL'S CLAPPER", "Carry it home to the bell tower in Hollowmere", "and ring the great bell"];
+pub const CLAPPER_CARRIED: &str = "Clapper: ring the bell";
+
 /// The sign on the Warden's level, while the Warden still stands.
 pub const WARDEN_SIGN: &[&str] = &["THE WARDEN'S DOOR", "Something keeps the stair down", "It will not let you pass"];
 
