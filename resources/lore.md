@@ -15,6 +15,12 @@ The player is **the lamplighter**, the last one Hollowmere has. They are never n
 never gendered, and never described physically beyond their torch. The torch is the only
 light underground, so in this world, light means safety.
 
+Lamplighter is the only calling so far: a generalist, trained to carry light and bring it
+back rather than to fight, with no strength sharpened and no weakness laid bare. Other
+callings may follow, and the lamplighter is meant to become one specialization among them;
+that is not yet decided, so don't write about other callings as canon. The class screen
+(`src/class.rs`) holds its description and starting kit.
+
 ## Places
 
 - **Hollowmere**: a small, dwindling village in a forest clearing. It has a cobbled

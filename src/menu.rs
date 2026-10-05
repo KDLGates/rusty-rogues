@@ -1,11 +1,15 @@
-//! The Esc menu (which pauses the game) and the view settings it edits.
+//! The title screen, the Esc menu (which pauses the game), and the view
+//! settings they edit.
 //!
 //! Immediate-mode: each frame handles input and draws in one pass, so the
 //! layout used for mouse hit-testing is exactly what's on screen.
 
+use crate::class::{self, Class};
+use crate::game::Game;
 use crate::lore;
 use crate::render::shadow_text;
 use crate::sounds::Sfx;
+use crate::tileset::Tileset;
 use macroquad::prelude::*;
 
 const MIN_ZOOM: f32 = 2.0;
@@ -79,7 +83,12 @@ impl Settings {
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Page {
+    /// The title screen, over a suspended, fresh or ended run.
+    Title,
+    /// The pause menu.
     Main,
+    /// Picking a class for a new run.
+    Class,
     Help,
     Controls,
     Options,
@@ -89,7 +98,9 @@ pub enum Page {
 impl Page {
     pub fn from_name(name: &str) -> Option<Self> {
         Some(match name {
+            "title" => Page::Title,
             "main" => Page::Main,
+            "class" => Page::Class,
             "help" => Page::Help,
             "controls" => Page::Controls,
             "options" => Page::Options,
@@ -101,7 +112,11 @@ impl Page {
 
 pub enum Action {
     None,
-    NewRun,
+    /// Leave the title screen for the run beneath it.
+    Resume,
+    /// Start a new run as `class::ALL[i]`.
+    NewRun(usize),
+    SaveAndQuit,
     /// Load `assets/sounds/` again, picking up files added since startup.
     ReloadSounds,
     /// Clear the asset cache, regenerate the tileset, and start a new run.
@@ -109,7 +124,36 @@ pub enum Action {
     Quit,
 }
 
-const MAIN_ITEMS: [&str; 7] = ["Resume", "How to Play", "Controls", "Options", "Developer", "New Run", "Quit"];
+/// The choices on the pause menu and the title screen.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Entry {
+    Resume,
+    NewRun,
+    Help,
+    Controls,
+    Options,
+    Developer,
+    SaveAndQuit,
+    Quit,
+}
+
+impl Entry {
+    fn label(self) -> &'static str {
+        match self {
+            Entry::Resume => "Resume",
+            Entry::NewRun => "New Run",
+            Entry::Help => "How to Play",
+            Entry::Controls => "Controls",
+            Entry::Options => "Options",
+            Entry::Developer => "Developer",
+            Entry::SaveAndQuit => "Save & Quit",
+            Entry::Quit => "Quit",
+        }
+    }
+}
+
+const PAUSE_ENTRIES: [Entry; 6] =
+    [Entry::Resume, Entry::Help, Entry::Controls, Entry::Options, Entry::Developer, Entry::SaveAndQuit];
 
 const ROW_H: f32 = 40.0;
 pub(crate) const PAD: f32 = 32.0;
@@ -149,7 +193,15 @@ pub struct Menu {
     /// Interface sounds requested this frame; the main loop plays them.
     pub sounds: Vec<Sfx>,
     page: Page,
+    /// The page the others return to: the pause menu or the title screen.
+    root: Page,
+    /// The title screen offers to resume the run beneath it.
+    resumable: bool,
+    /// A line for the player on the title screen, such as why a save couldn't be loaded.
+    pub notice: Option<String>,
     selected: usize,
+    /// The class showing on the class page, an index into `class::ALL`.
+    class: usize,
     /// Mouse position last frame; `None` right after opening, so a resting
     /// cursor doesn't steal the selection.
     last_mouse: Option<Vec2>,
@@ -157,26 +209,71 @@ pub struct Menu {
 
 impl Menu {
     pub fn new() -> Self {
-        Self { open: false, sounds: Vec::new(), page: Page::Main, selected: 0, last_mouse: None }
+        Self {
+            open: false,
+            sounds: Vec::new(),
+            page: Page::Main,
+            root: Page::Main,
+            resumable: false,
+            notice: None,
+            selected: 0,
+            class: 0,
+            last_mouse: None,
+        }
     }
 
+    /// Opens the pause menu at `page`.
     pub fn show(&mut self, page: Page) {
         self.open = true;
         self.page = page;
+        self.root = if matches!(page, Page::Title | Page::Class) { Page::Title } else { Page::Main };
         self.selected = 0;
         self.last_mouse = None;
+    }
+
+    /// Opens the title screen, offering to resume the run beneath it if `resumable`
+    /// (with Resume picked), else to start a new one.
+    pub fn show_title(&mut self, resumable: bool) {
+        self.show(Page::Title);
+        self.resumable = resumable;
+    }
+
+    pub fn on_title(&self) -> bool {
+        self.open && self.root == Page::Title
+    }
+
+    fn entries(&self) -> Vec<Entry> {
+        match self.root {
+            Page::Title => {
+                let resume = self.resumable.then_some(Entry::Resume);
+                resume
+                    .into_iter()
+                    .chain([Entry::NewRun, Entry::Help, Entry::Controls, Entry::Options, Entry::Quit])
+                    .collect()
+            }
+            _ => PAUSE_ENTRIES.to_vec(),
+        }
     }
 
     /// Handles input for and draws the open menu over the (paused) game.
     /// `assets` and `sounds` describe the loaded tileset and sounds, for the
     /// developer page.
-    pub fn frame(&mut self, settings: &mut Settings, assets: &str, sounds: &str) -> Action {
+    pub fn frame(
+        &mut self,
+        game: &Game,
+        tiles: &Tileset,
+        settings: &mut Settings,
+        assets: &str,
+        sounds: &str,
+    ) -> Action {
         let keys = Keys::read();
         let before = (self.open, self.page, self.selected, settings.clone());
         let (w, h) = (screen_width(), screen_height());
         draw_rectangle(0.0, 0.0, w, h, Color::new(0.02, 0.02, 0.04, 0.72));
         let action = match self.page {
+            Page::Title => self.title_page(&keys, game),
             Page::Main => self.main_page(&keys),
+            Page::Class => self.class_page(&keys, tiles),
             Page::Options => self.options_page(&keys, settings),
             Page::Help => self.help_page(&keys),
             Page::Controls => self.controls_page(&keys),
@@ -201,14 +298,36 @@ impl Menu {
     fn back_to_main(&mut self) {
         // Reselect the entry that led to this page.
         let from = match self.page {
-            Page::Help => 1,
-            Page::Controls => 2,
-            Page::Options => 3,
-            Page::Developer => 4,
-            Page::Main => 0,
+            Page::Help => Entry::Help,
+            Page::Controls => Entry::Controls,
+            Page::Options => Entry::Options,
+            Page::Developer => Entry::Developer,
+            Page::Class => Entry::NewRun,
+            Page::Main | Page::Title => Entry::Resume,
         };
-        self.page = Page::Main;
-        self.selected = from;
+        self.page = self.root;
+        self.selected = self.entries().iter().position(|&e| e == from).unwrap_or(0);
+    }
+
+    /// What picking `entry` on the pause menu or title screen does.
+    fn choose(&mut self, entry: Entry) -> Action {
+        match entry {
+            Entry::Resume => {
+                self.open = false;
+                return Action::Resume;
+            }
+            Entry::NewRun => {
+                self.class = self.class.min(class::ALL.len() - 1);
+                self.goto(Page::Class);
+            }
+            Entry::Help => self.goto(Page::Help),
+            Entry::Controls => self.goto(Page::Controls),
+            Entry::Options => self.goto(Page::Options),
+            Entry::Developer => self.goto(Page::Developer),
+            Entry::SaveAndQuit => return Action::SaveAndQuit,
+            Entry::Quit => return Action::Quit,
+        }
+        Action::None
     }
 
     fn navigate(&mut self, keys: &Keys, count: usize) {
@@ -225,34 +344,147 @@ impl Menu {
             self.open = false;
             return Action::None;
         }
-        self.navigate(keys, MAIN_ITEMS.len());
+        let entries = self.entries();
+        self.navigate(keys, entries.len());
 
         let pw = 420.0;
-        let ph = 120.0 + MAIN_ITEMS.len() as f32 * ROW_H + FOOTER_H;
+        let ph = 120.0 + entries.len() as f32 * ROW_H + FOOTER_H;
         let (x, y) = panel(pw, ph);
         // The game's name as the menu's title.
         centered(&lore::GAME_NAME.to_uppercase(), x, pw, y + 58.0, 44.0, GOLD_TEXT);
         centered("Paused", x, pw, y + 88.0, 20.0, DIM_TEXT);
         divider(x, pw, y + 104.0);
 
-        let rows: Vec<(String, Option<String>)> = MAIN_ITEMS.iter().map(|s| (s.to_string(), None)).collect();
+        let rows: Vec<(String, Option<String>)> = entries.iter().map(|e| (e.label().to_string(), None)).collect();
         let clicked = self.list(x + PAD, y + 116.0, pw - 2.0 * PAD, &rows);
         footer(x, y, pw, ph, "W/S or arrows: select   Enter: choose   Esc: resume");
 
         match clicked.or(keys.confirm.then_some(self.selected)) {
-            Some(0) => self.open = false,
-            Some(1) => self.goto(Page::Help),
-            Some(2) => self.goto(Page::Controls),
-            Some(3) => self.goto(Page::Options),
-            Some(4) => self.goto(Page::Developer),
-            Some(5) => {
-                self.open = false;
-                return Action::NewRun;
-            }
-            Some(6) => return Action::Quit,
-            _ => {}
+            Some(i) => self.choose(entries[i]),
+            None => Action::None,
         }
-        Action::None
+    }
+
+    /// The title screen: the game's name over the run beneath, which is suspended
+    /// (and can be resumed), fresh, or ended in death.
+    fn title_page(&mut self, keys: &Keys, game: &Game) -> Action {
+        // Esc returns to a run there is to return to: a suspended one, or the death screen.
+        if keys.back && (self.resumable || game.dead) {
+            self.open = false;
+            return if self.resumable { Action::Resume } else { Action::None };
+        }
+        let entries = self.entries();
+        self.navigate(keys, entries.len());
+
+        let (w, h) = (screen_width(), screen_height());
+        // Darker towards the top, behind the name.
+        for i in 0..12 {
+            let band = h * 0.5 / 12.0;
+            let a = 0.3 * (1.0 - i as f32 / 12.0);
+            draw_rectangle(0.0, i as f32 * band, w, band + 1.0, Color::new(0.0, 0.0, 0.02, a));
+        }
+        let name = lore::GAME_NAME.to_uppercase();
+        let size = (96.0f32).min(96.0 * (w - 48.0) / measure_text(&name, None, 96, 1.0).width).floor();
+        let mut y = (h * 0.24).max(size + 8.0);
+        centered(&name, 0.0, w, y, size, GOLD_TEXT);
+        y += 40.0;
+        centered(lore::TITLE, 0.0, w, y, 22.0, DIM_TEXT);
+
+        // What became of the run beneath.
+        let summary =
+            format!("Depth {}  -  Level {}  -  {} gold  -  {} kills", game.depth, game.level, game.gold, game.kills);
+        y += 52.0;
+        if game.dead {
+            centered("YOU DIED", 0.0, w, y, 40.0, Color::new(0.9, 0.2, 0.2, 1.0));
+            centered(&summary, 0.0, w, y + 30.0, 20.0, BODY_TEXT);
+        } else if self.resumable {
+            centered("Run suspended", 0.0, w, y, 24.0, BODY_TEXT);
+            centered(&summary, 0.0, w, y + 30.0, 20.0, DIM_TEXT);
+        }
+
+        let lw = 300.0;
+        let list_y = (y + 56.0).max(h * 0.5).min(h - FOOTER_H - entries.len() as f32 * ROW_H - 24.0);
+        let rows: Vec<(String, Option<String>)> = entries.iter().map(|e| (e.label().to_string(), None)).collect();
+        let clicked = self.list(((w - lw) / 2.0).round(), list_y, lw, &rows);
+        if let Some(notice) = &self.notice {
+            centered(notice, 0.0, w, list_y + entries.len() as f32 * ROW_H + 28.0, 18.0, GOLD_TEXT);
+        }
+        let hint = if self.resumable {
+            "W/S or arrows: select   Enter: choose   Esc: resume"
+        } else if game.dead {
+            "W/S or arrows: select   Enter: choose   Esc: back"
+        } else {
+            "W/S or arrows: select   Enter: choose"
+        };
+        centered(hint, 0.0, w, h - 18.0, 16.0, DIM_TEXT);
+
+        match clicked.or(keys.confirm.then_some(self.selected)) {
+            Some(i) => {
+                self.notice = None;
+                self.choose(entries[i])
+            }
+            None => Action::None,
+        }
+    }
+
+    /// The class page: an overview of each class and what it starts with, and the
+    /// way into a new run. Left and right switch class once there is more than one.
+    fn class_page(&mut self, keys: &Keys, tiles: &Tileset) -> Action {
+        if keys.back {
+            self.back_to_main();
+            return Action::None;
+        }
+        let count = class::ALL.len();
+        self.class = (self.class + keys.right as usize + count - keys.left as usize) % count;
+        self.navigate(keys, 2);
+        let class = &class::ALL[self.class];
+
+        let pw = (screen_width() - 32.0).min(720.0);
+        let inner = pw - 2.0 * PAD;
+        // Shrink the text until the page fits the window.
+        let mut size = 19.0;
+        let (ops, content_h) = loop {
+            let (ops, h) = class_layout(class, count, inner, size);
+            if HEADER_H + h + 2.0 * ROW_H + FOOTER_H <= screen_height() - 16.0 || size <= 13.0 {
+                break (ops, h);
+            }
+            size -= 1.0;
+        };
+        let ph = HEADER_H + content_h + 2.0 * ROW_H + FOOTER_H;
+        let (x, y) = panel(pw, ph);
+        page_title("CHOOSE YOUR CALLING", x, y, pw);
+        let top = y + HEADER_H;
+        for op in &ops {
+            let tx = if op.center {
+                x + PAD + ((inner - measure_text(&op.text, None, op.size as u16, 1.0).width) / 2.0).round()
+            } else {
+                x + PAD + op.x
+            };
+            shadow_text(&op.text, tx, top + op.y, op.size, op.color);
+        }
+        // The class's figure beside its overview.
+        let scale = 6.0;
+        tiles.draw(class.sprite, x + PAD + 4.0, top + size * 4.4, scale, WHITE, false);
+
+        let rows = [("Begin".to_string(), None), ("Back".to_string(), None)];
+        let clicked = self.list(x + PAD, top + content_h, inner, &rows);
+        let hint = if count > 1 {
+            "A/D: class   W/S: select   Enter: choose   Esc: back"
+        } else {
+            "W/S: select   Enter: choose   Esc: back"
+        };
+        footer(x, y, pw, ph, hint);
+        match clicked.or(keys.confirm.then_some(self.selected)) {
+            Some(0) => {
+                self.open = false;
+                Action::NewRun(self.class)
+            }
+            Some(_) => {
+                self.back_to_main();
+                Action::None
+            }
+            None => Action::None,
+        }
     }
 
     fn goto(&mut self, page: Page) {
@@ -443,6 +675,93 @@ impl Menu {
         }
         clicked
     }
+}
+
+/// A line of text placed on the class page: `y` is the baseline below the page's
+/// top, `x` the offset from its left edge (unless `center`ed on the page).
+struct Op {
+    x: f32,
+    y: f32,
+    text: String,
+    size: f32,
+    color: Color,
+    center: bool,
+}
+
+/// Lays out the class page's text at font `size`: the class and its overview, its
+/// starting template, kit and traits. Returns the lines and the height used.
+fn class_layout(class: &Class, count: usize, inner: f32, size: f32) -> (Vec<Op>, f32) {
+    let mut ops = Vec::new();
+    let mut y = 0.0;
+    let line_h = size * 1.35;
+    let put = |ops: &mut Vec<Op>, x: f32, y: f32, text: &str, size: f32, color: Color, center: bool| {
+        ops.push(Op { x, y, text: text.to_string(), size, color, center });
+    };
+
+    // Which class, with arrows to the others once there are some.
+    y += size * 1.9;
+    let name = if count > 1 { format!("<   {}   >", class.name) } else { class.name.to_string() };
+    put(&mut ops, 0.0, y, &name, size * 1.5, GOLD_TEXT, true);
+    y += line_h;
+    put(&mut ops, 0.0, y, class.role, size, DIM_TEXT, true);
+
+    // Overview, with room for the class's figure on the left.
+    let figure = 16.0 * 6.0 + 16.0;
+    let top = y + size * 0.6;
+    let mut text_y = top;
+    for (i, paragraph) in class.overview.iter().enumerate() {
+        if i > 0 {
+            text_y += size * 0.5;
+        }
+        for line in wrap(paragraph, inner - figure, size) {
+            text_y += line_h;
+            put(&mut ops, figure, text_y, &line, size, BODY_TEXT, false);
+        }
+    }
+    y = text_y.max(top + figure + size) + size * 0.5;
+
+    // The starting template.
+    y += size * 1.2;
+    put(&mut ops, 0.0, y, "Starting template", size * 1.15, GOLD_TEXT, false);
+    y += size * 0.35;
+    let t = &class.start;
+    let stats = [
+        ("Health", t.hp.to_string()),
+        ("Attack", format!("{}-{}", t.atk.0, t.atk.1)),
+        ("Gold", t.gold.to_string()),
+        ("Potions", t.potions.to_string()),
+    ];
+    for pair in stats.chunks(2) {
+        y += line_h;
+        for (i, (label, value)) in pair.iter().enumerate() {
+            let x = i as f32 * inner * 0.5;
+            put(&mut ops, x, y, label, size, DIM_TEXT, false);
+            put(&mut ops, x + inner * 0.2, y, value, size, BODY_TEXT, false);
+        }
+    }
+    y += line_h;
+    let growth = format!("Each level: +{} health, +{} attack, and a full heal", t.hp_per_level, t.atk_per_level);
+    put(&mut ops, 0.0, y, &growth, size, DIM_TEXT, false);
+    for item in class.kit {
+        y += line_h;
+        put(&mut ops, 0.0, y, &format!("-  {item}"), size, BODY_TEXT, false);
+    }
+
+    // What sets it apart.
+    y += size * 0.8;
+    for (name, what) in class.traits {
+        let lead = measure_text(name, None, size as u16, 1.0).width + 12.0;
+        let lines = wrap(what, inner - lead, size);
+        y += line_h;
+        put(&mut ops, 0.0, y, name, size, GOLD_TEXT, false);
+        for (i, line) in lines.iter().enumerate() {
+            if i > 0 {
+                y += line_h;
+            }
+            put(&mut ops, lead, y, line, size, BODY_TEXT, false);
+        }
+    }
+    (ops, y + size * 0.8)
 }
 
 /// Draws a centered panel and returns its top-left corner.
