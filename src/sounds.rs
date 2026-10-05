@@ -150,7 +150,6 @@ impl Sfx {
             Sfx::WardenDeath => Some(Sfx::SkeletonDeath),
             Sfx::Clapper => Some(Sfx::Coin),
             Sfx::WardenChain | Sfx::WardenCleave => Some(Sfx::Swing),
-            Sfx::DoorOpen | Sfx::DoorClose => Some(Sfx::Denied),
             _ => None,
         }
     }
