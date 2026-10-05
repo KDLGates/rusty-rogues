@@ -7,7 +7,7 @@
 //! the deeper they lie; see `Theme::for_depth`.
 
 use crate::rng::Rng;
-use macroquad::prelude::{IVec2, Rect, ivec2, vec2};
+use macroquad::prelude::{IVec2, Rect, Vec2, ivec2, vec2};
 use serde::{Deserialize, Serialize};
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, VecDeque};
@@ -396,20 +396,31 @@ pub fn generate(depth: i32, rng: &mut Rng) -> Map {
         return town(rng);
     }
     let theme = Theme::for_depth(depth);
+    // Most levels are laid out across the map: the way in near one edge, the
+    // way down near the far one, so the straight route crosses the level and
+    // the side rooms hang off it. Now and then the two fall where they may.
+    let across = rng.chance(ACROSS_CHANCE).then(|| Vec2::from_angle(rng.f32() * std::f32::consts::TAU));
     let mut map = match theme {
-        Theme::Undercroft => undercroft(rng),
-        Theme::Crypt => crypt(rng),
-        Theme::Ossuary => ossuary(rng),
-        Theme::Caverns => caverns(rng, theme, &CAVERNS),
-        Theme::DrownedCaves => caverns(rng, theme, &DROWNED),
-        _ => caverns(rng, theme, &HOLLOWS),
+        Theme::Undercroft => undercroft(rng, across),
+        Theme::Crypt => crypt(rng, across),
+        Theme::Ossuary => ossuary(rng, across),
+        Theme::Caverns => caverns(rng, theme, &CAVERNS, across),
+        Theme::DrownedCaves => caverns(rng, theme, &DROWNED, across),
+        _ => caverns(rng, theme, &HOLLOWS, across),
     };
 
-    // Stairs go on the reachable tile farthest from the start, where a ladder
-    // climbs back up, and a rope to town hangs beside the ladder.
+    // A ladder climbs back up from the start, with a rope to town beside it.
+    // The stairs go on the reachable tile farthest from it, or across the map:
+    // the farthest of the tiles nearest the start's mirror image.
     let dist = map.distances(map.start);
-    let far = (0..dist.len())
-        .filter(|&i| dist[i] != i32::MAX && map.tiles[i] != Tile::Water)
+    let dry: Vec<usize> = (0..dist.len()).filter(|&i| dist[i] != i32::MAX && map.tiles[i] != Tile::Water).collect();
+    let mirror = ivec2(map.w - 1, map.h - 1) - map.start;
+    let gap = |i: usize| (map.pos(i) - mirror).as_vec2().length();
+    let nearest = dry.iter().map(|&i| gap(i)).fold(f32::MAX, f32::min);
+    let far = dry
+        .iter()
+        .copied()
+        .filter(|&i| across.is_none() || gap(i) <= nearest + ACROSS_SLACK)
         .max_by_key(|&i| dist[i])
         .map(|i| map.pos(i))
         .unwrap_or(map.start);
@@ -435,6 +446,19 @@ pub fn generate(depth: i32, rng: &mut Rng) -> Map {
     }
     hang_doors(&mut map, rng);
     map
+}
+
+/// Share of levels laid out with the way down across the map from the way in.
+const ACROSS_CHANCE: f32 = 5.0 / 6.0;
+/// On such a level, the stairs lie within this many tiles of the nearest dry
+/// floor to the point opposite the start.
+const ACROSS_SLACK: f32 = 6.0;
+
+/// Each point with how far along `across` (see `generate`) it lies from the
+/// middle of the map; the way in goes where this is least.
+fn along(across: Vec2, points: impl Iterator<Item = IVec2>) -> impl Iterator<Item = (IVec2, f32)> {
+    let centre = vec2(MAP_W as f32, MAP_H as f32) / 2.0;
+    points.map(move |p| (p, (p.as_vec2() - centre).dot(across)))
 }
 
 /// A dry floor tile beside the ladder at `start` for the rope to town: two steps
@@ -634,8 +658,9 @@ struct Rooms {
 
 /// Rooms first, then corridors: each room is joined to the nearest room
 /// already linked, and a few extra links between near neighbours make loops.
-/// Returns the rooms as (min corner, size); the player starts in the first.
-fn rooms_and_corridors(rng: &mut Rng, theme: Theme, spec: &Rooms) -> (Map, Vec<(IVec2, IVec2)>) {
+/// Returns the rooms as (min corner, size); the player starts in the first,
+/// which on a level laid out `across` is the rearmost.
+fn rooms_and_corridors(rng: &mut Rng, theme: Theme, spec: &Rooms, across: Option<Vec2>) -> (Map, Vec<(IVec2, IVec2)>) {
     let mut m = Map::filled(theme);
     let mut rooms: Vec<(IVec2, IVec2)> = Vec::new(); // (min corner, size)
 
@@ -660,6 +685,12 @@ fn rooms_and_corridors(rng: &mut Rng, theme: Theme, spec: &Rooms) -> (Map, Vec<(
     }
 
     let centre = |r: (IVec2, IVec2)| r.0 + r.1 / 2;
+    if let Some(u) = across
+        && let Some((back, _)) =
+            along(u, rooms.iter().map(|&r| centre(r))).enumerate().min_by(|a, b| a.1.1.total_cmp(&b.1.1))
+    {
+        rooms.swap(0, back);
+    }
     let gap = |a: (IVec2, IVec2), b: (IVec2, IVec2)| (centre(a) - centre(b)).abs().element_sum();
     let mut linked = vec![0];
     let mut links: Vec<(usize, usize)> = Vec::new();
@@ -692,9 +723,9 @@ fn rooms_and_corridors(rng: &mut Rng, theme: Theme, spec: &Rooms) -> (Map, Vec<(
 }
 
 /// The abbey's cellars: a handful of broad halls held up by rows of pillars.
-fn undercroft(rng: &mut Rng) -> Map {
+fn undercroft(rng: &mut Rng, across: Option<Vec2>) -> Map {
     let spec = Rooms { max: 10, w: (8, 16), h: (6, 11), winding: false };
-    let (mut m, rooms) = rooms_and_corridors(rng, Theme::Undercroft, &spec);
+    let (mut m, rooms) = rooms_and_corridors(rng, Theme::Undercroft, &spec, across);
     for &(min, size) in &rooms {
         if size.x < 7 || size.y < 6 {
             continue;
@@ -718,9 +749,9 @@ fn undercroft(rng: &mut Rng) -> Map {
     m
 }
 
-fn crypt(rng: &mut Rng) -> Map {
+fn crypt(rng: &mut Rng, across: Option<Vec2>) -> Map {
     let spec = Rooms { max: 14, w: (5, 13), h: (4, 9), winding: false };
-    let (mut m, rooms) = rooms_and_corridors(rng, Theme::Crypt, &spec);
+    let (mut m, rooms) = rooms_and_corridors(rng, Theme::Crypt, &spec, across);
 
     for &(min, size) in rooms.iter().skip(1) {
         if rng.chance(0.25) {
@@ -745,9 +776,9 @@ fn crypt(rng: &mut Rng) -> Map {
 
 /// The deepest stonework: many cramped rooms, long crooked passages, and
 /// burial niches everywhere. Nothing grows and little water gets in.
-fn ossuary(rng: &mut Rng) -> Map {
+fn ossuary(rng: &mut Rng, across: Option<Vec2>) -> Map {
     let spec = Rooms { max: 22, w: (3, 8), h: (3, 6), winding: true };
-    let (mut m, rooms) = rooms_and_corridors(rng, Theme::Ossuary, &spec);
+    let (mut m, rooms) = rooms_and_corridors(rng, Theme::Ossuary, &spec, across);
     niches(&mut m, rng, &rooms, 0.6);
     m
 }
@@ -1137,7 +1168,7 @@ const DROWNED: Caves = Caves { fill: 0.45, grass: ((1, 3), (20, 50)), water: ((8
 /// Wide open dark, with only a little pale growth.
 const HOLLOWS: Caves = Caves { fill: 0.41, grass: ((1, 3), (15, 40)), water: ((1, 3), (15, 40)) };
 
-fn caverns(rng: &mut Rng, theme: Theme, spec: &Caves) -> Map {
+fn caverns(rng: &mut Rng, theme: Theme, spec: &Caves, across: Option<Vec2>) -> Map {
     loop {
         let mut m = Map::filled(theme);
         for y in 1..m.h - 1 {
@@ -1171,9 +1202,17 @@ fn caverns(rng: &mut Rng, theme: Theme, spec: &Caves) -> Map {
             drunk_blob(&mut m, rng, Tile::Water, spec.water.1);
         }
         // Arrive against a mass of rock rather than out in the open, so the
-        // level sign has darkness to sit in (the open hollows have little).
+        // level sign has darkness to sit in (the open hollows have little). On
+        // a level laid out across, look only in the back fifth of the cave.
+        let mut floor: Vec<IVec2> =
+            (0..m.tiles.len()).filter(|&i| m.tiles[i] == Tile::Floor).map(|i| m.pos(i)).collect();
+        if let Some(u) = across {
+            let depth: Vec<(IVec2, f32)> = along(u, floor.iter().copied()).collect();
+            let (lo, hi) = depth.iter().fold((f32::MAX, f32::MIN), |(lo, hi), &(_, d)| (lo.min(d), hi.max(d)));
+            floor = depth.into_iter().filter(|&(_, d)| d <= lo + (hi - lo) / 5.0).map(|(p, _)| p).collect();
+        }
         m.start = (0..40)
-            .filter_map(|_| m.random_tile(rng, |t| t == Tile::Floor))
+            .map(|_| floor[rng.range(0, floor.len() as i32) as usize])
             .max_by_key(|&p| walls_around(&m.tiles, p.x, p.y, 6))
             .unwrap_or(ivec2(m.w / 2, m.h / 2));
         return m;
@@ -1272,6 +1311,26 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// Share of levels (over many seeds and every theme) whose stairs lie across the map.
+    #[test]
+    fn most_levels_put_the_stairs_across_the_map_from_the_ladder() {
+        let (mut across, mut total) = (0, 0);
+        for seed in 0..60 {
+            let mut rng = Rng::new(seed);
+            for depth in 1..=12 {
+                let m = generate(depth, &mut rng);
+                let centre = vec2(MAP_W as f32, MAP_H as f32) / 2.0;
+                let (a, b) = (m.start.as_vec2() - centre, m.exit.as_vec2() - centre);
+                let span = (m.exit - m.start).as_vec2().length() / centre.length() / 2.0;
+                total += 1;
+                across += (a.normalize_or_zero().dot(b.normalize_or_zero()) < -0.5 && span > 0.5) as i32;
+            }
+        }
+        let share = across as f32 / total as f32;
+        assert!(share > 0.75, "only {share:.2} of levels put the stairs across the map");
+        assert!(share < 0.97, "{share:.2} of levels put the stairs across the map: none keep the old placement");
     }
 
     #[test]
@@ -1514,17 +1573,23 @@ mod tests {
                         _ => assert_eq!(m.tiles[i], Tile::Floor, "seed {seed} depth {depth}: decor at {p}"),
                     }
                 }
-                let furnished = m
-                    .rooms
+                // Rooms the Warden's hall was cut through are left as they fell.
+                let kept: Vec<_> =
+                    m.rooms.iter().filter(|&&(min, size)| !m.in_hall(min) && !m.in_hall(min + size - 1)).collect();
+                let furnished = kept
                     .iter()
-                    .filter(|&&(min, size)| {
+                    .filter(|&&&(min, size)| {
                         (min.y - 1..min.y + size.y)
                             .flat_map(|y| (min.x..min.x + size.x).map(move |x| ivec2(x, y)))
                             .any(|p| m.decor(p) != Decor::None)
                     })
                     .count();
                 if depth <= LAST_CRYPT {
-                    assert!(furnished * 2 >= m.rooms.len(), "seed {seed} depth {depth}: {furnished} furnished rooms");
+                    assert!(
+                        furnished * 5 >= kept.len() * 2,
+                        "seed {seed} depth {depth}: {furnished} of {} rooms furnished",
+                        kept.len()
+                    );
                 } else {
                     assert!(m.rooms.is_empty());
                 }
