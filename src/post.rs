@@ -43,6 +43,8 @@ pub struct Lens {
 pub struct Post {
     material: Material,
     target: Option<RenderTarget>,
+    /// A small layer for things far out of focus (see `begin_soft`).
+    soft: Option<RenderTarget>,
 }
 
 const VERTEX: &str = r#"#version 100
@@ -137,7 +139,7 @@ impl Post {
             },
         )
         .expect("the lens shader compiles");
-        Self { material, target: None }
+        Self { material, target: None, soft: None }
     }
 
     /// The margin around the screen, in whole pixels.
@@ -165,6 +167,44 @@ impl Post {
             render_target: Some(target.clone()),
             ..Default::default()
         });
+    }
+
+    /// Points drawing at a layer `shrink` times smaller than the lens's target,
+    /// covering the same ground (the window plus a margin all round) with screen
+    /// coordinates unchanged. Stretched back up by `draw_soft`, what was drawn
+    /// there comes out smoothed, like something far out of focus.
+    pub fn begin_soft(&mut self, shrink: f32) {
+        let screen = vec2(screen_width().max(1.0), screen_height().max(1.0)).round();
+        let size = screen + Self::margin() * 2.0;
+        let (w, h) = ((size.x / shrink).ceil() as u32, (size.y / shrink).ceil() as u32);
+        let stale = self.soft.as_ref().is_none_or(|t| (t.texture.width() as u32, t.texture.height() as u32) != (w, h));
+        if stale {
+            let target = render_target(w, h);
+            target.texture.set_filter(FilterMode::Linear);
+            self.soft = Some(target);
+        }
+        let target = self.soft.as_ref().expect("just made");
+        set_camera(&Camera2D {
+            zoom: vec2(2.0 / size.x, 2.0 / size.y),
+            target: screen * 0.5,
+            render_target: Some(target.clone()),
+            ..Default::default()
+        });
+    }
+
+    /// Draws the layer from `begin_soft`, full size, into whatever is being
+    /// drawn to now: the lens's target or the screen.
+    pub fn draw_soft(&self) {
+        let Some(soft) = &self.soft else { return };
+        let margin = Self::margin();
+        let size = vec2(screen_width(), screen_height()).round() + margin * 2.0;
+        draw_texture_ex(
+            &soft.texture,
+            -margin.x,
+            -margin.y,
+            WHITE,
+            DrawTextureParams { dest_size: Some(size), ..Default::default() },
+        );
     }
 
     /// Puts what was drawn since `begin` on screen through the lens.

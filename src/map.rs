@@ -441,7 +441,8 @@ fn town(rng: &mut Rng) -> Map {
 
     // The bell tower, still standing west of the ruin, with a ladder up to the
     // belfry where the great bell hangs (see `belfry`).
-    building(&mut m, ivec2(13, 3), ivec2(17, 8), Tile::Floor, Some(ivec2(15, 8)));
+    let [min, max] = TOWER;
+    building(&mut m, min, max, Tile::Floor, Some(ivec2(15, max.y)));
     m.tower = ivec2(15, 4);
     m.set(m.tower, Tile::TowerLadder);
 
@@ -534,6 +535,9 @@ fn town(rng: &mut Rng) -> Map {
     }
     m
 }
+
+/// The bell tower's walls in town, corner to corner. The belfry sits on top.
+pub const TOWER: [IVec2; 2] = [IVec2::new(13, 3), IVec2::new(17, 8)];
 
 pub const BELFRY_W: i32 = 9;
 pub const BELFRY_H: i32 = 7;

@@ -1,10 +1,10 @@
 //! Drawing: world (terrain, items, actors, effects) and the HUD.
 
 use crate::game::{
-    CHAIN_WINDUP, Game, ItemKind, Kind, SIGN_BODY, SIGN_BODY_LINE, SIGN_TITLE, SIGN_TITLE_LINE, TEXT_LIFE,
+    CHAIN_WINDUP, Game, ItemKind, Kind, Npc, SIGN_BODY, SIGN_BODY_LINE, SIGN_TITLE, SIGN_TITLE_LINE, TEXT_LIFE, Walker,
 };
 use crate::lore;
-use crate::map::{Decor, Theme, Tile};
+use crate::map::{self, Decor, Map, Theme, Tile};
 use crate::menu::Settings;
 use crate::post::{self, Lens, Post};
 use crate::tileset::{self as ts, TILE, Tileset};
@@ -149,10 +149,6 @@ fn hash(p: IVec2, salt: u32) -> u32 {
 
 pub fn draw(g: &Game, tiles: &Tileset, settings: &Settings, post: &mut Post) {
     let pal = palette(g.map.theme);
-    if settings.tilt_shift {
-        post.begin();
-    }
-    clear_background(pal.background);
     let tpx = TILE * settings.zoom;
     let screen = vec2(screen_width(), screen_height());
     let shake = if g.shake > 0.0 && settings.screen_shake {
@@ -162,6 +158,22 @@ pub fn draw(g: &Game, tiles: &Tileset, settings: &Settings, post: &mut Post) {
     };
     let origin = (screen * 0.5 - (g.camera + 0.5) * tpx + shake).round();
     let view = View { origin, tpx, zoom: settings.zoom, tilt: 0.0 };
+
+    // From the belfry, the town far below goes down first, onto its own layer.
+    let below = g.town_below();
+    if let Some((town, npcs, walkers)) = below {
+        post.begin_soft(BELOW_SOFTEN);
+        draw_town_below(g, town, npcs, walkers, tiles, &view);
+    }
+    if settings.tilt_shift {
+        post.begin();
+    } else {
+        set_default_camera();
+    }
+    clear_background(pal.background);
+    if below.is_some() {
+        post.draw_soft();
+    }
 
     draw_terrain(g, tiles, &view, &pal);
     draw_trees(g, tiles, &view, &pal);
@@ -220,9 +232,8 @@ fn torch(l: f32) -> Color {
     Color::new(l, l * 0.92, l * 0.8, 1.0)
 }
 
-/// The sprite for a tile, plus an optional overlay drawn on top of it.
-fn tile_sprites(g: &Game, p: IVec2) -> (usize, Option<usize>) {
-    let map = &g.map;
+/// The sprite for a tile of `map`, plus an optional overlay drawn on top of it.
+fn tile_sprites(g: &Game, map: &Map, p: IVec2) -> (usize, Option<usize>) {
     let v = map.variant[map.idx(p)] as usize;
     let floor = if map.theme.is_cave() { ts::FLOOR_DIRT + v } else { ts::FLOOR_STONE + v };
     match map.tile(p) {
@@ -237,17 +248,21 @@ fn tile_sprites(g: &Game, p: IVec2) -> (usize, Option<usize>) {
         Tile::Bell => (ts::WOOD, Some(ts::BELL)),
         Tile::Hatch => (ts::WOOD, Some(ts::HATCH)),
         Tile::Well => (ts::GRASS + v % 2, Some(ts::WELL)),
-        _ => (tile_sprite(g, p), None),
+        _ => (tile_sprite(g, map, p), None),
     }
 }
 
 /// Whether the tile at `p` has been explored and is of a kind that `is` accepts.
 fn seen(g: &Game, p: IVec2, is: impl Fn(Tile) -> bool) -> bool {
-    g.map.in_bounds(p) && g.map.explored[g.map.idx(p)] && is(g.map.tile(p))
+    seen_on(&g.map, p, is)
 }
 
-fn tile_sprite(g: &Game, p: IVec2) -> usize {
-    let map = &g.map;
+/// As `seen`, on `map`.
+fn seen_on(map: &Map, p: IVec2, is: impl Fn(Tile) -> bool) -> bool {
+    map.in_bounds(p) && map.explored[map.idx(p)] && is(map.tile(p))
+}
+
+fn tile_sprite(g: &Game, map: &Map, p: IVec2) -> usize {
     let v = map.variant[map.idx(p)] as usize;
     let cave = map.theme.is_cave();
     match map.tile(p) {
@@ -255,7 +270,7 @@ fn tile_sprite(g: &Game, p: IVec2) -> usize {
             // Walls with open space below show their front face, but only once
             // that space has been seen: otherwise walls bordering the dark would
             // show faces or tops by what lies unseen beyond them.
-            let face = seen(g, p + ivec2(0, 1), |t| t != Tile::Wall);
+            let face = seen_on(map, p + ivec2(0, 1), |t| t != Tile::Wall);
             match (cave, face) {
                 (false, false) => ts::WALL_TOP_BRICK,
                 (false, true) => ts::WALL_FACE_BRICK,
@@ -292,7 +307,7 @@ fn draw_terrain(g: &Game, tiles: &Tileset, v: &View, pal: &Palette) {
             }
             let tint = if map.visible[i] { torch_in(pal, light(g, p.as_vec2())) } else { pal.remembered };
             let s = v.at(p.as_vec2());
-            let (base, overlay) = tile_sprites(g, p);
+            let (base, overlay) = tile_sprites(g, map, p);
             tiles.draw(base, s.x, s.y, v.zoom, cast(tint, material(map.tiles[i])(pal)), false);
             if let Some(top) = overlay
                 && map.tiles[i] != Tile::Tree
@@ -318,12 +333,89 @@ fn draw_terrain(g: &Game, tiles: &Tileset, v: &View, pal: &Palette) {
                     Decor::Slab if floor => tiles.draw(ts::SLAB, s.x, s.y, v.zoom, tint, false),
                     _ => {}
                 }
-                draw_wall_shade(g, p, s, v);
+                draw_wall_shade(map, p, s, v);
                 if floor {
                     draw_decor(g, p, s, v, tiles, tint, map.visible[i]);
                 }
             }
         }
+    }
+}
+
+/// How much smaller the town looks from up in the belfry. It is that much
+/// farther away, so it also slides by that much slower as the player walks.
+const BELOW: f32 = 0.5;
+/// How many times coarser the town below is drawn, which softens it once it is
+/// stretched back over the screen, as if out of focus.
+const BELOW_SOFTEN: f32 = 2.5;
+
+/// The view down from the belfry: the town far below, with the belfry over the
+/// bell tower, drawn small and moonlit and hazed by the height, the townsfolk
+/// still going about their day. The forest goes on past the edge of the map.
+fn draw_town_below(g: &Game, town: &Map, npcs: &[Npc], walkers: &[Walker], tiles: &Tileset, above: &View) {
+    clear_background(palette(Theme::Town).background);
+    let [min, max] = map::TOWER;
+    let tower = (min + max + 1).as_vec2() * 0.5;
+    let belfry = vec2(map::BELFRY_W as f32, map::BELFRY_H as f32) * 0.5;
+    let tpx = above.tpx * BELOW;
+    // Line the tower up under the belfry's middle, then scale out from there.
+    let hub = above.origin + belfry * above.tpx;
+    let v = View { origin: hub - tower * tpx, tpx, zoom: above.zoom * BELOW, tilt: 0.0 };
+    let moon = Color::new(0.68, 0.72, 0.86, 1.0);
+
+    let pad = vec2(screen_width(), screen_height()) * post::MARGIN;
+    let x0 = ((-pad.x - v.origin.x) / tpx).floor() as i32 - 1;
+    let y0 = ((-pad.y - v.origin.y) / tpx).floor() as i32 - 1;
+    let x1 = ((screen_width() + pad.x - v.origin.x) / tpx).ceil() as i32;
+    let y1 = ((screen_height() + pad.y - v.origin.y) / tpx).ceil() as i32;
+    for y in y0..=y1 {
+        for x in x0..=x1 {
+            let p = ivec2(x, y);
+            let s = v.at(p.as_vec2());
+            if !town.in_bounds(p) {
+                // The forest all around, the trees out of line and thinning in
+                // a few clearings.
+                let h = hash(p, 0xF0E5);
+                tiles.draw(ts::GRASS + (h % 2) as usize, s.x, s.y, v.zoom, moon, false);
+                if !h.is_multiple_of(5) {
+                    let nudge = |bits: u32| (((h >> bits) % 5) as f32 - 2.0) * v.zoom;
+                    let (x, y) = (s.x + nudge(8), s.y + nudge(12));
+                    tiles.draw(ts::TREE, x, y, v.zoom, moon, (h >> 3).is_multiple_of(2));
+                }
+                continue;
+            }
+            let (base, overlay) = tile_sprites(g, town, p);
+            tiles.draw(base, s.x, s.y, v.zoom, moon, false);
+            if let Some(top) = overlay {
+                tiles.draw(top, s.x, s.y, v.zoom, moon, false);
+            }
+            if town.tile(p) == Tile::Wall {
+                if p == town.shop_sign {
+                    tiles.draw(ts::SHOP_SIGN, s.x, s.y, v.zoom, moon, false);
+                }
+            } else if (1..town.w - 1).contains(&x) && (1..town.h - 1).contains(&y) {
+                // (Beyond the map edge is forest, not wall, so cast no shade there.)
+                draw_wall_shade(town, p, s, &v);
+            }
+        }
+    }
+    let folk = npcs.iter().map(|n| (n.draw, n.person().sprite, n.flip));
+    for (at, sprite, flip) in folk.chain(walkers.iter().map(|w| (w.draw, w.kind().sprite, w.flip))) {
+        let s = v.at(at);
+        draw_ellipse(s.x + tpx * 0.5, s.y + tpx * 0.92, tpx * 0.32, tpx * 0.1, 0.0, Color::new(0.0, 0.0, 0.0, 0.35));
+        tiles.draw(sprite, s.x, s.y, v.zoom, Color::new(0.75, 0.75, 0.82, 1.0), flip);
+    }
+
+    // Night air between the belfry and the ground.
+    let (w, h) = (screen_width() + pad.x * 2.0, screen_height() + pad.y * 2.0);
+    draw_rectangle(-pad.x, -pad.y, w, h, Color::new(0.16, 0.18, 0.3, 0.3));
+    // The belfry's shadow falls across the rooftops, away from the moon.
+    let corner = above.origin + vec2(0.4, 0.7) * above.tpx;
+    let size = vec2(map::BELFRY_W as f32, map::BELFRY_H as f32) * above.tpx;
+    for k in 0..6 {
+        let grow = k as f32 * above.tpx * 0.25;
+        let c = Color::new(0.0, 0.0, 0.0, 0.12);
+        draw_rectangle(corner.x - grow, corner.y - grow, size.x + grow * 2.0, size.y + grow * 2.0, c);
     }
 }
 
@@ -371,8 +463,8 @@ fn draw_wall_edges(g: &Game, p: IVec2, s: Vec2, v: &View, tint: Color, pal: &Pal
 
 /// Gives walls height: a soft shadow falls from a wall face onto the ground
 /// below it, and ground hugging a wall's side darkens into the corner.
-fn draw_wall_shade(g: &Game, p: IVec2, s: Vec2, v: &View) {
-    let wall = |d: IVec2| g.map.tile(p + d) == Tile::Wall;
+fn draw_wall_shade(map: &Map, p: IVec2, s: Vec2, v: &View) {
+    let wall = |d: IVec2| map.tile(p + d) == Tile::Wall;
     let shade = |a: f32| Color::new(0.0, 0.0, 0.0, a);
     let t = v.zoom;
     if wall(ivec2(0, -1)) {
@@ -1018,10 +1110,10 @@ mod tests {
             .expect("a level has walls over open ground");
         let below = g.map.idx(wall + ivec2(0, 1));
         g.map.explored[below] = false;
-        let top = tile_sprite(&g, wall);
+        let top = tile_sprite(&g, &g.map, wall);
         assert!(top == ts::WALL_TOP_BRICK || top == ts::WALL_TOP_ROCK, "a face over unseen ground");
         g.map.explored[below] = true;
-        let face = tile_sprite(&g, wall);
+        let face = tile_sprite(&g, &g.map, wall);
         assert!(face == ts::WALL_FACE_BRICK || face == ts::WALL_FACE_ROCK, "no face over seen ground");
     }
 
