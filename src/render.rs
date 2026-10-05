@@ -252,6 +252,9 @@ fn tile_sprites(g: &Game, map: &Map, p: IVec2) -> (usize, Option<usize>) {
     let floor = if map.theme.is_cave() { ts::FLOOR_DIRT + v } else { ts::FLOOR_STONE + v };
     match map.tile(p) {
         Tile::Tree => (ts::GRASS + v % 2, Some(ts::TREE)),
+        // Dungeon doors are hung in stone doorways, with flagstones under them.
+        Tile::Door if map.theme != Theme::Town => (floor, Some(ts::DOOR)),
+        Tile::OpenDoor if map.theme != Theme::Town => (floor, Some(ts::OPEN_DOOR)),
         Tile::Door => (ts::WOOD, Some(ts::DOOR)),
         Tile::OpenDoor => (ts::WOOD, Some(ts::OPEN_DOOR)),
         Tile::StairsUp | Tile::TowerLadder => (floor, Some(ts::STAIRS_UP)),

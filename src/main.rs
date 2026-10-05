@@ -88,6 +88,10 @@ async fn main() {
     if std::env::args().any(|a| a == "--closet") {
         game.peek_into_closet();
     }
+    // `--door`: stand in front of the first shut door below.
+    if std::env::args().any(|a| a == "--door") {
+        game.peek_at_door();
+    }
     // `--at <x>,<y>`: stand on that tile instead, e.g. by the shop at 11,20.
     if let Some((x, y)) = arg_value("--at").as_deref().and_then(|s| s.split_once(','))
         && let (Ok(x), Ok(y)) = (x.parse(), y.parse())

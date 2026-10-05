@@ -42,9 +42,11 @@ pub enum Sfx {
     Purchase,
     Denied,
     Bell,
+    DoorOpen,
+    DoorClose,
 }
 
-pub const ALL_SFX: [Sfx; 32] = [
+pub const ALL_SFX: [Sfx; 34] = [
     Sfx::Step,
     Sfx::Splash,
     Sfx::Swing,
@@ -77,6 +79,8 @@ pub const ALL_SFX: [Sfx; 32] = [
     Sfx::Purchase,
     Sfx::Denied,
     Sfx::Bell,
+    Sfx::DoorOpen,
+    Sfx::DoorClose,
 ];
 
 impl Sfx {
@@ -115,6 +119,8 @@ impl Sfx {
             Sfx::Purchase => "purchase",
             Sfx::Denied => "denied",
             Sfx::Bell => "bell",
+            Sfx::DoorOpen => "door_open",
+            Sfx::DoorClose => "door_close",
         }
     }
 
@@ -122,8 +128,9 @@ impl Sfx {
     pub fn volume(self) -> f32 {
         match self {
             Sfx::Step | Sfx::MenuMove => 0.3,
-            Sfx::Splash | Sfx::Talk | Sfx::MenuBack => 0.4,
+            Sfx::Splash | Sfx::Talk | Sfx::MenuBack | Sfx::DoorClose => 0.4,
             Sfx::Swing | Sfx::Coin | Sfx::PotionPickup | Sfx::Alert | Sfx::MenuConfirm | Sfx::Denied => 0.5,
+            Sfx::DoorOpen => 0.5,
             Sfx::Hit | Sfx::Deflect | Sfx::Drink | Sfx::Stairs | Sfx::Rope | Sfx::Purchase => 0.6,
             Sfx::RatDeath | Sfx::SlimeDeath | Sfx::GoblinDeath | Sfx::GloamwingDeath | Sfx::CragbackDeath => 0.6,
             // Bony clatter and sharp crits are spiky and level quieter, so they sit higher.
@@ -143,6 +150,7 @@ impl Sfx {
             Sfx::WardenDeath => Some(Sfx::SkeletonDeath),
             Sfx::Clapper => Some(Sfx::Coin),
             Sfx::WardenChain | Sfx::WardenCleave => Some(Sfx::Swing),
+            Sfx::DoorOpen | Sfx::DoorClose => Some(Sfx::Denied),
             _ => None,
         }
     }

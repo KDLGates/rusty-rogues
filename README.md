@@ -13,7 +13,9 @@ A small real-time roguelike prototype built on [macroquad](https://macroquad.rs)
 - **Generated levels**: rooms-and-corridors crypts down to depth 5 (corridors join or cross
   rather than run side by side, and rooms are furnished by theme: grave slabs, shrines,
   cobwebs, skull shelves), then cellular-automata caves below. Now and then a pack lies in
-  wait in a monster closet. Each band of depths has its own layout and palette, getting darker and less
+  wait in a monster closet. Some crypt rooms are shut behind doors, which block the way and
+  the view until opened; about one monster in five is a patroller that walks the halls,
+  opens doors and shuts them behind it, and grows wary of any door you leave standing open. Each band of depths has its own layout and palette, getting darker and less
   welcoming on the way down: the pillared Undercroft (1), Crypt (2-3), Ossuary (4-5), Caverns
   (6), Drowned Caves (7) and Black Hollows (8+). Reaching the caverns opens Hollowmere's old
   well as a second way down, straight to them. Each level opens with a
@@ -58,7 +60,7 @@ Command-line flags: `--seed <n>` (reproducible run), `--depth <n>` (start n leve
 `--flat` (start with the tilt-shift lens off), `--export-tileset`, and for development,
 `--screenshot <file.png>` (render briefly, save a frame, exit), `--warden` (stand in the Warden's
 hall), `--fall <secs>` (lay the Warden to rest and hold the frame that many seconds into its fall;
-add `--take` to then pick up the clapper), `--closet` (stand in the mouth of the first monster closet below), `--at <x>,<y>` (stand
+add `--take` to then pick up the clapper), `--closet` (stand in the mouth of the first monster closet below), `--door` (stand before the first shut door below), `--at <x>,<y>` (stand
 on that tile), `--belfry` (climb the bell tower), `--menu <main|help|controls|options|dev>`,
 `--talk <n>` and `--shop`.
 
