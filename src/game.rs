@@ -398,6 +398,7 @@ impl Ware {
         }
     }
 
+    /// The price before any discount; `Game::price` is what the player pays.
     pub fn price(self) -> i32 {
         match self {
             Ware::Potion => townsfolk::POTION_PRICE,
@@ -1478,7 +1479,18 @@ impl Game {
                 return Stock::Locked(needed);
             }
         }
-        if self.gold < ware.price() { Stock::TooDear } else { Stock::Available }
+        if self.gold < self.price(ware) { Stock::TooDear } else { Stock::Available }
+    }
+
+    /// What `ware` costs now: its list price, less Mara's discount once the Warden is laid to
+    /// rest (rounded to the nearest coin).
+    pub fn price(&self, ware: Ware) -> i32 {
+        let list = ware.price();
+        if self.has(Milestone::WardenLaidToRest) {
+            (list * (100 - townsfolk::WARDEN_DISCOUNT) + 50) / 100
+        } else {
+            list
+        }
     }
 
     pub fn buy(&mut self, ware: Ware) -> Result<String, String> {
@@ -1492,7 +1504,8 @@ impl Game {
             self.sound(Sfx::Denied);
             return Err(refusal);
         }
-        self.gold -= ware.price();
+        let price = self.price(ware);
+        self.gold -= price;
         self.sound(Sfx::Purchase);
         match ware {
             Ware::Potion => self.potions += 1,
@@ -1504,7 +1517,7 @@ impl Game {
                 }
             }
         }
-        let text = format!("You buy the {} for {} gold.", ware.name(), ware.price());
+        let text = format!("You buy the {} for {price} gold.", ware.name());
         self.log(text.clone(), GOLD);
         Ok(text)
     }
@@ -2512,6 +2525,27 @@ mod tests {
         assert!(g.buy(Ware::Gear(2)).is_ok());
         assert_eq!(g.weapon, 2);
         assert!(g.buy(Ware::Gear(0)).is_err(), "no downgrades");
+    }
+
+    #[test]
+    fn laying_the_warden_to_rest_takes_fifteen_percent_off_for_good() {
+        let mut g = Game::new(3);
+        assert_eq!(g.price(Ware::Potion), townsfolk::POTION_PRICE);
+        g.reach(Milestone::WardenLaidToRest);
+        assert_eq!(g.price(Ware::Potion), 10);
+        assert_eq!(g.price(Ware::Gear(0)), 26);
+        for (i, gear) in townsfolk::GEAR.iter().enumerate() {
+            let paid = g.price(Ware::Gear(i));
+            assert!((paid - gear.price * 85 / 100).abs() <= 1, "{} costs {paid}", gear.name);
+        }
+
+        // The discount is what's charged, and it lasts the rest of the run.
+        g.gold = 26;
+        assert!(g.buy(Ware::Gear(0)).is_ok());
+        assert_eq!(g.gold, 0);
+        g.descend();
+        g.climb_rope();
+        assert_eq!(g.price(Ware::Potion), 10);
     }
 
     #[test]

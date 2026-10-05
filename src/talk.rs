@@ -199,11 +199,20 @@ fn shop(g: &mut Game, tiles: &Tileset) {
         let (status, color) = match stock {
             Stock::Owned => ("Owned".to_string(), Color::new(0.5, 0.8, 0.5, 1.0)),
             Stock::Locked(needed) => (format!("Needs {needed}"), DIM_TEXT),
-            Stock::TooDear => (format!("{} gold", ware.price()), Color::new(0.85, 0.35, 0.3, 1.0)),
-            Stock::Available => (format!("{} gold", ware.price()), GOLD_TEXT),
+            Stock::TooDear => (format!("{} gold", g.price(ware)), Color::new(0.85, 0.35, 0.3, 1.0)),
+            Stock::Available => (format!("{} gold", g.price(ware)), GOLD_TEXT),
         };
         let sw = measure_text(&status, None, 20, 1.0).width;
-        shadow_text(&status, rect.x + rect.w - sw - 12.0, rect.y + 35.0, 20.0, color);
+        let sx = rect.x + rect.w - sw - 12.0;
+        shadow_text(&status, sx, rect.y + 35.0, 20.0, color);
+        // After the Warden, the list price sits struck through beside Mara's discounted one.
+        if matches!(stock, Stock::TooDear | Stock::Available) && g.price(ware) != ware.price() {
+            let list = ware.price().to_string();
+            let lw = measure_text(&list, None, 18, 1.0).width;
+            let lx = sx - lw - 10.0;
+            shadow_text(&list, lx, rect.y + 35.0, 18.0, DIM_TEXT);
+            draw_rectangle(lx - 1.0, rect.y + 29.0, lw + 2.0, 1.5, DIM_TEXT);
+        }
     }
 
     let talk = g.talk.as_ref().expect("shop open");
