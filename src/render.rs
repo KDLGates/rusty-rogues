@@ -154,7 +154,9 @@ fn hash(p: IVec2, salt: u32) -> u32 {
     h ^ (h >> 12)
 }
 
-pub fn draw(g: &Game, tiles: &Tileset, settings: &Settings, post: &mut Post) {
+/// Draws the world and HUD. `titled` leaves out the death card and the controls
+/// hint, which the title screen has its own of.
+pub fn draw(g: &Game, tiles: &Tileset, settings: &Settings, post: &mut Post, titled: bool) {
     let pal = palette(g.map.theme);
     let tpx = TILE * settings.zoom;
     let screen = vec2(screen_width(), screen_height());
@@ -212,13 +214,13 @@ pub fn draw(g: &Game, tiles: &Tileset, settings: &Settings, post: &mut Post) {
     draw_health_bars(g, &over);
     draw_floating_text(g, &over);
     draw_vignette(pal.vignette);
-    draw_hud(g, tiles);
+    draw_hud(g, tiles, titled);
     draw_boss_bar(g);
     draw_banner(g, tiles);
     if settings.minimap {
         draw_minimap(g);
     }
-    if g.dead {
+    if g.dead && !titled {
         draw_death(g);
     }
     if let Some(at) = g.bell_rung_at {
@@ -1261,7 +1263,7 @@ fn bar(x: f32, y: f32, w: f32, h: f32, frac: f32, fill: Color) {
 const LOG_WIDTH: f32 = 424.0;
 const LOG_ROWS: usize = 6;
 
-fn draw_hud(g: &Game, tiles: &Tileset) {
+fn draw_hud(g: &Game, tiles: &Tileset, titled: bool) {
     let p = g.player();
     // While the clapper is carried, the panel grows a line to say so.
     let carrying = g.carrying_clapper();
@@ -1328,6 +1330,9 @@ fn draw_hud(g: &Game, tiles: &Tileset) {
         }
     }
 
+    if titled {
+        return;
+    }
     let help = if g.depth == 0 {
         "WASD/Arrows: move   Walk into people: talk   Space: use stairs   Esc: menu & help"
     } else {
@@ -1478,7 +1483,7 @@ fn draw_death(g: &Game) {
             26.0,
             LIGHTGRAY,
         ),
-        ("Press R to start a new run", 24.0, GRAY),
+        ("R: new run   Esc: menu", 24.0, GRAY),
     ];
     let mut y = h * 0.42;
     for (text, size, color) in lines {
