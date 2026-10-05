@@ -77,7 +77,9 @@ pub const RUBBLE: usize = 58;
 pub const MUSHROOMS: usize = 59;
 pub const BANNER: usize = 60;
 pub const SHELF: usize = 61;
-const COUNT: usize = 62;
+// Walk frames: two cells for each mover in `WALK`, in its order, from here on.
+const WALK_CELLS: usize = 62;
+const COUNT: usize = WALK_CELLS + 2 * WALK.len();
 
 pub const CUSTOM_PATH: &str = "assets/tileset.png";
 pub const CACHE_DIR: &str = "cache";
@@ -98,6 +100,8 @@ pub struct Tileset {
     pub texture: Texture2D,
     pub image: Image,
     pub source: Source,
+    /// The voxel props that stand on the floor, sliced for stacking.
+    pub props: crate::voxel::Sheet,
 }
 
 impl Tileset {
@@ -132,7 +136,7 @@ impl Tileset {
     fn from_image(image: Image, source: Source) -> Self {
         let texture = Texture2D::from_image(&image);
         texture.set_filter(FilterMode::Nearest);
-        Self { texture, image, source }
+        Self { texture, image, source, props: crate::voxel::Sheet::new() }
     }
 
     pub fn describe(&self) -> &'static str {
@@ -241,6 +245,24 @@ fn draw_sprites(img: &mut Image) {
     for (cell, rows) in HI {
         sprite(img, cell, &rows, hi_palette);
     }
+    for (i, (cell, frames)) in WALK.iter().enumerate() {
+        for (f, rows) in frames.iter().enumerate() {
+            sprite(img, WALK_CELLS + 2 * i + f, &walk_rows(*cell, rows), hi_palette);
+        }
+    }
+}
+
+/// One of a mover's two walk frames, or the sprite itself if it has none.
+pub fn walk_frame(sprite: usize, frame: usize) -> usize {
+    WALK.iter().position(|(cell, _)| *cell == sprite).map_or(sprite, |i| WALK_CELLS + 2 * i + frame % 2)
+}
+
+/// A walk frame in full: the mover's sprite with its bottom rows swapped out.
+fn walk_rows(cell: usize, bottom: &[&'static str]) -> Vec<&'static str> {
+    let base = HI.iter().find(|(c, _)| *c == cell).map(|(_, rows)| rows).expect("walk frames for a sprite not in HI");
+    let mut rows = base[..base.len() - bottom.len()].to_vec();
+    rows.extend_from_slice(bottom);
+    rows
 }
 
 fn tint_cell(img: &mut Image, cell: usize, cast: [f32; 3]) {
@@ -1379,6 +1401,183 @@ fn hi_palette(ch: char) -> Option<Color> {
     })
 }
 
+/// Walk frames for everyone who moves about: two strides each, written as the
+/// bottom rows of the sprite they replace (legs, a hem, or a slime's whole
+/// body). Between them the sprite itself stands in as the passing pose.
+#[rustfmt::skip]
+const WALK: [(usize, [&[&str]; 2]); 16] = [
+    (PLAYER, [&[
+        "..kNNk..kNk.n...",
+        "........kNNkn...",
+    ], &[
+        "...kNk...kNNk...",
+        "..kNNk......n...",
+    ]]),
+    (RAT, [&[
+        ".kPPPkPk..kPk...",
+        "..kkk.k....k....",
+    ], &[
+        ".kPPPk..kPPk....",
+        "..kkk...kkkk....",
+    ]]),
+    (SLIME, [&[
+        "................",
+        ".......kkkk.....",
+        ".....kkfffFkk...",
+        "....kffzfFFFFk..",
+        "...kfffffFFFFFk.",
+        "...kfFkFFFFkFEk.",
+        "..kFFFkFFFFkFEEk",
+        "kFFFFkkkkkFFEEEk",
+        "kFFFFFFFFFFEEEEk",
+        "kEFFFFFFFFEEEEQk",
+        "kEEEEEEEEEEEEQQk",
+        ".kkkkkkkkkkkkkk.",
+    ], &[
+        ".......kkkk.....",
+        ".....kkfffFkk...",
+        "....kffzfFFFFk..",
+        "...kfffffFFFFFk.",
+        "...kfFkFFFFkFEk.",
+        "...kFFkFFFFkFEk.",
+        "..kFFFFFFFFFFEEk",
+        "..kFFFkkkkkFFEEk",
+        "..kFFFFFFFFFEEEk",
+        "..kEFFFFFFFEEEQk",
+        "...kEEEEEEEEEQk.",
+        "....kkkkkkkkkk..",
+    ]]),
+    (GOBLIN, [&[
+        ".....kOk..kOk...",
+        "....kkkk..kOk...",
+        "..........kkkk..",
+    ], &[
+        ".....kOk..kOk...",
+        ".....kOk..kkkk..",
+        "....kkkk........",
+    ]]),
+    (SKELETON, [&[
+        "....kWWk.kwk....",
+        ".........kWWk...",
+    ], &[
+        ".....kwk.kWWk...",
+        "....kWWk........",
+    ]]),
+    (GLOAMWING, [&[
+        "kk............kk",
+        "kGk..........kGk",
+        "kGGk.k....k.kGGk",
+        ".kGGkkukkukkGGk.",
+        ".kGGGkuuuukGGGk.",
+        "..kGGkruurkGGk..",
+        "..kGGuuuuuuGGk..",
+        "...kGuuuuuuGk...",
+        "...kkuuuuuukk...",
+        ".....kuuuuk.....",
+        ".....kuuuuk.....",
+        ".....kkuukk.....",
+        "......kkkk......",
+        "................",
+        "................",
+    ], &[
+        ".....k....k.....",
+        ".....kukkuk.....",
+        ".....kuuuuk.....",
+        "....kkruurkk....",
+        "...kGuuuuuuGk...",
+        "..kGGuuuuuuGGk..",
+        ".kGGGuuuuuuGGGk.",
+        ".kGGGkuuuukGGGk.",
+        "kGGGGkuuuukGGGGk",
+        "kGGGkkkuukkkGGGk",
+        "kGGk..kkkk..kGGk",
+        "kGk..........kGk",
+        "kk............kk",
+    ]]),
+    (CRAGBACK, [&[
+        "kdKdKdKdKdKdkkk.",
+        "..k.k.k.k.k.k...",
+    ], &[
+        "kKdKdKdKdKdKkkk.",
+        "k.k.k.k.k.k.....",
+    ]]),
+    (WARDEN, [&[
+        "....kNNk.kNNk.W.",
+        "...kkkk..kNNkWkW",
+        ".........kkkkWWW",
+    ], &[
+        "....kNNk.kNNk.W.",
+        "....kNNk.kkkkWkW",
+        "...kkkk......WWW",
+    ]]),
+    (SHOPKEEPER, [&[
+        "...kvwwwwwwvyk..",
+        ".kVvvwwwwvvvVk..",
+        ".kkkkkkkkkkkkk..",
+    ], &[
+        "...kvwwwwwwvyk..",
+        "...kVvwwwwvvvVk.",
+        "...kkkkkkkkkkkk.",
+    ]]),
+    (ELDER, [&[
+        ".kNNMNNMNNMNNMNk",
+        ".kkkkkkkkkkkkkkk",
+    ], &[
+        "kNNMNNMNNMNNMNk.",
+        "kkkkkkkkkkkkkkk.",
+    ]]),
+    (GUARD, [&[
+        "....kddkkddk....",
+        "...kkkkk.kddk...",
+        ".........kkkkk..",
+    ], &[
+        "....kddkkddk....",
+        "....kddk.kkkkk..",
+        "...kkkkk........",
+    ]]),
+    (VILLAGER, [&[
+        "...kNNNk.kbbk...",
+        "...kkkkk.kNNNk..",
+        ".........kkkkk..",
+    ], &[
+        "....kbbk.kNNNk..",
+        "...kNNNk.kkkkk..",
+        "...kkkkk........",
+    ]]),
+    (CHILD, [&[
+        "...kNNk.kNk.....",
+        "........kNNk....",
+    ], &[
+        "....kNk.kNNk....",
+        "...kNNk.........",
+    ]]),
+    (WOODCUTTER, [&[
+        "...kNNk.kddk.n..",
+        "...kkkkk.kNNk...",
+        ".........kkkkk..",
+    ], &[
+        "....kddk.kNNk.n.",
+        "....kNNk.kkkkk..",
+        "...kkkkk........",
+    ]]),
+    (WASHERWOMAN, [&[
+        "..kkkk..kNk.....",
+        "........kkkk....",
+    ], &[
+        "...kNk..kkkk....",
+        "..kkkk..........",
+    ]]),
+    (SHEEP, [&[
+        "...kdk..kdk.....",
+        "..kdk....kdk....",
+        "..kk......kk....",
+    ], &[
+        "...kdk..kdk.....",
+        "....kdkkdk......",
+        "....kk..kk......",
+    ]]),
+];
+
 /// Clears a cell and draws square ASCII art over it, doubling each pixel of
 /// 8-row art.
 fn sprite(img: &mut Image, cell: usize, rows: &[&str], palette: fn(char) -> Option<Color>) {
@@ -1402,6 +1601,9 @@ mod tests {
         let mut tables: Vec<(usize, &[&str], Palette)> = Vec::new();
         tables.extend(ART.iter().map(|(cell, rows)| (*cell, &rows[..], palette as Palette)));
         tables.extend(HI.iter().map(|(cell, rows)| (*cell, &rows[..], hi_palette as Palette)));
+        let walks: Vec<_> =
+            WALK.iter().flat_map(|(cell, frames)| frames.map(|rows| (*cell, walk_rows(*cell, rows)))).collect();
+        tables.extend(walks.iter().map(|(cell, rows)| (*cell, &rows[..], hi_palette as Palette)));
         for (cell, rows, pal) in tables {
             assert_eq!(T % rows.len() as u32, 0, "cell {cell}: {} rows", rows.len());
             for row in rows {
@@ -1411,6 +1613,18 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn walk_frames_differ_from_the_standing_sprite_and_from_each_other() {
+        for (i, (cell, [a, b])) in WALK.iter().enumerate() {
+            assert!(WALK[..i].iter().all(|(c, _)| c != cell), "cell {cell}: walk frames twice");
+            let (a, b) = (walk_rows(*cell, a), walk_rows(*cell, b));
+            let base = HI.iter().find(|(c, _)| c == cell).unwrap().1;
+            assert!(a != base && b != base && a != b, "cell {cell}: a walk frame doesn't move");
+            assert_eq!(walk_frame(*cell, 1), WALK_CELLS + 2 * i + 1);
+        }
+        assert_eq!(walk_frame(POTION, 0), POTION);
     }
 
     #[test]
