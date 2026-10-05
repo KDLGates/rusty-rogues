@@ -7,7 +7,7 @@ A small real-time roguelike prototype built on [macroquad](https://macroquad.rs)
 - **Real-time, grid-based**: every creature acts on its own cooldown; nothing waits for your turn.
 - **Hollowmere**: the starting town, with five townsfolk whose dialogue changes as you
   progress (they keep to their spots, so they're easy to find), passers-by and Pell's sheep
-  going about their business, and Mara's shop with tiered weapons and armor. The ruined abbey's stair leads
+  going about their business, and Mara's shop with tiered weapons and armor (15% off once the Warden falls). The ruined abbey's stair leads
   down. On every dungeon level a ladder climbs to the level above, and a rope beside it
   climbs straight back to town.
 - **Generated levels**: rooms-and-corridors crypts down to depth 5 (corridors join or cross

@@ -168,7 +168,7 @@ pub const ALL: [Townsperson; 5] = [
             Topic {
                 when: When::Milestone(Milestone::WardenLaidToRest),
                 greetings: &[
-                    "The Warden, gone! Everything's half price. No, I'm joking. Ten percent. For you.",
+                    "The Warden, gone! Everything's half price. No, I'm joking. Fifteen percent off, from now on. For you.",
                     "The whole town's talking about the Warden. Come in, come in. Mind the crates, I'm celebrating.",
                 ],
                 choices: &[SHOP, BYE],
@@ -506,6 +506,8 @@ pub const PASSERSBY: [Passerby; 4] = [
 
 pub const SHOP_NAME: &str = "Hollowmere Provisions";
 pub const POTION_PRICE: i32 = 12;
+/// Percent Mara takes off everything for the rest of the run once the Warden is laid to rest.
+pub const WARDEN_DISCOUNT: i32 = 15;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Slot {
