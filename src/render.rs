@@ -5,7 +5,7 @@ use crate::game::{
 };
 use crate::lore;
 use crate::map::{self, Decor, Map, Theme, Tile};
-use crate::menu::Settings;
+use crate::menu::{self, Settings};
 use crate::post::{self, Lens, Post};
 use crate::tileset::{self as ts, TILE, Tileset};
 use crate::townsfolk::{Milestone, Slot};
@@ -933,6 +933,11 @@ fn bar(x: f32, y: f32, w: f32, h: f32, frac: f32, fill: Color) {
     draw_rectangle_lines(x, y, w, h, 1.0, Color::new(1.0, 1.0, 1.0, 0.25));
 }
 
+/// Width the message log wraps at and the most rows it shows: it keeps inside the
+/// bottom-left panel that level signs stay out of (`game::SIGN_KEEP_OUT`).
+const LOG_WIDTH: f32 = 424.0;
+const LOG_ROWS: usize = 6;
+
 fn draw_hud(g: &Game) {
     let p = g.player();
     draw_rectangle(12.0, 12.0, 280.0, 132.0, Color::new(0.0, 0.0, 0.0, 0.6));
@@ -970,16 +975,24 @@ fn draw_hud(g: &Game) {
         shadow_text(line, 24.0, 80.0 + k as f32 * 24.0, 22.0, color);
     }
 
-    // Message log, newest at the bottom, fading out with age.
+    // Message log, newest at the bottom, fading out with age. Long messages wrap, so the
+    // log keeps to its corner, clear of level signs and the controls hint.
     let h = screen_height();
-    for (k, m) in g.messages.iter().rev().enumerate() {
+    let mut row = 0;
+    'log: for (k, m) in g.messages.iter().rev().enumerate() {
         let fade = 1.0 - ((m.age - 6.0) / 2.0).clamp(0.0, 1.0);
         if fade <= 0.0 {
             continue;
         }
         let mut c = m.color;
         c.a = fade * (1.0 - k as f32 * 0.12);
-        shadow_text(&m.text, 16.0, h - 20.0 - k as f32 * 24.0, 22.0, c);
+        for line in menu::wrap(&m.text, LOG_WIDTH, 22.0).iter().rev() {
+            if row == LOG_ROWS {
+                break 'log;
+            }
+            shadow_text(line, 16.0, h - 20.0 - row as f32 * 24.0, 22.0, c);
+            row += 1;
+        }
     }
 
     let help = if g.depth == 0 {
