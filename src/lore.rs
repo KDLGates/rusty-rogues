@@ -58,6 +58,7 @@ const TIPS: &[[&str; 2]] = &[
     ["Press Q to drink a potion", "and recover 40% of your health."],
     ["Levelling up fully", "restores your health."],
     ["Break line of sight and", "pursuers soon lose your trail."],
+    ["Patrols grow wary of any", "door you leave standing open."],
     ["The deeper you go,", "the tougher they get."],
 ];
 

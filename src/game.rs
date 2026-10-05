@@ -53,6 +53,20 @@ const POTION_RATE: f32 = 0.35;
 const POTION_DROP: f32 = 0.12;
 /// A slain monster drops gold on a roll from `POTION_DROP` up to this.
 const GOLD_DROP: f32 = 0.5;
+/// Seconds anyone spends heaving a shut door open before they can move on.
+pub const DOOR_TIME: f32 = 0.45;
+/// Seconds after a patroller opens a door until it pulls it shut behind it.
+const DOOR_CLOSE_DELAY: f32 = 2.4;
+/// Share of the monsters that roam (those not keeping watch at the stair) who
+/// walk a patrol round rather than wandering: about one monster in five overall.
+const PATROL_SHARE: f32 = 0.25;
+/// Patrollers stroll: their steps take this much longer than a chase's.
+const PATROL_PACE: f32 = 1.5;
+/// Seconds a patroller stands at each stop on its round.
+const PATROL_PAUSE: (f32, f32) = (1.0, 3.0);
+/// Extra seconds a patroller spends hunting after finding a door left open, on
+/// top of the usual few before an alert monster gives up the trail.
+const DOOR_SUSPICION: f32 = 8.0;
 /// The last crypt level, where the Warden stands over the stair down to the caverns.
 pub const WARDEN_DEPTH: i32 = map::LAST_CRYPT;
 /// The Warden's chain: seconds it swings the chain overhead before casting it,
@@ -228,6 +242,11 @@ pub struct Actor {
     pub alert: bool,
     /// Lies in wait in a monster closet, not wandering, until roused.
     lurking: bool,
+    /// Walks a round of the level's halls instead of wandering, opening doors
+    /// and shutting them behind it, and grows wary at doors left open.
+    pub patrol: bool,
+    /// A patroller's way to the next stop on its round, next step first.
+    route: Vec<IVec2>,
     /// Seconds since an alert monster last saw the player.
     lost: f32,
     /// Remaining time of the red hit flash.
@@ -278,6 +297,8 @@ impl Actor {
             alive: true,
             alert: false,
             lurking: false,
+            patrol: false,
+            route: Vec::new(),
             lost: 0.0,
             flash: 0.0,
             bump: Vec2::ZERO,
@@ -817,6 +838,7 @@ impl Game {
             self.update_player(dt, input);
             self.refresh_view();
             self.update_monsters(dt);
+            self.update_doors(dt);
             self.update_npcs(dt);
             self.update_walkers(dt);
             if self.in_belfry() {
@@ -1078,7 +1100,7 @@ impl Game {
         let spot = (0..dist.len())
             .filter(|&j| dist[j] > 0 && dist[j] != i32::MAX)
             .map(|j| self.map.pos(j))
-            .filter(|&p| self.occupant(p).is_none() && !matches!(self.map.tile(p), Tile::Water))
+            .filter(|&p| self.occupant(p).is_none() && self.map.tile(p).walkable() && self.map.tile(p) != Tile::Water)
             .min_by_key(|&p| dist[self.map.idx(p)]);
         if let Some(p) = spot {
             self.actors[i].pos = p;
@@ -1179,6 +1201,38 @@ impl Game {
         }
     }
 
+    /// Goes down to the first level with a shut door and stands a pace in front
+    /// of it, with a patroller on the far side (for `--door` screenshots).
+    pub fn peek_at_door(&mut self) {
+        let shut = |g: &Game| g.map.doors.iter().any(|d| g.map.tile(d.pos) == Tile::Door);
+        while !shut(self) && self.depth < map::LAST_CRYPT {
+            self.descend();
+        }
+        let Some(door) = self.map.doors.iter().map(|d| d.pos).find(|&p| self.map.tile(p) == Tile::Door) else {
+            return;
+        };
+        let ways: Vec<IVec2> = DIRS8[..4].iter().copied().filter(|&d| self.map.tile(door + d).walkable()).collect();
+        let Some(&d) = ways.iter().find(|&&d| ways.contains(&-d)) else { return };
+        let (me, them) = (door - d * 2, door + d * 2);
+        for (i, &at) in [me, them].iter().enumerate() {
+            if !self.map.tile(at).walkable() {
+                return;
+            }
+            if i == 0 {
+                let player = &mut self.actors[0];
+                player.pos = at;
+                player.draw = at.as_vec2();
+                self.camera = at.as_vec2();
+            } else if self.occupant(at).is_none() {
+                let mut a = Actor::new(Kind::Goblin, at, self.depth);
+                a.patrol = true;
+                a.cooldown = 30.0;
+                self.actors.push(a);
+            }
+        }
+        self.refresh_view();
+    }
+
     pub fn warden_alive(&self) -> bool {
         self.actors.iter().any(|a| a.alive && a.kind == Kind::Warden)
     }
@@ -1248,7 +1302,10 @@ impl Game {
             }
             if let Some(p) = spot {
                 let kind = self.pick_monster();
-                self.actors.push(Actor::new(kind, p, self.depth));
+                let mut a = Actor::new(kind, p, self.depth);
+                // Some of those who roam walk a round instead.
+                a.patrol = !guard && self.rng.chance(PATROL_SHARE);
+                self.actors.push(a);
             }
         }
         for _ in 0..self.rng.range(1, 4) {
@@ -1275,7 +1332,7 @@ impl Game {
             let tile = self.map.tile(p);
             if d != i32::MAX
                 && d >= min_dist
-                && !matches!(tile, Tile::Stairs | Tile::StairsUp | Tile::Rope)
+                && !matches!(tile, Tile::Stairs | Tile::StairsUp | Tile::Rope | Tile::Door | Tile::OpenDoor)
                 && !self.map.in_closet(p)
                 && self.occupant(p).is_none()
                 && !self.items.iter().any(|it| it.pos == p)
@@ -1792,10 +1849,14 @@ impl Game {
         self.actors.iter().position(|a| a.alive && a.pos == p)
     }
 
-    /// Moves actor `i` by `d`, or attacks whoever is there. Returns whether it acted.
+    /// Moves actor `i` by `d`, attacks whoever is there, or opens the door
+    /// there. Returns whether it acted.
     fn try_act(&mut self, i: usize, d: IVec2) -> bool {
         let from = self.actors[i].pos;
         let to = from + d;
+        if self.map.tile(to) == Tile::Door && self.map.can_path(from, d) {
+            return self.opens_doors(i) && self.open_door(i, to);
+        }
         if !self.map.can_step(from, d) {
             return false;
         }
@@ -1853,6 +1914,67 @@ impl Game {
                 }
                 true
             }
+        }
+    }
+
+    /// Whether actor `i` will open a shut door: the lamplighter, any monster on
+    /// the hunt, and patrollers on their rounds. The rest wander only where
+    /// the way is open.
+    fn opens_doors(&self, i: usize) -> bool {
+        let a = &self.actors[i];
+        i == 0 || a.alert || a.patrol
+    }
+
+    /// Actor `i` heaves open the door at `at`, which takes it `DOOR_TIME`. A
+    /// patroller pulls it shut again behind itself; one the lamplighter opens
+    /// stays open, for patrollers to find.
+    fn open_door(&mut self, i: usize, at: IVec2) -> bool {
+        let d = at - self.actors[i].pos;
+        self.map.set(at, Tile::OpenDoor);
+        let (player, patrolling) = (i == 0, self.actors[i].patrol && !self.actors[i].alert);
+        if let Some(door) = self.map.doorway(at) {
+            door.tampered |= player;
+            door.closing = if patrolling { DOOR_CLOSE_DELAY } else { 0.0 };
+        }
+        let a = &mut self.actors[i];
+        a.cooldown = DOOR_TIME;
+        a.bump = d.as_vec2() * 0.2;
+        if d.x != 0 {
+            a.flip = d.x < 0;
+        }
+        if player {
+            self.stride = None;
+            self.sound(Sfx::DoorOpen);
+        } else {
+            self.sound_at(Sfx::DoorOpen, at);
+        }
+        true
+    }
+
+    /// Doors patrollers opened swing shut once the doorway is clear.
+    fn update_doors(&mut self, dt: f32) {
+        for k in 0..self.map.doors.len() {
+            let door = self.map.doors[k];
+            if door.closing <= 0.0 {
+                continue;
+            }
+            let closing = door.closing - dt;
+            self.map.doors[k].closing = closing.max(0.0);
+            if closing > 0.0 {
+                continue;
+            }
+            let p = door.pos;
+            let clear = self.occupant(p).is_none() && !self.items.iter().any(|it| it.pos == p);
+            if self.map.tile(p) != Tile::OpenDoor {
+                continue;
+            }
+            if !clear {
+                self.map.doors[k].closing = 0.5; // Wait for the doorway to clear.
+                continue;
+            }
+            self.map.set(p, Tile::Door);
+            self.map.doors[k].tampered = false;
+            self.sound_at(Sfx::DoorClose, p);
         }
     }
 
@@ -2117,8 +2239,11 @@ impl Game {
             }
             let (alert, ready, at) = (a.alert, a.cooldown <= 0.0, a.draw);
             if noticed {
+                self.actors[i].route.clear();
                 self.float_text(at - vec2(0.0, 0.3), "!", YELLOW);
                 self.sound_at(Sfx::Alert, pos);
+            } else if !alert && self.actors[i].patrol {
+                self.check_doors(i, stats.sight);
             }
             if self.actors[i].windup > 0.0 {
                 self.actors[i].windup -= dt;
@@ -2176,6 +2301,8 @@ impl Game {
                     continue;
                 }
                 self.actors[i].cooldown = 0.2; // Blocked; try again shortly.
+            } else if self.actors[i].patrol {
+                self.patrol(i);
             } else {
                 // The Warden stands its post and closet packs lie in wait until
                 // roused; the rest wander.
@@ -2187,6 +2314,94 @@ impl Game {
                 self.actors[i].cooldown = stats.move_delay + 0.4 + self.rng.f32() * 1.6;
             }
         }
+    }
+
+    /// A patroller looks for doors the lamplighter has left open within its
+    /// sight. Finding one, it knows someone has passed and goes hunting.
+    fn check_doors(&mut self, i: usize, sight: i32) {
+        let pos = self.actors[i].pos;
+        let Some(k) = self.map.doors.iter().position(|d| {
+            d.tampered
+                && self.map.tile(d.pos) == Tile::OpenDoor
+                && (d.pos - pos).abs().max_element() <= sight
+                && self.map.clear_line(pos, d.pos)
+        }) else {
+            return;
+        };
+        self.map.doors[k].tampered = false;
+        let a = &mut self.actors[i];
+        a.alert = true;
+        a.lost = -DOOR_SUSPICION;
+        a.route.clear();
+        let (at, name) = (a.draw, a.kind.stats().name);
+        if self.map.is_visible(pos) {
+            self.float_text(at - vec2(0.0, 0.3), "?", YELLOW);
+            self.sound_at(Sfx::Alert, pos);
+            self.log(format!("The {name} finds a door standing open, and comes looking."), ORANGE);
+        }
+    }
+
+    /// A patroller's round: it walks to a stop somewhere on the level, stands
+    /// there a while, then sets off for the next, opening doors on the way.
+    fn patrol(&mut self, i: usize) {
+        let pos = self.actors[i].pos;
+        let stats = self.actors[i].kind.stats();
+        let next = self.actors[i].route.first().copied();
+        let Some(next) = next.filter(|&n| (n - pos).abs().max_element() == 1) else {
+            // At the stop (or knocked off the way): look about, then plan the next leg.
+            let had_route = !self.actors[i].route.is_empty();
+            self.actors[i].route = self.patrol_route(pos);
+            let (lo, hi) = PATROL_PAUSE;
+            self.actors[i].cooldown = if had_route { 0.3 } else { lo + self.rng.f32() * (hi - lo) };
+            return;
+        };
+        if self.try_act(i, next - pos) {
+            let a = &mut self.actors[i];
+            if a.pos == next {
+                a.route.remove(0);
+                a.cooldown *= PATROL_PACE;
+                a.step_speed /= PATROL_PACE;
+            }
+        } else {
+            // Someone's in the way: wait a moment, and now and then give up on this stop.
+            self.actors[i].cooldown = stats.move_delay + 0.3;
+            if self.rng.chance(0.2) {
+                self.actors[i].route.clear();
+            }
+        }
+    }
+
+    /// A way from `from` to a fresh stop on a patrol round: somewhere in a
+    /// room on worked-stone levels, anywhere open in the caves, but not in a
+    /// monster closet and not too close.
+    fn patrol_route(&mut self, from: IVec2) -> Vec<IVec2> {
+        let map = &self.map;
+        let stop = (0..30).find_map(|_| {
+            let p = if map.rooms.is_empty() {
+                map.random_tile(&mut self.rng, |t| t == Tile::Floor)?
+            } else {
+                let (min, size) = map.rooms[self.rng.range(0, map.rooms.len() as i32) as usize];
+                min + ivec2(self.rng.range(0, size.x), self.rng.range(0, size.y))
+            };
+            let ok = map.tile(p).walkable() && !map.in_closet(p) && (p - from).abs().max_element() >= 8;
+            ok.then_some(p)
+        });
+        let Some(stop) = stop else { return Vec::new() };
+        let dist = map.distances(stop);
+        if dist[map.idx(from)] == i32::MAX {
+            return Vec::new();
+        }
+        let mut route = Vec::new();
+        let mut at = from;
+        while at != stop {
+            let here = dist[map.idx(at)];
+            let Some(d) = DIRS8.into_iter().find(|&d| map.can_path(at, d) && dist[map.idx(at + d)] == here - 1) else {
+                break;
+            };
+            at += d;
+            route.push(at);
+        }
+        route
     }
 
     /// A monster's wound-up blow comes down: on the player if they're still on
@@ -2410,7 +2625,7 @@ impl Game {
         let offset = self.rng.range(0, 8) as usize; // Randomize tie-breaking.
         for k in 0..8 {
             let d = DIRS8[(offset + k) % 8];
-            if !self.map.can_step(pos, d) || self.occupant(pos + d).is_some() {
+            if !self.map.can_path(pos, d) || self.occupant(pos + d).is_some() {
                 continue;
             }
             let v = self.flow[self.map.idx(pos + d)];
@@ -3211,6 +3426,168 @@ mod tests {
             }
         }
         assert!(checked >= 3, "only {checked} closets on depth 3 over 30 seeds");
+    }
+
+    /// A depth-1 game with the monsters cleared, a shut door, and the two tiles
+    /// either side of it, `(outside, inside)`, both open floor.
+    fn door_level() -> (Game, IVec2, IVec2, IVec2) {
+        for seed in 0..200 {
+            let mut g = Game::new(seed);
+            g.descend();
+            g.actors.truncate(1);
+            for k in 0..g.map.doors.len() {
+                let p = g.map.doors[k].pos;
+                if g.map.tile(p) != Tile::Door {
+                    continue;
+                }
+                let d = [ivec2(1, 0), ivec2(0, 1)].into_iter().find(|&d| g.map.tile(p + d).walkable());
+                if let Some(d) = d {
+                    return (g, p, p - d, p + d);
+                }
+            }
+        }
+        panic!("no level with a shut door");
+    }
+
+    fn put_player(g: &mut Game, at: IVec2) {
+        let p = &mut g.actors[0];
+        p.pos = at;
+        p.draw = at.as_vec2();
+        p.cooldown = 0.0;
+        g.refresh_view();
+    }
+
+    fn push(dir: IVec2) -> Input {
+        Input { dir, ..Input::default() }
+    }
+
+    #[test]
+    fn a_shut_door_blocks_sight_and_takes_a_moment_to_open() {
+        let (mut g, door, before, beyond) = door_level();
+        put_player(&mut g, before);
+        assert!(!g.map.is_visible(beyond), "saw through a shut door");
+        let d = door - before;
+        g.update(DT, &push(d));
+        assert_eq!(g.map.tile(door), Tile::OpenDoor, "the door stayed shut");
+        assert_eq!(g.actors[0].pos, before, "walked through a shut door");
+        assert!(g.actors[0].cooldown > DOOR_TIME - 0.1, "opening was instant");
+        assert!(g.map.doors.iter().any(|w| w.pos == door && w.tampered), "an opened door isn't marked");
+        for _ in 0..(DOOR_TIME / DT) as usize + 2 {
+            g.update(DT, &Input::default());
+        }
+        g.update(DT, &push(d));
+        assert_eq!(g.actors[0].pos, door, "couldn't walk through the open door");
+        g.update(DT, &Input::default());
+        assert!(g.map.is_visible(beyond), "an open door still blocks sight");
+    }
+
+    /// Puts a rat of the given kind of mind at `at`, a patroller if asked.
+    fn rat_at(g: &mut Game, at: IVec2, patrol: bool) -> usize {
+        let mut a = Actor::new(Kind::Rat, at, 1);
+        a.patrol = patrol;
+        a.cooldown = 0.0;
+        g.actors.push(a);
+        g.actors.len() - 1
+    }
+
+    #[test]
+    fn wanderers_cannot_open_doors_but_patrollers_can_and_shut_them_behind() {
+        let (mut g, door, before, beyond) = door_level();
+        // Far from the player, so it isn't noticed.
+        let start = g.map.start;
+        put_player(&mut g, start);
+        let d = door - before;
+        let stray = rat_at(&mut g, before, false);
+        assert!(!g.try_act(stray, d), "a wandering rat opened a door");
+        assert_eq!(g.map.tile(door), Tile::Door);
+        g.actors[stray].alive = false;
+
+        let rat = rat_at(&mut g, before, true);
+        assert!(g.try_act(rat, d), "a patroller couldn't open a door");
+        assert_eq!(g.map.tile(door), Tile::OpenDoor);
+        assert!(g.map.doors.iter().any(|w| w.pos == door && !w.tampered && w.closing > 0.0));
+        g.actors[rat].pos = beyond; // It walks on through.
+        for _ in 0..((DOOR_CLOSE_DELAY + 0.5) / DT) as usize {
+            g.update_doors(DT);
+        }
+        assert_eq!(g.map.tile(door), Tile::Door, "the patroller left the door open");
+    }
+
+    #[test]
+    fn a_door_is_not_shut_on_someone_standing_in_it() {
+        let (mut g, door, before, _) = door_level();
+        let start = g.map.start;
+        put_player(&mut g, start);
+        let rat = rat_at(&mut g, before, true);
+        assert!(g.try_act(rat, door - before));
+        g.actors[rat].pos = door;
+        for _ in 0..((DOOR_CLOSE_DELAY + 1.0) / DT) as usize {
+            g.update_doors(DT);
+        }
+        assert_eq!(g.map.tile(door), Tile::OpenDoor, "the door shut on the patroller");
+    }
+
+    #[test]
+    fn a_patroller_who_finds_a_door_left_open_goes_hunting() {
+        let (mut g, door, before, beyond) = door_level();
+        let far = g.map.start;
+        put_player(&mut g, far);
+        // The lamplighter has been through: the door stands open, marked.
+        g.map.set(door, Tile::OpenDoor);
+        g.map.doorway(door).unwrap().tampered = true;
+        let rat = rat_at(&mut g, before, true);
+        g.actors[rat].cooldown = 5.0;
+        let alert_before = g.actors[rat].alert;
+        g.update_monsters(DT);
+        assert!(!alert_before && g.actors[rat].alert, "the patroller didn't notice the open door");
+        // A door that was open from the start raises no alarm.
+        g.actors[rat].alert = false;
+        g.map.doorway(door).unwrap().tampered = false;
+        g.update_monsters(DT);
+        assert!(!g.actors[rat].alert, "a door that was always open alarmed it");
+        let _ = beyond;
+    }
+
+    #[test]
+    fn patrollers_walk_rounds_of_the_level() {
+        let mut g = Game::new(5);
+        for _ in 0..4 {
+            g.descend();
+        }
+        let patrols: Vec<usize> = (1..g.actors.len()).filter(|&i| g.actors[i].patrol).collect();
+        assert!(!patrols.is_empty(), "no patrollers on the level");
+        let (mut patrolling, mut total) = (0, 0);
+        for seed in 0..30 {
+            let mut g = Game::new(seed);
+            for _ in 0..4 {
+                g.descend();
+            }
+            patrolling += g.actors.iter().filter(|a| a.patrol).count();
+            total += g.actors.len() - 1;
+        }
+        let share = patrolling as f32 / total as f32;
+        assert!((0.12..=0.3).contains(&share), "{share:.2} of monsters patrol");
+        // Out of the player's sight they roam, covering a good deal of the level.
+        g.actors[0].hp = 100_000;
+        g.actors[0].max_hp = 100_000;
+        let start: Vec<IVec2> = patrols.iter().map(|&i| g.actors[i].pos).collect();
+        let mut seen: Vec<std::collections::HashSet<IVec2>> = patrols.iter().map(|_| Default::default()).collect();
+        for _ in 0..(90.0 / DT) as usize {
+            g.update(DT, &Input::default());
+            for (k, &i) in patrols.iter().enumerate() {
+                seen[k].insert(g.actors[i].pos);
+            }
+        }
+        let roamed = patrols
+            .iter()
+            .enumerate()
+            .filter(|&(k, &i)| {
+                g.actors[i].alive && g.actors[i].alert
+                    || seen[k].iter().any(|&p| (p - start[k]).abs().max_element() > 10)
+            })
+            .count();
+        assert!(roamed >= 1, "no patroller ever left its corner");
+        assert_invariants(&g);
     }
 
     fn warden_level(seed: u64) -> (Game, usize) {

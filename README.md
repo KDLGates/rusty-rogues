@@ -13,7 +13,9 @@ A small real-time roguelike prototype built on [macroquad](https://macroquad.rs)
 - **Generated levels**: rooms-and-corridors crypts down to depth 5 (corridors join or cross
   rather than run side by side, and rooms are furnished by theme: grave slabs, shrines,
   cobwebs, skull shelves), then cellular-automata caves below. Now and then a pack lies in
-  wait in a monster closet. Each band of depths has its own layout and palette, getting darker and less
+  wait in a monster closet. Some crypt rooms are shut behind doors, which block the way and
+  the view until opened; about one monster in five is a patroller that walks the halls,
+  opens doors and shuts them behind it, and grows wary of any door you leave standing open. Each band of depths has its own layout and palette, getting darker and less
   welcoming on the way down: the pillared Undercroft (1), Crypt (2-3), Ossuary (4-5), Caverns
   (6), Drowned Caves (7) and Black Hollows (8+). Reaching the caverns opens Hollowmere's old
   well as a second way down, straight to them. Each level opens with a

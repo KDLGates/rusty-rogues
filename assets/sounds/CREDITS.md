@@ -61,3 +61,5 @@ the one in `resources/audio.md` unchanged.
 | `ambience_water.mp3` | ElevenLabs Sound Effects API | free plan | 2026-10-05 | see audio.md | |
 | `ambience_candles.mp3` | ElevenLabs Sound Effects API | free plan | 2026-10-05 | see audio.md | |
 | `ambience_warden_hall.mp3` | ElevenLabs Sound Effects API | free plan | 2026-10-05 | see audio.md | |
+| `door_open.mp3` | ElevenLabs Sound Effects API | free plan | 2026-10-05 | see audio.md | |
+| `door_close.mp3` | ElevenLabs Sound Effects API | free plan | 2026-10-05 | see audio.md | |

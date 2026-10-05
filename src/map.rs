@@ -44,7 +44,7 @@ pub enum Tile {
     Tree,
     /// Wooden floorboards inside town buildings.
     Wood,
-    /// A shut door: it can be walked through but not seen through.
+    /// A shut door: it blocks sight, and has to be opened before anyone can pass.
     Door,
     /// A door standing open, as the shop's does.
     OpenDoor,
@@ -62,7 +62,12 @@ pub enum Tile {
 
 impl Tile {
     pub fn walkable(self) -> bool {
-        !matches!(self, Tile::Wall | Tile::Tree | Tile::Bell)
+        !matches!(self, Tile::Wall | Tile::Tree | Tile::Bell | Tile::Door)
+    }
+
+    /// Walkable, or a shut door that can be opened: what a route may pass through.
+    pub fn passable(self) -> bool {
+        self.walkable() || self == Tile::Door
     }
 
     pub fn opaque(self) -> bool {
@@ -90,6 +95,21 @@ pub enum Decor {
     Banner,
     /// A shelf of skulls cut into the wall.
     Shelf,
+}
+
+/// A door set in the wall of a dungeon room, where a corridor comes in. Whether
+/// it is shut or open is its tile (`Tile::Door` or `Tile::OpenDoor`); this is
+/// what the level remembers about it besides.
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
+pub struct Doorway {
+    pub pos: IVec2,
+    /// Opened by the lamplighter and not shut since. A patroller who sees it
+    /// standing open knows someone has been through. Doors that were already
+    /// open when the level was made raise no suspicion.
+    pub tampered: bool,
+    /// Seconds until the patroller who opened it shuts it behind them, or 0 if
+    /// nobody will.
+    pub closing: f32,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
@@ -180,6 +200,8 @@ pub struct Map {
     /// Monster closets, as (min corner, size): small dead-end chambers behind a
     /// one-tile mouth where a pack lies in wait (see `Game::populate`).
     pub closets: Vec<(IVec2, IVec2)>,
+    /// Worked-stone levels only: the doors hung in some rooms' doorways.
+    pub doors: Vec<Doorway>,
     pub decor: Vec<Decor>,
 }
 
@@ -211,6 +233,7 @@ impl Map {
             hall: None,
             rooms: Vec::new(),
             closets: Vec::new(),
+            doors: Vec::new(),
             decor: vec![Decor::None; n],
         }
     }
@@ -256,15 +279,42 @@ impl Map {
         self.in_bounds(p) && self.visible[self.idx(p)]
     }
 
-    /// Terrain-only movement check. Diagonal steps may not cut wall corners.
+    /// Terrain-only movement check. Diagonal steps may not cut wall corners,
+    /// and shut doors are in the way.
     pub fn can_step(&self, from: IVec2, d: IVec2) -> bool {
-        self.tile(from + d).walkable()
-            && (d.x == 0
-                || d.y == 0
-                || (self.tile(from + ivec2(d.x, 0)).walkable() && self.tile(from + ivec2(0, d.y)).walkable()))
+        self.steps(from, d, Tile::walkable)
     }
 
-    /// BFS step distance from `from` to every tile (`i32::MAX` if unreachable).
+    /// As `can_step`, but through shut doors too: whether a route may go this way.
+    pub fn can_path(&self, from: IVec2, d: IVec2) -> bool {
+        self.steps(from, d, Tile::passable)
+    }
+
+    fn steps(&self, from: IVec2, d: IVec2, open: fn(Tile) -> bool) -> bool {
+        open(self.tile(from + d))
+            && (d.x == 0
+                || d.y == 0
+                || (open(self.tile(from + ivec2(d.x, 0))) && open(self.tile(from + ivec2(0, d.y)))))
+    }
+
+    /// The door at `p`, if one hangs there.
+    pub fn doorway(&mut self, p: IVec2) -> Option<&mut Doorway> {
+        self.doors.iter_mut().find(|d| d.pos == p)
+    }
+
+    /// Whether the straight line from `a` to `b` is clear of anything that
+    /// blocks sight (the ends themselves aside).
+    pub fn clear_line(&self, a: IVec2, b: IVec2) -> bool {
+        let n = (b - a).abs().max_element();
+        (1..n).all(|k| {
+            let t = k as f32 / n as f32;
+            let p = (a.as_vec2() + (b - a).as_vec2() * t).round().as_ivec2();
+            !self.tile(p).opaque()
+        })
+    }
+
+    /// BFS step distance from `from` to every tile (`i32::MAX` if unreachable),
+    /// counting shut doors as passable.
     pub fn distances(&self, from: IVec2) -> Vec<i32> {
         let mut dist = vec![i32::MAX; self.tiles.len()];
         if !self.in_bounds(from) {
@@ -275,7 +325,7 @@ impl Map {
         while let Some(p) = queue.pop_front() {
             let d = dist[self.idx(p)];
             for dir in DIRS8 {
-                if !self.can_step(p, dir) {
+                if !self.can_path(p, dir) {
                     continue;
                 }
                 let i = self.idx(p + dir);
@@ -394,6 +444,7 @@ pub fn generate(depth: i32, rng: &mut Rng) -> Map {
     for v in map.variant.iter_mut() {
         *v = rng.range(0, 4) as u8;
     }
+    hang_doors(&mut map, rng);
     map
 }
 
@@ -816,6 +867,61 @@ fn closet(m: &mut Map, rng: &mut Rng, dist: &[i32]) {
         m.set(mouth, Tile::Floor);
         m.closets.push((min, size));
         return;
+    }
+}
+
+/// Share of worked-stone rooms whose doorways get doors.
+const DOOR_ROOMS: f32 = 0.35;
+/// Share of doors left standing open when the level is made.
+const DOORS_OPEN: f32 = 0.25;
+
+/// Hangs doors in the doorways of some rooms. A room only gets them if every
+/// way in is a plain one-tile gap in its wall, so a room with doors can only be
+/// entered through them; one with a wider breach, or whose doorway would lead
+/// straight into a monster closet or the Warden's hall, is left open.
+fn hang_doors(m: &mut Map, rng: &mut Rng) {
+    for (min, size) in m.rooms.clone() {
+        if !rng.chance(DOOR_ROOMS) {
+            continue;
+        }
+        let max = min + size - 1;
+        let ring: Vec<IVec2> = (min.y - 1..=max.y + 1)
+            .flat_map(|y| (min.x - 1..=max.x + 1).map(move |x| ivec2(x, y)))
+            .filter(|&p| p.x < min.x || p.y < min.y || p.x > max.x || p.y > max.y)
+            .collect();
+        let hall = |p: IVec2| DIRS8.iter().chain(&[IVec2::ZERO]).any(|&d| m.in_hall(p + d));
+        if ring.iter().any(|&p| hall(p)) {
+            continue;
+        }
+        let mut doorways = Vec::new();
+        let fits = ring.iter().filter(|&&p| m.tile(p).walkable()).all(|&p| {
+            let out = ivec2(
+                if p.x < min.x { -1 } else { (p.x > max.x) as i32 },
+                if p.y < min.y { -1 } else { (p.y > max.y) as i32 },
+            );
+            if out.x != 0 && out.y != 0 {
+                return false; // Open at a corner: no wall for a door to hang in.
+            }
+            let side = ivec2(out.y, out.x).abs();
+            if m.tile(p + side) != Tile::Wall || m.tile(p - side) != Tile::Wall {
+                return false; // Wider than one tile.
+            }
+            if m.tile(p + out) == Tile::Wall {
+                return true; // A burial niche, not a way in.
+            }
+            let near_door = DIRS8.iter().any(|&d| matches!(m.tile(p + d), Tile::Door | Tile::OpenDoor));
+            doorways.push(p);
+            m.tile(p) == Tile::Floor && m.tile(p + out).walkable() && !m.in_closet(p + out) && !near_door
+        });
+        if !fits {
+            continue;
+        }
+        for pos in doorways {
+            m.set(pos, if rng.chance(DOORS_OPEN) { Tile::OpenDoor } else { Tile::Door });
+            let i = m.idx(pos);
+            m.decor[i] = Decor::None;
+            m.doors.push(Doorway { pos, tampered: false, closing: 0.0 });
+        }
     }
 }
 
@@ -1326,9 +1432,57 @@ mod tests {
     }
 
     #[test]
-    fn doors_block_sight_unless_open() {
-        assert!(Tile::Door.opaque() && Tile::Door.walkable());
+    fn doors_block_sight_and_passage_unless_open() {
+        assert!(Tile::Door.opaque() && !Tile::Door.walkable() && Tile::Door.passable());
         assert!(!Tile::OpenDoor.opaque() && Tile::OpenDoor.walkable());
+    }
+
+    #[test]
+    fn some_crypt_rooms_have_doors_in_every_doorway() {
+        let (mut rooms, mut doored, mut open) = (0, 0, 0);
+        for seed in 0..40 {
+            for depth in 1..=12 {
+                let m = generate(depth, &mut Rng::new(seed * 100 + depth as u64));
+                if depth > LAST_CRYPT {
+                    assert!(m.doors.is_empty(), "seed {seed} depth {depth}: doors in the caves");
+                    continue;
+                }
+                for d in &m.doors {
+                    let p = d.pos;
+                    assert!(matches!(m.tile(p), Tile::Door | Tile::OpenDoor), "seed {seed} depth {depth}: {p}");
+                    open += (m.tile(p) == Tile::OpenDoor) as i32;
+                    // Set in a wall: rock to either side, open ground before and behind.
+                    let across = [ivec2(1, 0), ivec2(0, 1)]
+                        .into_iter()
+                        .find(|&s| m.tile(p + s) == Tile::Wall && m.tile(p - s) == Tile::Wall);
+                    let across =
+                        across.unwrap_or_else(|| panic!("seed {seed} depth {depth}: door at {p} not in a wall"));
+                    let through = ivec2(across.y, across.x);
+                    assert!(m.tile(p + through).walkable() && m.tile(p - through).walkable(), "door at {p}");
+                    assert!(!m.in_closet(p + through) && !m.in_closet(p - through), "door into a closet at {p}");
+                }
+                for &(min, size) in &m.rooms {
+                    rooms += 1;
+                    let inside = |p: IVec2| p.cmpge(min).all() && p.cmplt(min + size).all();
+                    let ring = (min.y - 1..=min.y + size.y)
+                        .flat_map(|y| (min.x - 1..=min.x + size.x).map(move |x| ivec2(x, y)))
+                        .filter(|&p| !inside(p));
+                    let (doors, others): (Vec<IVec2>, Vec<IVec2>) =
+                        ring.filter(|&p| m.tile(p).passable()).partition(|&p| m.doors.iter().any(|d| d.pos == p));
+                    if !doors.is_empty() {
+                        doored += 1;
+                        // Every other gap in the wall is a niche, leading nowhere.
+                        for p in others {
+                            let ways = DIRS8[..4].iter().filter(|&&d| m.tile(p + d).passable()).count();
+                            assert_eq!(ways, 1, "seed {seed} depth {depth}: a doored room left open at {p}");
+                        }
+                    }
+                }
+            }
+        }
+        let share = doored as f32 / rooms as f32;
+        assert!((0.15..=0.4).contains(&share), "{share:.2} of rooms have doors");
+        assert!(open > 0, "no door was ever left open");
     }
 
     #[test]
