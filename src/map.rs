@@ -8,6 +8,7 @@
 
 use crate::rng::Rng;
 use macroquad::prelude::{IVec2, Rect, ivec2, vec2};
+use serde::{Deserialize, Serialize};
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, VecDeque};
 
@@ -28,7 +29,7 @@ pub const DIRS8: [IVec2; 8] = [
     IVec2::new(-1, -1),
 ];
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub enum Tile {
     Wall,
     Floor,
@@ -72,7 +73,7 @@ impl Tile {
 /// Furnishings drawn over a tile, there only to set rooms apart: none of them
 /// is in the way. Floor decor lies on `Tile::Floor`; `Banner` and `Shelf` hang
 /// on the face of a wall above a room.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub enum Decor {
     None,
     /// A grave slab set into the floor.
@@ -116,7 +117,7 @@ pub enum Decor {
 /// Whose haunt an area is furnished as. Monsters of the matching kind turn up
 /// there more often than elsewhere (see `Game::populate`), so the furnishings
 /// hint at what lives in a room without promising it.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
 pub enum Haunt {
     /// Straw nests and burst sacks.
     Rats,
@@ -132,7 +133,7 @@ pub enum Haunt {
     Crawlers,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub enum Theme {
     Town,
     /// Depth 1: the abbey's cellars. Big pillared halls, still almost homely.
@@ -181,6 +182,7 @@ impl Theme {
     }
 }
 
+#[derive(Serialize, Deserialize)]
 pub struct Map {
     pub w: i32,
     pub h: i32,
@@ -222,6 +224,8 @@ pub struct Map {
     pub decor: Vec<Decor>,
     /// Areas furnished as a creature's haunt, as (min corner, size, whose):
     /// themed rooms in the crypts, lairs in the caves, and dressed closets.
+    /// Saves from before haunts existed load with none.
+    #[serde(default)]
     pub haunts: Vec<(IVec2, IVec2, Haunt)>,
 }
 

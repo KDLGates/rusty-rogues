@@ -38,11 +38,26 @@ A real-time roguelike in Rust on macroquad. See README.md for features, controls
 Run the game to render a frame and save it, then view the PNG:
 
 ```
-cargo run -- --seed 7 [--depth N | --warden | --fall SECS [--take] | --closet | --haunt N | --belfry | --at X,Y | --menu PAGE | --talk N | --shop] --screenshot out.png
+cargo run -- --seed 7 [--depth N | --warden | --fall SECS [--take] | --closet | --haunt N | --belfry | --at X,Y | --menu PAGE | --die | --talk N | --shop] --screenshot out.png
 ```
 
-`PAGE` is one of main, help, controls, options or dev; `N` for `--talk` is an index into
-`townsfolk::ALL`.
+`PAGE` is one of title, resume, class, main, help, controls, options or dev (`title` is the launch screen
+over a fresh run, `resume` over a suspended one; add `--die` for the death screen's version); `N`
+for `--talk` is an index into `townsfolk::ALL`. Screenshots skip the title screen and never touch
+the save.
+
+## Classes
+
+A class is an entry in `class::ALL` (`src/class.rs`): plain data holding its overview, kit, traits and
+starting template. `Game::with_class` applies the template and the class screen in `menu.rs` reads the
+same fields, so a new class needs no code beyond its entry (and art if it has its own sprite).
+
+## Saves
+
+`Game` derives serde and is saved whole as JSON (`src/save.rs`); fleeting fields are
+`#[serde(skip)]`. A new field on a saved type needs `#[serde(default)]` or old saves are
+discarded on load, and a change that would load wrongly rather than fail needs `save::VERSION`
+bumped.
 
 ## Content
 
