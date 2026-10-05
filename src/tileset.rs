@@ -79,7 +79,7 @@ pub const BANNER: usize = 60;
 pub const SHELF: usize = 61;
 // Walk frames: two cells for each mover in `WALK`, in its order, from here on.
 const WALK_CELLS: usize = 62;
-const COUNT: usize = WALK_CELLS + 2 * WALK.len();
+pub const COUNT: usize = WALK_CELLS + 2 * WALK.len();
 
 pub const CUSTOM_PATH: &str = "assets/tileset.png";
 pub const CACHE_DIR: &str = "cache";

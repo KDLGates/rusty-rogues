@@ -1,15 +1,19 @@
 //! Drawing: world (terrain, items, actors, effects) and the HUD.
 
+use crate::content::monsters::Motion;
+use crate::content::props::{Decor, Form};
+use crate::content::quest::{Milestone, QUEST};
+use crate::content::themes::{Motes, PLAIN, Palette, Theme};
+use crate::content::town::{BELFRY, TOWN};
 use crate::game::{
-    CHAIN_WINDUP, CLEAVE_WINDUP, FALL_DROP, FALL_END, FALL_TOPPLE, Fall, Game, ItemKind, Kind, Npc, SIGN_BODY,
-    SIGN_BODY_LINE, SIGN_TITLE, SIGN_TITLE_LINE, TEXT_LIFE, Walker, stride_frame,
+    FALL_DROP, FALL_END, FALL_TOPPLE, Fall, Game, ItemKind, Npc, SIGN_BODY, SIGN_BODY_LINE, SIGN_TITLE,
+    SIGN_TITLE_LINE, TEXT_LIFE, Walker, stride_frame,
 };
-use crate::lore;
-use crate::map::{self, Decor, Map, Theme, Tile};
+use crate::map::{Map, Tile};
 use crate::menu::{self, Settings};
 use crate::post::{self, Lens, Post};
 use crate::tileset::{self as ts, TILE, Tileset};
-use crate::townsfolk::{Milestone, Slot};
+use crate::townsfolk::Slot;
 use crate::voxel::{self, Prop};
 use macroquad::prelude::*;
 
@@ -42,93 +46,9 @@ const TILT: f32 = 0.22;
 /// so props show the side facing the middle and turn as the player walks past.
 const LEAN: f32 = 0.3;
 
-/// How a theme looks: the colour cast of its materials, how dark it is beyond
-/// the torch, and what hangs in the air. The deeper themes are darker, colder
-/// or redder, and close in from the screen edges.
-struct Palette {
-    background: Color,
-    /// Light level at the edge of the torch's reach.
-    ambient: f32,
-    /// The torch's colour.
-    torch: [f32; 3],
-    /// Explored tiles out of sight.
-    remembered: Color,
-    /// Highlight on wall sides that border open ground.
-    edge: Color,
-    /// Colour casts multiplied into the tileset's floors, walls, moss and water.
-    /// Tints are clamped at 1, so casts can only darken: keep every channel <= 1
-    /// or the hue shifts as the torch brightens a tile.
-    floor: [f32; 3],
-    wall: [f32; 3],
-    moss: [f32; 3],
-    water: [f32; 3],
-    /// How strongly the screen edges are darkened.
-    vignette: f32,
-    motes: Motes,
-}
-
-/// Specks drifting in the air, drawn in world space.
-#[derive(Clone, Copy, PartialEq)]
-enum Motes {
-    None,
-    /// Dust drifting slowly sideways, seen only by torchlight.
-    Dust,
-    /// Drips falling from the ceiling, seen only by torchlight.
-    Drips,
-    /// Embers rising from the deep that glow on their own.
-    Embers,
-}
-
-const PLAIN: [f32; 3] = [1.0, 1.0, 1.0];
-
-#[rustfmt::skip]
-fn palette(theme: Theme) -> Palette {
-    let rgb = |r, g, b| Color::from_rgba(r, g, b, 255);
-    match theme {
-        Theme::Town => Palette {
-            background: rgb(10, 9, 14), ambient: 0.6, torch: [1.0, 0.92, 0.8],
-            remembered: Color::new(0.38, 0.4, 0.55, 1.0), edge: rgb(118, 108, 130),
-            floor: PLAIN, wall: PLAIN, moss: PLAIN, water: PLAIN, vignette: 0.0, motes: Motes::None,
-        },
-        // Warm sandstone cellars, still close to the world above.
-        Theme::Undercroft => Palette {
-            background: rgb(14, 11, 10), ambient: 0.32, torch: [1.0, 0.9, 0.72],
-            remembered: Color::new(0.22, 0.19, 0.2, 1.0), edge: rgb(158, 134, 106),
-            floor: [1.0, 0.8, 0.6], wall: [1.0, 0.84, 0.66], moss: PLAIN, water: PLAIN,
-            vignette: 0.1, motes: Motes::Dust,
-        },
-        Theme::Crypt => Palette {
-            background: rgb(10, 9, 14), ambient: 0.25, torch: [1.0, 0.92, 0.8],
-            remembered: Color::new(0.16, 0.17, 0.26, 1.0), edge: rgb(118, 108, 130),
-            floor: PLAIN, wall: PLAIN, moss: PLAIN, water: PLAIN, vignette: 0.25, motes: Motes::Dust,
-        },
-        Theme::Caverns => Palette {
-            background: rgb(10, 9, 12), ambient: 0.16, torch: [1.0, 0.92, 0.8],
-            remembered: Color::new(0.18, 0.16, 0.22, 1.0), edge: rgb(128, 102, 82),
-            floor: PLAIN, wall: PLAIN, moss: PLAIN, water: PLAIN, vignette: 0.3, motes: Motes::Drips,
-        },
-        // Cold silt and murky water.
-        Theme::DrownedCaves => Palette {
-            background: rgb(4, 9, 12), ambient: 0.12, torch: [0.95, 0.92, 0.82],
-            remembered: Color::new(0.09, 0.15, 0.19, 1.0), edge: rgb(82, 112, 118),
-            floor: [0.74, 0.94, 1.0], wall: [0.68, 0.88, 1.0], moss: [0.7, 1.0, 0.95], water: [0.55, 0.8, 0.7],
-            vignette: 0.45, motes: Motes::Drips,
-        },
-        // Bone-pale floors between cold, greenish walls.
-        Theme::Ossuary => Palette {
-            background: rgb(5, 8, 7), ambient: 0.19, torch: [0.95, 0.92, 0.84],
-            remembered: Color::new(0.11, 0.15, 0.13, 1.0), edge: rgb(122, 138, 122),
-            floor: [1.0, 0.98, 0.84], wall: [0.66, 0.82, 0.74], moss: PLAIN, water: [0.7, 0.9, 0.8],
-            vignette: 0.55, motes: Motes::Dust,
-        },
-        // Near-black red rock, pale fungus and black water. The torch barely holds.
-        Theme::BlackHollows => Palette {
-            background: rgb(6, 2, 3), ambient: 0.07, torch: [1.0, 0.82, 0.64],
-            remembered: Color::new(0.13, 0.06, 0.07, 1.0), edge: rgb(116, 58, 48),
-            floor: [0.78, 0.58, 0.56], wall: [0.82, 0.54, 0.5], moss: [0.9, 0.62, 1.0], water: [0.45, 0.4, 0.55],
-            vignette: 0.7, motes: Motes::Embers,
-        },
-    }
+/// How the theme looks (see `content::themes`).
+fn palette(theme: Theme) -> &'static Palette {
+    &theme.def().palette
 }
 
 /// What a tile is made of, for choosing its colour cast.
@@ -182,9 +102,9 @@ pub fn draw(g: &Game, tiles: &Tileset, settings: &Settings, post: &mut Post) {
         post.draw_soft();
     }
 
-    draw_terrain(g, tiles, &view, &pal);
-    draw_props(g, tiles, &view, &pal);
-    draw_trees(g, tiles, &view, &pal);
+    draw_terrain(g, tiles, &view, pal);
+    draw_props(g, tiles, &view, pal);
+    draw_trees(g, tiles, &view, pal);
     draw_items(g, tiles, &view);
     draw_townsfolk(g, tiles, &view);
     draw_chains(g, &view);
@@ -193,8 +113,8 @@ pub fn draw(g: &Game, tiles: &Tileset, settings: &Settings, post: &mut Post) {
         draw_fall(g, f, tiles, &view);
     }
     draw_actors(g, tiles, &view);
-    draw_props_in_front(g, tiles, &view, &pal);
-    draw_motes(g, &view, &pal);
+    draw_props_in_front(g, tiles, &view, pal);
+    draw_motes(g, &view, pal);
     draw_level_up_halo(g, &view);
     draw_particles(g, &view);
     let tilt = if settings.tilt_shift { TILT } else { 0.0 };
@@ -340,16 +260,16 @@ fn draw_terrain(g: &Game, tiles: &Tileset, v: &View, pal: &Palette) {
                 tiles.draw(ts::SHOP_SIGN, s.x, s.y, v.zoom, tint, false);
             }
             let face = matches!(base, ts::WALL_FACE_BRICK | ts::WALL_FACE_ROCK);
-            match map.decor[i] {
-                Decor::Banner if face => tiles.draw(ts::BANNER, s.x, s.y, v.zoom, tint, false),
-                Decor::Shelf if face => tiles.draw(ts::SHELF, s.x, s.y, v.zoom, tint, false),
-                _ => {}
+            if let Form::Hanging { sprite } = map.decor[i].def().form
+                && face
+            {
+                tiles.draw(sprite, s.x, s.y, v.zoom, tint, false);
             }
         } else {
             let floor = map.tiles[i] == Tile::Floor;
-            // Rugs lie flat, so wall shadows fall across them.
-            if floor && map.decor[i] == Decor::Rug {
-                tiles.draw(ts::RUG, s.x, s.y, v.zoom, tint, false);
+            // Some things lie flat, so wall shadows fall across them.
+            if floor && let Form::Flat { sprite, mirrored, under_shade: true } = map.decor[i].def().form {
+                tiles.draw(sprite, s.x, s.y, v.zoom, tint, mirrored);
             }
             draw_wall_shade(map, p, s, v);
             if floor {
@@ -371,9 +291,8 @@ const BELOW_SOFTEN: f32 = 2.5;
 /// still going about their day. The forest goes on past the edge of the map.
 fn draw_town_below(g: &Game, town: &Map, npcs: &[Npc], walkers: &[Walker], tiles: &Tileset, above: &View) {
     clear_background(palette(Theme::Town).background);
-    let [min, max] = map::TOWER;
-    let tower = (min + max + 1).as_vec2() * 0.5;
-    let belfry = vec2(map::BELFRY_W as f32, map::BELFRY_H as f32) * 0.5;
+    let tower = (TOWN.tower.min + TOWN.tower.max + 1).as_vec2() * 0.5;
+    let belfry = BELFRY.size.as_vec2() * 0.5;
     let tpx = above.tpx * BELOW;
     // Line the tower up under the belfry's middle, then scale out from there.
     let hub = above.origin + belfry * above.tpx;
@@ -431,7 +350,7 @@ fn draw_town_below(g: &Game, town: &Map, npcs: &[Npc], walkers: &[Walker], tiles
     draw_rectangle(-pad.x, -pad.y, w, h, Color::new(0.16, 0.18, 0.3, 0.3));
     // The belfry's shadow falls across the rooftops, away from the moon.
     let corner = above.origin + vec2(0.4, 0.7) * above.tpx;
-    let size = vec2(map::BELFRY_W as f32, map::BELFRY_H as f32) * above.tpx;
+    let size = BELFRY.size.as_vec2() * above.tpx;
     for k in 0..6 {
         let grow = k as f32 * above.tpx * 0.25;
         let c = Color::new(0.0, 0.0, 0.0, 0.12);
@@ -503,16 +422,18 @@ fn draw_wall_shade(map: &Map, p: IVec2, s: Vec2, v: &View) {
     }
 }
 
-/// Flat things on the floor: cobwebs in room corners, and in the Black
-/// Hollows, cracks that glow from below whether or not the torch is near.
-/// Everything that stands up off the floor is a prop (see `draw_props`).
+/// Flat things on the floor that lie over the walls' shadows, such as cobwebs in
+/// room corners, and where a theme has them, cracks that glow from below whether
+/// or not the torch is near. Everything that stands up off the floor is a prop
+/// (see `draw_props`).
 fn draw_decor(g: &Game, p: IVec2, s: Vec2, v: &View, tiles: &Tileset, tint: Color, visible: bool) {
     let h = hash(p, 0x0DD5);
-    if let Decor::Cobweb { right } = g.map.decor(p) {
-        tiles.draw(ts::COBWEB, s.x, s.y, v.zoom, tint, right);
+    if let Form::Flat { sprite, mirrored, under_shade: false } = g.map.decor(p).def().form {
+        tiles.draw(sprite, s.x, s.y, v.zoom, tint, mirrored);
         return;
     }
-    if g.map.decor(p) == Decor::None && g.map.theme == Theme::BlackHollows && h.is_multiple_of(11) {
+    let cracks = g.map.theme.def().cracks;
+    if g.map.decor(p) == Decor::None && cracks.is_some_and(|odds| h.is_multiple_of(odds)) {
         // The cracks light themselves, pulsing slowly.
         let pulse = 0.55 + 0.45 * (g.time * 1.3 + (h % 97) as f32).sin();
         let a = if visible { pulse } else { pulse * 0.4 };
@@ -528,15 +449,16 @@ fn nudge(h: u32, bits: u32) -> f32 {
 }
 
 /// A prop as placed on its tile: which, how far it is nudged off centre (in
-/// tiles) and whether it is mirrored.
+/// tiles), whether it is mirrored and whether it glows.
 struct Placed {
     prop: Prop,
     offset: Vec2,
     flip: bool,
+    glows: bool,
 }
 
-/// What stands on the floor at `p`: a room's furnishings (see `map::Decor`),
-/// otherwise scattered bones in the crypts, heaped in the ossuary.
+/// What stands on the floor at `p`: a room's furnishings (see `Map::decor`),
+/// otherwise whatever the theme litters its bare floors with.
 fn prop_at(g: &Game, p: IVec2) -> Option<Placed> {
     if g.map.tile(p) != Tile::Floor {
         return None;
@@ -544,37 +466,31 @@ fn prop_at(g: &Game, p: IVec2) -> Option<Placed> {
     let h = hash(p, 0x0DD5);
     let loose = vec2(nudge(h, 8), nudge(h, 11)) / voxel::SIDE as f32;
     let flip = (h >> 6).is_multiple_of(2);
-    let (prop, offset) = match g.map.decor(p) {
-        Decor::Candles => (Prop::Candles, Vec2::ZERO),
-        Decor::Slab => return Some(Placed { prop: Prop::Slab, offset: Vec2::ZERO, flip: false }),
-        Decor::Rubble => (Prop::Rubble, loose),
-        Decor::Mushrooms => (Prop::Mushrooms, loose),
-        Decor::None => {
-            let odds = match g.map.theme {
-                Theme::Crypt => 40,
-                Theme::Ossuary => 5,
-                _ => return None,
-            };
-            if !h.is_multiple_of(odds) {
+    let def = g.map.decor(p).def();
+    match def.form {
+        Form::Standing { model, loose: is_loose, mirror } => Some(Placed {
+            prop: model,
+            offset: if is_loose { loose } else { Vec2::ZERO },
+            flip: mirror && flip,
+            glows: def.glows,
+        }),
+        Form::Nothing => {
+            let litter = g.map.theme.def().litter.as_ref()?;
+            if !h.is_multiple_of(litter.odds) {
                 return None;
             }
-            let bone = match (h >> 4) % 3 {
-                0 => Prop::Skull,
-                1 => Prop::Bone,
-                _ => Prop::BoneSlant,
-            };
-            (bone, loose)
+            let prop = litter.props[(h >> 4) as usize % litter.props.len()];
+            Some(Placed { prop, offset: loose, flip, glows: false })
         }
-        Decor::Rug | Decor::Cobweb { .. } | Decor::Banner | Decor::Shelf => return None,
-    };
-    Some(Placed { prop, offset, flip })
+        Form::Flat { .. } | Form::Hanging { .. } => None,
+    }
 }
 
-/// How a prop at `p` is lit. Candlelight shows even beyond the torch,
+/// How a prop at `p` is lit. Props that glow show even beyond the torch,
 /// flickering a little.
-fn prop_tint(g: &Game, p: IVec2, prop: Prop, pal: &Palette) -> Color {
+fn prop_tint(g: &Game, p: IVec2, placed: &Placed, pal: &Palette) -> Color {
     let tint = tile_tint(g, p, pal);
-    if prop != Prop::Candles {
+    if !placed.glows {
         return tint;
     }
     let f = 0.85 + 0.15 * (g.time * 9.0 + (hash(p, 0x0DD5) % 31) as f32).sin();
@@ -607,7 +523,7 @@ fn draw_prop(g: &Game, tiles: &Tileset, p: IVec2, placed: &Placed, v: &View, pal
     let s = v.at(p.as_vec2() + placed.offset);
     let px = v.tpx / voxel::SIDE as f32;
     let lean = lean_at(s, v);
-    let tint = prop_tint(g, p, placed.prop, pal);
+    let tint = prop_tint(g, p, placed, pal);
     tiles.props.draw(placed.prop, s, px, lean, tint, placed.flip);
     for f in tiles.props.flames(placed.prop, px, lean, placed.flip) {
         draw_flame(g, s + f, px, hash(p, f.x.to_bits()), g.map.is_visible(p));
@@ -804,7 +720,7 @@ fn draw_items(g: &Game, tiles: &Tileset, v: &View) {
         }
         let phase = g.time * 3.0 + (it.pos.x * 7 + it.pos.y) as f32;
         let mut bob = (phase.sin() * 0.5).round() / TILE; // One texel up/down.
-        // What falls from the Warden's robes hits the floor and hops twice.
+        // What falls from a boss's robes hits the floor and hops twice.
         if let Some(f) = g.fall.as_ref().filter(|f| f.pos == it.pos && f.age >= FALL_DROP) {
             let t = ((f.age - FALL_DROP) / 0.5).min(1.0);
             bob -= (t * std::f32::consts::PI * 2.0).sin().abs() * (1.0 - t) * 0.35;
@@ -813,18 +729,18 @@ fn draw_items(g: &Game, tiles: &Tileset, v: &View) {
         let sprite = match it.kind {
             ItemKind::Potion => ts::POTION,
             ItemKind::Gold(_) => ts::GOLD,
-            ItemKind::Clapper => {
-                draw_clapper_gleam(g, s, phase, v);
-                ts::CLAPPER
+            ItemKind::Relic => {
+                draw_relic_gleam(g, s, phase, v);
+                QUEST.relic.sprite
             }
         };
         tiles.draw(sprite, s.x, s.y, v.zoom, torch(light(g, it.pos.as_vec2())), false);
     }
 }
 
-/// A warm pulse of light under the clapper, and a glint now and then, so the
+/// A warm pulse of light under the relic, and a glint now and then, so the
 /// one item that matters is hard to miss lying in the dark.
-fn draw_clapper_gleam(g: &Game, s: Vec2, phase: f32, v: &View) {
+fn draw_relic_gleam(g: &Game, s: Vec2, phase: f32, v: &View) {
     let c = s + v.tpx * 0.5;
     let pulse = 0.5 + 0.5 * (g.time * 2.5).sin();
     draw_circle(c.x, c.y, v.tpx * (0.7 + 0.1 * pulse), Color::new(1.0, 0.8, 0.35, 0.1 + 0.06 * pulse));
@@ -851,7 +767,8 @@ fn draw_fall(g: &Game, f: &Fall, tiles: &Tileset, v: &View) {
     }
     use std::f32::consts::PI;
     let age = f.age;
-    let k = 1.5; // Drawn half again as large, as in life.
+    let stats = f.kind.stats();
+    let (sprite, k) = (stats.sprite, stats.scale); // Drawn as large as in life.
     let size = v.tpx * k;
     let s = v.at(f.draw);
     let texel = v.tpx / 16.0;
@@ -875,7 +792,7 @@ fn draw_fall(g: &Game, f: &Fall, tiles: &Tileset, v: &View) {
         (Vec2::ZERO, away * (1.45 - settle), 1.0 - crumble, 0.5 + crumble * 0.5)
     };
     if age < FALL_TOPPLE {
-        draw_shadow(g, tiles, ts::WARDEN, f.draw, f.flip, false, v);
+        draw_shadow(g, tiles, sprite, f.draw, f.flip, false, v);
     }
     let shade = lit * (1.0 - ash * 0.55);
     let tint =
@@ -888,7 +805,7 @@ fn draw_fall(g: &Game, f: &Fall, tiles: &Tileset, v: &View) {
         tint,
         DrawTextureParams {
             dest_size: Some(vec2(size, size)),
-            source: Some(tiles.source(ts::WARDEN)),
+            source: Some(tiles.source(sprite)),
             rotation: angle,
             pivot: Some(pivot),
             flip_x: f.flip,
@@ -932,7 +849,7 @@ fn draw_fall(g: &Game, f: &Fall, tiles: &Tileset, v: &View) {
         let lift = u * v.tpx * 1.8;
         let sway = (age * 3.0).sin() * texel * 1.5;
         let ghost = Color::new(0.7, 0.85, 1.0, 0.5 * a);
-        tiles.draw(ts::WARDEN, feet.x - sz * 0.5 + sway, feet.y - sz - lift, grow * v.zoom, ghost, f.flip);
+        tiles.draw(sprite, feet.x - sz * 0.5 + sway, feet.y - sz - lift, grow * v.zoom, ghost, f.flip);
     }
 }
 
@@ -1041,14 +958,16 @@ fn draw_actors(g: &Game, tiles: &Tileset, v: &View) {
         let (windup, aim) = windup_of(a);
         let at = a.draw + a.bump - aim * 0.2 * windup;
         let s = v.at(at);
-        let frame = if a.kind == Kind::Gloamwing {
-            // Always on the wing: base, wings up, base, wings down.
-            let beat = (g.time * 14.0) as usize;
-            beat.is_multiple_of(2).then_some(beat / 2 % 2)
-        } else {
-            stride_frame(a.stride, a.draw, a.pos)
+        let stats = a.kind.stats();
+        let frame = match stats.motion {
+            Motion::Wingbeat => {
+                // Always on the wing: base, wings up, base, wings down.
+                let beat = (g.time * 14.0) as usize;
+                beat.is_multiple_of(2).then_some(beat / 2 % 2)
+            }
+            Motion::Walk => stride_frame(a.stride, a.draw, a.pos),
         };
-        let sprite = pose(a.kind.stats().sprite, frame);
+        let sprite = pose(stats.sprite, frame);
         draw_shadow(g, tiles, sprite, at, a.flip, i == 0, v);
         let tint = if a.flash > 0.0 {
             Color::new(1.0, 0.25, 0.25, 1.0)
@@ -1059,9 +978,9 @@ fn draw_actors(g: &Game, tiles: &Tileset, v: &View) {
         } else {
             torch(light(g, a.draw).max(0.6))
         };
-        if a.kind == Kind::Warden {
-            // The Warden looms half again as large, standing on its own tile.
-            let k = 1.5;
+        if stats.boss.is_some() {
+            // A boss looms larger than its tile, standing on its own tile.
+            let k = stats.scale;
             let (x, y) = (s.x - v.tpx * (k - 1.0) * 0.5, s.y - v.tpx * (k - 1.0));
             tiles.draw(sprite, x, y, v.zoom * k, tint, a.flip);
             continue; // Its health shows in the boss bar instead.
@@ -1088,20 +1007,20 @@ fn windup_of(a: &crate::game::Actor) -> (f32, Vec2) {
     } else if a.chain > 0.0 {
         // Swinging a chain: it draws back from the line it is about to cast along.
         let aim = a.chain_path.first().map_or(Vec2::ZERO, |p| (*p - a.pos).as_vec2());
-        (1.0 - a.chain / CHAIN_WINDUP, aim)
+        (1.0 - a.chain / a.kind.stats().traits.chain.map_or(1.0, |c| c.windup), aim)
     } else if a.cleave > 0.0 {
         // Heaving for a cleave: it draws back from the middle of the arc.
         let aim = a.cleave_arc.iter().fold(Vec2::ZERO, |sum, p| sum + (*p - a.pos).as_vec2());
-        (1.0 - a.cleave / CLEAVE_WINDUP, aim.normalize_or_zero())
+        (1.0 - a.cleave / a.kind.stats().traits.cleave.map_or(1.0, |c| c.windup), aim.normalize_or_zero())
     } else {
         (0.0, Vec2::ZERO)
     }
 }
 
-/// Health bars over wounded monsters (the Warden's is the boss bar).
+/// Health bars over wounded monsters (a boss's is the boss bar).
 fn draw_health_bars(g: &Game, v: &View) {
     for a in g.actors.iter().skip(1) {
-        if !g.map.is_visible(a.pos) || a.kind == Kind::Warden || a.hp >= a.max_hp {
+        if !g.map.is_visible(a.pos) || a.kind.stats().boss.is_some() || a.hp >= a.max_hp {
             continue;
         }
         let (windup, aim) = windup_of(a);
@@ -1118,7 +1037,7 @@ fn draw_health_bars(g: &Game, v: &View) {
 /// the chain itself whirling over the caster's head.
 fn draw_chains(g: &Game, v: &View) {
     for a in g.actors.iter().filter(|a| a.chain > 0.0 && g.map.is_visible(a.pos)) {
-        let t = 1.0 - a.chain / CHAIN_WINDUP;
+        let t = 1.0 - a.chain / a.kind.stats().traits.chain.map_or(1.0, |c| c.windup);
         let pulse = 0.5 + 0.5 * (g.time * 18.0).sin();
         for p in &a.chain_path {
             let s = v.at(p.as_vec2());
@@ -1142,7 +1061,7 @@ fn draw_chains(g: &Game, v: &View) {
 /// chain hauled back in a curve behind the caster.
 fn draw_cleaves(g: &Game, v: &View) {
     for a in g.actors.iter().filter(|a| a.cleave > 0.0 && g.map.is_visible(a.pos)) {
-        let t = 1.0 - a.cleave / CLEAVE_WINDUP;
+        let t = 1.0 - a.cleave / a.kind.stats().traits.cleave.map_or(1.0, |c| c.windup);
         let pulse = 0.5 + 0.5 * (g.time * 18.0).sin();
         for p in &a.cleave_arc {
             let s = v.at(p.as_vec2());
@@ -1263,8 +1182,8 @@ const LOG_ROWS: usize = 6;
 
 fn draw_hud(g: &Game, tiles: &Tileset) {
     let p = g.player();
-    // While the clapper is carried, the panel grows a line to say so.
-    let carrying = g.carrying_clapper();
+    // While the relic is carried, the panel grows a line to say so.
+    let carrying = g.carrying_relic();
     let panel_h = if carrying { 164.0 } else { 132.0 };
     draw_rectangle(12.0, 12.0, 280.0, panel_h, Color::new(0.0, 0.0, 0.0, 0.6));
     // The panel glows gold for a moment after a level-up.
@@ -1277,8 +1196,8 @@ fn draw_hud(g: &Game, tiles: &Tileset) {
         let y = 80.0 + 3.0 * 24.0;
         let pulse = 0.5 + 0.5 * (g.time * 2.5).sin();
         draw_circle(38.0, y - 7.0, 15.0, Color::new(1.0, 0.8, 0.35, 0.14 + 0.1 * pulse));
-        tiles.draw(ts::CLAPPER, 24.0, y - 21.0, 28.0 / TILE, WHITE, false);
-        shadow_text(lore::CLAPPER_CARRIED, 56.0, y, 22.0, GOLD);
+        tiles.draw(QUEST.relic.sprite, 24.0, y - 21.0, 28.0 / TILE, WHITE, false);
+        shadow_text(QUEST.relic.carried, 56.0, y, 22.0, GOLD);
     }
 
     let hp_frac = p.hp.max(0) as f32 / p.max_hp as f32;
@@ -1386,13 +1305,16 @@ fn draw_banner(g: &Game, tiles: &Tileset) {
     }
 }
 
-/// A health bar across the top of the screen once the Warden is roused.
+/// A health bar across the top of the screen once a boss is roused.
 fn draw_boss_bar(g: &Game) {
-    let Some(w) = g.actors.iter().find(|a| a.alive && a.kind == Kind::Warden && a.alert) else { return };
+    let Some((w, title)) =
+        g.actors.iter().find_map(|a| a.kind.stats().boss.filter(|_| a.alive && a.alert).map(|t| (a, t)))
+    else {
+        return;
+    };
     let width = 420.0_f32.min(screen_width() * 0.4);
     let x = (screen_width() - width) * 0.5;
     bar(x, 30.0, width, 12.0, w.hp.max(0) as f32 / w.max_hp as f32, Color::from_rgba(170, 160, 190, 255));
-    let title = "THE WARDEN";
     let dim = measure_text(title, None, 22, 1.0);
     shadow_text(title, (screen_width() - dim.width) * 0.5, 24.0, 22.0, Color::new(0.93, 0.76, 0.45, 1.0));
 }
@@ -1457,8 +1379,8 @@ fn draw_ending(g: &Game, t: f32) {
     draw_rectangle(0.0, 0.0, w, h, Color::new(0.04, 0.03, 0.02, 0.6 * fade));
     let stats = format!("Deepest {}  -  Level {}  -  {} kills", g.deepest, g.level, g.kills);
     let gold = Color::new(0.93, 0.76, 0.45, fade);
-    let mut lines = vec![(lore::ENDING[0], 64.0, gold)];
-    lines.extend(lore::ENDING[1..].iter().map(|l| (*l, 26.0, Color::new(0.85, 0.82, 0.78, fade))));
+    let mut lines = vec![(QUEST.finale.ending[0], 64.0, gold)];
+    lines.extend(QUEST.finale.ending[1..].iter().map(|l| (*l, 26.0, Color::new(0.85, 0.82, 0.78, fade))));
     lines.push((&stats, 22.0, Color::new(0.6, 0.6, 0.6, fade)));
     let mut y = h * 0.38;
     for (text, size, color) in lines {

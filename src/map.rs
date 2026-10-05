@@ -1,12 +1,17 @@
 //! Tile map and level generation.
 //!
-//! Depth 0 is the town of Hollowmere, laid out by hand. Below it come the
-//! crypts, worked stone of rooms and corridors, down to `LAST_CRYPT`; beneath
-//! them lie natural caverns made by cellular automata. Each band of depths has
-//! its own theme, and the themes get more cramped, flooded or open, and darker,
-//! the deeper they lie; see `Theme::for_depth`.
+//! Depth 0 is the town of Hollowmere, laid out by hand (see `content::town`).
+//! Below it come levels built to the theme of their depth (`Theme::for_depth`):
+//! worked stone of rooms and corridors down to `LAST_CRYPT`, then natural
+//! caverns made by cellular automata. How each theme is laid out and furnished is
+//! data in `content::themes`; the generators here carry it out.
 
+use crate::content::props::{Along, Corner, Dressing, Part};
+use crate::content::quest::{Hall, QUEST};
+use crate::content::themes::{CavesSpec, Furnish, Layout, RoomsSpec};
+use crate::content::town::{BELFRY, Building, TOWN};
 use crate::rng::Rng;
+use crate::townsfolk;
 use macroquad::prelude::{IVec2, Rect, ivec2, vec2};
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, VecDeque};
@@ -69,76 +74,8 @@ impl Tile {
     }
 }
 
-/// Furnishings drawn over a tile, there only to set rooms apart: none of them
-/// is in the way. Floor decor lies on `Tile::Floor`; `Banner` and `Shelf` hang
-/// on the face of a wall above a room.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Decor {
-    None,
-    /// A grave slab set into the floor.
-    Slab,
-    Candles,
-    /// Cobwebs in a room's top corner, mirrored for the right-hand one.
-    Cobweb {
-        right: bool,
-    },
-    Rubble,
-    /// A worn runner down the middle of a cellar hall.
-    Rug,
-    Mushrooms,
-    Banner,
-    /// A shelf of skulls cut into the wall.
-    Shelf,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Theme {
-    Town,
-    /// Depth 1: the abbey's cellars. Big pillared halls, still almost homely.
-    Undercroft,
-    /// Depths 2 and 3: the wardens' burial halls, with niches cut into the walls.
-    Crypt,
-    /// Depths 4 and 5: the last of the stonework. Cramped bone rooms joined by
-    /// long winding passages.
-    Ossuary,
-    /// Depth 6: the first natural rock below the crypts, mossy and damp.
-    Caverns,
-    /// Depth 7: caves half under black water, which slows anyone wading.
-    DrownedCaves,
-    /// Depth 8 and below: vast open dark where nothing grows.
-    BlackHollows,
-}
-
-impl Theme {
-    pub fn for_depth(depth: i32) -> Self {
-        match depth {
-            ..=0 => Theme::Town,
-            1 => Theme::Undercroft,
-            2..=3 => Theme::Crypt,
-            4..=LAST_CRYPT => Theme::Ossuary,
-            6 => Theme::Caverns,
-            7 => Theme::DrownedCaves,
-            _ => Theme::BlackHollows,
-        }
-    }
-
-    pub fn name(self) -> &'static str {
-        match self {
-            Theme::Town => "Hollowmere",
-            Theme::Undercroft => "Undercroft",
-            Theme::Crypt => "Crypt",
-            Theme::Caverns => "Caverns",
-            Theme::DrownedCaves => "Drowned Caves",
-            Theme::Ossuary => "Ossuary",
-            Theme::BlackHollows => "Black Hollows",
-        }
-    }
-
-    /// Natural rock (dirt floors, rough walls) rather than dressed stone.
-    pub fn is_cave(self) -> bool {
-        matches!(self, Theme::Caverns | Theme::DrownedCaves | Theme::BlackHollows)
-    }
-}
+pub use crate::content::props::Decor;
+pub use crate::content::themes::Theme;
 
 pub struct Map {
     pub w: i32,
@@ -344,13 +281,10 @@ pub fn generate(depth: i32, rng: &mut Rng) -> Map {
         return town(rng);
     }
     let theme = Theme::for_depth(depth);
-    let mut map = match theme {
-        Theme::Undercroft => undercroft(rng),
-        Theme::Crypt => crypt(rng),
-        Theme::Ossuary => ossuary(rng),
-        Theme::Caverns => caverns(rng, theme, &CAVERNS),
-        Theme::DrownedCaves => caverns(rng, theme, &DROWNED),
-        _ => caverns(rng, theme, &HOLLOWS),
+    let mut map = match &theme.def().layout {
+        Layout::Rooms(spec) => rooms_level(rng, theme, spec),
+        Layout::Caves(spec) => caverns(rng, theme, spec),
+        Layout::Town => return town(rng),
     };
 
     // Stairs go on the reachable tile farthest from the start, where a ladder
@@ -362,8 +296,8 @@ pub fn generate(depth: i32, rng: &mut Rng) -> Map {
         .map(|i| map.pos(i))
         .unwrap_or(map.start);
     map.exit = far;
-    if depth == LAST_CRYPT {
-        warden_hall(&mut map);
+    if depth == QUEST.boss.depth {
+        boss_hall(&mut map, &QUEST.boss.hall);
     }
     map.set(map.exit, Tile::Stairs);
     map.set(map.start, Tile::StairsUp);
@@ -398,14 +332,12 @@ fn rope_spot(map: &Map, dist: &[i32]) -> IVec2 {
         .unwrap_or(map.start)
 }
 
-pub const TOWN_W: i32 = 56;
-pub const TOWN_H: i32 = 36;
-
 /// Hollowmere: a village in a forest clearing around the ruined abbey whose
-/// stair leads down into the Underkeep. The layout is fixed; the forest edge,
-/// stray trees and the abbey's crumbling walls vary with the seed.
+/// stair leads down into the Underkeep. The layout is fixed (`content::town`);
+/// the forest edge, stray trees and the abbey's crumbling walls vary with the seed.
 fn town(rng: &mut Rng) -> Map {
-    let (w, h) = (TOWN_W, TOWN_H);
+    let t = &TOWN;
+    let (w, h) = (t.size.x, t.size.y);
     let mut m = Map::filled_sized(w, h, Theme::Town);
 
     // A meadow ringed by ragged forest.
@@ -418,63 +350,50 @@ fn town(rng: &mut Rng) -> Map {
     }
 
     // The ruined abbey, open to the south, with the stair down in its nave.
-    building(&mut m, ivec2(19, 2), ivec2(36, 10), Tile::Floor, None);
-    for x in 20..36 {
-        for y in 3..10 {
-            m.set(ivec2(x, y), Tile::Floor);
-        }
+    building(&mut m, &t.abbey);
+    fill(&mut m, t.nave.min, t.nave.max, Tile::Floor);
+    for &p in t.pillars {
+        m.set(p, Tile::Wall);
     }
-    for p in [ivec2(22, 5), ivec2(22, 7), ivec2(33, 5), ivec2(33, 7)] {
-        m.set(p, Tile::Wall); // Pillars.
-    }
-    for y in 2..=10 {
-        for x in 19..=36 {
+    let (min, max) = (t.abbey.min, t.abbey.max);
+    for y in min.y..=max.y {
+        for x in min.x..=max.x {
             let p = ivec2(x, y);
-            let corner = (x == 19 || x == 36) && (y == 2 || y == 10);
-            if m.tile(p) == Tile::Wall && !corner && (x - 27).abs() > 2 && rng.chance(0.12) {
+            let corner = (x == min.x || x == max.x) && (y == min.y || y == max.y);
+            if m.tile(p) == Tile::Wall && !corner && (x - t.whole_wall.0).abs() > t.whole_wall.1 && rng.chance(0.12) {
                 m.set(p, Tile::Grass); // Crumbled stretches of wall.
             }
         }
     }
-    m.exit = ivec2(28, 5);
+    m.exit = t.stair;
     m.set(m.exit, Tile::Stairs);
 
     // The bell tower, still standing west of the ruin, with a ladder up to the
     // belfry where the great bell hangs (see `belfry`).
-    let [min, max] = TOWER;
-    building(&mut m, min, max, Tile::Floor, Some(ivec2(15, max.y)));
-    m.tower = ivec2(15, 4);
+    building(&mut m, &t.tower);
+    m.tower = t.tower_ladder;
     m.set(m.tower, Tile::TowerLadder);
 
-    // Cobbled lanes: the road north to the abbey and a street across town.
-    for y in 10..h {
-        for x in 27..=28 {
-            m.set(ivec2(x, y), Tile::Floor);
-        }
-    }
-    for x in 5..=50 {
-        for y in 20..=21 {
-            m.set(ivec2(x, y), Tile::Floor);
-        }
+    // Cobbled lanes.
+    for lane in t.lanes {
+        fill(&mut m, lane.min, lane.max, Tile::Floor);
     }
 
-    // Houses, each with a door onto the street. The shop's stands open, with
-    // its sign hanging beside it.
-    building(&mut m, ivec2(6, 13), ivec2(16, 18), Tile::Wood, Some(ivec2(11, 18))); // The shop.
-    m.set(ivec2(11, 18), Tile::OpenDoor);
-    m.shop_sign = ivec2(12, 18);
-    building(&mut m, ivec2(39, 12), ivec2(47, 18), Tile::Wood, Some(ivec2(43, 18)));
-    building(&mut m, ivec2(39, 23), ivec2(47, 29), Tile::Wood, Some(ivec2(43, 23)));
-    building(&mut m, ivec2(6, 24), ivec2(14, 30), Tile::Wood, Some(ivec2(10, 24)));
+    // Houses, each with a door onto the street. The shop's sign hangs beside its door.
+    for house in t.houses {
+        building(&mut m, house);
+    }
+    m.shop_sign = t.shop_sign;
 
     // The well and the pond. The well is plain water until a rope is found in it.
-    m.well = ivec2(31, 23);
-    for (x, y) in [(31, 23), (32, 23), (31, 24), (32, 24)] {
-        m.set(ivec2(x, y), Tile::Water);
+    m.well = t.well;
+    for &p in t.well_water {
+        m.set(p, Tile::Water);
     }
-    for y in 24..=32 {
-        for x in 15..=25 {
-            let d = vec2((x as f32 - 20.0) / 3.6, (y as f32 - 28.0) / 2.3);
+    let pond = &t.pond;
+    for y in pond.min.y..=pond.max.y {
+        for x in pond.min.x..=pond.max.x {
+            let d = vec2((x as f32 - pond.centre.0) / pond.radii.0, (y as f32 - pond.centre.1) / pond.radii.1);
             if d.length_squared() < 1.0 {
                 m.set(ivec2(x, y), Tile::Water);
             }
@@ -491,29 +410,13 @@ fn town(rng: &mut Rng) -> Map {
         }
     }
 
-    m.start = ivec2(27, h - 5);
-    m.npc_spots = vec![
-        ivec2(11, 15), // Mara, in her shop.
-        ivec2(25, 12), // Brother Edric, by the abbey.
-        ivec2(30, 30), // Captain Hask, on the road in.
-        ivec2(44, 20), // Pell, on the street.
-        ivec2(24, 26), // Wren, by the pond.
-    ];
-    // Passers-by go between the house doors, the shop, the well, the pond and
-    // the abbey road; Pell's sheep graze the meadow by the road in, well away from the abbey.
-    m.errands = vec![
-        ivec2(11, 19),
-        ivec2(43, 19),
-        ivec2(43, 22),
-        ivec2(10, 22),
-        ivec2(30, 22),
-        ivec2(20, 23),
-        ivec2(27, 12),
-        ivec2(15, 9),
-        ivec2(50, 21),
-        ivec2(28, 31),
-    ];
-    m.pasture = ivec2(35, 29);
+    m.start = t.start;
+    m.npc_spots = townsfolk::ALL
+        .iter()
+        .map(|person| t.homes.iter().find(|h| h.0 == person.id).map_or(t.start, |h| h.1))
+        .collect();
+    m.errands = t.errands.to_vec();
+    m.pasture = t.pasture;
     for p in m.npc_spots.iter().chain(&m.errands).copied().collect::<Vec<_>>() {
         if !m.tile(p).walkable() {
             m.set(p, Tile::Grass);
@@ -536,53 +439,48 @@ fn town(rng: &mut Rng) -> Map {
     m
 }
 
-/// The bell tower's walls in town, corner to corner. The belfry sits on top.
-pub const TOWER: [IVec2; 2] = [IVec2::new(13, 3), IVec2::new(17, 8)];
-
-pub const BELFRY_W: i32 = 9;
-pub const BELFRY_H: i32 = 7;
-
 /// The top of the bell tower: a small plank floor with the great bell hanging
 /// from its beam, the bell's rope below it, and a trapdoor back down. It isn't
 /// part of the town map; `Game` swaps it in while the player is up here.
 pub fn belfry() -> Map {
-    let mut m = Map::filled_sized(BELFRY_W, BELFRY_H, Theme::Town);
-    building(&mut m, IVec2::ZERO, ivec2(BELFRY_W - 1, BELFRY_H - 1), Tile::Wood, None);
-    m.set(ivec2(4, 2), Tile::Bell);
-    m.bell = ivec2(4, 3);
+    let b = &BELFRY;
+    let mut m = Map::filled_sized(b.size.x, b.size.y, Theme::Town);
+    building(&mut m, &Building { min: IVec2::ZERO, max: b.size - 1, floor: Tile::Wood, door: None });
+    m.set(b.bell - ivec2(0, 1), Tile::Bell);
+    m.bell = b.bell;
     m.set(m.bell, Tile::BellRope);
-    m.start = ivec2(4, 5);
+    m.start = b.hatch;
     m.set(m.start, Tile::Hatch);
     m.explored.fill(true);
     m
 }
 
-/// Walls around the rectangle `min..=max`, `floor` inside, and an optional door.
-fn building(m: &mut Map, min: IVec2, max: IVec2, floor: Tile, door: Option<IVec2>) {
-    for y in min.y..=max.y {
-        for x in min.x..=max.x {
-            let edge = x == min.x || x == max.x || y == min.y || y == max.y;
-            m.set(ivec2(x, y), if edge { Tile::Wall } else { floor });
+/// Stamps a building: walls round its rectangle, its floor inside, and its door.
+fn building(m: &mut Map, b: &Building) {
+    for y in b.min.y..=b.max.y {
+        for x in b.min.x..=b.max.x {
+            let edge = x == b.min.x || x == b.max.x || y == b.min.y || y == b.max.y;
+            m.set(ivec2(x, y), if edge { Tile::Wall } else { b.floor });
         }
     }
-    if let Some(d) = door {
-        m.set(d, Tile::Door);
+    if let Some((at, door)) = b.door {
+        m.set(at, door);
     }
 }
 
-/// Room-size and layout knobs for the worked-stone levels.
-struct Rooms {
-    max: usize,
-    w: (i32, i32),
-    h: (i32, i32),
-    /// Corridors wander through random waypoints instead of a single bend.
-    winding: bool,
+/// Lays `tile` over the rectangle `min..=max`.
+fn fill(m: &mut Map, min: IVec2, max: IVec2, tile: Tile) {
+    for y in min.y..=max.y {
+        for x in min.x..=max.x {
+            m.set(ivec2(x, y), tile);
+        }
+    }
 }
 
 /// Rooms first, then corridors: each room is joined to the nearest room
 /// already linked, and a few extra links between near neighbours make loops.
 /// Returns the rooms as (min corner, size); the player starts in the first.
-fn rooms_and_corridors(rng: &mut Rng, theme: Theme, spec: &Rooms) -> (Map, Vec<(IVec2, IVec2)>) {
+fn rooms_and_corridors(rng: &mut Rng, theme: Theme, spec: &RoomsSpec) -> (Map, Vec<(IVec2, IVec2)>) {
     let mut m = Map::filled(theme);
     let mut rooms: Vec<(IVec2, IVec2)> = Vec::new(); // (min corner, size)
 
@@ -638,41 +536,31 @@ fn rooms_and_corridors(rng: &mut Rng, theme: Theme, spec: &Rooms) -> (Map, Vec<(
     (m, rooms)
 }
 
-/// The abbey's cellars: a handful of broad halls held up by rows of pillars.
-fn undercroft(rng: &mut Rng) -> Map {
-    let spec = Rooms { max: 10, w: (8, 16), h: (6, 11), winding: false };
-    let (mut m, rooms) = rooms_and_corridors(rng, Theme::Undercroft, &spec);
-    for &(min, size) in &rooms {
-        if size.x < 7 || size.y < 6 {
-            continue;
-        }
-        // Pillars two tiles in from the walls, every third tile. Each stands
-        // alone in open floor, so none can cut a path.
-        for y in (min.y + 2..min.y + size.y - 2).step_by(3) {
-            for x in (min.x + 2..min.x + size.x - 2).step_by(3) {
-                let p = ivec2(x, y);
-                if p != m.start && DIRS8.iter().all(|d| m.tile(p + *d) == Tile::Floor) {
-                    m.set(p, Tile::Wall);
+/// A worked-stone level to `spec`: rooms and corridors, then pillars in the
+/// rooms big enough, moss or a flood in each room but the first, and burial niches.
+fn rooms_level(rng: &mut Rng, theme: Theme, spec: &RoomsSpec) -> Map {
+    let (mut m, rooms) = rooms_and_corridors(rng, theme, spec);
+    if let Some(pillars) = &spec.pillars {
+        for &(min, size) in &rooms {
+            if size.x < pillars.min_room.0 || size.y < pillars.min_room.1 {
+                continue;
+            }
+            // Each pillar stands alone in open floor, so none can cut a path.
+            let inset = pillars.inset;
+            for y in (min.y + inset..min.y + size.y - inset).step_by(pillars.step) {
+                for x in (min.x + inset..min.x + size.x - inset).step_by(pillars.step) {
+                    let p = ivec2(x, y);
+                    if p != m.start && DIRS8.iter().all(|d| m.tile(p + *d) == Tile::Floor) {
+                        m.set(p, Tile::Wall);
+                    }
                 }
             }
         }
     }
     for &(min, size) in rooms.iter().skip(1) {
-        if rng.chance(0.15) {
+        if spec.moss.is_some_and(|chance| rng.chance(chance)) {
             moss(&mut m, rng, min, size);
-        }
-    }
-    m
-}
-
-fn crypt(rng: &mut Rng) -> Map {
-    let spec = Rooms { max: 14, w: (5, 13), h: (4, 9), winding: false };
-    let (mut m, rooms) = rooms_and_corridors(rng, Theme::Crypt, &spec);
-
-    for &(min, size) in rooms.iter().skip(1) {
-        if rng.chance(0.25) {
-            moss(&mut m, rng, min, size);
-        } else if rng.chance(0.2) && size.x >= 7 && size.y >= 5 {
+        } else if spec.flood.is_some_and(|chance| rng.chance(chance)) && size.x >= 7 && size.y >= 5 {
             // Flooded room: an elliptical pool in the middle.
             let c = min.as_vec2() + size.as_vec2() / 2.0;
             let r = size.as_vec2() / 2.0 - 1.0;
@@ -686,26 +574,17 @@ fn crypt(rng: &mut Rng) -> Map {
             }
         }
     }
-    niches(&mut m, rng, &rooms, 0.35);
+    if let Some(chance) = spec.niches {
+        niches(&mut m, rng, &rooms, chance);
+    }
     m
 }
 
-/// The deepest stonework: many cramped rooms, long crooked passages, and
-/// burial niches everywhere. Nothing grows and little water gets in.
-fn ossuary(rng: &mut Rng) -> Map {
-    let spec = Rooms { max: 22, w: (3, 8), h: (3, 6), winding: true };
-    let (mut m, rooms) = rooms_and_corridors(rng, Theme::Ossuary, &spec);
-    niches(&mut m, rng, &rooms, 0.6);
-    m
-}
-
-pub const HALL_SIZE: IVec2 = IVec2::new(15, 11);
-
-/// Clears the Warden's hall: a wide, open room around the stair down, so the
-/// Warden is met with space to dodge it. Four pillars stand in it, each alone
+/// Clears the boss's hall: a wide, open room around the stair down, so the
+/// boss is met with space to dodge it. Four pillars stand in it, each alone
 /// in open floor, to duck behind. The stair moves to the far side of the hall.
-fn warden_hall(m: &mut Map) {
-    let size = HALL_SIZE;
+fn boss_hall(m: &mut Map, hall: &Hall) {
+    let size = hall.size;
     // Centred on the stair if it can be, but never swallowing the arrival
     // point: the hall is somewhere to walk into. Failing that, shift it off.
     let centred = (m.exit - size / 2).clamp(ivec2(1, 1), ivec2(m.w - 1, m.h - 1) - size);
@@ -727,11 +606,12 @@ fn warden_hall(m: &mut Map) {
             m.set(ivec2(x, y), Tile::Floor);
         }
     }
-    for p in [ivec2(3, 3), ivec2(size.x - 4, 3), ivec2(3, size.y - 4), ivec2(size.x - 4, size.y - 4)] {
+    let k = hall.pillars;
+    for p in [ivec2(k, k), ivec2(size.x - 1 - k, k), ivec2(k, size.y - 1 - k), ivec2(size.x - 1 - k, size.y - 1 - k)] {
         m.set(min + p, Tile::Wall);
     }
     // The stair goes in the middle of whichever wall of the hall lies farthest
-    // from the start, so the Warden stands guard with the hall spread before it.
+    // from the start, so the boss stands guard with the hall spread before it.
     let dist = m.distances(m.start);
     let mid = min + size / 2;
     m.exit = [ivec2(mid.x, min.y), ivec2(mid.x, max.y), ivec2(min.x, mid.y), ivec2(max.x, mid.y)]
@@ -786,102 +666,94 @@ fn closet(m: &mut Map, rng: &mut Rng, dist: &[i32]) {
     }
 }
 
-/// How a worked-stone room is furnished.
-#[derive(Clone, Copy)]
-enum Furnishing {
-    Bare,
-    /// A runner down the hall (the undercroft's cellars).
-    Rug,
-    /// Rows of grave slabs.
-    Tomb,
-    /// Candles in the corners under a banner.
-    Shrine,
-    /// Cobwebs and fallen stone: long forgotten.
-    Webbed,
-    /// Shelves of skulls along the wall.
-    Charnel,
-}
-
-/// Dresses each room by theme so rooms read apart, and scatters a little
-/// growth and fallen rock through the caves. Purely for show.
+/// Dresses the level by its theme's recipe so rooms read apart, and scatters a
+/// little growth and fallen rock through the caves. Purely for show.
 fn furnish(m: &mut Map, rng: &mut Rng) {
-    use Furnishing::*;
-    if m.theme.is_cave() {
-        let mushrooms = match m.theme {
-            Theme::Caverns => 0.05,
-            Theme::DrownedCaves => 0.02,
-            _ => 0.0,
-        };
-        for i in 0..m.tiles.len() {
-            let p = m.pos(i);
-            let walls = DIRS8.iter().filter(|&&d| m.tile(p + d) == Tile::Wall).count();
-            if m.tiles[i] != Tile::Floor || walls < 3 {
-                continue;
-            }
-            if rng.chance(mushrooms) {
-                m.decor[i] = Decor::Mushrooms;
-            } else if rng.chance(0.025) {
-                m.decor[i] = Decor::Rubble;
-            }
-        }
-        return;
-    }
-    // (style, weight) per theme; the weights needn't sum to anything.
-    let styles: &[(Furnishing, i32)] = match m.theme {
-        Theme::Undercroft => &[(Rug, 4), (Shrine, 2), (Webbed, 2), (Bare, 3)],
-        Theme::Crypt => &[(Tomb, 4), (Shrine, 2), (Webbed, 3), (Bare, 2)],
-        _ => &[(Charnel, 4), (Shrine, 1), (Webbed, 3), (Bare, 2)],
-    };
-    let total: i32 = styles.iter().map(|s| s.1).sum();
-    for (min, size) in m.rooms.clone() {
-        let mut roll = rng.range(0, total);
-        let style = styles.iter().find(|s| {
-            roll -= s.1;
-            roll < 0
-        });
-        let max = min + size - 1;
-        let mid = min + size / 2;
-        match style.map_or(Bare, |s| s.0) {
-            Bare => {}
-            Rug => {
-                for x in min.x + 1..max.x {
-                    put(m, ivec2(x, mid.y), Decor::Rug);
+    match m.theme.def().furnish {
+        Furnish::Nothing => {}
+        Furnish::Ground { min_walls, scatter } => {
+            for i in 0..m.tiles.len() {
+                let p = m.pos(i);
+                let walls = DIRS8.iter().filter(|&&d| m.tile(p + d) == Tile::Wall).count();
+                if m.tiles[i] != Tile::Floor || walls < min_walls {
+                    continue;
+                }
+                if let Some(&(decor, _)) = scatter.iter().find(|&&(_, chance)| rng.chance(chance)) {
+                    m.decor[i] = decor;
                 }
             }
-            Tomb => {
-                for y in (min.y + 1..max.y).step_by(2) {
-                    for x in (min.x + 1..max.x).step_by(2) {
-                        put(m, ivec2(x, y), Decor::Slab);
+        }
+        Furnish::Rooms(styles) => {
+            let total: i32 = styles.iter().map(|s| s.1).sum();
+            for (min, size) in m.rooms.clone() {
+                let mut roll = rng.range(0, total);
+                let style = styles.iter().find(|s| {
+                    roll -= s.1;
+                    roll < 0
+                });
+                if let Some(&(dressing, _)) = style {
+                    dress(m, rng, dressing, min, size);
+                }
+            }
+        }
+    }
+}
+
+/// Furnishes the room at `min` with `size` after `dressing`.
+fn dress(m: &mut Map, rng: &mut Rng, dressing: &Dressing, min: IVec2, size: IVec2) {
+    let max = min + size - 1;
+    let mid = min + size / 2;
+    for part in dressing.parts {
+        match *part {
+            Part::Runner(decor) => {
+                for x in min.x + 1..max.x {
+                    put(m, ivec2(x, mid.y), decor);
+                }
+            }
+            Part::Grid { decor, step } => {
+                for y in (min.y + 1..max.y).step_by(step) {
+                    for x in (min.x + 1..max.x).step_by(step) {
+                        put(m, ivec2(x, y), decor);
                     }
                 }
             }
-            Shrine => {
-                for p in [min, ivec2(max.x, min.y), ivec2(min.x, max.y), max] {
-                    put(m, p, Decor::Candles);
+            Part::At { decor, corner } => {
+                let at = match corner {
+                    Corner::TopLeft => min,
+                    Corner::TopRight => ivec2(max.x, min.y),
+                    Corner::BottomLeft => ivec2(min.x, max.y),
+                    Corner::BottomRight => max,
+                };
+                put(m, at, decor);
+            }
+            Part::Hang { decor, along, min_width } => {
+                if size.x < min_width {
+                    continue;
                 }
-                hang(m, ivec2(mid.x, min.y - 1), Decor::Banner);
-                if size.x >= 9 {
-                    hang(m, ivec2(min.x + size.x / 4, min.y - 1), Decor::Banner);
-                    hang(m, ivec2(max.x - size.x / 4, min.y - 1), Decor::Banner);
+                let row = min.y - 1;
+                match along {
+                    Along::Middle => hang(m, ivec2(mid.x, row), decor),
+                    Along::Quarters => {
+                        hang(m, ivec2(min.x + size.x / 4, row), decor);
+                        hang(m, ivec2(max.x - size.x / 4, row), decor);
+                    }
+                    Along::Alternate => {
+                        for x in (min.x..=max.x).filter(|x| (x - min.x) % 2 == 1) {
+                            hang(m, ivec2(x, row), decor);
+                        }
+                    }
                 }
             }
-            Webbed => {
-                put(m, min, Decor::Cobweb { right: false });
-                put(m, ivec2(max.x, min.y), Decor::Cobweb { right: true });
-                for _ in 0..rng.range(2, 5) {
-                    put(m, min + ivec2(rng.range(0, size.x), rng.range(0, size.y)), Decor::Rubble);
-                }
-            }
-            Charnel => {
-                for x in (min.x..=max.x).filter(|x| (x - min.x) % 2 == 1) {
-                    hang(m, ivec2(x, min.y - 1), Decor::Shelf);
+            Part::Scatter { decor, count } => {
+                for _ in 0..rng.range(count.0, count.1) {
+                    put(m, min + ivec2(rng.range(0, size.x), rng.range(0, size.y)), decor);
                 }
             }
         }
     }
 }
 
-/// Lays floor decor on bare floor outside the Warden's hall.
+/// Lays floor decor on bare floor outside the boss's hall.
 fn put(m: &mut Map, p: IVec2, d: Decor) {
     if m.tile(p) == Tile::Floor && m.decor(p) == Decor::None && !m.in_hall(p) {
         let i = m.idx(p);
@@ -1014,22 +886,7 @@ fn tunnel(m: &mut Map, rng: &mut Rng, a: IVec2, b: IVec2) {
     }
 }
 
-/// Knobs for the cellular-automata levels.
-struct Caves {
-    /// Chance each cell starts as rock; lower means bigger open chambers.
-    fill: f32,
-    /// (count range, steps per blob) for moss and for water.
-    grass: ((i32, i32), (i32, i32)),
-    water: ((i32, i32), (i32, i32)),
-}
-
-const CAVERNS: Caves = Caves { fill: 0.45, grass: ((4, 8), (30, 90)), water: ((2, 5), (20, 70)) };
-/// Half the floor under black water.
-const DROWNED: Caves = Caves { fill: 0.45, grass: ((1, 3), (20, 50)), water: ((8, 12), (70, 160)) };
-/// Wide open dark, with only a little pale growth.
-const HOLLOWS: Caves = Caves { fill: 0.41, grass: ((1, 3), (15, 40)), water: ((1, 3), (15, 40)) };
-
-fn caverns(rng: &mut Rng, theme: Theme, spec: &Caves) -> Map {
+fn caverns(rng: &mut Rng, theme: Theme, spec: &CavesSpec) -> Map {
     loop {
         let mut m = Map::filled(theme);
         for y in 1..m.h - 1 {
@@ -1169,9 +1026,16 @@ mod tests {
     #[test]
     fn themes_follow_the_depth_bands() {
         let themes: Vec<Theme> = (0..=10).map(Theme::for_depth).collect();
-        use Theme::*;
-        #[rustfmt::skip]
-        let expected = [Town, Undercroft, Crypt, Crypt, Ossuary, Ossuary, Caverns, DrownedCaves, BlackHollows, BlackHollows, BlackHollows];
+        let t = [
+            Theme::Town,
+            Theme::Undercroft,
+            Theme::Crypt,
+            Theme::Ossuary,
+            Theme::Caverns,
+            Theme::DrownedCaves,
+            Theme::BlackHollows,
+        ];
+        let expected = [t[0], t[1], t[2], t[2], t[3], t[3], t[4], t[5], t[6], t[6], t[6]];
         assert_eq!(themes, expected);
         for depth in 1..=10 {
             // The crypts come first, then caves all the way down.
