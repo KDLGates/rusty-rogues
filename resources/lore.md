@@ -32,6 +32,7 @@ light underground, so in this world, light means safety.
 - **The bell tower**: a small stone tower west of the ruin, still standing. A ladder
   climbs from its ground floor through a trapdoor into the belfry, where the great bell
   hangs from a beam with its rope below it. Without its clapper the bell's mouth is empty.
+  From up there the whole village can be seen below, ringed by the forest.
 - **The Underkeep** is worked stone above and natural rock below: a run of crypt levels,
   then caverns all the way down. Each stretch is darker and less welcoming than the last.
   The wardens' records "end where the stonework does". By depth:

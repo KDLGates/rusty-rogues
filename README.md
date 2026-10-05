@@ -32,7 +32,7 @@ A small real-time roguelike prototype built on [macroquad](https://macroquad.rs)
   chain to drag you in from afar and, up close, heaves it back to cleave the three tiles in front
   of it; step out of the reddened tiles to dodge either. Lay it to rest to go deeper and recover
   the clapper of the abbey's silent bell, then climb the town's bell tower and ring the great
-  bell in its belfry for the run's ending beat.
+  bell in its belfry, high over the village, for the run's ending beat.
 - Shadowcast field of view with torch lighting, monsters that notice and chase you, potions,
   gold, XP and levels, a minimap, and an Esc menu with help, controls and options.
 
