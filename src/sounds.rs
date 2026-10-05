@@ -214,11 +214,7 @@ impl Ambience {
     /// catalogued place isn't silent before its track has been generated.
     /// Layers have none: they are only ever extra.
     pub fn stand_in(self) -> Option<Ambience> {
-        match self {
-            Ambience::Undercroft | Ambience::Ossuary => Some(Ambience::Crypt),
-            Ambience::DrownedCaves | Ambience::BlackHollows => Some(Ambience::Caverns),
-            _ => None,
-        }
+        None
     }
 }
 

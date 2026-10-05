@@ -54,3 +54,10 @@ the one in `resources/audio.md` unchanged.
 | `death_cragback.mp3` | ElevenLabs Sound Effects API | free plan | 2026-10-04 | see audio.md | |
 | `deflect_1.mp3` | ElevenLabs Sound Effects API | free plan | 2026-10-04 | see audio.md | |
 | `deflect_2.mp3` | ElevenLabs Sound Effects API | free plan | 2026-10-04 | see audio.md | |
+| `ambience_undercroft.mp3` | ElevenLabs Sound Effects API | free plan | 2026-10-05 | see audio.md | |
+| `ambience_ossuary.mp3` | ElevenLabs Sound Effects API | free plan | 2026-10-05 | see audio.md | |
+| `ambience_drowned.mp3` | ElevenLabs Sound Effects API | free plan | 2026-10-05 | see audio.md | |
+| `ambience_hollows.mp3` | ElevenLabs Sound Effects API | free plan | 2026-10-05 | see audio.md | |
+| `ambience_water.mp3` | ElevenLabs Sound Effects API | free plan | 2026-10-05 | see audio.md | |
+| `ambience_candles.mp3` | ElevenLabs Sound Effects API | free plan | 2026-10-05 | see audio.md | |
+| `ambience_warden_hall.mp3` | ElevenLabs Sound Effects API | free plan | 2026-10-05 | see audio.md | |
