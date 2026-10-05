@@ -336,8 +336,8 @@ fn draw_terrain(g: &Game, tiles: &Tileset, v: &View, pal: &Palette) {
         }
         if map.tiles[i] == Tile::Wall {
             draw_wall_edges(g, p, s, v, tint, pal);
-            if g.depth == 0 && !g.in_belfry() && p == map.shop_sign {
-                tiles.draw(ts::SHOP_SIGN, s.x, s.y, v.zoom, tint, false);
+            if g.depth == 0 && !g.in_belfry() {
+                draw_town_sign(map, p, s, v.zoom, tint, tiles);
             }
             let face = matches!(base, ts::WALL_FACE_BRICK | ts::WALL_FACE_ROCK);
             match map.decor[i] {
@@ -348,7 +348,7 @@ fn draw_terrain(g: &Game, tiles: &Tileset, v: &View, pal: &Palette) {
         } else {
             let floor = map.tiles[i] == Tile::Floor;
             // Rugs lie flat, so wall shadows fall across them.
-            if floor && map.decor[i] == Decor::Rug {
+            if matches!(map.tiles[i], Tile::Floor | Tile::Wood) && map.decor[i] == Decor::Rug {
                 tiles.draw(ts::RUG, s.x, s.y, v.zoom, tint, false);
             }
             draw_wall_shade(map, p, s, v);
@@ -357,6 +357,18 @@ fn draw_terrain(g: &Game, tiles: &Tileset, v: &View, pal: &Palette) {
             }
         }
     }
+}
+
+/// The shop's or the tavern's sign, if `p` is the wall it hangs from.
+fn draw_town_sign(town: &Map, p: IVec2, s: Vec2, zoom: f32, tint: Color, tiles: &Tileset) {
+    let sign = if p == town.shop_sign {
+        ts::SHOP_SIGN
+    } else if p == town.tavern_sign {
+        ts::TAVERN_SIGN
+    } else {
+        return;
+    };
+    tiles.draw(sign, s.x, s.y, zoom, tint, false);
 }
 
 /// How much smaller the town looks from up in the belfry. It is that much
@@ -407,9 +419,7 @@ fn draw_town_below(g: &Game, town: &Map, npcs: &[Npc], walkers: &[Walker], tiles
                 tiles.draw(top, s.x, s.y, v.zoom, moon, false);
             }
             if town.tile(p) == Tile::Wall {
-                if p == town.shop_sign {
-                    tiles.draw(ts::SHOP_SIGN, s.x, s.y, v.zoom, moon, false);
-                }
+                draw_town_sign(town, p, s, v.zoom, moon, tiles);
             } else if (1..town.w - 1).contains(&x) && (1..town.h - 1).contains(&y) {
                 // (Beyond the map edge is forest, not wall, so cast no shade there.)
                 draw_wall_shade(town, p, s, &v);
@@ -538,7 +548,7 @@ struct Placed {
 /// What stands on the floor at `p`: a room's furnishings (see `map::Decor`),
 /// otherwise scattered bones in the crypts, heaped in the ossuary.
 fn prop_at(g: &Game, p: IVec2) -> Option<Placed> {
-    if g.map.tile(p) != Tile::Floor {
+    if !matches!(g.map.tile(p), Tile::Floor | Tile::Wood) {
         return None;
     }
     let h = hash(p, 0x0DD5);
@@ -549,6 +559,16 @@ fn prop_at(g: &Game, p: IVec2) -> Option<Placed> {
         Decor::Slab => return Some(Placed { prop: Prop::Slab, offset: Vec2::ZERO, flip: false }),
         Decor::Rubble => (Prop::Rubble, loose),
         Decor::Mushrooms => (Prop::Mushrooms, loose),
+        Decor::Table => (Prop::Table, Vec2::ZERO),
+        Decor::Stool => (Prop::Stool, loose),
+        Decor::Bed => (Prop::Bed, Vec2::ZERO),
+        Decor::Barrel => (Prop::Barrel, Vec2::ZERO),
+        Decor::Crate => (Prop::Crate, Vec2::ZERO),
+        Decor::Hearth => (Prop::Hearth, Vec2::ZERO),
+        Decor::Counter => (Prop::Counter, Vec2::ZERO),
+        Decor::Rack => (Prop::Rack, Vec2::ZERO),
+        Decor::Pew => (Prop::Pew, Vec2::ZERO),
+        Decor::Altar => (Prop::Altar, Vec2::ZERO),
         Decor::None => {
             let odds = match g.map.theme {
                 Theme::Crypt => 40,
@@ -574,7 +594,7 @@ fn prop_at(g: &Game, p: IVec2) -> Option<Placed> {
 /// flickering a little.
 fn prop_tint(g: &Game, p: IVec2, prop: Prop, pal: &Palette) -> Color {
     let tint = tile_tint(g, p, pal);
-    if prop != Prop::Candles {
+    if !matches!(prop, Prop::Candles | Prop::Hearth) {
         return tint;
     }
     let f = 0.85 + 0.15 * (g.time * 9.0 + (hash(p, 0x0DD5) % 31) as f32).sin();

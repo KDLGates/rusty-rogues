@@ -2877,6 +2877,35 @@ mod tests {
         assert!(g.talk.is_none());
     }
 
+    /// Bram keeps to the gap in his bar, and walking in from the tavern door
+    /// reaches him without ever stepping through the furniture.
+    #[test]
+    fn the_tavern_keeper_can_be_reached_from_the_door() {
+        let mut g = Game::new(3);
+        let bram = g.npcs.iter().position(|n| n.person().name == "Bram").expect("a keeper in the tavern");
+        let home = g.npcs[bram].pos;
+        let door = ivec2(43, 23);
+        assert_eq!(g.map.tile(door), Tile::OpenDoor);
+        let dist = g.map.distances(door);
+        assert_ne!(dist[g.map.idx(home)], i32::MAX, "no way from the tavern door to the bar");
+        // Walk the shortest route, one step at a time, up to the keeper.
+        g.actors[0].pos = door;
+        for _ in 0..40 {
+            if g.talk.is_some() {
+                break;
+            }
+            let at = g.player().pos;
+            let step = map::DIRS8
+                .into_iter()
+                .filter(|&d| g.map.can_step(at, d) || at + d == home)
+                .min_by_key(|&d| (at + d).distance_squared(home))
+                .unwrap();
+            g.actors[0].cooldown = 0.0;
+            g.update(DT, &Input { dir: step, ..Default::default() });
+        }
+        assert_eq!(g.talk.as_ref().expect("the keeper speaks").person().name, "Bram");
+    }
+
     #[test]
     fn dialogue_changes_once_you_have_been_below() {
         let mut g = Game::new(3);
