@@ -155,9 +155,6 @@ impl Sfx {
             Sfx::WardenDeath => Some(Sfx::SkeletonDeath),
             Sfx::Clapper => Some(Sfx::Coin),
             Sfx::WardenChain | Sfx::WardenCleave => Some(Sfx::Swing),
-            Sfx::EelCharge => Some(Sfx::Alert),
-            Sfx::EelShock => Some(Sfx::Crit),
-            Sfx::EelDeath => Some(Sfx::SlimeDeath),
             _ => None,
         }
     }
