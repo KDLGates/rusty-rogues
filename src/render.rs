@@ -9,6 +9,7 @@ use crate::menu::Settings;
 use crate::post::{self, Lens, Post};
 use crate::tileset::{self as ts, TILE, Tileset};
 use crate::townsfolk::{Milestone, Slot};
+use crate::voxel::{self, Prop};
 use macroquad::prelude::*;
 
 /// Maps world positions (tile units) to screen pixels.
@@ -34,6 +35,11 @@ impl View {
 
 /// How far the ground leans away from the camera under the lens.
 const TILT: f32 = 0.22;
+
+/// How far a prop's top shifts away from the middle of the screen per pixel of
+/// height, per screen height it stands from the middle: a touch of perspective,
+/// so props show the side facing the middle and turn as the player walks past.
+const LEAN: f32 = 0.3;
 
 /// How a theme looks: the colour cast of its materials, how dark it is beyond
 /// the torch, and what hangs in the air. The deeper themes are darker, colder
@@ -164,11 +170,13 @@ pub fn draw(g: &Game, tiles: &Tileset, settings: &Settings, post: &mut Post) {
     let view = View { origin, tpx, zoom: settings.zoom, tilt: 0.0 };
 
     draw_terrain(g, tiles, &view, &pal);
+    draw_props(g, tiles, &view, &pal);
     draw_trees(g, tiles, &view, &pal);
     draw_items(g, tiles, &view);
     draw_townsfolk(g, tiles, &view);
     draw_chains(g, &view);
     draw_actors(g, tiles, &view);
+    draw_props_in_front(g, tiles, &view, &pal);
     draw_motes(g, &view, &pal);
     draw_level_up_halo(g, &view);
     draw_particles(g, &view);
@@ -275,53 +283,56 @@ fn tile_sprite(g: &Game, p: IVec2) -> usize {
     }
 }
 
-fn draw_terrain(g: &Game, tiles: &Tileset, v: &View, pal: &Palette) {
+/// The explored tiles in view, row by row from the back, including the lens's
+/// margin, which the tilt pulls into view.
+fn tiles_in_view(g: &Game, v: &View) -> impl Iterator<Item = IVec2> {
     let map = &g.map;
-    // Cover the lens's margin too, which the tilt pulls into view.
     let pad = vec2(screen_width(), screen_height()) * post::MARGIN;
     let x0 = (((-pad.x - v.origin.x) / v.tpx).floor() as i32).max(0);
     let y0 = (((-pad.y - v.origin.y) / v.tpx).floor() as i32).max(0);
     let x1 = (((screen_width() + pad.x - v.origin.x) / v.tpx).ceil() as i32).min(map.w - 1);
     let y1 = (((screen_height() + pad.y - v.origin.y) / v.tpx).ceil() as i32).min(map.h - 1);
-    for y in y0..=y1 {
-        for x in x0..=x1 {
-            let p = ivec2(x, y);
-            let i = map.idx(p);
-            if !map.explored[i] {
-                continue;
+    (y0..=y1).flat_map(move |y| (x0..=x1).map(move |x| ivec2(x, y))).filter(|&p| map.explored[map.idx(p)])
+}
+
+/// How a tile is lit: by the torch while in sight, else as remembered.
+fn tile_tint(g: &Game, p: IVec2, pal: &Palette) -> Color {
+    if g.map.is_visible(p) { torch_in(pal, light(g, p.as_vec2())) } else { pal.remembered }
+}
+
+fn draw_terrain(g: &Game, tiles: &Tileset, v: &View, pal: &Palette) {
+    let map = &g.map;
+    for p in tiles_in_view(g, v) {
+        let i = map.idx(p);
+        let tint = tile_tint(g, p, pal);
+        let s = v.at(p.as_vec2());
+        let (base, overlay) = tile_sprites(g, p);
+        tiles.draw(base, s.x, s.y, v.zoom, cast(tint, material(map.tiles[i])(pal)), false);
+        if let Some(top) = overlay
+            && map.tiles[i] != Tile::Tree
+        {
+            tiles.draw(top, s.x, s.y, v.zoom, tint, false);
+        }
+        if map.tiles[i] == Tile::Wall {
+            draw_wall_edges(g, p, s, v, tint, pal);
+            if g.depth == 0 && !g.in_belfry() && p == map.shop_sign {
+                tiles.draw(ts::SHOP_SIGN, s.x, s.y, v.zoom, tint, false);
             }
-            let tint = if map.visible[i] { torch_in(pal, light(g, p.as_vec2())) } else { pal.remembered };
-            let s = v.at(p.as_vec2());
-            let (base, overlay) = tile_sprites(g, p);
-            tiles.draw(base, s.x, s.y, v.zoom, cast(tint, material(map.tiles[i])(pal)), false);
-            if let Some(top) = overlay
-                && map.tiles[i] != Tile::Tree
-            {
-                tiles.draw(top, s.x, s.y, v.zoom, tint, false);
+            let face = matches!(base, ts::WALL_FACE_BRICK | ts::WALL_FACE_ROCK);
+            match map.decor[i] {
+                Decor::Banner if face => tiles.draw(ts::BANNER, s.x, s.y, v.zoom, tint, false),
+                Decor::Shelf if face => tiles.draw(ts::SHELF, s.x, s.y, v.zoom, tint, false),
+                _ => {}
             }
-            if map.tiles[i] == Tile::Wall {
-                draw_wall_edges(g, p, s, v, tint, pal);
-                if g.depth == 0 && !g.in_belfry() && p == map.shop_sign {
-                    tiles.draw(ts::SHOP_SIGN, s.x, s.y, v.zoom, tint, false);
-                }
-                let face = matches!(base, ts::WALL_FACE_BRICK | ts::WALL_FACE_ROCK);
-                match map.decor[i] {
-                    Decor::Banner if face => tiles.draw(ts::BANNER, s.x, s.y, v.zoom, tint, false),
-                    Decor::Shelf if face => tiles.draw(ts::SHELF, s.x, s.y, v.zoom, tint, false),
-                    _ => {}
-                }
-            } else {
-                let floor = map.tiles[i] == Tile::Floor;
-                // Rugs and slabs lie flat, so wall shadows fall across them.
-                match map.decor[i] {
-                    Decor::Rug if floor => tiles.draw(ts::RUG, s.x, s.y, v.zoom, tint, false),
-                    Decor::Slab if floor => tiles.draw(ts::SLAB, s.x, s.y, v.zoom, tint, false),
-                    _ => {}
-                }
-                draw_wall_shade(g, p, s, v);
-                if floor {
-                    draw_decor(g, p, s, v, tiles, tint, map.visible[i]);
-                }
+        } else {
+            let floor = map.tiles[i] == Tile::Floor;
+            // Rugs lie flat, so wall shadows fall across them.
+            if floor && map.decor[i] == Decor::Rug {
+                tiles.draw(ts::RUG, s.x, s.y, v.zoom, tint, false);
+            }
+            draw_wall_shade(g, p, s, v);
+            if floor {
+                draw_decor(g, p, s, v, tiles, tint, map.visible[i]);
             }
         }
     }
@@ -391,60 +402,180 @@ fn draw_wall_shade(g: &Game, p: IVec2, s: Vec2, v: &View) {
     }
 }
 
-/// Small things lying on the floor: a room's furnishings (see `map::Decor`),
-/// otherwise scattered bones in the crypts (heaped in the ossuary), and in the
-/// Black Hollows, cracks that glow from below whether or not the torch is near.
-/// Loose things are nudged a little off centre.
+/// Flat things on the floor: cobwebs in room corners, and in the Black
+/// Hollows, cracks that glow from below whether or not the torch is near.
+/// Everything that stands up off the floor is a prop (see `draw_props`).
 fn draw_decor(g: &Game, p: IVec2, s: Vec2, v: &View, tiles: &Tileset, tint: Color, visible: bool) {
     let h = hash(p, 0x0DD5);
-    // One sheet pixel is half a world unit; shift by up to one of them each way,
-    // which keeps every sprite inside its own tile.
-    let nudge = |bits: u32| (((h >> bits) % 3) as f32 - 1.0) * 0.5 * v.zoom;
-    let (x, y) = (s.x + nudge(8), s.y + nudge(11));
-    let flip = (h >> 6).is_multiple_of(2);
-    match g.map.decor(p) {
-        Decor::Candles => {
-            // Candlelight shows even beyond the torch, flickering a little.
-            let f = 0.85 + 0.15 * (g.time * 9.0 + (h % 31) as f32).sin();
-            let lit = if visible { f } else { 0.5 * f };
-            let c = Color::new(tint.r.max(lit), tint.g.max(lit * 0.9), tint.b.max(lit * 0.75), 1.0);
-            tiles.draw(ts::CANDLES, s.x, s.y, v.zoom, c, flip);
-            return;
-        }
-        Decor::Cobweb { right } => {
-            tiles.draw(ts::COBWEB, s.x, s.y, v.zoom, tint, right);
-            return;
-        }
-        Decor::Rubble => {
-            tiles.draw(ts::RUBBLE, x, y, v.zoom, tint, flip);
-            return;
-        }
-        Decor::Mushrooms => {
-            tiles.draw(ts::MUSHROOMS, x, y, v.zoom, tint, flip);
-            return;
-        }
-        Decor::Rug | Decor::Slab => return,
-        Decor::None | Decor::Banner | Decor::Shelf => {}
+    if let Decor::Cobweb { right } = g.map.decor(p) {
+        tiles.draw(ts::COBWEB, s.x, s.y, v.zoom, tint, right);
+        return;
     }
-    let bone_odds = match g.map.theme {
-        Theme::Crypt => 40,
-        Theme::Ossuary => 5,
-        _ => 0,
-    };
-    if bone_odds > 0 && h.is_multiple_of(bone_odds) {
-        let sprite = match (h >> 4) % 3 {
-            0 => ts::SKULL,
-            1 => ts::BONE,
-            _ => ts::BONE_SLANT,
-        };
-        tiles.draw(sprite, x, y, v.zoom, tint, flip);
-    }
-    if g.map.theme == Theme::BlackHollows && h.is_multiple_of(11) {
+    if g.map.decor(p) == Decor::None && g.map.theme == Theme::BlackHollows && h.is_multiple_of(11) {
         // The cracks light themselves, pulsing slowly.
         let pulse = 0.55 + 0.45 * (g.time * 1.3 + (h % 97) as f32).sin();
         let a = if visible { pulse } else { pulse * 0.4 };
-        tiles.draw(ts::CRACK, x, y, v.zoom, Color::new(1.0, 1.0, 1.0, a), flip);
+        let (x, y) = (s.x + nudge(h, 8) * v.zoom * 0.5, s.y + nudge(h, 11) * v.zoom * 0.5);
+        tiles.draw(ts::CRACK, x, y, v.zoom, Color::new(1.0, 1.0, 1.0, a), (h >> 6).is_multiple_of(2));
     }
+}
+
+/// A shift of up to one sheet pixel either way (-1, 0 or 1), so loose things
+/// don't sit dead centre. It keeps every sprite inside its tile.
+fn nudge(h: u32, bits: u32) -> f32 {
+    ((h >> bits) % 3) as f32 - 1.0
+}
+
+/// A prop as placed on its tile: which, how far it is nudged off centre (in
+/// tiles) and whether it is mirrored.
+struct Placed {
+    prop: Prop,
+    offset: Vec2,
+    flip: bool,
+}
+
+/// What stands on the floor at `p`: a room's furnishings (see `map::Decor`),
+/// otherwise scattered bones in the crypts, heaped in the ossuary.
+fn prop_at(g: &Game, p: IVec2) -> Option<Placed> {
+    if g.map.tile(p) != Tile::Floor {
+        return None;
+    }
+    let h = hash(p, 0x0DD5);
+    let loose = vec2(nudge(h, 8), nudge(h, 11)) / voxel::SIDE as f32;
+    let flip = (h >> 6).is_multiple_of(2);
+    let (prop, offset) = match g.map.decor(p) {
+        Decor::Candles => (Prop::Candles, Vec2::ZERO),
+        Decor::Slab => return Some(Placed { prop: Prop::Slab, offset: Vec2::ZERO, flip: false }),
+        Decor::Rubble => (Prop::Rubble, loose),
+        Decor::Mushrooms => (Prop::Mushrooms, loose),
+        Decor::None => {
+            let odds = match g.map.theme {
+                Theme::Crypt => 40,
+                Theme::Ossuary => 5,
+                _ => return None,
+            };
+            if !h.is_multiple_of(odds) {
+                return None;
+            }
+            let bone = match (h >> 4) % 3 {
+                0 => Prop::Skull,
+                1 => Prop::Bone,
+                _ => Prop::BoneSlant,
+            };
+            (bone, loose)
+        }
+        Decor::Rug | Decor::Cobweb { .. } | Decor::Banner | Decor::Shelf => return None,
+    };
+    Some(Placed { prop, offset, flip })
+}
+
+/// How a prop at `p` is lit. Candlelight shows even beyond the torch,
+/// flickering a little.
+fn prop_tint(g: &Game, p: IVec2, prop: Prop, pal: &Palette) -> Color {
+    let tint = tile_tint(g, p, pal);
+    if prop != Prop::Candles {
+        return tint;
+    }
+    let f = 0.85 + 0.15 * (g.time * 9.0 + (hash(p, 0x0DD5) % 31) as f32).sin();
+    let lit = if g.map.is_visible(p) { f } else { 0.5 * f };
+    Color::new(tint.r.max(lit), tint.g.max(lit * 0.9), tint.b.max(lit * 0.75), 1.0)
+}
+
+/// How far a prop at screen position `s` leans per pixel of height.
+fn lean_at(s: Vec2, v: &View) -> Vec2 {
+    let screen = vec2(screen_width(), screen_height());
+    (s + v.tpx * 0.5 - screen * 0.5) / screen.y * LEAN
+}
+
+/// The props standing on the floor: their shadows first, then the props from
+/// the back row forward, so nearer ones stand in front.
+fn draw_props(g: &Game, tiles: &Tileset, v: &View, pal: &Palette) {
+    let props: Vec<(IVec2, Placed)> =
+        tiles_in_view(g, v).filter_map(|p| prop_at(g, p).map(|placed| (p, placed))).collect();
+    for (p, placed) in &props {
+        if g.map.is_visible(*p) {
+            draw_prop_shadow(g, tiles, *p, placed, v);
+        }
+    }
+    for (p, placed) in &props {
+        draw_prop(g, tiles, *p, placed, v, pal);
+    }
+}
+
+fn draw_prop(g: &Game, tiles: &Tileset, p: IVec2, placed: &Placed, v: &View, pal: &Palette) {
+    let s = v.at(p.as_vec2() + placed.offset);
+    let px = v.tpx / voxel::SIDE as f32;
+    let lean = lean_at(s, v);
+    let tint = prop_tint(g, p, placed.prop, pal);
+    tiles.props.draw(placed.prop, s, px, lean, tint, placed.flip);
+    for f in tiles.props.flames(placed.prop, px, lean, placed.flip) {
+        draw_flame(g, s + f, px, hash(p, f.x.to_bits()), g.map.is_visible(p));
+    }
+}
+
+/// A candle flame: a flickering teardrop, white at the heart, that the lens
+/// lets glow.
+fn draw_flame(g: &Game, base: Vec2, px: f32, h: u32, visible: bool) {
+    let flicker = 0.8 + 0.2 * (g.time * 11.0 + (h % 61) as f32).sin();
+    let a = if visible { 1.0 } else { 0.6 };
+    let tall = (px * 2.6 * flicker).round();
+    let x = (base.x - px * 0.5).round();
+    let sway = ((g.time * 5.0 + (h % 17) as f32).sin() * px * 0.3).round();
+    draw_rectangle(x + sway, base.y - tall, px, tall, Color::new(1.0, 0.8, 0.35, a));
+    draw_rectangle(
+        x - px * 0.5 + sway * 0.5,
+        base.y - px * 1.2,
+        px * 2.0,
+        px * 1.2,
+        Color::new(1.0, 0.62, 0.2, 0.55 * a),
+    );
+    draw_rectangle(x + sway, base.y - px * 1.6, px, px, Color::new(1.0, 0.98, 0.86, a));
+}
+
+/// A prop's shadow, cast away from the light like a figure's.
+fn draw_prop_shadow(g: &Game, tiles: &Tileset, p: IVec2, placed: &Placed, v: &View) {
+    let s = v.at(p.as_vec2() + placed.offset);
+    let foot = s + tiles.props.foot(placed.prop, placed.flip) * v.tpx;
+    let at = p.as_vec2() + placed.offset + tiles.props.foot(placed.prop, placed.flip) - vec2(0.5, 0.92);
+    let source = tiles.props.silhouette(placed.prop);
+    lay_shadow(g, &tiles.props.texture, source, s.x, foot, at, placed.flip, false, v);
+}
+
+/// Props stand in front of anyone just behind them, but the figures are drawn
+/// after the props; so draw again any prop that a figure standing behind it
+/// overlaps, unless someone stands on the prop's own tile, in front of it.
+fn draw_props_in_front(g: &Game, tiles: &Tileset, v: &View, pal: &Palette) {
+    let actors = g.actors.iter().enumerate().filter(|(i, a)| *i == 0 || g.map.is_visible(a.pos)).map(|(_, a)| a.draw);
+    let folk = g.npcs.iter().filter(|n| g.map.is_visible(n.pos)).map(|n| n.draw);
+    let walkers = g.walkers.iter().filter(|w| g.map.is_visible(w.pos)).map(|w| w.draw);
+    let figures: Vec<Vec2> = actors.chain(folk).chain(walkers).collect();
+    for at in &figures {
+        let tile = at.floor().as_ivec2();
+        for p in [tile + ivec2(0, 1), tile + ivec2(1, 1)] {
+            let Some(placed) = prop_at(g, p) else { continue };
+            let (front, height) = (tiles.props.front(placed.prop), tiles.props.height(placed.prop));
+            let spot = p.as_vec2() + placed.offset;
+            let blocked = figures.iter().any(|f| on(*f, spot));
+            if g.map.explored[g.map.idx(p)] && !blocked && behind(*at, spot, front, height) {
+                draw_prop(g, tiles, p, &placed, v, pal);
+            }
+        }
+    }
+}
+
+/// Whether a figure drawn at `at` stands on the tile of a prop placed at `p`.
+fn on(at: Vec2, p: Vec2) -> bool {
+    at.y.round() == p.y.round() && (at.x - p.x).abs() < 1.0
+}
+
+/// Whether a figure drawn at `at` stands on a tile behind a prop placed at
+/// `p`, close enough for the prop to hide its feet. `front` is how far down its
+/// tile the prop's base reaches and `height` how tall it is in voxels.
+fn behind(at: Vec2, p: Vec2, front: f32, height: usize) -> bool {
+    let feet = at.y + 0.92;
+    let base = p.y + front;
+    let rises = height as f32 / voxel::SIDE as f32;
+    at.y.round() < p.y.round() && (at.x - p.x).abs() < 1.0 && feet < base && feet > base - rises - 1.0
 }
 
 /// Specks in the air around the player, drifting through a window of the world
@@ -600,19 +731,36 @@ fn draw_shadow(g: &Game, tiles: &Tileset, sprite: usize, at: Vec2, flip: bool, p
     let s = v.at(at);
     let feet = vec2(s.x + v.tpx * 0.5, s.y + v.tpx * 0.92);
     draw_ellipse(feet.x, feet.y, v.tpx * 0.32, v.tpx * 0.1, 0.0, Color::new(0.0, 0.0, 0.0, 0.35));
+    lay_shadow(g, &tiles.texture, tiles.source(sprite), s.x, feet, at, flip, player, v);
+}
+
+/// Lays the shape in `source` flat on the ground as a shadow: flipped upside
+/// down so it meets the ground at `feet`, squashed, then swung round the feet to
+/// point away from the light. `left` is the screen x of the shape's left edge
+/// and `at` the world position of the figure casting it.
+#[allow(clippy::too_many_arguments)]
+fn lay_shadow(
+    g: &Game,
+    texture: &Texture2D,
+    source: Rect,
+    left: f32,
+    feet: Vec2,
+    at: Vec2,
+    flip: bool,
+    player: bool,
+    v: &View,
+) {
     let Some((dir, length)) = shadow_cast(g, at, player) else { return };
     let alpha = if g.depth == 0 { 0.4 } else { 0.4 * (light(g, at) - palette(g.map.theme).ambient).clamp(0.4, 1.0) };
-    // Flipped upside down so the feet meet, squashed flat, then swung round the
-    // feet to point away from the light.
     let (w, h) = (v.tpx, v.tpx * length);
     draw_texture_ex(
-        &tiles.texture,
-        feet.x - w * 0.5,
+        texture,
+        left,
         feet.y,
         Color::new(0.0, 0.0, 0.0, alpha),
         DrawTextureParams {
             dest_size: Some(vec2(w, h)),
-            source: Some(tiles.source(sprite)),
+            source: Some(source),
             rotation: (-dir.x).atan2(dir.y),
             pivot: Some(feet),
             flip_x: flip,
@@ -1023,6 +1171,21 @@ mod tests {
         g.map.explored[below] = true;
         let face = tile_sprite(&g, wall);
         assert!(face == ts::WALL_FACE_BRICK || face == ts::WALL_FACE_ROCK, "no face over seen ground");
+    }
+
+    /// A candle hides the feet of someone standing on the tile behind it, but
+    /// not of someone standing on its own tile or two tiles back.
+    #[test]
+    fn props_stand_in_front_of_figures_behind_them() {
+        let m = Prop::Candles.model();
+        let (front, height) = (m.front() / voxel::SIDE as f32, m.height());
+        let candle = vec2(5.0, 5.0);
+        assert!(behind(vec2(5.0, 4.0), candle, front, height));
+        assert!(behind(vec2(5.4, 4.3), candle, front, height), "walking down towards it");
+        assert!(!behind(vec2(5.0, 5.0), candle, front, height), "standing on it");
+        assert!(!behind(vec2(5.0, 3.0), candle, front, height), "well behind it");
+        assert!(!behind(vec2(6.0, 4.0), candle, front, height), "off to the side");
+        assert!(on(vec2(5.3, 4.8), candle) && !on(vec2(5.0, 4.0), candle));
     }
 
     /// Below ground, shadows fall away from the player's lantern; in town the
