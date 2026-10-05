@@ -33,6 +33,12 @@ A small real-time roguelike prototype built on [macroquad](https://macroquad.rs)
   of it; step out of the reddened tiles to dodge either. Lay it to rest to go deeper and recover
   the clapper of the abbey's silent bell, then climb the town's bell tower and ring the great
   bell in its belfry, high over the village, for the run's ending beat.
+- **Electric eels**: nearly every lake in the caverns (depths 6-8) hides one, and about one lake
+  in five deeper down. It patrols unseen under the water, stalks you along the shore and bursts out
+  when you wade in or come close. It bites anyone at the water's edge, and every few seconds
+  charges a shock: the water lights up for a second, then the whole of a small lake (or the stretch
+  of a big one around the eel) jolts anyone still wading in it. Get out of the lit water in time and
+  the shock fizzles, leaving the eel open to a blow. Dry ground is never shocked.
 - Shadowcast field of view with torch lighting, monsters that notice and chase you, potions,
   gold, XP and levels, a minimap, and an Esc menu with help, controls and options.
 
@@ -58,7 +64,7 @@ Command-line flags: `--seed <n>` (reproducible run), `--depth <n>` (start n leve
 `--flat` (start with the tilt-shift lens off), `--export-tileset`, and for development,
 `--screenshot <file.png>` (render briefly, save a frame, exit), `--warden` (stand in the Warden's
 hall), `--fall <secs>` (lay the Warden to rest and hold the frame that many seconds into its fall;
-add `--take` to then pick up the clapper), `--closet` (stand in the mouth of the first monster closet below), `--at <x>,<y>` (stand
+add `--take` to then pick up the clapper), `--closet` (stand in the mouth of the first monster closet below), `--lake` (stand by the first lake with an eel; add `--shock` to wade in and hold the eel half way through a charge), `--at <x>,<y>` (stand
 on that tile), `--belfry` (climb the bell tower), `--menu <main|help|controls|options|dev>`,
 `--talk <n>` and `--shop`.
 

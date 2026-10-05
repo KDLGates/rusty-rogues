@@ -94,6 +94,13 @@ async fn main() {
     {
         game.arrive(macroquad::prelude::ivec2(x, y));
     }
+    // `--lake`: stand by the first lake with an eel, time stopped. `--shock` wades
+    // out and holds the eel half way through charging its shock.
+    let shock_shot = std::env::args().any(|a| a == "--shock");
+    let lake_shot = shock_shot || std::env::args().any(|a| a == "--lake");
+    if lake_shot {
+        game.meet_eel(shock_shot);
+    }
     // `--belfry`: climb the bell tower into the belfry.
     if std::env::args().any(|a| a == "--belfry") {
         game.climb_tower();
@@ -144,7 +151,7 @@ async fn main() {
             if is_key_pressed(KeyCode::Escape) {
                 menu.show(menu::Page::Main);
                 menu.sounds.push(sounds::Sfx::MenuConfirm);
-            } else if fall.is_none() {
+            } else if fall.is_none() && !lake_shot {
                 settings.hotkeys();
                 game.update(dt, &game::Input::read());
             }
