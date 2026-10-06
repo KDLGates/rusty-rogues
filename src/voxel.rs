@@ -29,10 +29,25 @@ pub enum Prop {
     Ladder,
     /// The rope to town, hanging down a shaft and coiled on the floor.
     Rope,
+    // The town's furniture.
+    Table,
+    Stool,
+    Bed,
+    Barrel,
+    Crate,
+    /// A stone hearth with a log fire burning in it.
+    Hearth,
+    /// A length of bar or shop counter, so a row of them joins up.
+    Counter,
+    /// Shelves of bottles and jars.
+    Rack,
+    /// A bench in the abbey.
+    Pew,
+    Altar,
 }
 
 impl Prop {
-    pub const ALL: [Prop; 9] = [
+    pub const ALL: [Prop; 19] = [
         Prop::Skull,
         Prop::Bone,
         Prop::BoneSlant,
@@ -42,6 +57,16 @@ impl Prop {
         Prop::Slab,
         Prop::Ladder,
         Prop::Rope,
+        Prop::Table,
+        Prop::Stool,
+        Prop::Bed,
+        Prop::Barrel,
+        Prop::Crate,
+        Prop::Hearth,
+        Prop::Counter,
+        Prop::Rack,
+        Prop::Pew,
+        Prop::Altar,
     ];
 
     pub fn model(self) -> Model {
@@ -55,6 +80,16 @@ impl Prop {
             Prop::Slab => slab(),
             Prop::Ladder => ladder(),
             Prop::Rope => rope(),
+            Prop::Table => table(),
+            Prop::Stool => stool(),
+            Prop::Bed => bed(),
+            Prop::Barrel => barrel(),
+            Prop::Crate => crate_(),
+            Prop::Hearth => hearth(),
+            Prop::Counter => counter(),
+            Prop::Rack => rack(),
+            Prop::Pew => pew(),
+            Prop::Altar => altar(),
         }
     }
 }
@@ -415,6 +450,183 @@ fn rope() -> Model {
     }
     m.cuboid(vec3(7.0, 13.0, 0.0), vec3(9.0, 15.0, (MAX_HEIGHT - 1) as f32), |p| {
         into_the_dark(grain(twist(p), p, 0.08), p.z)
+    });
+    m
+}
+
+// ------------------------------------------------------------------ furniture
+
+/// A plank colour, lighter or darker by `k`, with the grain of boards running
+/// along x: a darker seam every few voxels of y.
+fn plank(base: (u8, u8, u8), k: f32, p: Vec3) -> Color {
+    let seam = if (p.y as i32) % 3 == 0 { 0.86 } else { 1.0 };
+    let c = rgb(base.0, base.1, base.2);
+    grain(Color::new((c.r * k * seam).min(1.0), (c.g * k * seam).min(1.0), (c.b * k * seam).min(1.0), 1.0), p, 0.1)
+}
+
+const OAK: (u8, u8, u8) = (150, 100, 58);
+const PINE: (u8, u8, u8) = (186, 140, 82);
+const DARK_OAK: (u8, u8, u8) = (96, 62, 42);
+
+/// A table: a plank top on four legs, a mug and a stub of candle on it.
+fn table() -> Model {
+    let mut m = Model::new();
+    for x in [1.0, 13.0] {
+        for y in [5.0, 13.0] {
+            m.cuboid(vec3(x, y, 0.0), vec3(x + 2.0, y + 2.0, 6.0), |p| {
+                grain(settle(rgb(OAK.0, OAK.1, OAK.2), p.z, 5.0), p, 0.1)
+            });
+        }
+    }
+    m.cuboid(vec3(0.0, 5.0, 6.0), vec3(16.0, 16.0, 7.0), |p| plank(OAK, 1.1, p));
+    // A pewter mug and a candle stub with its flame.
+    m.cylinder(vec2(5.5, 10.5), 1.6, 7.0, 10.0, |p| grain(rgb(168, 170, 182), p, 0.08));
+    m.cylinder(vec2(5.5, 10.5), 1.0, 9.0, 10.0, |_| rgb(214, 160, 70));
+    m.cylinder(vec2(11.5, 9.5), 1.1, 7.0, 9.0, |p| grain(rgb(238, 232, 214), p, 0.06));
+    m.cuboid(vec3(11.0, 9.0, 9.0), vec3(12.0, 10.0, 10.0), |_| rgb(SOCKET.0, SOCKET.1, SOCKET.2));
+    m.flames.push(vec3(11.5, 9.5, 10.0));
+    m
+}
+
+/// A three-legged stool, in a corner of its tile.
+fn stool() -> Model {
+    let mut m = Model::new();
+    let c = vec2(8.0, 11.0);
+    for a in [0.4_f32, 2.5, 4.6] {
+        let leg = c + vec2(a.cos(), a.sin()) * 2.6;
+        m.cylinder(leg, 0.9, 0.0, 4.0, |p| grain(settle(rgb(DARK_OAK.0, DARK_OAK.1, DARK_OAK.2), p.z, 4.0), p, 0.1));
+    }
+    m.cylinder(c, 3.8, 4.0, 5.0, |p| plank(OAK, 1.0, p));
+    m
+}
+
+/// A bed against the wall: a plank frame, a white mattress with a pillow at the
+/// head and a red blanket folded over its foot.
+fn bed() -> Model {
+    let mut m = Model::new();
+    m.cuboid(vec3(1.0, 3.0, 0.0), vec3(15.0, 16.0, 3.0), |p| plank(DARK_OAK, 1.1, p));
+    m.cuboid(vec3(1.0, 3.0, 3.0), vec3(15.0, 5.0, 5.0), |p| plank(DARK_OAK, 1.2, p));
+    m.cuboid(vec3(2.0, 5.0, 3.0), vec3(14.0, 15.0, 4.0), |p| grain(rgb(232, 228, 214), p, 0.06));
+    m.cuboid(vec3(4.0, 5.0, 4.0), vec3(12.0, 8.0, 5.0), |p| grain(rgb(244, 240, 228), p, 0.05));
+    m.cuboid(vec3(2.0, 9.0, 4.0), vec3(14.0, 15.0, 5.0), |p| {
+        let hem = p.y > 13.0;
+        grain(if hem { rgb(150, 38, 42) } else { rgb(190, 62, 54) }, p, 0.1)
+    });
+    m
+}
+
+/// A barrel, banded in iron, bulging a little at the middle.
+fn barrel() -> Model {
+    let mut m = Model::new();
+    m.each(|p, v| {
+        let t = (p.z / 9.0).clamp(0.0, 1.0);
+        let r = 3.7 + 0.7 * (1.0 - (t * 2.0 - 1.0).powi(2));
+        if p.z < 9.0 && (p.xy() - vec2(8.0, 11.5)).length() <= r {
+            let band = [1, 2, 6, 7].contains(&(p.z as i32));
+            let c = if band { rgb(78, 74, 82) } else { plank(OAK, 0.95, p.zyx()) };
+            let lid = p.z > 8.0;
+            *v = Some(if lid { plank(PINE, 1.0, p) } else { c });
+        }
+    });
+    m
+}
+
+/// A wooden crate with a darker lid and cross-slats.
+fn crate_() -> Model {
+    let mut m = Model::new();
+    m.cuboid(vec3(3.0, 7.0, 0.0), vec3(13.0, 15.0, 8.0), |p| {
+        let slat = (p.z as i32) % 3 == 2;
+        grain(settle(if slat { rgb(150, 108, 62) } else { rgb(PINE.0, PINE.1, PINE.2) }, p.z, 8.0), p, 0.1)
+    });
+    m.cuboid(vec3(2.0, 6.0, 7.0), vec3(14.0, 16.0, 8.0), |p| plank(PINE, 1.05, p));
+    m
+}
+
+/// A stone hearth: a hearthstone, a back wall and two jambs, a lintel, and a
+/// log fire laid on glowing embers.
+fn hearth() -> Model {
+    let mut m = Model::new();
+    let stone = |p: Vec3| grain(settle(rgb(142, 140, 152), p.z, 6.0), p, 0.16);
+    m.cuboid(vec3(0.0, 5.0, 0.0), vec3(16.0, 16.0, 1.0), stone);
+    m.cuboid(vec3(1.0, 5.0, 1.0), vec3(15.0, 8.0, 7.0), stone);
+    m.cuboid(vec3(1.0, 5.0, 1.0), vec3(4.0, 15.0, 6.0), stone);
+    m.cuboid(vec3(12.0, 5.0, 1.0), vec3(15.0, 15.0, 6.0), stone);
+    m.cuboid(vec3(1.0, 12.0, 6.0), vec3(15.0, 15.0, 7.0), stone);
+    m.cuboid(vec3(4.0, 8.0, 1.0), vec3(12.0, 15.0, 2.0), |p| grain(rgb(222, 96, 40), p, 0.3));
+    for (a, b) in [(vec3(4.5, 12.0, 2.6), vec3(11.5, 10.0, 2.6)), (vec3(5.0, 9.5, 2.6), vec3(11.0, 13.0, 2.6))] {
+        m.capsule(a, b, 1.0, |p| grain(rgb(70, 44, 30), p, 0.2));
+    }
+    m.flames = vec![vec3(6.5, 11.0, 3.6), vec3(8.5, 10.5, 3.8), vec3(10.5, 11.5, 3.6)];
+    m
+}
+
+/// A length of counter: a plank top over a panelled front, running the whole
+/// width of the tile so a row of them reads as one bar.
+fn counter() -> Model {
+    let mut m = Model::new();
+    m.cuboid(vec3(0.0, 6.0, 0.0), vec3(16.0, 15.0, 6.0), |p| {
+        let panel = (p.x as i32) % 6 == 0 && p.y > 13.0;
+        grain(
+            settle(if panel { rgb(DARK_OAK.0, DARK_OAK.1, DARK_OAK.2) } else { rgb(OAK.0, OAK.1, OAK.2) }, p.z, 6.0),
+            p,
+            0.1,
+        )
+    });
+    m.cuboid(vec3(0.0, 6.0, 6.0), vec3(16.0, 16.0, 7.0), |p| plank(PINE, 1.0, p));
+    m
+}
+
+/// A rack of shelves, three tiers of bottles and jars.
+fn rack() -> Model {
+    let mut m = Model::new();
+    m.cuboid(vec3(1.0, 9.0, 0.0), vec3(15.0, 11.0, 8.0), |p| plank(DARK_OAK, 0.9, p));
+    m.cuboid(vec3(1.0, 9.0, 0.0), vec3(2.0, 15.0, 8.0), |p| plank(OAK, 1.0, p));
+    m.cuboid(vec3(14.0, 9.0, 0.0), vec3(15.0, 15.0, 8.0), |p| plank(OAK, 1.0, p));
+    for z in [0.0, 3.0, 6.0] {
+        m.cuboid(vec3(1.0, 9.0, z), vec3(15.0, 15.0, z + 1.0), |p| plank(OAK, 1.1, p));
+    }
+    let glass = [rgb(200, 52, 48), rgb(70, 112, 196), rgb(76, 156, 70), rgb(240, 196, 70), rgb(176, 220, 244)];
+    for (tier, z) in [1.0, 4.0, 7.0].into_iter().enumerate() {
+        let tall = if z > 6.0 { 1.0 } else { 3.0 };
+        for k in 0..4 {
+            let c = vec2(3.5 + 3.0 * k as f32, 12.0 + (k % 2) as f32);
+            let colour = glass[(tier * 2 + k) % glass.len()];
+            m.cylinder(c, 1.0, z, z + tall, |p| grain(colour, p, 0.1));
+        }
+    }
+    m
+}
+
+/// A pew: a plank seat on two legs with a high back, seen from behind as the
+/// congregation faces the altar to the north.
+fn pew() -> Model {
+    let mut m = Model::new();
+    for x in [1.0, 13.0] {
+        m.cuboid(vec3(x, 6.0, 0.0), vec3(x + 2.0, 13.0, 3.0), |p| plank(DARK_OAK, 0.9, p));
+    }
+    m.cuboid(vec3(0.0, 6.0, 3.0), vec3(16.0, 12.0, 4.0), |p| plank(DARK_OAK, 1.1, p));
+    m.cuboid(vec3(0.0, 12.0, 2.0), vec3(16.0, 14.0, 9.0), |p| plank(DARK_OAK, 1.0, p));
+    m
+}
+
+/// The abbey's altar: a block of dressed stone under a worn white cloth.
+fn altar() -> Model {
+    let mut m = Model::new();
+    let stone = rgb(150, 152, 162);
+    m.cuboid(vec3(2.0, 8.0, 0.0), vec3(14.0, 16.0, 8.0), |p| grain(settle(stone, p.z, 6.0), p, 0.12));
+    m.cuboid(vec3(1.0, 7.0, 8.0), vec3(15.0, 15.0, 9.0), |p| {
+        let hem = p.y > 13.0;
+        grain(if hem { rgb(150, 144, 132) } else { rgb(196, 190, 174) }, p, 0.06)
+    });
+    // A cross cut into the face of the block.
+    m.each(|p, v| {
+        let (x, z) = (p.x as i32, p.z as i32);
+        if p.y >= 15.0
+            && v.is_some()
+            && (((7..9).contains(&x) && (2..6).contains(&z)) || ((6..10).contains(&x) && z == 4))
+        {
+            *v = Some(rgb(84, 84, 96));
+        }
     });
     m
 }
