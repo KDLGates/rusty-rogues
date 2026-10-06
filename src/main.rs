@@ -2,6 +2,7 @@ mod audio;
 mod class;
 mod fov;
 mod game;
+mod gamepad;
 mod lore;
 mod map;
 mod menu;
@@ -177,6 +178,9 @@ async fn main() {
     loop {
         // Clamp so a hitch (e.g. window drag) doesn't fast-forward the simulation.
         let dt = get_frame_time().min(0.05);
+        if auto_shot.is_none() {
+            gamepad::poll(get_frame_time());
+        }
         if menu.open {
             // The game is paused while the menu is up.
             render::draw(&game, &tiles, &settings, &mut post, menu.on_title());
@@ -214,7 +218,7 @@ async fn main() {
             render::draw(&game, &tiles, &settings, &mut post, false);
             talk::frame(&mut game, &tiles);
         } else {
-            if is_key_pressed(KeyCode::Escape) {
+            if is_key_pressed(KeyCode::Escape) || gamepad::pressed(gamepad::Button::Menu) {
                 // After death, Esc brings up the title screen over the ended run.
                 if game.dead {
                     menu.show_title(false);
