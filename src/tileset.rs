@@ -77,8 +77,9 @@ pub const RUBBLE: usize = 58;
 pub const MUSHROOMS: usize = 59;
 pub const BANNER: usize = 60;
 pub const SHELF: usize = 61;
+pub const EEL: usize = 62; // Drawn over water.
 // Walk frames: two cells for each mover in `WALK`, in its order, from here on.
-const WALK_CELLS: usize = 62;
+const WALK_CELLS: usize = 63;
 // Then the lamplighter in each combination of gear (see `geared`), after the walk frames
 // so that cells added above shift them along.
 const GEAR_CELLS: usize = WALK_CELLS + 2 * WALK.len();
@@ -343,7 +344,7 @@ const ART: [(usize, [&str; 8]); 0] = [];
 /// The 16x16 sprites, drawn in `hi_palette` with dark outlines. Creatures and
 /// people face right.
 #[rustfmt::skip]
-const HI: [(usize, [&str; 16]); 45] = [
+const HI: [(usize, [&str; 16]); 46] = [
     // Steps down into the dark.
     (STAIRS, [
         "dddddddddddddddd",
@@ -563,6 +564,25 @@ const HI: [(usize, [&str; 16]); 45] = [
         "kdddddddddddkOwk",
         "kKdKdKdKdKdKkkk.",
         ".k.k.k.k.k.k....",
+        "................",
+        "................",
+    ]),
+    // A long electric eel in dark water, head to the right, a spark by its eye.
+    (EEL, [
+        "..............y.",
+        "...........X....",
+        "................",
+        "................",
+        "................",
+        ".....kkkkk......",
+        "....kk111kkkkkkk",
+        "...kk12221kk1y1k",
+        "...k12333211222k",
+        "..kk23kkk322322k",
+        "kkk13kk.kk33k33k",
+        "k212kk...kkkkkkk",
+        "kk2kk...........",
+        ".kkk............",
         "................",
         "................",
     ]),
@@ -1457,6 +1477,9 @@ fn hi_palette(ch: char) -> Option<Color> {
         'J' => rgb(98, 52, 36),
         'U' => rgb(146, 154, 128), // Sickly grey skin.
         'Z' => rgb(104, 112, 92),
+        '1' => rgb(34, 78, 96), // Eel back, flank and belly.
+        '2' => rgb(58, 128, 142),
+        '3' => rgb(168, 214, 200),
         _ => return None,
     })
 }
@@ -1465,7 +1488,7 @@ fn hi_palette(ch: char) -> Option<Color> {
 /// bottom rows of the sprite they replace (legs, a hem, or a slime's whole
 /// body). Between them the sprite itself stands in as the passing pose.
 #[rustfmt::skip]
-const WALK: [(usize, [&[&str]; 2]); 16] = [
+const WALK: [(usize, [&[&str]; 2]); 17] = [
     (PLAYER, [&[
         "..kNNk..kNk.n...",
         "........kNNkn...",
@@ -1635,6 +1658,19 @@ const WALK: [(usize, [&[&str]; 2]); 16] = [
         "...kdk..kdk.....",
         "....kdkkdk......",
         "....kk..kk......",
+    ]]),
+    (EEL, [&[
+        "kk2kk....kkkkkkk",
+        "k22kk...........",
+        "kkkk............",
+        "................",
+        "................",
+    ], &[
+        "k1221k...kkkkkkk",
+        ".kkkk...........",
+        "................",
+        "................",
+        "................",
     ]]),
 ];
 
