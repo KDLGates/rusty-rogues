@@ -81,7 +81,7 @@ A small real-time roguelike prototype built on [macroquad](https://macroquad.rs)
   appears, once, ever. The title screen's Feats lists three: ring the great bell without buying
   armour, clear a monster closet without being struck, and reach depth 10 without drinking a
   potion. Hints seen and feats earned live in the profile.
-- Shadowcast field of view with torch lighting, monsters that notice and chase you, potions,
+- Shadowcast field of view with torch lighting, monsters that notice and chase you (and lose the trail at their own pace: rats fast, skeletons slowly), potions (carry up to five),
   gold, XP and levels, a minimap, and an Esc menu with help, controls and options.
 
 ## Run

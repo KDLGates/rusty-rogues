@@ -80,8 +80,11 @@ const PATROL_PACE: f32 = 1.5;
 /// Seconds a patroller stands at each stop on its round.
 const PATROL_PAUSE: (f32, f32) = (1.0, 3.0);
 /// Extra seconds a patroller spends hunting after finding a door left open, on
-/// top of the usual few before an alert monster gives up the trail.
+/// top of its own trail memory (`Stats::memory`) before an alert monster gives up the trail.
 const DOOR_SUSPICION: f32 = 8.0;
+/// Healing potions the lamplighter can carry at once. Read through `Game::potion_cap`, so a boon or
+/// curio can raise it later.
+pub const POTION_CAP: i32 = 5;
 /// Mixed with the depth to seed a daily descent's levels.
 const LEVEL_SEED: u64 = 0x9E37_79B9_7F4A_7C15;
 /// The last crypt level, where the Warden stands over the stair down to the caverns.
@@ -204,6 +207,9 @@ pub struct Stats {
     /// wind-up overlaps the end of its recovery, so it doesn't slow its attacks.
     pub windup: f32,
     pub sight: i32,
+    /// Seconds an alert monster keeps hunting after it last saw the player, before it gives up
+    /// the trail. Rats lose you fast; skeletons stay on your heels.
+    pub memory: f32,
     pub xp: i32,
     pub min_depth: i32,
     pub weight: i32,
@@ -213,15 +219,15 @@ impl Kind {
     pub fn stats(self) -> Stats {
         #[rustfmt::skip]
         let s = match self {
-            Kind::Player => Stats { name: "you", sprite: ts::PLAYER, hp: 30, atk: (2, 5), move_delay: 0.13, attack_delay: 0.32, windup: 0.0, sight: FOV_RADIUS, xp: 0, min_depth: i32::MAX, weight: 0 },
-            Kind::Rat => Stats { name: "rat", sprite: ts::RAT, hp: 4, atk: (1, 2), move_delay: 0.2, attack_delay: 0.6, windup: 0.22, sight: 7, xp: 1, min_depth: 1, weight: 4 },
-            Kind::Slime => Stats { name: "slime", sprite: ts::SLIME, hp: 10, atk: (2, 3), move_delay: 0.55, attack_delay: 1.0, windup: 0.45, sight: 5, xp: 2, min_depth: 1, weight: 3 },
-            Kind::Goblin => Stats { name: "goblin", sprite: ts::GOBLIN, hp: 9, atk: (2, 4), move_delay: 0.3, attack_delay: 0.75, windup: 0.3, sight: 8, xp: 3, min_depth: 2, weight: 3 },
-            Kind::Skeleton => Stats { name: "skeleton", sprite: ts::SKELETON, hp: 15, atk: (3, 6), move_delay: 0.36, attack_delay: 0.9, windup: 0.38, sight: 9, xp: 5, min_depth: 3, weight: 3 },
-            Kind::Gloamwing => Stats { name: "gloamwing", sprite: ts::GLOAMWING, hp: 12, atk: (3, 6), move_delay: 0.15, attack_delay: 0.8, windup: 0.2, sight: 10, xp: 6, min_depth: 6, weight: 3 },
-            Kind::Cragback => Stats { name: "cragback", sprite: ts::CRAGBACK, hp: 28, atk: (5, 9), move_delay: 0.5, attack_delay: 1.2, windup: 0.5, sight: 6, xp: 10, min_depth: 8, weight: 2 },
-            Kind::Eel => Stats { name: "eel", sprite: ts::EEL, hp: 18, atk: (3, 6), move_delay: 0.2, attack_delay: 0.9, windup: 0.3, sight: 9, xp: 8, min_depth: 6, weight: 0 },
-            Kind::Warden => Stats { name: "Warden", sprite: ts::WARDEN, hp: 160, atk: (7, 13), move_delay: 0.42, attack_delay: 1.0, windup: 0.55, sight: 10, xp: 40, min_depth: i32::MAX, weight: 0 },
+            Kind::Player => Stats { name: "you", sprite: ts::PLAYER, hp: 30, atk: (2, 5), move_delay: 0.13, attack_delay: 0.32, windup: 0.0, sight: FOV_RADIUS, memory: 0.0, xp: 0, min_depth: i32::MAX, weight: 0 },
+            Kind::Rat => Stats { name: "rat", sprite: ts::RAT, hp: 4, atk: (1, 2), move_delay: 0.2, attack_delay: 0.6, windup: 0.22, sight: 7, memory: 2.0, xp: 1, min_depth: 1, weight: 4 },
+            Kind::Slime => Stats { name: "slime", sprite: ts::SLIME, hp: 10, atk: (2, 3), move_delay: 0.55, attack_delay: 1.0, windup: 0.45, sight: 5, memory: 3.0, xp: 2, min_depth: 1, weight: 3 },
+            Kind::Goblin => Stats { name: "goblin", sprite: ts::GOBLIN, hp: 9, atk: (2, 4), move_delay: 0.3, attack_delay: 0.75, windup: 0.3, sight: 8, memory: 5.0, xp: 3, min_depth: 2, weight: 3 },
+            Kind::Skeleton => Stats { name: "skeleton", sprite: ts::SKELETON, hp: 15, atk: (3, 6), move_delay: 0.36, attack_delay: 0.9, windup: 0.38, sight: 9, memory: 7.0, xp: 5, min_depth: 3, weight: 3 },
+            Kind::Gloamwing => Stats { name: "gloamwing", sprite: ts::GLOAMWING, hp: 12, atk: (3, 6), move_delay: 0.15, attack_delay: 0.8, windup: 0.2, sight: 10, memory: 4.0, xp: 6, min_depth: 6, weight: 3 },
+            Kind::Cragback => Stats { name: "cragback", sprite: ts::CRAGBACK, hp: 28, atk: (5, 9), move_delay: 0.5, attack_delay: 1.2, windup: 0.5, sight: 6, memory: 6.0, xp: 10, min_depth: 8, weight: 2 },
+            Kind::Eel => Stats { name: "eel", sprite: ts::EEL, hp: 18, atk: (3, 6), move_delay: 0.2, attack_delay: 0.9, windup: 0.3, sight: 9, memory: 5.0, xp: 8, min_depth: 6, weight: 0 },
+            Kind::Warden => Stats { name: "Warden", sprite: ts::WARDEN, hp: 160, atk: (7, 13), move_delay: 0.42, attack_delay: 1.0, windup: 0.55, sight: 10, memory: 5.0, xp: 40, min_depth: i32::MAX, weight: 0 },
         };
         s
     }
@@ -698,6 +704,8 @@ pub enum Stock {
     /// Not sold, by the lamplighter's vow.
     Foresworn,
     TooDear,
+    /// Can't carry any more of it.
+    Full,
 }
 
 /// Text painted into the darkness near the start of a level, anchored to the map.
@@ -1927,6 +1935,12 @@ impl Game {
                 i += 1;
                 continue;
             }
+            if self.items[i].kind == ItemKind::Potion && self.potions >= self.potion_cap() {
+                // It stays where it lies; come back for it once there's room.
+                self.log(format!("You can't carry more than {} potions.", self.potion_cap()), GRAY);
+                i += 1;
+                continue;
+            }
             match self.items.swap_remove(i).kind {
                 ItemKind::Potion => {
                     self.potions += 1;
@@ -2420,7 +2434,18 @@ impl Game {
                 return Stock::Locked(needed);
             }
         }
-        if self.gold < self.price(ware) { Stock::TooDear } else { Stock::Available }
+        if ware == Ware::Potion && self.potions >= self.potion_cap() {
+            Stock::Full
+        } else if self.gold < self.price(ware) {
+            Stock::TooDear
+        } else {
+            Stock::Available
+        }
+    }
+
+    /// Most potions that can be carried at once.
+    pub fn potion_cap(&self) -> i32 {
+        POTION_CAP
     }
 
     /// What `ware` costs now: its list price, less Mara's discount once the Warden is laid to
@@ -2440,6 +2465,7 @@ impl Game {
             Stock::Locked(needed) => Some(format!("You'll need the {needed} first.")),
             Stock::Foresworn => Some("You swore off potions. Mara keeps them on the shelf.".to_string()),
             Stock::TooDear => Some(format!("You can't afford the {}.", ware.name())),
+            Stock::Full => Some(format!("You can't carry more than {} potions.", self.potion_cap())),
             Stock::Available => None,
         };
         if let Some(refusal) = refusal {
@@ -2923,7 +2949,7 @@ impl Game {
             } else if a.alert {
                 a.lost += dt;
                 // Once roused, the Warden never lets the trail go.
-                a.alert = a.lost < 5.0 || a.kind == Kind::Warden;
+                a.alert = a.lost < stats.memory || a.kind == Kind::Warden;
             }
             let (alert, ready, at) = (a.alert, a.cooldown <= 0.0, a.draw);
             if roused {
@@ -5349,6 +5375,68 @@ mod tests {
         }
         println!("soak: {kills} kills, {deaths} deaths, {hits_taken} hits taken");
         assert!(kills > 0 && hits_taken > 0, "no combat happened during the soak");
+    }
+
+    /// Lays a potion under the player and picks up whatever lies there.
+    fn walk_onto_potion(g: &mut Game) {
+        let pos = g.actors[0].pos;
+        g.items.push(Item { kind: ItemKind::Potion, pos });
+        g.on_player_moved();
+    }
+
+    #[test]
+    fn potions_stop_at_the_carry_cap() {
+        let mut g = Game::new(3);
+        g.descend();
+        g.items.clear();
+        g.potions = POTION_CAP - 1;
+        walk_onto_potion(&mut g);
+        assert_eq!(g.potions, POTION_CAP, "room for one more");
+        walk_onto_potion(&mut g);
+        assert_eq!(g.potions, POTION_CAP, "a full pack takes no more");
+        assert_eq!(g.items.len(), 1, "the potion is left where it lies");
+        // Drinking one makes room, and stepping back on picks it up.
+        g.potions -= 1;
+        g.on_player_moved();
+        assert_eq!((g.potions, g.items.len()), (POTION_CAP, 0));
+    }
+
+    #[test]
+    fn the_provisioner_wont_sell_past_the_cap() {
+        let mut g = Game::new(3);
+        g.gold = 1000;
+        g.potions = POTION_CAP - 1;
+        assert_eq!(g.stock(Ware::Potion), Stock::Available);
+        assert!(g.buy(Ware::Potion).is_ok());
+        assert_eq!(g.stock(Ware::Potion), Stock::Full);
+        let gold = g.gold;
+        assert!(g.buy(Ware::Potion).is_err());
+        assert_eq!((g.potions, g.gold), (POTION_CAP, gold), "no potion, and no gold taken");
+    }
+
+    #[test]
+    fn each_kind_gives_up_the_trail_after_its_own_memory() {
+        let mut times = Vec::new();
+        for kind in [Kind::Rat, Kind::Goblin, Kind::Skeleton] {
+            let mut g = Game::new(11);
+            g.descend();
+            g.actors.truncate(1);
+            let far = (0..g.map.tiles.len())
+                .find(|&i| g.map.tiles[i] == Tile::Floor && !g.map.visible[i])
+                .expect("a floor tile out of sight");
+            let mut a = Actor::new(kind, g.map.pos(far), 1);
+            a.alert = true;
+            g.actors.push(a);
+            let mut t = 0.0;
+            while g.actors[1].alert && t < 20.0 {
+                g.update(DT, &Input::default());
+                t += DT;
+            }
+            let memory = kind.stats().memory;
+            assert!((t - memory).abs() < 0.3, "{kind:?} gave up after {t}s, not {memory}s");
+            times.push(t);
+        }
+        assert!(times[0] < times[1] && times[1] < times[2], "rats forget first, skeletons last: {times:?}");
     }
 
     fn potions_on_floor(g: &Game) -> usize {

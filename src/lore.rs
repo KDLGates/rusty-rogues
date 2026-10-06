@@ -32,7 +32,7 @@ pub const TUTORIAL: &[&str] = &[
      rope beside it climbs straight back to town; the abbey stair returns you to the deepest crypt \
      you've reached. Levels stay as you left them.",
     "Each floor's stairs lie far from where you arrive. Walk over gold and potions to pick \
-     them up, and press Q to drink a potion. Drinking takes a full second in which you can't move \
+     them up, and press Q to drink a potion; you can carry only five. Drinking takes a full second in which you can't move \
      or fight, so find an opening first. Shallow water slows anyone who wades through it. \
      Kills earn experience; every level-up restores your health and makes you stronger. \
      The crypts give way to caverns as you descend, and the monsters grow tougher on every floor.",
