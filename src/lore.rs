@@ -113,6 +113,168 @@ pub fn level_sign(depth: i32, theme: &str) -> Vec<String> {
     vec![format!("DEPTH {depth}: THE {}", theme.to_uppercase()), hint[0].into(), hint[1].into()]
 }
 
+/// Edric's entry for one kind of creature in his records (see `records.rs`). The
+/// entry opens with the first kill, the creature's numbers after 10, and `note`
+/// after 100. The creature is named by `id`, its lowercase `Kind` name. Where the
+/// wardens knew nothing of a creature, `note` is Edric's own line in the margin.
+pub struct BeastEntry {
+    pub id: &'static str,
+    pub name: &'static str,
+    pub entry: &'static str,
+    /// Who wrote `note`, and the note itself; none for creatures that can't be slain 100 times.
+    pub note: Option<(&'static str, &'static str)>,
+}
+
+const WARDENS_NOTES: &str = "From the wardens' notes";
+const EDRIC_MARGIN: &str = "Edric, in the margin";
+
+pub const BESTIARY: &[BeastEntry] = &[
+    BeastEntry {
+        id: "rat",
+        name: "Rat",
+        entry: "Rats came into the cellars with the grain, long before the dead stirred. They are small and \
+                quick and they bite at once, and the old ones in the deep halls bite harder than you would \
+                think. Wren swears they hoard gold, and it is true that they carry some.",
+        note: Some((WARDENS_NOTES, "Rats foul the lamp oil. Keep it sealed, and count the jars at dusk.")),
+    },
+    BeastEntry {
+        id: "slime",
+        name: "Slime",
+        entry: "A green, slow thing that gathers where the damp stands. It is tougher than it looks, and it \
+                draws back a long while before it strikes. Step aside and you will always have the time.",
+        note: Some((
+            WARDENS_NOTES,
+            "Damp in the lower stair again. Scrape the walls before the thaw, or the green will take the steps.",
+        )),
+    },
+    BeastEntry {
+        id: "goblin",
+        name: "Goblin",
+        entry: "A crooked, sharp-eyed creature of the lower halls, quick to strike and hard to shake. I do not \
+                know where they came from. They were not here in my youth.",
+        note: Some((
+            EDRIC_MARGIN,
+            "The wardens left no word of them. If they ever met one, they did not write it down.",
+        )),
+    },
+    BeastEntry {
+        id: "skeleton",
+        name: "Skeleton",
+        entry: "One of the wardens' own charges, risen from its niche. It is slow to start and it hits hard, so \
+                do not let it find you standing. Be sorry for it if you can, and fight it if you must.",
+        note: Some((
+            WARDENS_NOTES,
+            "If a charge rises, do not argue with it. Lead it back to its niche and say the evening prayer \
+             over it again.",
+        )),
+    },
+    BeastEntry {
+        id: "gloamwing",
+        name: "Gloamwing",
+        entry: "A big, pale bat of the cave country, from below the stonework. It bites and darts back out of \
+                reach, so strike it as it comes in, not as it leaves.",
+        note: Some((
+            EDRIC_MARGIN,
+            "The wardens' records end where the stonework does. This line is mine, and I have only your word \
+             for it.",
+        )),
+    },
+    BeastEntry {
+        id: "cragback",
+        name: "Cragback",
+        entry: "A slow, hulking crawler of the deep caverns. Its shell of stone turns aside the weakest blows, \
+                and it hits very hard. Do not trade blows with it. Make each one count.",
+        note: Some((
+            EDRIC_MARGIN,
+            "Of this one the wardens knew nothing. What I know of it, I have from you, lamplighter.",
+        )),
+    },
+    BeastEntry {
+        id: "warden",
+        name: "The Warden",
+        entry: "The last guardian of the crypts, laid to rest at the stair in the Ossuary's last hall. It \
+                swung its chain and gave no ground. It will not rise again, and I am glad of it.",
+        note: None,
+    },
+];
+
+/// A torn page of the wardens' records, found at a shrine. It turns up on the
+/// depths `from..=to`, and goes into Edric's records once it is found.
+pub struct TornPage {
+    pub id: &'static str,
+    pub title: &'static str,
+    pub from: i32,
+    pub to: i32,
+    pub text: &'static str,
+}
+
+pub const TORN_PAGES: &[TornPage] = &[
+    TornPage {
+        id: "cellar-candles",
+        title: "The cellar candles",
+        from: 1,
+        to: 2,
+        text: "Lit the cellar candles at dusk and snuffed them at dawn. Oil is dear this winter. The dead do \
+               not like the dark, so we pay it.",
+    },
+    TornPage {
+        id: "lower-store",
+        title: "The lower store",
+        from: 1,
+        to: 2,
+        text: "Candles, forty. Oil, six jars. Chalk, one box. Keys, three: the cellar, the long hall and the shrine.",
+    },
+    TornPage {
+        id: "youngest-brother",
+        title: "The youngest brother",
+        from: 1,
+        to: 3,
+        text: "The youngest of us walked the lower halls with the lamp tonight and brought it back burning. That \
+               is the whole of the work.",
+    },
+    TornPage {
+        id: "sealing-a-niche",
+        title: "On sealing a niche",
+        from: 2,
+        to: 3,
+        text: "A niche is sealed with lime and a name. Cut the name deep. The lime will not hold, but the name will.",
+    },
+    TornPage {
+        id: "long-dusk",
+        title: "The long dusk",
+        from: 2,
+        to: 5,
+        text: "Walked the long hall while the bell sounded behind me. The dead lie quieter on a good night, and \
+               every night was a good night.",
+    },
+    TornPage {
+        id: "slab-hall",
+        title: "The slab hall",
+        from: 3,
+        to: 4,
+        text: "Swept the slab hall, all forty slabs. Dust lay thick on every one, which is how it should be.",
+    },
+    TornPage {
+        id: "third-shelf",
+        title: "The third shelf",
+        from: 4,
+        to: 5,
+        text: "Counted the skulls on the third shelf at the turn of the season. The number was the same as last \
+               season, as it should be.",
+    },
+    TornPage {
+        id: "where-the-stone-ends",
+        title: "Where the stone ends",
+        from: 4,
+        to: 5,
+        text: "The ossuary is the last of our stonework. Below it the rock is not ours, and we have not dug there.",
+    },
+];
+
+/// Kills of one kind before Edric writes its entry's numbers, and the wardens' note.
+pub const KILLS_FOR_NUMBERS: u32 = 10;
+pub const KILLS_FOR_NOTE: u32 = 100;
+
 /// The one-line tip shown the first time its moment comes up (see `notebook::Hint`).
 pub fn hint_text(hint: Hint) -> &'static str {
     match hint {

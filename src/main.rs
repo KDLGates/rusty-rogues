@@ -9,6 +9,7 @@ mod menu;
 mod notebook;
 mod post;
 mod profile;
+mod records;
 mod render;
 mod rng;
 mod save;
@@ -41,9 +42,9 @@ fn arg_value(flag: &str) -> Option<String> {
 
 /// Flags that set up a particular scene. They start straight in a new run rather
 /// than at the title screen with any saved run.
-const SCENE_FLAGS: [&str; 12] = [
+const SCENE_FLAGS: [&str; 13] = [
     "--depth", "--warden", "--fall", "--closet", "--lake", "--shock", "--at", "--belfry", "--talk", "--shop", "--menu",
-    "--die",
+    "--die", "--page",
 ];
 
 fn save_screenshot(path: &str) {
@@ -89,6 +90,8 @@ async fn main() {
             eprintln!("Couldn't save the profile: {e}");
         }
     };
+    // Edric's records live in the profile; the run works on a copy of them.
+    game.records = profile.records.clone();
     // `--depth <n>`: start n levels below town, handy for checking the generators.
     let depth: i32 = arg_value("--depth").and_then(|s| s.parse().ok()).unwrap_or(0);
     for _ in 0..depth {
@@ -118,6 +121,10 @@ async fn main() {
     // `--closet`: stand in the mouth of the first monster closet below.
     if std::env::args().any(|a| a == "--closet") {
         game.peek_into_closet();
+    }
+    // `--page`: stand near the first torn page lying in a shrine below.
+    if std::env::args().any(|a| a == "--page") {
+        game.peek_at_page();
     }
     // `--door`: stand in front of the first shut door below.
     if std::env::args().any(|a| a == "--door") {
@@ -156,11 +163,13 @@ async fn main() {
     }
     let mut menu = menu::Menu::new();
     menu.vows = profile.vows.clone();
-    // `--menu <page>`: open the menu at a page (main, class, journal, feats, help, controls, options, dev), or
+    // `--menu <page>`: open the menu at a page (main, class, journal, feats, records, pages, help, controls, options,
+    // dev), or
     // the title screen: `title` as for a fresh run, `resume` over a suspended one.
     match arg_value("--menu").as_deref() {
         Some("resume") => menu.show_title(true),
         Some("daily") => menu.show_daily(),
+        Some("pages") => menu.show_records(1),
         Some(name) => menu.show(menu::Page::from_name(name).unwrap_or(menu::Page::Main)),
         None => {}
     }
@@ -170,7 +179,9 @@ async fn main() {
         // A normal launch opens on the title screen, over the saved run if there is one.
         match saves.load() {
             save::Load::Run(saved) => {
+                let records = std::mem::take(&mut game.records);
                 game = *saved;
+                game.records = records;
                 menu.show_title(true);
             }
             save::Load::Discarded(why) => {
@@ -298,6 +309,11 @@ async fn main() {
             save_profile(&profile);
         }
         was_dead = game.dead;
+        // Edric's records are kept in the profile; the run works on a copy, written back as it changes.
+        if game.records.take_dirty() {
+            profile.records = game.records.clone();
+            save_profile(&profile);
+        }
         // Ringing the great bell opens the vows, for this run and every one after.
         if game.has(townsfolk::Milestone::BellRung) && profile.note_bell() {
             save_profile(&profile);

@@ -19,6 +19,7 @@
 //! and passes the profile to the menus.
 
 use crate::notebook::Notebook;
+use crate::records::Records;
 use crate::vow::Vow;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -43,6 +44,8 @@ pub struct Profile {
     pub vows: Vec<Vow>,
     /// Runs that have ended, oldest first.
     pub history: Vec<RunRecord>,
+    /// Edric's records: the bestiary tallies and the torn pages found (see `records.rs`).
+    pub records: Records,
     /// First-time hints shown, and feats earned.
     pub notebook: Notebook,
 }
@@ -55,6 +58,7 @@ impl Default for Profile {
             bell_rung: false,
             vows: Vec::new(),
             history: Vec::new(),
+            records: Records::default(),
             notebook: Notebook::default(),
         }
     }

@@ -9,6 +9,7 @@ use crate::lore;
 use crate::map::{self, DIRS8, Map, Theme, Tile};
 use crate::notebook::{self, Event, Feat, Hint};
 use crate::profile::{self, RunRecord};
+use crate::records::{self, Records, Unlocked};
 use crate::rng::Rng;
 use crate::sounds::{Ambience, Sfx};
 use crate::tileset as ts;
@@ -63,6 +64,8 @@ const DOOR_CLOSE_DELAY: f32 = 2.4;
 /// Share of the monsters that roam (those not keeping watch at the stair) who
 /// walk a patrol round rather than wandering: about one monster in five overall.
 const PATROL_SHARE: f32 = 0.25;
+/// Chance that a crypt level with a shrine holds a torn page in one of them.
+const PAGE_CHANCE: f32 = 0.7;
 /// Patrollers stroll: their steps take this much longer than a chase's.
 const PATROL_PACE: f32 = 1.5;
 /// Seconds a patroller stands at each stop on its round.
@@ -225,7 +228,7 @@ impl Kind {
     }
 
     /// Damage its hide or shell turns from every blow it takes (a hit always does at least 1).
-    fn shell(self) -> i32 {
+    pub fn shell(self) -> i32 {
         if self == Kind::Cragback { 2 } else { 0 }
     }
 
@@ -398,6 +401,9 @@ pub enum ItemKind {
     Gold(i32),
     /// The clapper of the abbey's great bell, dropped by the Warden.
     Clapper,
+    /// A torn page of the wardens' records, lying in a shrine. Which page it is
+    /// is settled on picking it up (see `Records::next_page`).
+    Page,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -827,6 +833,10 @@ pub struct Game {
     /// save. The main loop clears it.
     #[serde(skip)]
     pub checkpoint: bool,
+    /// Edric's records, kept across runs in a file of their own: the main loop loads
+    /// them into each new `Game` and writes them out when they change.
+    #[serde(skip)]
+    pub records: Records,
     /// The vows sworn for this run (see `vow.rs`).
     #[serde(default)]
     pub vows: Vec<Vow>,
@@ -917,6 +927,7 @@ impl Game {
             town_seed,
             levels: BTreeMap::new(),
             checkpoint: false,
+            records: Records::default(),
             vows: Vec::new(),
             daily: None,
             slain_by: None,
@@ -994,7 +1005,9 @@ impl Game {
             Some(day) => profile::daily_seed(day),
             None => self.rng.next_u64(),
         };
+        let records = std::mem::take(&mut self.records);
         *self = Game::with_class(seed, class);
+        self.records = records;
         self.daily = setup.daily;
         for info in vow::ALL.iter().filter(|i| setup.vows.contains(&i.vow)) {
             self.vows.push(info.vow);
@@ -1440,6 +1453,27 @@ impl Game {
         self.refresh_view();
     }
 
+    /// Goes down to the first level with a torn page lying in its shrine and stands
+    /// a few paces from it (for `--page` screenshots).
+    pub fn peek_at_page(&mut self) {
+        let page = |g: &Game| g.items.iter().find(|it| it.kind == ItemKind::Page).map(|it| it.pos);
+        while page(self).is_none() && self.depth < map::LAST_CRYPT {
+            self.descend();
+        }
+        let Some(at) = page(self) else { return };
+        let spot = (0..self.map.tiles.len())
+            .map(|i| self.map.pos(i))
+            .filter(|&p| self.map.tile(p) == Tile::Floor && (p - at).abs().max_element() == 3)
+            .min_by_key(|&p| (p - at).length_squared());
+        if let Some(p) = spot {
+            let player = &mut self.actors[0];
+            player.pos = p;
+            player.draw = p.as_vec2();
+            self.camera = p.as_vec2();
+            self.refresh_view();
+        }
+    }
+
     pub fn warden_alive(&self) -> bool {
         self.actors.iter().any(|a| a.alive && a.kind == Kind::Warden)
     }
@@ -1533,6 +1567,7 @@ impl Game {
                 self.items.push(Item { kind: ItemKind::Gold(amount), pos });
             }
         }
+        self.place_page();
     }
 
     /// Sets eels in the lakes below the crypts: nearly every lake in the caverns
@@ -1716,6 +1751,7 @@ impl Game {
                     self.float_text(pos.as_vec2(), format!("+{n}g"), GOLD);
                 }
                 ItemKind::Clapper => self.take_clapper(),
+                ItemKind::Page => self.take_page(),
             }
         }
         match self.map.tile(pos) {
@@ -2341,6 +2377,7 @@ impl Game {
         let stats = kind.stats();
         self.actors[t].alive = false;
         self.kills += 1;
+        self.note_kill(kind);
         self.finish_closet_fight(t);
         self.sound_at(kind.death_sound(), pos);
         self.log(format!("You slay the {}.", stats.name), LIGHTGRAY);
@@ -2422,6 +2459,48 @@ impl Game {
     }
 
     /// Takes up the clapper: a ring of sparks, a banner, and a marker in the HUD from now on.
+    /// Writes a kill into Edric's records, and tells the player what it opened.
+    fn note_kill(&mut self, kind: Kind) {
+        let name = kind.stats().name;
+        match self.records.note_kill(&records::kind_id(kind)) {
+            Some(Unlocked::Entry) => self.log(format!("A new entry in Edric's records: the {name}."), SKYBLUE),
+            Some(Unlocked::Numbers) => self.log(format!("Edric's records now give the {name}'s numbers."), SKYBLUE),
+            Some(Unlocked::Note) => self.log(format!("Edric's records add a further line on the {name}."), SKYBLUE),
+            None => {}
+        }
+    }
+
+    /// Picks up a torn page: it goes into Edric's records.
+    fn take_page(&mut self) {
+        let Some(page) = self.records.next_page(self.depth) else {
+            self.log("A torn page, too faded to read.", GRAY);
+            return;
+        };
+        self.records.add_page(page.id);
+        self.sound(Sfx::PotionPickup);
+        self.log(
+            format!("You find a torn page in a warden's hand: \"{}\". It joins Edric's records.", page.title),
+            SKYBLUE,
+        );
+    }
+
+    /// Lays a torn page in the middle of one of the level's shrines, now and then. It
+    /// rolls its own dice so that levels and their monsters come out the same as they
+    /// would without it, and ignores what has been found so far, so a daily descent
+    /// holds the same pages for everyone (one found already is a faded one).
+    fn place_page(&mut self) {
+        let shrines = self.map.shrine_rooms();
+        let mut rng = Rng::new(self.town_seed ^ (self.depth as u64).wrapping_mul(0x9E37_79B9) ^ 0x7A6E);
+        if shrines.is_empty() || !rng.chance(PAGE_CHANCE) {
+            return;
+        }
+        let (min, size) = shrines[rng.range(0, shrines.len() as i32) as usize];
+        let pos = min + size / 2;
+        if self.map.tile(pos) == Tile::Floor && !self.items.iter().any(|it| it.pos == pos) {
+            self.items.push(Item { kind: ItemKind::Page, pos });
+        }
+    }
+
     fn take_clapper(&mut self) {
         self.reach(Milestone::BellClapperFound);
         self.sound(Sfx::Clapper);
@@ -4894,6 +4973,142 @@ mod tests {
         let rate = drops as f32 / kills as f32;
         let expected = POTION_DROP * POTION_RATE;
         assert!((rate - expected).abs() < 0.015, "potion drop rate {rate}, expected {expected}");
+    }
+
+    #[test]
+    fn kills_are_written_into_edrics_records() {
+        let mut g = duel(Kind::Rat, 1);
+        g.actors[1].hp = 1;
+        g.actors[1].cooldown = 100.0;
+        let dir = g.actors[1].pos - g.actors[0].pos;
+        g.update(DT, &Input { dir, ..Default::default() });
+        assert_eq!(g.records.kills_of("rat"), 1);
+        assert!(g.messages.iter().any(|m| m.text.contains("new entry in Edric's records")));
+        assert!(g.records.take_dirty(), "and the main loop is told to write them");
+        // The tenth and hundredth kill each say what they opened.
+        g.records.kills.insert("rat".into(), lore::KILLS_FOR_NUMBERS - 1);
+        g.note_kill(Kind::Rat);
+        assert!(g.messages.last().is_some_and(|m| m.text.contains("numbers")));
+        g.records.kills.insert("rat".into(), lore::KILLS_FOR_NOTE - 1);
+        g.note_kill(Kind::Rat);
+        assert!(g.messages.last().is_some_and(|m| m.text.contains("further line")));
+    }
+
+    #[test]
+    fn the_records_outlast_a_run() {
+        let mut g = Game::new(3);
+        g.records.note_kill("slime");
+        g.records.add_page("lower-store");
+        g.restart();
+        assert_eq!((g.records.kills_of("slime"), g.records.has_page("lower-store")), (1, true));
+        g.restart_with(class::DEFAULT, Setup::default());
+        assert_eq!(g.records.kills_of("slime"), 1);
+        // They aren't part of a run's save: the file of their own holds them.
+        let saved = crate::save::from_json(&crate::save::to_json(&g)).expect("loads");
+        assert_eq!(saved.records.kills_of("slime"), 0);
+    }
+
+    /// The first level at or below `depth` that has a torn page in it, over a few seeds.
+    fn level_with_page(records: &Records) -> Option<Game> {
+        (1..40u64).find_map(|seed| {
+            let mut g = Game::new(seed);
+            g.records = records.clone();
+            while g.depth < map::LAST_CRYPT {
+                g.descend();
+                if g.items.iter().any(|it| it.kind == ItemKind::Page) {
+                    return Some(g);
+                }
+            }
+            None
+        })
+    }
+
+    #[test]
+    fn a_torn_page_waits_in_the_middle_of_a_shrine() {
+        let g = level_with_page(&Records::default()).expect("some crypt level holds a page");
+        let at = g.items.iter().find(|it| it.kind == ItemKind::Page).expect("a page").pos;
+        let shrines = g.map.shrine_rooms();
+        assert!(shrines.iter().any(|&(min, size)| min + size / 2 == at), "{at} is in no shrine's middle");
+        assert!(g.depth <= map::LAST_CRYPT);
+    }
+
+    #[test]
+    fn picking_up_a_page_copies_it_into_the_records_once() {
+        let mut g = level_with_page(&Records::default()).expect("a page");
+        let at = g.items.iter().find(|it| it.kind == ItemKind::Page).expect("a page").pos;
+        let depth = g.depth;
+        g.actors[0].pos = at;
+        g.on_player_moved();
+        assert_eq!(g.records.pages.len(), 1);
+        assert!(!g.items.iter().any(|it| it.pos == at && it.kind == ItemKind::Page), "the page is taken");
+        assert!(g.messages.last().is_some_and(|m| m.text.contains("Edric's records")));
+        let first: Vec<_> = g.records.pages.iter().cloned().collect();
+        // Another page found on the same depth is a different one.
+        g.items.push(Item { kind: ItemKind::Page, pos: at });
+        g.on_player_moved();
+        assert_eq!(g.records.pages.len(), 2, "depth {depth} gave a second page");
+        assert!(first.iter().all(|id| g.records.has_page(id)));
+    }
+
+    #[test]
+    fn a_page_found_after_all_are_found_is_faded() {
+        let mut all = Records::default();
+        for p in lore::TORN_PAGES {
+            all.add_page(p.id);
+        }
+        all.take_dirty();
+        let mut g = Game::new(5);
+        g.records = all;
+        g.items.push(Item { kind: ItemKind::Page, pos: g.actors[0].pos });
+        g.on_player_moved();
+        assert!(g.messages.last().is_some_and(|m| m.text.contains("faded")));
+        assert!(!g.records.take_dirty(), "and nothing is written");
+    }
+
+    #[test]
+    fn a_daily_descent_holds_the_same_pages_for_everyone() {
+        let day = Setup { daily: Some(20_731), vows: vec![] };
+        let mut a = Game::new(1);
+        a.restart_with(class::DEFAULT, day.clone());
+        let mut b = Game::new(2);
+        b.restart_with(class::DEFAULT, day);
+        // One of them has found every page already.
+        for p in lore::TORN_PAGES {
+            b.records.add_page(p.id);
+        }
+        let pages = |g: &Game| -> Vec<IVec2> {
+            g.items.iter().filter(|it| it.kind == ItemKind::Page).map(|it| it.pos).collect()
+        };
+        let mut found = 0;
+        for _ in 0..map::LAST_CRYPT {
+            a.descend();
+            b.descend();
+            assert_eq!(pages(&a), pages(&b), "depth {} differs", a.depth);
+            found += pages(&a).len();
+        }
+        assert!(found > 0, "that day's crypts hold a page somewhere");
+    }
+
+    #[test]
+    fn laying_pages_leaves_the_levels_as_they_were() {
+        // The page rolls its own dice, so monsters and loot come out the same without it.
+        let mut with = Game::new(9);
+        with.descend();
+        let mut without = Game::new(9);
+        without.records = {
+            let mut r = Records::default();
+            for p in lore::TORN_PAGES {
+                r.add_page(p.id);
+            }
+            r
+        };
+        without.descend();
+        let seen = |g: &Game| {
+            let mut v: Vec<_> = g.actors.iter().map(|a| (a.pos.x, a.pos.y)).collect();
+            v.extend(g.items.iter().filter(|it| it.kind != ItemKind::Page).map(|it| (it.pos.x, it.pos.y)));
+            v
+        };
+        assert_eq!(seen(&with), seen(&without));
     }
 
     fn raised(g: &Game, e: Event) -> bool {
