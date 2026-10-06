@@ -217,6 +217,7 @@ pub fn draw(g: &Game, tiles: &Tileset, settings: &Settings, post: &mut Post, tit
     draw_hud(g, tiles, titled);
     draw_boss_bar(g);
     draw_banner(g, tiles);
+    draw_toast(g);
     if settings.minimap {
         draw_minimap(g);
     }
@@ -1391,6 +1392,47 @@ fn draw_banner(g: &Game, tiles: &Tileset) {
         let dim = measure_text(line, None, size as u16, 1.0);
         y += if i == 0 { size * 0.8 } else { body_size + gap };
         shadow_text(line, ((w - dim.width) * 0.5).round(), y.round(), size, color);
+    }
+}
+
+/// How long a hint or feat stays up, in seconds, including its fades.
+const TOAST_SECS: f32 = 6.0;
+
+/// A hint or a feat just earned, on a dark pill at the top of the screen between
+/// the stats panel and the minimap.
+fn draw_toast(g: &Game) {
+    let Some(toast) = &g.toast else { return };
+    let t = g.time - toast.at;
+    let fade = (t / 0.3).min((TOAST_SECS - t) / 1.0).clamp(0.0, 1.0);
+    if fade <= 0.0 {
+        return;
+    }
+    let w = screen_width();
+    let size = 20.0;
+    let max_w = (w - 2.0 * 330.0).clamp(280.0, 640.0);
+    let lines = crate::menu::wrap(&toast.text, max_w, size);
+    let title_h = if toast.title.is_some() { 22.0 } else { 0.0 };
+    let (pad, line_h) = (12.0, size * 1.3);
+    let width = lines.iter().map(|l| measure_text(l, None, size as u16, 1.0).width).fold(0.0, f32::max);
+    let width = width.max(toast.title.map_or(0.0, |t| measure_text(t, None, 16, 1.0).width));
+    let height = title_h + lines.len() as f32 * line_h + pad * 2.0 - 4.0;
+    let (x, y) = (((w - width) * 0.5 - pad).round(), 14.0);
+    draw_rectangle(x, y, width + pad * 2.0, height, Color::new(0.04, 0.03, 0.06, 0.82 * fade));
+    let gold = Color::new(0.93, 0.76, 0.45, fade);
+    draw_rectangle_lines(x, y, width + pad * 2.0, height, 1.0, Color::new(0.93, 0.76, 0.45, 0.4 * fade));
+    let mut base = y + pad;
+    if let Some(title) = toast.title {
+        let tw = measure_text(title, None, 16, 1.0).width;
+        base += 14.0;
+        shadow_text(title, ((w - tw) * 0.5).round(), base.round(), 16.0, gold);
+        base += 8.0;
+    }
+    let color =
+        if toast.title.is_some() { Color::new(1.0, 0.95, 0.85, fade) } else { Color::new(0.85, 0.9, 0.95, fade) };
+    for line in &lines {
+        let tw = measure_text(line, None, size as u16, 1.0).width;
+        base += line_h;
+        shadow_text(line, ((w - tw) * 0.5).round(), (base - 6.0).round(), size, color);
     }
 }
 

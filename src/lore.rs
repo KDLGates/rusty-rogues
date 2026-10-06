@@ -1,6 +1,8 @@
 //! Player-facing prose: the setting, the tutorial, the control legend, and the
 //! signs painted into the darkness at the start of each level.
 
+use crate::notebook::{Feat, Hint};
+
 /// The game's name, shown as the menu title and window title.
 pub const GAME_NAME: &str = "Rusty Rogues";
 
@@ -109,3 +111,53 @@ pub fn level_sign(depth: i32, theme: &str) -> Vec<String> {
     };
     vec![format!("DEPTH {depth}: THE {}", theme.to_uppercase()), hint[0].into(), hint[1].into()]
 }
+
+/// The one-line tip shown the first time its moment comes up (see `notebook::Hint`).
+pub fn hint_text(hint: Hint) -> &'static str {
+    match hint {
+        Hint::WindUp => "Step aside when it draws back. A blow that finds no one leaves it open.",
+        Hint::Opening => "A missed blow leaves it open. Strike now and it is driven back.",
+        Hint::Chain => "Step off the line before the chain lands, or it drags you to the Warden's feet.",
+        Hint::Water => "Shallow water slows anyone who wades through it, foes as well as you.",
+        Hint::Door => "A shut door takes a moment to heave open, and whatever hunts you will open it too.",
+        Hint::Closet => "A pack lay waiting in that chamber, sitting on a little gold.",
+        Hint::Faint => "Press Q to drink a potion, but you can't move or fight while you drink.",
+    }
+}
+
+/// A feat's name and what it asks (see `notebook::Feat`).
+pub fn feat_text(feat: Feat) -> (&'static str, &'static str) {
+    match feat {
+        Feat::PlainCloth => ("Plain Cloth", "Ring the great bell without ever buying armour."),
+        Feat::CleanDoorway => ("Clean Doorway", "Clear a monster closet without being struck."),
+        Feat::DryDescent => ("Dry Descent", "Reach depth 10 without drinking a potion."),
+    }
+}
+
+/// The feat banner's second line.
+pub const FEAT_EARNED: &str = "Feat earned";
+
+/// What the journal gives as the objective, by how far the story has got:
+/// a short line, then a sentence on where to go.
+pub const OBJECTIVE_DESCEND: [&str; 2] = [
+    "Find what the Warden keeps",
+    "The wardens' records say the Warden keeps the door. Take the abbey stair down through the crypts.",
+];
+pub const OBJECTIVE_WARDEN: [&str; 2] = [
+    "Lay the Warden to rest",
+    "It holds the stair down at depth 5, in the one wide hall of the Ossuary, and will not let you pass.",
+];
+pub const OBJECTIVE_CLAPPER: [&str; 2] =
+    ["Take up the bell's clapper", "It fell from the Warden's robes, where the body crumbled to dust."];
+pub const OBJECTIVE_RING_BELOW: [&str; 2] = [
+    "Ring the great bell",
+    "You carry the clapper. Climb back to Hollowmere, then up the bell tower west of the abbey ruin.",
+];
+pub const OBJECTIVE_RING: [&str; 2] =
+    ["Ring the great bell", "You carry the clapper. Climb the bell tower west of the abbey ruin and pull the rope."];
+pub const OBJECTIVE_DEEPER: [&str; 2] =
+    ["Go deeper", "The bell has rung, but the Underkeep is still below. See how deep you can go."];
+
+/// What the lamplighter wields and wears before buying any gear.
+pub const KIT_WEAPON: &str = "Lamp-hook";
+pub const KIT_ARMOR: &str = "Work Clothes";
