@@ -13,7 +13,7 @@ use crate::tileset as ts;
 use crate::townsfolk::{self, Choice, Goto, Milestone, Passerby, Progress, Slot, Townsperson};
 use macroquad::prelude::*;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, VecDeque};
 
 pub const FOV_RADIUS: i32 = 9;
 /// Sight radius in town, which is lit by lanterns and windows.
@@ -105,6 +105,31 @@ pub const CLEAVE_WINDUP: f32 = 0.4;
 const CLEAVE_COOLDOWN: f32 = 4.0;
 /// A cleave hits half again as hard as a normal blow (3 / 2), and throws the player back a pace.
 const CLEAVE_DAMAGE: (i32, i32) = (3, 2);
+
+/// The eel's shock: it charges for this long, the whole telegraphed area lit, then
+/// discharges through the water. A wader from the middle of a small lake can get out
+/// in the time (a step in water takes 0.23 s).
+pub const SHOCK_WINDUP: f32 = 1.0;
+/// Seconds between one shock and the next charge.
+const SHOCK_COOLDOWN: f32 = 5.0;
+/// How far from the eel a shock reaches through a big lake, in tiles.
+const SHOCK_RADIUS: i32 = 4;
+/// A lake of this many tiles or fewer is shocked from end to end.
+const SMALL_LAKE: usize = 30;
+/// A shock hits half again as hard as a bite (3 / 2), and stuns for a moment.
+const SHOCK_DAMAGE: (i32, i32) = (3, 2);
+const SHOCK_STAGGER: f32 = 0.35;
+/// A submerged eel breaks the surface when the player comes this close.
+const EEL_SURFACE_RANGE: i32 = 2;
+/// Lakes smaller than this are too shallow to hold an eel.
+const EEL_MIN_LAKE: usize = 12;
+/// A very big lake holds another eel for every this many tiles, up to three in all.
+const EEL_LAKE_TILES: usize = 90;
+/// Caves down to this depth are "the caverns", where nearly every lake has an eel.
+const EEL_CAVERNS_END: i32 = 8;
+/// The chance a lake holds an eel in the caverns, and (uncommonly) beyond them.
+const EEL_CHANCE_CAVERNS: f32 = 0.85;
+const EEL_CHANCE_DEEP: f32 = 0.2;
 /// The Warden's fall, in seconds from the killing blow: it reels until
 /// `FALL_TOPPLE`, topples until it hits the floor at `FALL_DROP` (when the
 /// clapper falls from its robes), and is gone at `FALL_END`.
@@ -160,6 +185,9 @@ pub enum Kind {
     Skeleton,
     Gloamwing,
     Cragback,
+    /// Lives in cavern lakes and never leaves the water. Never spawned at random:
+    /// see `Game::populate`.
+    Eel,
     /// The boss of the deep crypt. Never spawned at random: see `Game::populate`.
     Warden,
 }
@@ -195,6 +223,7 @@ impl Kind {
             Kind::Skeleton => Stats { name: "skeleton", sprite: ts::SKELETON, hp: 15, atk: (3, 6), move_delay: 0.36, attack_delay: 0.9, windup: 0.38, sight: 9, xp: 5, min_depth: 3, weight: 3 },
             Kind::Gloamwing => Stats { name: "gloamwing", sprite: ts::GLOAMWING, hp: 12, atk: (3, 6), move_delay: 0.15, attack_delay: 0.8, windup: 0.2, sight: 10, xp: 6, min_depth: 6, weight: 3 },
             Kind::Cragback => Stats { name: "cragback", sprite: ts::CRAGBACK, hp: 28, atk: (5, 9), move_delay: 0.5, attack_delay: 1.2, windup: 0.5, sight: 6, xp: 10, min_depth: 8, weight: 2 },
+            Kind::Eel => Stats { name: "eel", sprite: ts::EEL, hp: 18, atk: (3, 6), move_delay: 0.2, attack_delay: 0.9, windup: 0.3, sight: 9, xp: 8, min_depth: 6, weight: 0 },
             Kind::Warden => Stats { name: "Warden", sprite: ts::WARDEN, hp: 160, atk: (7, 13), move_delay: 0.42, attack_delay: 1.0, windup: 0.55, sight: 10, xp: 40, min_depth: i32::MAX, weight: 0 },
         };
         s
@@ -220,6 +249,21 @@ impl Kind {
         self == Kind::Warden
     }
 
+    /// Never leaves the water, and swims without wading's slowdown.
+    fn swims(self) -> bool {
+        self == Kind::Eel
+    }
+
+    /// Leaves marks on the floor where it dies (an eel dies in the water).
+    fn leaves_remains(self) -> bool {
+        !matches!(self, Kind::Eel | Kind::Player)
+    }
+
+    /// Charges the water it swims in and shocks everything wading there.
+    fn shocks(self) -> bool {
+        self == Kind::Eel
+    }
+
     /// Darts back out of reach after each bite, so it has to be caught as it comes in.
     fn flits(self) -> bool {
         self == Kind::Gloamwing
@@ -232,6 +276,7 @@ impl Kind {
             Kind::Skeleton => Sfx::SkeletonDeath,
             Kind::Gloamwing => Sfx::GloamwingDeath,
             Kind::Cragback => Sfx::CragbackDeath,
+            Kind::Eel => Sfx::EelDeath,
             Kind::Warden => Sfx::WardenDeath,
             Kind::Rat | Kind::Player => Sfx::RatDeath,
         }
@@ -242,6 +287,7 @@ impl Kind {
             Kind::Slime => Color::from_rgba(100, 200, 90, 255),
             Kind::Skeleton | Kind::Warden => Color::from_rgba(230, 230, 220, 255),
             Kind::Cragback => Color::from_rgba(120, 112, 96, 255),
+            Kind::Eel => Color::from_rgba(90, 170, 190, 255),
             _ => Color::from_rgba(190, 30, 40, 255),
         }
     }
@@ -262,6 +308,9 @@ pub struct Actor {
     pub alert: bool,
     /// Lies in wait in a monster closet, not wandering, until roused.
     lurking: bool,
+    /// An eel that has not yet broken the surface: unseen and unattackable as it
+    /// patrols its lake, until the player comes close.
+    pub submerged: bool,
     /// Walks a round of the level's halls instead of wandering, opening doors
     /// and shutting them behind it, and grows wary at doors left open.
     pub patrol: bool,
@@ -297,6 +346,12 @@ pub struct Actor {
     pub cleave_arc: Vec<IVec2>,
     /// Seconds until the next cleave.
     cleave_ready: f32,
+    /// Remaining charge of an eel's shock, which discharges through `shock_area`
+    /// (every tile of water it reaches) when it runs out. Leaving the area dodges it.
+    pub shock: f32,
+    pub shock_area: Vec<IVec2>,
+    /// Seconds until the next shock can be charged.
+    shock_ready: f32,
     /// Speed of the current step in tiles per second, so `draw` glides at the
     /// same pace the step takes.
     step_speed: f32,
@@ -321,6 +376,7 @@ impl Actor {
             alive: true,
             alert: false,
             lurking: false,
+            submerged: kind == Kind::Eel,
             patrol: false,
             route: Vec::new(),
             lost: 0.0,
@@ -337,6 +393,9 @@ impl Actor {
             cleave: 0.0,
             cleave_arc: Vec::new(),
             cleave_ready: 1.5,
+            shock: 0.0,
+            shock_area: Vec::new(),
+            shock_ready: 1.0,
             step_speed: 1.0 / s.move_delay,
             stride: 0.0,
         }
@@ -1217,6 +1276,8 @@ impl Game {
             a.chain_path.clear();
             a.cleave = 0.0;
             a.cleave_arc.clear();
+            a.shock = 0.0;
+            a.shock_area.clear();
             a.exposed = 0.0;
             a.cooldown = a.cooldown.max(0.5);
         }
@@ -1330,6 +1391,34 @@ impl Game {
             player.draw = p.as_vec2();
             self.camera = p.as_vec2();
             self.refresh_view();
+        }
+    }
+
+    /// Dev flag `--lake`: descend to the first level with an eel, and stand on the
+    /// shore a few paces from it. With `shock`, wade out instead and hold the
+    /// moment the eel is half way through charging a shock.
+    pub fn meet_eel(&mut self, shock: bool) {
+        while !self.actors.iter().any(|a| a.kind == Kind::Eel) && self.depth < 12 {
+            self.descend();
+        }
+        let Some(e) = self.actors.iter().position(|a| a.kind == Kind::Eel) else { return };
+        let eel = self.actors[e].pos;
+        let body = self.map.water_body(eel);
+        let spot = if shock {
+            let wade = body.iter().copied().filter(|&p| (p - eel).abs().max_element() >= 2);
+            wade.min_by_key(|&p| (p - eel).length_squared())
+        } else {
+            let shore = |p: IVec2| self.map.tile(p) == Tile::Floor || self.map.tile(p) == Tile::Grass;
+            let ring = (0..self.map.tiles.len()).map(|i| self.map.pos(i)).filter(|&p| shore(p));
+            ring.filter(|&p| (p - eel).abs().max_element() >= 4).min_by_key(|&p| (p - eel).length_squared())
+        };
+        let Some(at) = spot else { return };
+        self.arrive(at);
+        if shock {
+            self.surface(e);
+            self.actors[e].shock_ready = 0.0;
+            self.charge_shock(e);
+            self.actors[e].shock = SHOCK_WINDUP * 0.55;
         }
     }
 
@@ -1485,6 +1574,7 @@ impl Game {
                 self.actors.push(a);
             }
         }
+        self.populate_lakes(&dist);
         for _ in 0..self.rng.range(1, 4) {
             if !self.rng.chance(POTION_RATE) {
                 continue;
@@ -1497,6 +1587,36 @@ impl Game {
             if let Some(pos) = self.free_tile(&dist, 3) {
                 let amount = self.rng.range(1, 6) + self.depth * 2;
                 self.items.push(Item { kind: ItemKind::Gold(amount), pos });
+            }
+        }
+    }
+
+    /// Sets eels in the lakes below the crypts: nearly every lake in the caverns
+    /// that is big enough, and uncommonly any deeper. A very big lake can hold more
+    /// than one. None starts within a few steps of where the player arrives.
+    fn populate_lakes(&mut self, dist: &[i32]) {
+        if self.depth <= map::LAST_CRYPT {
+            return;
+        }
+        let chance = if self.depth <= EEL_CAVERNS_END { EEL_CHANCE_CAVERNS } else { EEL_CHANCE_DEEP };
+        for body in self.map.water_bodies() {
+            if body.len() < EEL_MIN_LAKE {
+                continue;
+            }
+            for _ in 0..1 + (body.len() / EEL_LAKE_TILES).min(2) {
+                if !self.rng.chance(chance) {
+                    continue;
+                }
+                let spots: Vec<IVec2> = body
+                    .iter()
+                    .copied()
+                    .filter(|&p| dist[self.map.idx(p)] >= 6 && self.occupant(p).is_none())
+                    .collect();
+                if spots.is_empty() {
+                    continue;
+                }
+                let at = spots[self.rng.range(0, spots.len() as i32) as usize];
+                self.actors.push(Actor::new(Kind::Eel, at, self.depth));
             }
         }
     }
@@ -2078,7 +2198,8 @@ impl Game {
             }
             Some(_) => false,
             None => {
-                let slow = if self.map.tile(to) == Tile::Water { WATER_SLOWDOWN } else { 1.0 };
+                let wading = self.map.tile(to) == Tile::Water && !self.actors[i].kind.swims();
+                let slow = if wading { WATER_SLOWDOWN } else { 1.0 };
                 // Diagonal steps cover sqrt(2) tiles, so they take that much longer:
                 // moving diagonally is never faster than moving straight.
                 let length = d.as_vec2().length();
@@ -2240,6 +2361,7 @@ impl Game {
             || !self.map.can_step(from, d)
             || self.occupant(to).is_some()
             || self.npc_at(to).is_some()
+            || (self.actors[t].kind.swims() && self.map.tile(to) != Tile::Water)
         {
             return;
         }
@@ -2247,6 +2369,8 @@ impl Game {
         a.pos = to;
         a.step_speed = KNOCKBACK_SPEED;
         a.windup = 0.0;
+        a.shock = 0.0;
+        a.shock_area.clear();
         a.cooldown = a.cooldown.max(KNOCKBACK_STAGGER);
         a.exposed = 0.0;
     }
@@ -2271,9 +2395,11 @@ impl Game {
         if kind != Kind::Warden {
             self.ghosts.push(Ghost { kind, draw: at, flip: self.actors[t].flip, life: GHOST_LIFE });
         }
-        self.remains.push(Remains { kind, pos });
-        if self.remains.len() > REMAINS_MAX {
-            self.remains.remove(0);
+        if kind.leaves_remains() {
+            self.remains.push(Remains { kind, pos });
+            if self.remains.len() > REMAINS_MAX {
+                self.remains.remove(0);
+            }
         }
 
         let roll = self.rng.f32();
@@ -2415,6 +2541,10 @@ impl Game {
             if !self.actors[i].alive {
                 continue;
             }
+            if self.actors[i].submerged {
+                self.eel_lurk(i, dt);
+                continue;
+            }
             let stats = self.actors[i].kind.stats();
             let pos = self.actors[i].pos;
             let to_player = ppos - pos;
@@ -2424,6 +2554,7 @@ impl Game {
             a.cooldown -= dt;
             a.chain_ready -= dt;
             a.cleave_ready -= dt;
+            a.shock_ready -= dt;
             let noticed = sees && !a.alert;
             if sees {
                 a.alert = true;
@@ -2463,6 +2594,16 @@ impl Game {
                 }
                 continue;
             }
+            if self.actors[i].shock > 0.0 {
+                self.actors[i].shock -= dt;
+                if self.actors[i].shock <= 0.0 {
+                    self.discharge(i);
+                }
+                continue;
+            }
+            if alert && sees && self.actors[i].kind.shocks() && self.actors[i].exposed <= 0.0 && self.charge_shock(i) {
+                continue;
+            }
             // Next to the player: wind up a blow at their tile rather than striking
             // at once, so they get a moment to step out of the way. The wind-up
             // starts as recovery runs out, so the blow lands when it would have.
@@ -2492,12 +2633,22 @@ impl Game {
                 if sees && self.actors[i].kind.casts_chain() && self.cast_chain(i) {
                     continue;
                 }
+                if self.actors[i].kind.swims() {
+                    if !self.swim_toward(i, ppos) {
+                        self.actors[i].cooldown = 0.2; // At the nearest water, or blocked.
+                    }
+                    continue;
+                }
                 if let Some(step) = self.flow_step(pos)
                     && self.try_act(i, step)
                 {
                     continue;
                 }
                 self.actors[i].cooldown = 0.2; // Blocked; try again shortly.
+            } else if self.actors[i].kind.swims() {
+                // Lost the trail: slip back under and patrol again.
+                self.actors[i].submerged = true;
+                self.actors[i].cooldown = 0.3;
             } else if self.actors[i].patrol {
                 self.patrol(i);
             } else {
@@ -2511,6 +2662,168 @@ impl Game {
                 self.actors[i].cooldown = stats.move_delay + 0.4 + self.rng.f32() * 1.6;
             }
         }
+    }
+
+    // ---------------------------------------------------------------- eels
+
+    /// A submerged eel patrols its lake unseen. While the player is at the water's
+    /// edge or in it, it stalks them under the surface, then bursts out when they
+    /// come within `EEL_SURFACE_RANGE`.
+    fn eel_lurk(&mut self, i: usize, dt: f32) {
+        let ppos = self.actors[0].pos;
+        let a = &mut self.actors[i];
+        a.cooldown -= dt;
+        a.shock_ready -= dt;
+        a.alert = false;
+        let pos = a.pos;
+        if (ppos - pos).abs().max_element() <= EEL_SURFACE_RANGE {
+            self.surface(i);
+            return;
+        }
+        if self.actors[i].cooldown > 0.0 {
+            return;
+        }
+        let stats = self.actors[i].kind.stats();
+        // Only worth tracing the lake when the player is anywhere near it.
+        let stalking = (ppos - pos).abs().max_element() <= FOV_RADIUS + 3
+            && self.map.water_body(pos).iter().any(|&t| (t - ppos).abs().max_element() <= 1);
+        let moved = stalking && self.swim_toward(i, ppos);
+        if !moved {
+            let dir = DIRS8[self.rng.range(0, 8) as usize];
+            if self.map.tile(pos + dir) == Tile::Water && self.rng.chance(0.7) {
+                self.try_act(i, dir);
+            }
+        }
+        if !stalking {
+            self.actors[i].cooldown += 0.3 + self.rng.f32() * 0.6;
+        } else if !moved {
+            self.actors[i].cooldown = stats.move_delay;
+        }
+    }
+
+    /// The eel bursts out of the water at the player's feet, with a moment's grace
+    /// before it strikes.
+    fn surface(&mut self, i: usize) {
+        let a = &mut self.actors[i];
+        a.submerged = false;
+        a.alert = true;
+        a.lost = 0.0;
+        a.cooldown = 0.4;
+        a.shock_ready = a.shock_ready.max(0.9);
+        let (at, pos) = (a.draw, a.pos);
+        self.float_text(at - vec2(0.0, 0.3), "!", YELLOW);
+        self.sound_at(Sfx::Splash, pos);
+        self.sound_at(Sfx::Alert, pos);
+        self.burst(at, Color::from_rgba(150, 200, 230, 255), 12);
+        self.log("Something surges up out of the water!", SKYBLUE);
+    }
+
+    /// Steps eel `i` one tile through the water toward `target`: to a tile next to
+    /// it if the lake reaches that far, otherwise to the nearest the lake gets.
+    /// Returns whether it moved.
+    fn swim_toward(&mut self, i: usize, target: IVec2) -> bool {
+        let start = self.actors[i].pos;
+        let gap = |p: IVec2| (p - target).abs().max_element();
+        if gap(start) <= 1 {
+            return false;
+        }
+        let mut parent = HashMap::from([(start, start)]);
+        let mut queue = VecDeque::from([start]);
+        let mut best = start;
+        while let Some(p) = queue.pop_front() {
+            for d in DIRS8 {
+                let n = p + d;
+                if self.map.tile(n) != Tile::Water
+                    || !self.map.can_step(p, d)
+                    || parent.contains_key(&n)
+                    || self.occupant(n).is_some()
+                {
+                    continue;
+                }
+                parent.insert(n, p);
+                if (n - target).as_vec2().length() < (best - target).as_vec2().length() {
+                    best = n;
+                }
+                if gap(n) <= 1 {
+                    best = n;
+                    queue.clear();
+                    break;
+                }
+                queue.push_back(n);
+            }
+        }
+        if best == start {
+            return false;
+        }
+        let mut at = best;
+        while parent[&at] != start {
+            at = parent[&at];
+        }
+        self.try_act(i, at - start)
+    }
+
+    /// The water an eel at `from` would shock: the whole lake if it's a small one,
+    /// otherwise the part within `SHOCK_RADIUS` tiles of the eel.
+    pub fn shock_area(&self, from: IVec2) -> Vec<IVec2> {
+        let mut body = self.map.water_body(from);
+        if body.len() > SMALL_LAKE {
+            body.retain(|&p| (p - from).abs().max_element() <= SHOCK_RADIUS);
+        }
+        body
+    }
+
+    /// Eel `i` starts charging a shock if the player is wading where it would
+    /// reach, and the shock is ready. The area is locked in as the charge begins.
+    fn charge_shock(&mut self, i: usize) -> bool {
+        if self.actors[i].shock_ready > 0.0 {
+            return false;
+        }
+        let area = self.shock_area(self.actors[i].pos);
+        if !area.contains(&self.actors[0].pos) {
+            return false;
+        }
+        let a = &mut self.actors[i];
+        a.shock = SHOCK_WINDUP;
+        a.shock_area = area;
+        a.shock_ready = SHOCK_COOLDOWN;
+        let at = a.pos;
+        self.sound_at(Sfx::EelCharge, at);
+        true
+    }
+
+    /// A charged shock discharges through its area. It hurts the player if they
+    /// are still wading in it; if they got out, it spends itself and leaves the eel
+    /// stunned and open.
+    fn discharge(&mut self, i: usize) {
+        let area = std::mem::take(&mut self.actors[i].shock_area);
+        self.actors[i].shock = 0.0;
+        let (from, ppos) = (self.actors[i].pos, self.actors[0].pos);
+        for &p in &area {
+            let at = p.as_vec2() + 0.5;
+            for _ in 0..2 {
+                let angle = self.rng.f32() * std::f32::consts::TAU;
+                let vel = vec2(angle.cos(), angle.sin()) * (1.0 + self.rng.f32() * 2.0);
+                self.particles.push(Particle::dot(at, vel, Color::new(0.7, 0.95, 1.0, 1.0), 0.3));
+            }
+        }
+        self.sound_at(Sfx::EelShock, from);
+        let stats = self.actors[i].kind.stats();
+        if !area.contains(&ppos) {
+            let a = &mut self.actors[i];
+            a.cooldown = stats.attack_delay + WHIFF_RECOVERY;
+            a.exposed = a.cooldown;
+            self.float_text(from.as_vec2(), "fizzle", LIGHTGRAY);
+            return;
+        }
+        self.attack_for(i, 0, SHOCK_DAMAGE);
+        self.actors[i].cooldown = stats.attack_delay;
+        self.shake = self.shake.max(0.35);
+        if self.dead {
+            return;
+        }
+        let p = &mut self.actors[0];
+        p.cooldown = p.cooldown.max(SHOCK_STAGGER);
+        self.log("The eel's shock jolts through the water!", RED);
     }
 
     /// A patroller looks for doors the lamplighter has left open within its
@@ -3000,6 +3313,11 @@ impl Game {
                 self.spray(at, 14, Bit::Dot, &grit, (2.5, 6.0), 0.55, 1.0, 6.0);
                 self.spray(at, 4, Bit::Blob, &grit, (1.0, 3.0), 0.6, 2.0, 6.0);
             }
+            Kind::Eel => {
+                let spray = [rgb(150, 206, 232, 255), rgb(210, 240, 250, 255), rgb(90, 150, 200, 255)];
+                self.spray(at, 10, Bit::Blob, &spray, (1.5, 4.0), 0.6, 2.0, 5.0);
+                self.spray(at, 6, Bit::Dot, &[rgb(190, 245, 255, 255)], (2.0, 5.0), 0.35, 1.0, 5.0);
+            }
             Kind::Player => {}
         }
     }
@@ -3475,6 +3793,15 @@ mod tests {
     }
 
     #[test]
+    fn an_eel_dies_in_a_splash_and_leaves_no_remains() {
+        let (mut g, _) = sparring(Kind::Eel, 1);
+        g.actors[1].submerged = false;
+        g.attack(0, 1);
+        assert!(g.particles.iter().any(|p| p.bit == Bit::Blob));
+        assert!(g.remains.is_empty());
+    }
+
+    #[test]
     fn remains_stay_with_the_level_and_the_save() {
         let (mut g, _) = sparring(Kind::Skeleton, 1);
         g.attack(0, 1);
@@ -3716,6 +4043,35 @@ mod tests {
         assert!(g.talk.is_none());
     }
 
+    /// Bram keeps to the gap in his bar, and walking in from the tavern door
+    /// reaches him without ever stepping through the furniture.
+    #[test]
+    fn the_tavern_keeper_can_be_reached_from_the_door() {
+        let mut g = Game::new(3);
+        let bram = g.npcs.iter().position(|n| n.person().name == "Bram").expect("a keeper in the tavern");
+        let home = g.npcs[bram].pos;
+        let door = ivec2(43, 23);
+        assert_eq!(g.map.tile(door), Tile::OpenDoor);
+        let dist = g.map.distances(door);
+        assert_ne!(dist[g.map.idx(home)], i32::MAX, "no way from the tavern door to the bar");
+        // Walk the shortest route, one step at a time, up to the keeper.
+        g.actors[0].pos = door;
+        for _ in 0..40 {
+            if g.talk.is_some() {
+                break;
+            }
+            let at = g.player().pos;
+            let step = map::DIRS8
+                .into_iter()
+                .filter(|&d| g.map.can_step(at, d) || at + d == home)
+                .min_by_key(|&d| (at + d).distance_squared(home))
+                .unwrap();
+            g.actors[0].cooldown = 0.0;
+            g.update(DT, &Input { dir: step, ..Default::default() });
+        }
+        assert_eq!(g.talk.as_ref().expect("the keeper speaks").person().name, "Bram");
+    }
+
     #[test]
     fn dialogue_changes_once_you_have_been_below() {
         let mut g = Game::new(3);
@@ -3793,6 +4149,223 @@ mod tests {
         assert!(six.contains(&Kind::Gloamwing) && !six.contains(&Kind::Cragback));
         let eight = seen(&mut g, 8);
         assert!(eight.contains(&Kind::Gloamwing) && eight.contains(&Kind::Cragback));
+    }
+
+    /// A cavern level with only the player, and a `w` x `h` lake in a clearing
+    /// carved out of the rock with three clear tiles all round. Returns the game
+    /// and the lake's top-left corner.
+    fn lake_level(w: i32, h: i32) -> (Game, IVec2) {
+        let mut g = Game::new(1);
+        g.enter_level(6, Arrival::Ladder);
+        g.actors.truncate(1);
+        g.items.clear();
+        let min = ivec2(20, 20);
+        for y in -3..h + 3 {
+            for x in -3..w + 3 {
+                let lake = (0..w).contains(&x) && (0..h).contains(&y);
+                g.map.set(min + ivec2(x, y), if lake { Tile::Water } else { Tile::Floor });
+            }
+        }
+        (g, min)
+    }
+
+    fn put_eel(g: &mut Game, at: IVec2) -> usize {
+        g.actors.push(Actor::new(Kind::Eel, at, 6));
+        g.actors.len() - 1
+    }
+
+    fn run(g: &mut Game, secs: f32, input: &Input) {
+        for _ in 0..(secs / DT) as i32 {
+            g.update(DT, input);
+        }
+    }
+
+    #[test]
+    fn eels_patrol_unseen_and_never_leave_the_water() {
+        let (mut g, min) = lake_level(5, 5);
+        let e = put_eel(&mut g, min + ivec2(2, 2));
+        assert!(g.actors[e].submerged);
+        // Three tiles off the lake: far enough that it has no reason to surface.
+        put_player(&mut g, min + ivec2(-3, 2));
+        let mut moved = false;
+        for _ in 0..(20.0 / DT) as i32 {
+            g.update(DT, &Input::default());
+            let a = &g.actors[e];
+            assert_eq!(g.map.tile(a.pos), Tile::Water, "the eel left the lake");
+            assert!(a.submerged, "the eel surfaced with the player well away");
+            moved |= a.pos != min + ivec2(2, 2);
+        }
+        assert!(moved, "a patrolling eel should swim about");
+    }
+
+    #[test]
+    fn an_eel_ambushes_you_as_you_wade_in() {
+        let (mut g, min) = lake_level(5, 5);
+        let e = put_eel(&mut g, min + ivec2(4, 2));
+        put_player(&mut g, min + ivec2(-1, 2));
+        // Step into the lake: the eel sweeps in from the far side and bursts out.
+        let east = Input { dir: ivec2(1, 0), ..Input::default() };
+        let mut surfaced = None;
+        for frame in 0..(4.0 / DT) as i32 {
+            g.update(DT, &east);
+            if !g.actors[e].submerged {
+                surfaced = Some(frame);
+                break;
+            }
+        }
+        assert!(surfaced.is_some(), "the eel should ambush a wader");
+        assert!(g.actors[e].alert);
+        assert!(g.messages.iter().any(|m| m.text.contains("surges")));
+        assert!(g.sounds.iter().any(|&(s, _)| s == Sfx::Splash));
+    }
+
+    #[test]
+    fn the_shock_lights_a_small_lake_end_to_end_and_the_player_can_get_out() {
+        let (mut g, min) = lake_level(5, 5);
+        let e = put_eel(&mut g, min + ivec2(0, 0));
+        g.actors[e].submerged = false;
+        g.actors[e].alert = true;
+        g.actors[e].shock_ready = 0.0;
+        g.actors[e].cooldown = 0.5;
+        let middle = min + ivec2(2, 2);
+        put_player(&mut g, middle);
+        run(&mut g, 0.2, &Input::default());
+        let a = &g.actors[e];
+        assert!(a.shock > 0.0, "the eel should start charging");
+        assert_eq!(a.shock_area.len(), 25, "a small lake is shocked in full");
+        assert!(a.shock_area.contains(&middle));
+        assert!(g.sounds.iter().any(|&(s, _)| s == Sfx::EelCharge));
+        // Wade straight out of the lake, west, in the time the charge allows.
+        let hp = g.actors[0].hp;
+        let west = Input { dir: ivec2(-1, 0), ..Input::default() };
+        run(&mut g, SHOCK_WINDUP, &west);
+        assert!(!g.map.tile(g.actors[0].pos).eq(&Tile::Water), "the player should have waded clear in a second");
+        run(&mut g, 0.3, &Input::default());
+        assert_eq!(g.actors[0].hp, hp, "a dodged shock shouldn't hurt");
+        assert!(g.actors[e].exposed > 0.0, "a shock that finds no one leaves the eel open");
+        assert!(g.sounds.iter().any(|&(s, _)| s == Sfx::EelShock));
+    }
+
+    #[test]
+    fn a_shock_hurts_and_stuns_whoever_stays_in_the_water() {
+        let (mut g, min) = lake_level(5, 5);
+        let e = put_eel(&mut g, min + ivec2(0, 0));
+        g.actors[e].submerged = false;
+        g.actors[e].alert = true;
+        g.actors[e].shock_ready = 0.0;
+        g.actors[e].cooldown = 0.5;
+        put_player(&mut g, min + ivec2(2, 2));
+        let hp = g.actors[0].hp;
+        run(&mut g, SHOCK_WINDUP + 0.1, &Input::default());
+        assert!(g.actors[0].hp < hp, "standing in the lake should cost health");
+        assert!(g.actors[0].cooldown > 0.0, "the shock should stagger you");
+        assert!(g.messages.iter().any(|m| m.text.contains("shock")));
+    }
+
+    #[test]
+    fn a_big_lake_is_shocked_only_around_the_eel() {
+        let (mut g, min) = lake_level(12, 12);
+        let e = put_eel(&mut g, min + ivec2(1, 1));
+        let area = g.shock_area(g.actors[e].pos);
+        assert!(!area.is_empty() && area.len() < 144);
+        assert!(area.iter().all(|&p| (p - g.actors[e].pos).abs().max_element() <= SHOCK_RADIUS));
+        // A wader far across the lake is out of reach, so the eel doesn't charge.
+        g.actors[e].submerged = false;
+        g.actors[e].alert = true;
+        g.actors[e].shock_ready = 0.0;
+        put_player(&mut g, min + ivec2(10, 10));
+        g.update(DT, &Input::default());
+        assert_eq!(g.actors[e].shock, 0.0);
+    }
+
+    #[test]
+    fn an_eel_bites_from_the_water_but_cannot_shock_the_shore() {
+        let (mut g, min) = lake_level(5, 5);
+        let e = put_eel(&mut g, min + ivec2(0, 2));
+        g.actors[e].submerged = false;
+        g.actors[e].alert = true;
+        g.actors[e].shock_ready = 0.0;
+        put_player(&mut g, min + ivec2(-1, 2));
+        let hp = g.actors[0].hp;
+        run(&mut g, 2.0, &Input::default());
+        assert_eq!(g.actors[e].shock, 0.0, "the shore is out of the shock's reach");
+        assert!(g.actors[0].hp < hp, "the eel should bite someone at the water's edge");
+        assert_eq!(g.map.tile(g.actors[e].pos), Tile::Water);
+    }
+
+    #[test]
+    fn eels_are_not_knocked_out_of_the_water() {
+        let (mut g, min) = lake_level(5, 5);
+        let e = put_eel(&mut g, min + ivec2(0, 2));
+        g.knock_back(e, ivec2(-1, 0));
+        assert_eq!(g.actors[e].pos, min + ivec2(0, 2));
+        g.knock_back(e, ivec2(1, 0));
+        assert_eq!(g.actors[e].pos, min + ivec2(1, 2));
+    }
+
+    #[test]
+    fn an_eel_that_loses_you_slips_back_under() {
+        let (mut g, min) = lake_level(5, 5);
+        let e = put_eel(&mut g, min + ivec2(2, 2));
+        g.actors[e].submerged = false;
+        g.actors[e].alert = true;
+        // Well beyond torchlight, so the eel can't see the player.
+        put_player(&mut g, min + ivec2(-14, 2));
+        run(&mut g, 4.0, &Input::default());
+        assert!(!g.actors[e].submerged, "it should keep the trail a few seconds");
+        run(&mut g, 3.0, &Input::default());
+        assert!(g.actors[e].submerged, "it should slip back under once the trail is lost");
+        assert!(!g.actors[e].alert);
+    }
+
+    #[test]
+    fn eels_and_a_charging_shock_survive_a_save() {
+        let (mut g, min) = lake_level(5, 5);
+        let lurker = put_eel(&mut g, min + ivec2(4, 0));
+        let charger = put_eel(&mut g, min + ivec2(0, 4));
+        g.actors[charger].submerged = false;
+        g.actors[charger].alert = true;
+        g.actors[charger].shock_ready = 0.0;
+        g.actors[charger].cooldown = 0.5;
+        put_player(&mut g, min + ivec2(1, 3));
+        run(&mut g, 0.3, &Input::default());
+        assert!(g.actors[charger].shock > 0.0 && g.actors[lurker].submerged);
+        let json = crate::save::to_json(&g);
+        let mut loaded = crate::save::from_json(&json).expect("loads");
+        assert_eq!(crate::save::to_json(&loaded), json);
+        assert!(loaded.actors[lurker].submerged);
+        assert_eq!(loaded.actors[charger].shock_area, g.actors[charger].shock_area);
+        // The loaded shock still lands.
+        let hp = loaded.actors[0].hp;
+        run(&mut loaded, SHOCK_WINDUP, &Input::default());
+        assert!(loaded.actors[0].hp < hp, "a shock charging when the run was saved should still land");
+    }
+
+    #[test]
+    fn eels_fill_the_caverns_and_are_uncommon_below() {
+        let share = |depths: std::ops::RangeInclusive<i32>| {
+            let (mut lakes, mut eels) = (0, 0);
+            for seed in 0..40 {
+                for depth in depths.clone() {
+                    let mut g = Game::new(seed);
+                    g.enter_level(depth, Arrival::Ladder);
+                    let big = g.map.water_bodies().into_iter().filter(|b| b.len() >= EEL_MIN_LAKE).count();
+                    lakes += big;
+                    for a in g.actors.iter().filter(|a| a.kind == Kind::Eel) {
+                        assert_eq!(g.map.tile(a.pos), Tile::Water, "an eel spawned on dry land");
+                        assert!(a.submerged, "an eel should start out of sight");
+                        eels += 1;
+                    }
+                }
+            }
+            eels as f32 / lakes.max(1) as f32
+        };
+        let caverns = share(6..=8);
+        let deep = share(9..=12);
+        println!("eels per big lake: caverns {caverns:.2}, deeper {deep:.2}");
+        assert!(caverns > 0.6, "most big lakes in the caverns should hold an eel ({caverns:.2})");
+        assert!(deep > 0.0 && deep < 0.4, "eels should be uncommon below the caverns ({deep:.2})");
+        assert_eq!(share(1..=5), 0.0, "no eels in the crypts");
     }
 
     #[test]

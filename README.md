@@ -5,9 +5,12 @@
 A small real-time roguelike prototype built on [macroquad](https://macroquad.rs).
 
 - **Real-time, grid-based**: every creature acts on its own cooldown; nothing waits for your turn.
-- **Hollowmere**: the starting town, with five townsfolk whose dialogue changes as you
+- **Hollowmere**: the starting town, with six townsfolk whose dialogue changes as you
   progress (they keep to their spots, so they're easy to find), passers-by and Pell's sheep
-  going about their business, and Mara's shop with tiered weapons and armor (15% off once the Warden falls). The ruined abbey's stair leads
+  going about their business, and Mara's shop with tiered weapons and armor (15% off once the Warden falls).
+  The buildings have furnished interiors: shelves and a counter in the shop, a hearth, tables and a bar
+  with Bram behind it in the tavern, The Hollow Mere, beds and hearths in the homes, and pews and an altar
+  in the abbey's nave. Furniture is made of voxels and stops you walking through it. The ruined abbey's stair leads
   down. On every dungeon level a ladder climbs to the level above, and a rope beside it
   climbs straight back to town.
 - **Generated levels**: rooms-and-corridors crypts down to depth 5 (corridors join or cross
@@ -42,6 +45,12 @@ A small real-time roguelike prototype built on [macroquad](https://macroquad.rs)
   of it; step out of the reddened tiles to dodge either. Lay it to rest to go deeper and recover
   the clapper of the abbey's silent bell, then climb the town's bell tower and ring the great
   bell in its belfry, high over the village, for the run's ending beat.
+- **Electric eels**: nearly every lake in the caverns (depths 6-8) hides one, and about one lake
+  in five deeper down. It patrols unseen under the water, stalks you along the shore and bursts out
+  when you wade in or come close. It bites anyone at the water's edge, and every few seconds
+  charges a shock: the water lights up for a second, then the whole of a small lake (or the stretch
+  of a big one around the eel) jolts anyone still wading in it. Get out of the lit water in time and
+  the shock fizzles, leaving the eel open to a blow. Dry ground is never shocked.
 - **A calling for each run**: New Run opens a class screen with an overview of the class and
   what it starts with. The lamplighter, a generalist, is the only one for now.
 - **Runs carry over**: the game opens on a title screen. Esc → Save & Quit (or just closing
@@ -74,7 +83,7 @@ of the per-user data directory), `--depth <n>` (start n levels down),
 `--flat` (start with the tilt-shift lens off), `--export-tileset`, and for development,
 `--screenshot <file.png>` (render briefly, save a frame, exit), `--warden` (stand in the Warden's
 hall), `--fall <secs>` (lay the Warden to rest and hold the frame that many seconds into its fall;
-add `--take` to then pick up the clapper), `--closet` (stand in the mouth of the first monster closet below), `--at <x>,<y>` (stand
+add `--take` to then pick up the clapper), `--closet` (stand in the mouth of the first monster closet below), `--lake` (stand by the first lake with an eel; add `--shock` to wade in and hold the eel half way through a charge), `--at <x>,<y>` (stand
 on that tile), `--belfry` (climb the bell tower), `--menu <title|resume|class|main|help|controls|options|dev>` (`title` as at launch, `resume` with the
 run suspended beneath it, `class` for the class screen), `--die` (end the run where it stands), `--dying <secs>` (hold
 the death scene that long), `--clash <kind>:<stage>` (a monster beside you at a stage of a fight: hit, kill, windup,
