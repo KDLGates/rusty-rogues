@@ -1,5 +1,8 @@
 //! Small deterministic RNG (SplitMix64) so levels are reproducible from a seed.
 
+use serde::{Deserialize, Serialize};
+
+#[derive(Serialize, Deserialize)]
 pub struct Rng {
     state: u64,
 }

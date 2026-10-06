@@ -1,4 +1,5 @@
 mod audio;
+mod class;
 mod fov;
 mod game;
 mod lore;
@@ -7,6 +8,7 @@ mod menu;
 mod post;
 mod render;
 mod rng;
+mod save;
 mod sound_file;
 mod sounds;
 mod talk;
@@ -33,6 +35,13 @@ fn arg_value(flag: &str) -> Option<String> {
     args.iter().position(|a| a == flag).and_then(|i| args.get(i + 1).cloned())
 }
 
+/// Flags that set up a particular scene. They start straight in a new run rather
+/// than at the title screen with any saved run.
+const SCENE_FLAGS: [&str; 12] = [
+    "--depth", "--warden", "--fall", "--closet", "--lake", "--shock", "--at", "--belfry", "--talk", "--shop", "--menu",
+    "--die",
+];
+
 fn save_screenshot(path: &str) {
     let mut img = get_screen_data();
     // The framebuffer's alpha isn't meaningful; make the PNG fully opaque.
@@ -58,6 +67,15 @@ async fn main() {
         .unwrap_or_else(|| SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(1));
     println!("seed: {seed}");
     let mut game = game::Game::new(seed);
+    // `--screenshot <path>`: render for a moment, save a frame, and exit. It never
+    // writes or deletes a save, and loads one only if `--save` names it.
+    let auto_shot = arg_value("--screenshot");
+    // `--save <path>`: keep the run there instead of the per-user data directory.
+    let save_path = arg_value("--save");
+    let scene =
+        SCENE_FLAGS.iter().any(|f| std::env::args().any(|a| a == *f)) || (auto_shot.is_some() && save_path.is_none());
+    let saves = save::SaveFile::new(save_path);
+    let can_save = auto_shot.is_none();
     // `--depth <n>`: start n levels below town, handy for checking the generators.
     let depth: i32 = arg_value("--depth").and_then(|s| s.parse().ok()).unwrap_or(0);
     for _ in 0..depth {
@@ -88,11 +106,22 @@ async fn main() {
     if std::env::args().any(|a| a == "--closet") {
         game.peek_into_closet();
     }
+    // `--door`: stand in front of the first shut door below.
+    if std::env::args().any(|a| a == "--door") {
+        game.peek_at_door();
+    }
     // `--at <x>,<y>`: stand on that tile instead, e.g. by the shop at 11,20.
     if let Some((x, y)) = arg_value("--at").as_deref().and_then(|s| s.split_once(','))
         && let (Ok(x), Ok(y)) = (x.parse(), y.parse())
     {
         game.arrive(macroquad::prelude::ivec2(x, y));
+    }
+    // `--lake`: stand by the first lake with an eel, time stopped. `--shock` wades
+    // out and holds the eel half way through charging its shock.
+    let shock_shot = std::env::args().any(|a| a == "--shock");
+    let lake_shot = shock_shot || std::env::args().any(|a| a == "--lake");
+    if lake_shot {
+        game.meet_eel(shock_shot);
     }
     // `--belfry`: climb the bell tower into the belfry.
     if std::env::args().any(|a| a == "--belfry") {
@@ -108,23 +137,76 @@ async fn main() {
     // `--flat`: start with the miniature lens off.
     let mut settings = menu::Settings { tilt_shift: !std::env::args().any(|a| a == "--flat"), ..Default::default() };
     let mut post = post::Post::new();
-    let mut menu = menu::Menu::new();
-    // `--menu <page>`: open the menu at a page (main, help, controls, options).
-    if let Some(page) = arg_value("--menu").as_deref().and_then(menu::Page::from_name) {
-        menu.show(page);
+    // `--die`: end the run where it stands.
+    if std::env::args().any(|a| a == "--die") {
+        game.die();
     }
-    // `--screenshot <path>`: render for a moment, save a frame, and exit.
-    let auto_shot = arg_value("--screenshot");
+    let mut menu = menu::Menu::new();
+    // `--menu <page>`: open the menu at a page (main, class, help, controls, options, dev), or
+    // the title screen: `title` as for a fresh run, `resume` over a suspended one.
+    match arg_value("--menu").as_deref() {
+        Some("resume") => menu.show_title(true),
+        Some(name) => menu.show(menu::Page::from_name(name).unwrap_or(menu::Page::Main)),
+        None => {}
+    }
+    // An unplayed run waiting behind the title screen, which "New Run" starts as it is.
+    let mut fresh = false;
+    if !scene {
+        // A normal launch opens on the title screen, over the saved run if there is one.
+        match saves.load() {
+            save::Load::Run(saved) => {
+                game = *saved;
+                menu.show_title(true);
+            }
+            save::Load::Discarded(why) => {
+                menu.notice = Some(why);
+                fresh = true;
+                menu.show_title(false);
+            }
+            save::Load::Nothing => {
+                fresh = true;
+                menu.show_title(false);
+            }
+        }
+    }
+    let save_run = |game: &game::Game| -> Result<(), String> {
+        if !can_save {
+            return Ok(());
+        }
+        saves.write(game).map_err(|e| {
+            eprintln!("Couldn't save the run: {e}");
+            format!("Couldn't save the run: {e}")
+        })
+    };
+    let mut was_dead = game.dead;
     let mut frames = 0;
+    // Closing the window saves the run first.
+    prevent_quit();
 
     loop {
         // Clamp so a hitch (e.g. window drag) doesn't fast-forward the simulation.
         let dt = get_frame_time().min(0.05);
         if menu.open {
             // The game is paused while the menu is up.
-            render::draw(&game, &tiles, &settings, &mut post);
-            match menu.frame(&mut settings, tiles.describe(), &audio.describe()) {
-                menu::Action::NewRun => game.restart(),
+            render::draw(&game, &tiles, &settings, &mut post, menu.on_title());
+            match menu.frame(&game, &tiles, &mut settings, tiles.describe(), &audio.describe()) {
+                menu::Action::Resume => {}
+                menu::Action::NewRun(chosen) => {
+                    // An unplayed run is kept if it's already as the class chosen.
+                    let class = &class::ALL[chosen];
+                    if !fresh || game.class().id != class.id {
+                        game.restart_as(class);
+                    }
+                    fresh = false;
+                    if can_save {
+                        saves.delete();
+                    }
+                }
+                menu::Action::SaveAndQuit => {
+                    // Back to the title screen, with the run suspended beneath it.
+                    menu.show_title(true);
+                    menu.notice = save_run(&game).err();
+                }
                 menu::Action::ReloadSounds => {
                     audio.stop_all();
                     audio = audio::Audio::load().await;
@@ -138,17 +220,37 @@ async fn main() {
             }
         } else if game.talk.is_some() {
             // Conversations and the shop pause the game too.
-            render::draw(&game, &tiles, &settings, &mut post);
+            render::draw(&game, &tiles, &settings, &mut post, false);
             talk::frame(&mut game, &tiles);
         } else {
             if is_key_pressed(KeyCode::Escape) {
-                menu.show(menu::Page::Main);
+                // After death, Esc brings up the title screen over the ended run.
+                if game.dead {
+                    menu.show_title(false);
+                } else {
+                    menu.show(menu::Page::Main);
+                }
                 menu.sounds.push(sounds::Sfx::MenuConfirm);
-            } else if fall.is_none() {
+            } else if fall.is_none() && !lake_shot {
                 settings.hotkeys();
                 game.update(dt, &game::Input::read());
             }
-            render::draw(&game, &tiles, &settings, &mut post);
+            render::draw(&game, &tiles, &settings, &mut post, false);
+        }
+
+        // Death ends the run for good; arriving somewhere new saves it.
+        if game.dead && !was_dead && can_save {
+            saves.delete();
+        }
+        was_dead = game.dead;
+        if std::mem::take(&mut game.checkpoint) && !fresh && !game.dead {
+            let _ = save_run(&game);
+        }
+        if is_quit_requested() {
+            if !fresh && !game.dead {
+                let _ = save_run(&game);
+            }
+            break;
         }
 
         for sfx in menu.sounds.drain(..) {
@@ -157,7 +259,7 @@ async fn main() {
         for (sfx, gain) in game.sounds.drain(..) {
             audio.play(sfx, gain, &settings);
         }
-        audio.update(game.ambience(), &settings, get_frame_time());
+        audio.update(&game.ambience(), &settings, get_frame_time());
 
         frames += 1;
         if let Some(path) = &auto_shot

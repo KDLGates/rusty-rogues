@@ -15,6 +15,12 @@ The player is **the lamplighter**, the last one Hollowmere has. They are never n
 never gendered, and never described physically beyond their torch. The torch is the only
 light underground, so in this world, light means safety.
 
+Lamplighter is the only calling so far: a generalist, trained to carry light and bring it
+back rather than to fight, with no strength sharpened and no weakness laid bare. Other
+callings may follow, and the lamplighter is meant to become one specialization among them;
+that is not yet decided, so don't write about other callings as canon. The class screen
+(`src/class.rs`) holds its description and starting kit.
+
 ## Places
 
 - **Hollowmere**: a small, dwindling village in a forest clearing. It has a cobbled
@@ -54,6 +60,10 @@ light underground, so in this world, light means safety.
   - **The Ossuary** (4 and 5): the last of the stonework. Cramped rooms heaped with bones,
     joined by long crooked passages, niches everywhere, and shelves of skulls cut into the
     walls. Nothing grows. It is the deepest the wardens built. (Open: whether this is where "the Warden keeps the door".)
+  - Some crypt rooms are shut behind heavy doors, left from when the wardens kept their
+    dead in. A door blocks the way and the view until it is pushed open, which takes a
+    moment. Nothing but the lamplighter and the creatures hunting them will open one, bar the
+    patrols (see Creatures). The caves have none.
   - On every crypt level some rooms are kept as shrines, candles still burning in their
     corners under banners worked with the abbey's bell; others lie forgotten under cobwebs
     and stone fallen from the vault.
@@ -105,9 +115,16 @@ below), **deepest depth reached** (2, 5, 8 so far), then **story milestones**.
 | Skeleton | Appears from depth 3. The wardens' risen charges. Hits hard. |
 | Gloamwing | Appears from depth 6. A big, pale cave bat from below the stonework. Bites and darts back out of reach, so it must be struck as it comes in. |
 | Cragback | Appears from depth 8. A slow, hulking crawler of the deep caverns whose stony shell turns 2 damage from every blow. Hits very hard. |
+| Eel | Appears in lakes from depth 6: nearly every lake in the caverns (6 to 8) holds one, and below that about one lake in five. A long, dark-backed eel with a pale belly and a flicker of blue light along it, never found out of the water. It patrols submerged and unseen, stalks anyone at the water's edge, and bursts out when they wade in or come close. It bites at the water's edge. Every few seconds it gathers a charge in the water, lighting it for about a second: the whole of a small lake, or the stretch around the eel in a big one, then jolts whoever is still wading in it, a harder blow than a bite that staggers them. Dry ground is never shocked, and a shock that finds no one leaves the eel stunned and open. If the lamplighter slips away it sinks back under and patrols again. |
 | The Warden | Stands beside the stair down at depth 5, the last of the crypts, in the Warden's hall: the one wide, open room in the Ossuary, held up by four pillars, where a few of the dead keep watch with it. It looks like a jailer gone bad: a hulking figure in a brimmed iron helm with pale eyes in its shadow, a sickly grey scowl, rust-eaten pauldrons over mail, a faded red tabard, a ring of keys at its belt, and a length of chain ending in a shackle. It swings the chain overhead and casts it down a straight line; whoever is still on that line when it lands is struck and dragged to the Warden's feet, while a cast that misses leaves it hauling the chain back, open to blows. Walls and pillars stop the chain. Up close it heaves the chain back and sweeps it low across the ground before it and to either side, a heavier blow than any other that throws the lamplighter back a pace; only stepping clear of the sweep avoids it, and a sweep that finds no one leaves it open. It holds its post until roused, then never loses the trail, though if the lamplighter leaves its floor it returns to its post, its wounds closed. While it stands, it will not let the lamplighter take the stair. Struck down, it reels and topples, and as it hits the floor the clapper of the great bell falls from its robes; the body crumbles to dust while a pale shade rises from it and fades. Laid to rest, it does not rise again. (Open: what it was, why it held the clapper, and what lies beyond the door it kept.) |
 
-Monsters grow tougher with depth, and some always keep watch near the stairs down. Now and
+Monsters grow tougher with depth, and some always keep watch near the stairs down. About
+one in five of the rest are **patrollers**: they walk a round of the level's halls, stopping
+at each place a while, instead of wandering, and they open doors in their way and pull them
+shut behind them a moment later. A patroller that sees a door the lamplighter has opened and
+left standing open knows someone has passed, and goes looking; a door that was already open
+when the lamplighter arrived means nothing to it. Like the rest, a patroller that sees the
+lamplighter is roused for good. Now and
 then a pack of one kind lies in wait in a small dead-end chamber, sitting on a little gold,
 and does not stir until it sees the lamplighter in the doorway. They notice the lamplighter by sight and lose the trail
 a few seconds after line of sight breaks. They never fight each other. Every creature draws
@@ -124,7 +141,7 @@ then (or a lucky heavy one) drives it back a pace. The Warden alone gives no gro
 - **Green lights** moving in the abbey ruin at night, "not lamplight". (Open.)
 - **The humming well** and its iron-tasting water since the bells stopped. Pell reports
   that the humming fades as the lamplighter goes deeper. (Open.)
-- **Shallow water** below slows anyone who wades through it, monster or lamplighter.
+- **Shallow water** below slows anyone who wades through it, monster or lamplighter, except the eels that live in it.
 
 ## Items and economy
 
