@@ -85,6 +85,24 @@ pub const CLEAVE_WINDUP: f32 = 0.4;
 const CLEAVE_COOLDOWN: f32 = 4.0;
 /// A cleave hits half again as hard as a normal blow (3 / 2), and throws the player back a pace.
 const CLEAVE_DAMAGE: (i32, i32) = (3, 2);
+/// The slagspitter's lob: seconds the glob takes in the air (the landing tiles glow
+/// for all of it), how many tiles it can throw, and how long until it can lob again.
+pub const SLAG_WINDUP: f32 = 0.9;
+const SLAG_RANGE: i32 = 7;
+const SLAG_COOLDOWN: f32 = 3.0;
+/// Slag hits the tile it lands on for this fraction (3 / 2) of a normal blow, and
+/// spatters the four tiles beside it for half of one (1 / 2).
+const SLAG_DAMAGE: (i32, i32) = (3, 2);
+const SLAG_SPATTER: (i32, i32) = (1, 2);
+/// The hollow-mother's egg-sacs: seconds it spends laying one, until it can lay
+/// another, how many its brood may have about it at once, and how long a sac
+/// takes to hatch. A hatching sac spills this many mites.
+pub const LAY_TIME: f32 = 0.7;
+const LAY_COOLDOWN: f32 = 6.0;
+const BROOD_MAX: usize = 3;
+const BROOD_RANGE: i32 = 8;
+const SAC_HATCH: f32 = 4.0;
+const MITES_PER_SAC: usize = 2;
 /// The Warden's fall, in seconds from the killing blow: it reels until
 /// `FALL_TOPPLE`, topples until it hits the floor at `FALL_DROP` (when the
 /// clapper falls from its robes), and is gone at `FALL_END`.
@@ -140,11 +158,22 @@ pub enum Kind {
     Skeleton,
     Gloamwing,
     Cragback,
+    /// From depth 10: a squat thing of the heat that lobs molten slag in an arc.
+    Slagspitter,
+    /// From depth 12: lays egg-sacs that hatch into mites unless broken first.
+    HollowMother,
+    /// Laid by a hollow-mother. Never spawned at random; hatches into mites.
+    EggSac,
+    /// Hatches from an egg-sac. Never spawned at random.
+    Mite,
     /// The boss of the deep crypt. Never spawned at random: see `Game::populate`.
     Warden,
 }
 
-const MONSTERS: [Kind; 6] = [Kind::Rat, Kind::Slime, Kind::Goblin, Kind::Skeleton, Kind::Gloamwing, Kind::Cragback];
+#[rustfmt::skip]
+const MONSTERS: [Kind; 8] = [
+    Kind::Rat, Kind::Slime, Kind::Goblin, Kind::Skeleton, Kind::Gloamwing, Kind::Cragback, Kind::Slagspitter, Kind::HollowMother,
+];
 
 pub struct Stats {
     pub name: &'static str,
@@ -175,6 +204,10 @@ impl Kind {
             Kind::Skeleton => Stats { name: "skeleton", sprite: ts::SKELETON, hp: 15, atk: (3, 6), move_delay: 0.36, attack_delay: 0.9, windup: 0.38, sight: 9, xp: 5, min_depth: 3, weight: 3 },
             Kind::Gloamwing => Stats { name: "gloamwing", sprite: ts::GLOAMWING, hp: 12, atk: (3, 6), move_delay: 0.15, attack_delay: 0.8, windup: 0.2, sight: 10, xp: 6, min_depth: 6, weight: 3 },
             Kind::Cragback => Stats { name: "cragback", sprite: ts::CRAGBACK, hp: 28, atk: (5, 9), move_delay: 0.5, attack_delay: 1.2, windup: 0.5, sight: 6, xp: 10, min_depth: 8, weight: 2 },
+            Kind::Slagspitter => Stats { name: "slagspitter", sprite: ts::SLAGSPITTER, hp: 30, atk: (9, 12), move_delay: 0.5, attack_delay: 1.1, windup: 0.4, sight: 9, xp: 8, min_depth: 10, weight: 3 },
+            Kind::HollowMother => Stats { name: "hollow-mother", sprite: ts::HOLLOW_MOTHER, hp: 56, atk: (12, 16), move_delay: 0.6, attack_delay: 1.3, windup: 0.5, sight: 7, xp: 10, min_depth: 12, weight: 3 },
+            Kind::EggSac => Stats { name: "egg-sac", sprite: ts::EGG_SAC, hp: 2, atk: (0, 0), move_delay: 1.0, attack_delay: 1.0, windup: 0.0, sight: 0, xp: 0, min_depth: i32::MAX, weight: 0 },
+            Kind::Mite => Stats { name: "mite", sprite: ts::MITE, hp: 2, atk: (1, 2), move_delay: 0.1, attack_delay: 0.5, windup: 0.14, sight: 10, xp: 0, min_depth: i32::MAX, weight: 0 },
             Kind::Warden => Stats { name: "Warden", sprite: ts::WARDEN, hp: 160, atk: (7, 13), move_delay: 0.42, attack_delay: 1.0, windup: 0.55, sight: 10, xp: 40, min_depth: i32::MAX, weight: 0 },
         };
         s
@@ -200,6 +233,21 @@ impl Kind {
         self == Kind::Warden
     }
 
+    /// Lobs molten slag at a distant foe (see `Game::start_lob`).
+    fn lobs(self) -> bool {
+        self == Kind::Slagspitter
+    }
+
+    /// Lays egg-sacs while its foe is in sight (see `Game::start_lay`).
+    fn lays_eggs(self) -> bool {
+        self == Kind::HollowMother
+    }
+
+    /// Part of a hollow-mother's brood: worth nothing to slay, so a mother can't be farmed.
+    fn is_brood(self) -> bool {
+        matches!(self, Kind::EggSac | Kind::Mite)
+    }
+
     /// Darts back out of reach after each bite, so it has to be caught as it comes in.
     fn flits(self) -> bool {
         self == Kind::Gloamwing
@@ -212,8 +260,11 @@ impl Kind {
             Kind::Skeleton => Sfx::SkeletonDeath,
             Kind::Gloamwing => Sfx::GloamwingDeath,
             Kind::Cragback => Sfx::CragbackDeath,
+            Kind::Slagspitter => Sfx::SlagspitterDeath,
+            Kind::HollowMother => Sfx::HollowMotherDeath,
+            Kind::EggSac => Sfx::EggBreak,
             Kind::Warden => Sfx::WardenDeath,
-            Kind::Rat | Kind::Player => Sfx::RatDeath,
+            Kind::Rat | Kind::Mite | Kind::Player => Sfx::RatDeath,
         }
     }
 
@@ -222,6 +273,8 @@ impl Kind {
             Kind::Slime => Color::from_rgba(100, 200, 90, 255),
             Kind::Skeleton | Kind::Warden => Color::from_rgba(230, 230, 220, 255),
             Kind::Cragback => Color::from_rgba(120, 112, 96, 255),
+            Kind::Slagspitter => Color::from_rgba(240, 130, 40, 255),
+            Kind::HollowMother | Kind::EggSac | Kind::Mite => Color::from_rgba(206, 196, 130, 255),
             _ => Color::from_rgba(190, 30, 40, 255),
         }
     }
@@ -273,6 +326,26 @@ pub struct Actor {
     pub cleave_arc: Vec<IVec2>,
     /// Seconds until the next cleave.
     cleave_ready: f32,
+    /// Remaining flight of a lobbed glob of slag, which lands on `lob_at` when it
+    /// runs out. Stepping off the tiles it splashes dodges it.
+    #[serde(default)]
+    pub lob: f32,
+    #[serde(default)]
+    pub lob_at: IVec2,
+    /// Seconds until the next lob.
+    #[serde(default)]
+    lob_ready: f32,
+    /// Remaining time of laying an egg-sac on `lay_at`.
+    #[serde(default)]
+    pub lay: f32,
+    #[serde(default)]
+    pub lay_at: IVec2,
+    /// Seconds until the next sac.
+    #[serde(default)]
+    lay_ready: f32,
+    /// Seconds until an egg-sac hatches.
+    #[serde(default)]
+    pub hatch: f32,
     /// Speed of the current step in tiles per second, so `draw` glides at the
     /// same pace the step takes.
     step_speed: f32,
@@ -312,6 +385,13 @@ impl Actor {
             cleave: 0.0,
             cleave_arc: Vec::new(),
             cleave_ready: 1.5,
+            lob: 0.0,
+            lob_at: IVec2::ZERO,
+            lob_ready: 1.0,
+            lay: 0.0,
+            lay_at: IVec2::ZERO,
+            lay_ready: 2.0,
+            hatch: SAC_HATCH,
             step_speed: 1.0 / s.move_delay,
             stride: 0.0,
         }
@@ -1085,6 +1165,8 @@ impl Game {
             a.chain_path.clear();
             a.cleave = 0.0;
             a.cleave_arc.clear();
+            a.lob = 0.0;
+            a.lay = 0.0;
             a.exposed = 0.0;
             a.cooldown = a.cooldown.max(0.5);
         }
@@ -1199,6 +1281,35 @@ impl Game {
             self.camera = p.as_vec2();
             self.refresh_view();
         }
+    }
+
+    /// Goes down to where `kind` is found, clears the level, and stands the player in
+    /// the open 5 paces from one of them, roused and ready, then lets the first
+    /// moment pass so it has begun its first lob or egg-sac (for `--slag` and
+    /// `--brood` screenshots).
+    pub fn face_deep_monster(&mut self, kind: Kind) {
+        while self.depth < kind.stats().min_depth {
+            self.descend();
+        }
+        self.actors.truncate(1);
+        let open = |g: &Game, q: IVec2| g.map.tile(q) == Tile::Floor && DIRS8.iter().all(|&d| g.map.can_step(q, d));
+        let spot = (0..self.map.tiles.len()).map(|i| self.map.pos(i)).find(|&q| {
+            let far = q + ivec2(5, 0);
+            open(self, q) && open(self, far) && self.map.clear_line(q, far)
+        });
+        let Some(me) = spot else { return };
+        let player = &mut self.actors[0];
+        player.pos = me;
+        player.draw = me.as_vec2();
+        self.camera = me.as_vec2();
+        let mut a = Actor::new(kind, me + ivec2(5, 0), self.depth);
+        a.alert = true;
+        a.lob_ready = 0.0;
+        a.lay_ready = 0.0;
+        a.cooldown = 0.0;
+        self.actors.push(a);
+        self.refresh_view();
+        self.update(1.0 / 60.0, &Input::default());
     }
 
     /// Goes down to the first level with a shut door and stands a pace in front
@@ -2074,9 +2185,15 @@ impl Game {
         let (kind, pos, at) = (self.actors[t].kind, self.actors[t].pos, self.actors[t].draw);
         let stats = kind.stats();
         self.actors[t].alive = false;
-        self.kills += 1;
         self.sound_at(kind.death_sound(), pos);
-        self.log(format!("You slay the {}.", stats.name), LIGHTGRAY);
+        if kind == Kind::EggSac {
+            self.burst(at, kind.blood(), 10);
+            return;
+        }
+        if !kind.is_brood() {
+            self.kills += 1;
+            self.log(format!("You slay the {}.", stats.name), LIGHTGRAY);
+        }
         self.burst(at, kind.blood(), 16);
 
         let roll = self.rng.f32();
@@ -2087,6 +2204,8 @@ impl Game {
             self.fall = Some(Fall { pos, draw: at, flip: self.actors[t].flip, age: 0.0, dropped: false });
             self.banner = Some(Banner { lines: lore::WARDEN_FALLEN, icon: None, at: self.time });
             self.log("The Warden is laid to rest.", GOLD);
+        } else if kind.is_brood() {
+            // Nothing to loot from a mite.
         } else if roll < POTION_DROP * POTION_RATE {
             self.items.push(Item { kind: ItemKind::Potion, pos });
         } else if (POTION_DROP..GOLD_DROP).contains(&roll) {
@@ -2218,6 +2337,13 @@ impl Game {
             if !self.actors[i].alive {
                 continue;
             }
+            if self.actors[i].kind == Kind::EggSac {
+                self.actors[i].hatch -= dt;
+                if self.actors[i].hatch <= 0.0 {
+                    self.hatch(i);
+                }
+                continue;
+            }
             let stats = self.actors[i].kind.stats();
             let pos = self.actors[i].pos;
             let to_player = ppos - pos;
@@ -2227,6 +2353,8 @@ impl Game {
             a.cooldown -= dt;
             a.chain_ready -= dt;
             a.cleave_ready -= dt;
+            a.lob_ready -= dt;
+            a.lay_ready -= dt;
             let noticed = sees && !a.alert;
             if sees {
                 a.alert = true;
@@ -2266,6 +2394,20 @@ impl Game {
                 }
                 continue;
             }
+            if self.actors[i].lob > 0.0 {
+                self.actors[i].lob -= dt;
+                if self.actors[i].lob <= 0.0 {
+                    self.splash(i);
+                }
+                continue;
+            }
+            if self.actors[i].lay > 0.0 {
+                self.actors[i].lay -= dt;
+                if self.actors[i].lay <= 0.0 {
+                    self.lay_sac(i);
+                }
+                continue;
+            }
             // Next to the player: wind up a blow at their tile rather than striking
             // at once, so they get a moment to step out of the way. The wind-up
             // starts as recovery runs out, so the blow lands when it would have.
@@ -2293,6 +2435,20 @@ impl Game {
 
             if alert {
                 if sees && self.actors[i].kind.casts_chain() && self.cast_chain(i) {
+                    continue;
+                }
+                if sees && self.actors[i].kind.lobs() {
+                    if self.start_lob(i) {
+                        continue;
+                    }
+                    // It holds its ground while it has a shot at range: the lamplighter must come to it.
+                    let range = to_player.abs().max_element();
+                    if (2..=SLAG_RANGE).contains(&range) && self.map.clear_line(pos, ppos) {
+                        self.actors[i].cooldown = 0.15;
+                        continue;
+                    }
+                }
+                if sees && self.actors[i].kind.lays_eggs() && self.start_lay(i) {
                     continue;
                 }
                 if let Some(step) = self.flow_step(pos)
@@ -2509,6 +2665,144 @@ impl Game {
         let p = &mut self.actors[0];
         p.cooldown = p.cooldown.max(CHAIN_STAGGER);
         self.log("The Warden's chain catches you and drags you in!", RED);
+    }
+
+    /// The tiles a glob of slag landing on `at` covers: that one, and the four beside
+    /// it that aren't wall.
+    pub fn slag_tiles(&self, at: IVec2) -> Vec<IVec2> {
+        let mut tiles = vec![at];
+        tiles.extend(DIRS8[..4].iter().map(|&d| at + d).filter(|&p| self.map.tile(p).walkable()));
+        tiles
+    }
+
+    /// Monster `i` starts lobbing a glob of slag at the player, if they stand in
+    /// view within range but not next to it, and it is ready. The glob is aimed at
+    /// the tile the player is on when it is thrown.
+    fn start_lob(&mut self, i: usize) -> bool {
+        let (from, at) = (self.actors[i].pos, self.actors[0].pos);
+        let range = (at - from).abs().max_element();
+        if self.actors[i].lob_ready > 0.0 || !(2..=SLAG_RANGE).contains(&range) || !self.map.clear_line(from, at) {
+            return false;
+        }
+        let a = &mut self.actors[i];
+        a.lob = SLAG_WINDUP;
+        a.lob_at = at;
+        a.lob_ready = SLAG_COOLDOWN;
+        if at.x != from.x {
+            a.flip = at.x < from.x;
+        }
+        self.sound_at(Sfx::SlagLob, from);
+        true
+    }
+
+    /// A lobbed glob of slag comes down. It splashes the tile it was aimed at and
+    /// spatters the four beside it, hitting the player if they are on any of them.
+    fn splash(&mut self, i: usize) {
+        let at = self.actors[i].lob_at;
+        self.actors[i].lob = 0.0;
+        let stats = self.actors[i].kind.stats();
+        self.actors[i].cooldown = stats.attack_delay;
+        let tiles = self.slag_tiles(at);
+        self.sound_at(Sfx::SlagImpact, at);
+        // Sparks and spits of orange, in a fixed pattern so the run's rolls are untouched.
+        for (n, &p) in tiles.iter().enumerate() {
+            for k in 0..4 {
+                let angle = (n * 4 + k) as f32 * 1.7;
+                let vel = vec2(angle.cos() * 2.0, angle.sin() * 1.0 - 2.2);
+                let color = if k % 2 == 0 { ORANGE } else { Color::new(1.0, 0.85, 0.3, 1.0) };
+                self.particles.push(Particle { pos: p.as_vec2() + 0.5, vel, color, life: 0.5 });
+            }
+        }
+        let ppos = self.actors[0].pos;
+        if !tiles.contains(&ppos) {
+            return;
+        }
+        let share = if ppos == at { SLAG_DAMAGE } else { SLAG_SPATTER };
+        self.attack_for(i, 0, share);
+        self.shake = self.shake.max(0.2);
+        if !self.dead {
+            self.log("Molten slag splashes over you!", RED);
+        }
+    }
+
+    /// Monster `i` starts laying an egg-sac on the free tile beside it nearest the
+    /// player, if its brood isn't already large and it is ready.
+    fn start_lay(&mut self, i: usize) -> bool {
+        let (from, ppos) = (self.actors[i].pos, self.actors[0].pos);
+        if self.actors[i].lay_ready > 0.0 {
+            return false;
+        }
+        let nearby = self
+            .actors
+            .iter()
+            .filter(|a| a.alive && a.kind == Kind::EggSac && (a.pos - from).abs().max_element() <= BROOD_RANGE)
+            .count();
+        if nearby >= BROOD_MAX {
+            return false;
+        }
+        let spot = DIRS8
+            .into_iter()
+            .filter(|&d| self.map.can_step(from, d) && self.occupant(from + d).is_none())
+            .map(|d| from + d)
+            .filter(|&p| self.map.tile(p) == Tile::Floor && !self.items.iter().any(|it| it.pos == p))
+            .min_by_key(|&p| (p - ppos).length_squared());
+        let Some(at) = spot else { return false };
+        let a = &mut self.actors[i];
+        a.lay = LAY_TIME;
+        a.lay_at = at;
+        a.lay_ready = LAY_COOLDOWN;
+        if at.x != from.x {
+            a.flip = at.x < from.x;
+        }
+        true
+    }
+
+    /// The egg-sac is laid, unless something has moved onto its tile since.
+    fn lay_sac(&mut self, i: usize) {
+        let at = self.actors[i].lay_at;
+        self.actors[i].lay = 0.0;
+        self.actors[i].cooldown = 0.6;
+        if self.occupant(at).is_some() {
+            self.actors[i].lay_ready = 1.0;
+            return;
+        }
+        let mut sac = Actor::new(Kind::EggSac, at, self.depth);
+        sac.cooldown = 0.0;
+        self.actors.push(sac);
+        self.sound_at(Sfx::SacHatch, at);
+        if self.map.is_visible(at) {
+            self.log("The hollow-mother heaves out an egg-sac.", ORANGE);
+        }
+    }
+
+    /// An egg-sac splits and its mites pour out: one onto its tile, the rest into free tiles beside it.
+    fn hatch(&mut self, i: usize) {
+        let pos = self.actors[i].pos;
+        self.actors[i].alive = false;
+        let mut spots = vec![pos];
+        let offset = self.rng.range(0, 8) as usize;
+        for k in 0..8 {
+            let d = DIRS8[(offset + k) % 8];
+            let to = pos + d;
+            if spots.len() < MITES_PER_SAC
+                && self.map.can_step(pos, d)
+                && self.occupant(to).is_none()
+                && self.map.tile(to) != Tile::Water
+            {
+                spots.push(to);
+            }
+        }
+        for &p in &spots {
+            let mut mite = Actor::new(Kind::Mite, p, self.depth);
+            mite.alert = true;
+            mite.cooldown = 0.3;
+            self.actors.push(mite);
+        }
+        self.sound_at(Sfx::SacHatch, pos);
+        self.burst(pos.as_vec2(), Kind::EggSac.blood(), 10);
+        if self.map.is_visible(pos) {
+            self.log("An egg-sac splits, and mites pour out!", ORANGE);
+        }
     }
 
     /// The tiles a cleave from `from` aimed along `d` sweeps: the one it aims at and
@@ -3349,6 +3643,234 @@ mod tests {
         assert!(six.contains(&Kind::Gloamwing) && !six.contains(&Kind::Cragback));
         let eight = seen(&mut g, 8);
         assert!(eight.contains(&Kind::Gloamwing) && eight.contains(&Kind::Cragback));
+    }
+
+    #[test]
+    fn the_deep_monsters_wait_for_their_depths() {
+        let mut g = Game::new(5);
+        let seen = |g: &mut Game, depth: i32| {
+            g.depth = depth;
+            (0..600).map(|_| g.pick_monster()).collect::<Vec<Kind>>()
+        };
+        let nine = seen(&mut g, 9);
+        assert!(!nine.iter().any(|k| matches!(k, Kind::Slagspitter | Kind::HollowMother)));
+        let ten = seen(&mut g, 10);
+        assert!(ten.contains(&Kind::Slagspitter) && !ten.contains(&Kind::HollowMother));
+        let twelve = seen(&mut g, 12);
+        assert!(twelve.contains(&Kind::Slagspitter) && twelve.contains(&Kind::HollowMother));
+        assert!(!twelve.iter().any(|k| k.is_brood()), "eggs and mites only come from a mother");
+    }
+
+    /// A slagspitter in view a few tiles from the player, roused and ready to lob.
+    fn slag_duel(steps: i32) -> Game {
+        let mut g = duel(Kind::Slagspitter, steps);
+        let a = &mut g.actors[1];
+        a.alert = true;
+        a.lob_ready = 0.0;
+        a.cooldown = 0.0;
+        g
+    }
+
+    #[test]
+    fn the_slagspitter_lobs_at_your_tile_and_holds_its_ground() {
+        for steps in 3..=6 {
+            let mut g = slag_duel(steps);
+            let spitter = g.actors[1].pos;
+            g.update(DT, &Input::default());
+            let a = &g.actors[1];
+            assert!(a.lob > 0.0, "{steps} tiles: it should start a lob");
+            assert_eq!(a.lob_at, g.actors[0].pos, "{steps} tiles: aimed at where you stand");
+            assert!(g.slag_tiles(a.lob_at).len() >= 2 && g.slag_tiles(a.lob_at)[0] == a.lob_at);
+            // While the glob is up it doesn't walk, and afterwards it keeps its distance.
+            for _ in 0..(SLAG_WINDUP / DT) as usize + 30 {
+                g.update(DT, &Input::default());
+                if g.dead {
+                    break;
+                }
+            }
+            assert_eq!(g.actors[1].pos, spitter, "{steps} tiles: it should hold its ground");
+        }
+    }
+
+    #[test]
+    fn standing_in_the_slag_burns_and_stepping_aside_dodges_it() {
+        for steps in 3..=6 {
+            // Stand still: the landing tile hurts.
+            let mut g = slag_duel(steps);
+            g.update(DT, &Input::default());
+            let hp = g.actors[0].hp;
+            for _ in 0..(SLAG_WINDUP / DT) as usize + 2 {
+                g.update(DT, &Input::default());
+            }
+            assert!(g.actors[0].hp < hp, "{steps} tiles: slag should burn");
+            assert_eq!(g.actors[1].lob, 0.0);
+
+            // Step off every tile it splashes: nothing lands.
+            let mut g = slag_duel(steps);
+            g.update(DT, &Input::default());
+            let (hp, p) = (g.actors[0].hp, g.actors[0].pos);
+            let splash = g.slag_tiles(g.actors[1].lob_at);
+            let d = DIRS8
+                .into_iter()
+                .find(|&d| g.map.can_step(p, d) && g.occupant(p + d).is_none() && !splash.contains(&(p + d)))
+                .expect("somewhere to step");
+            g.update(DT, &Input { dir: d, ..Default::default() });
+            for _ in 0..(SLAG_WINDUP / DT) as usize + 2 {
+                g.update(DT, &Input::default());
+                assert_eq!(g.actors[0].hp, hp, "{steps} tiles: a dodged glob shouldn't hurt");
+                if g.actors[1].lob_ready > SLAG_COOLDOWN - SLAG_WINDUP {
+                    break; // Land before it lobs again.
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn slag_spatters_the_tiles_beside_the_landing_for_less() {
+        let mut centre = slag_duel(4);
+        centre.update(DT, &Input::default());
+        let at = centre.actors[1].lob_at;
+        let arm = *centre.slag_tiles(at).get(1).expect("a tile beside the landing");
+        let hp = centre.actors[0].hp;
+        centre.actors[1].lob = DT / 2.0;
+        centre.update(DT, &Input::default());
+        let burnt = hp - centre.actors[0].hp;
+
+        let mut spatter = slag_duel(4);
+        spatter.update(DT, &Input::default());
+        spatter.actors[1].lob_at = arm;
+        let hp = spatter.actors[0].hp;
+        spatter.actors[1].lob = DT / 2.0;
+        spatter.update(DT, &Input::default());
+        let spattered = hp - spatter.actors[0].hp;
+        assert!(spattered > 0 && spattered < burnt, "spatter {spattered}, direct {burnt}");
+    }
+
+    #[test]
+    fn the_slagspitter_fights_up_close_like_the_rest() {
+        let mut g = slag_duel(1);
+        g.actors[1].cooldown = 0.0;
+        g.update(DT, &Input::default());
+        assert_eq!(g.actors[1].lob, 0.0, "next to you it strikes rather than lobs");
+        assert!(g.actors[1].windup > 0.0);
+    }
+
+    /// A hollow-mother in view a few tiles from the player, roused and ready to lay.
+    fn mother_duel() -> Game {
+        let mut g = duel(Kind::HollowMother, 4);
+        let a = &mut g.actors[1];
+        a.alert = true;
+        a.lay_ready = 0.0;
+        a.cooldown = 0.0;
+        g
+    }
+
+    fn sacs(g: &Game) -> Vec<&Actor> {
+        g.actors.iter().filter(|a| a.alive && a.kind == Kind::EggSac).collect()
+    }
+
+    #[test]
+    fn the_hollow_mother_lays_sacs_beside_itself_but_only_so_many() {
+        let mut g = mother_duel();
+        let mother = g.actors[1].pos;
+        g.update(DT, &Input::default());
+        assert!(g.actors[1].lay > 0.0, "it should start straining");
+        let site = g.actors[1].lay_at;
+        assert_eq!((site - mother).abs().max_element(), 1, "laid at its side");
+        assert!(sacs(&g).is_empty(), "not out yet");
+        for _ in 0..(LAY_TIME / DT) as usize + 2 {
+            g.update(DT, &Input::default());
+        }
+        assert_eq!(sacs(&g).len(), 1);
+        assert_eq!(sacs(&g)[0].pos, site);
+
+        // With a full brood about it, it lays no more.
+        let mut g = mother_duel();
+        let mother = g.actors[1].pos;
+        let spots: Vec<IVec2> = DIRS8
+            .into_iter()
+            .filter(|&d| g.map.can_step(mother, d) && g.occupant(mother + d).is_none())
+            .map(|d| mother + d)
+            .take(BROOD_MAX)
+            .collect();
+        assert_eq!(spots.len(), BROOD_MAX, "room for a brood");
+        for p in spots {
+            g.actors.push(Actor::new(Kind::EggSac, p, 1));
+        }
+        g.update(DT, &Input::default());
+        assert_eq!(g.actors[1].lay, 0.0);
+    }
+
+    #[test]
+    fn an_unbroken_sac_hatches_into_alert_mites() {
+        let mut g = duel(Kind::EggSac, 3);
+        let at = g.actors[1].pos;
+        for _ in 0..(SAC_HATCH / DT) as usize + 3 {
+            g.update(DT, &Input::default());
+            if g.dead {
+                break;
+            }
+        }
+        assert!(sacs(&g).is_empty(), "the sac is spent");
+        let mites: Vec<&Actor> = g.actors.iter().filter(|a| a.kind == Kind::Mite).collect();
+        assert_eq!(mites.len(), MITES_PER_SAC);
+        assert!(mites.iter().any(|m| m.pos == at), "one mite takes the sac's tile");
+        assert!(mites.iter().all(|m| m.alert));
+        // Mites are fast and weak.
+        let (mite, player) = (Kind::Mite.stats(), Kind::Player.stats());
+        assert!(mite.move_delay < player.move_delay && mite.atk.1 <= 2 && mite.hp <= 2);
+    }
+
+    #[test]
+    fn a_sac_broken_in_time_hatches_nothing_and_pays_nothing() {
+        let mut g = duel(Kind::EggSac, 1);
+        let at = g.actors[1].pos;
+        let (xp, kills) = (g.xp, g.kills);
+        let dir = at - g.actors[0].pos;
+        g.update(DT, &Input { dir, ..Default::default() });
+        assert!(sacs(&g).is_empty(), "one blow breaks it");
+        for _ in 0..(SAC_HATCH / DT) as usize + 3 {
+            g.update(DT, &Input::default());
+        }
+        assert!(!g.actors.iter().any(|a| a.kind == Kind::Mite), "a broken sac stays broken");
+        assert_eq!((g.xp, g.kills), (xp, kills), "no reward for stamping on eggs");
+        assert!(g.items.is_empty() || g.items.iter().all(|it| it.pos != at), "and nothing to loot");
+    }
+
+    #[test]
+    fn the_deep_monsters_survive_a_save_and_a_long_walk() {
+        for seed in 0..4 {
+            let mut g = Game::new(seed);
+            while g.depth < 12 {
+                g.descend();
+            }
+            // A mother, a spitter and a sac mid-flight, wherever there's room.
+            let p = g.actors[0].pos;
+            let dist = g.map.distances(p);
+            let mut free = (0..dist.len()).filter(|&i| dist[i] >= 3 && dist[i] <= 6 && g.map.tiles[i] == Tile::Floor);
+            for kind in [Kind::HollowMother, Kind::Slagspitter, Kind::EggSac] {
+                let i = free.next().expect("room near the stair");
+                let mut a = Actor::new(kind, g.map.pos(i), g.depth);
+                a.alert = true;
+                a.lob_ready = 0.0;
+                a.lay_ready = 0.0;
+                g.actors.push(a);
+            }
+            let mut rng = Rng::new(seed ^ 0xBEEF);
+            let mut input = Input::default();
+            for frame in 0..3000 {
+                if frame % 15 == 0 {
+                    input.dir = if rng.chance(0.33) { IVec2::ZERO } else { ivec2(rng.range(-1, 2), rng.range(-1, 2)) };
+                }
+                input.restart = g.dead;
+                if frame % 500 == 499 {
+                    g = crate::save::from_json(&crate::save::to_json(&g)).expect("a saved run loads");
+                }
+                g.update(DT, &input);
+                let hp = g.actors[0].hp;
+                assert!(hp <= g.actors[0].max_hp);
+            }
+        }
     }
 
     #[test]

@@ -37,8 +37,10 @@ fn arg_value(flag: &str) -> Option<String> {
 
 /// Flags that set up a particular scene. They start straight in a new run rather
 /// than at the title screen with any saved run.
-const SCENE_FLAGS: [&str; 10] =
-    ["--depth", "--warden", "--fall", "--closet", "--at", "--belfry", "--talk", "--shop", "--menu", "--die"];
+const SCENE_FLAGS: [&str; 12] = [
+    "--depth", "--warden", "--fall", "--closet", "--at", "--belfry", "--talk", "--shop", "--menu", "--die", "--slag",
+    "--brood",
+];
 
 fn save_screenshot(path: &str) {
     let mut img = get_screen_data();
@@ -98,6 +100,18 @@ async fn main() {
             for _ in 0..20 {
                 game.update(step, &game::Input::default());
             }
+        }
+    }
+    // `--slag <secs>` / `--brood <secs>`: face a slagspitter or a hollow-mother 5 paces off
+    // and hold the scene that many seconds after its first lob or sac.
+    let deep: Option<(game::Kind, f32)> = [("--slag", game::Kind::Slagspitter), ("--brood", game::Kind::HollowMother)]
+        .into_iter()
+        .find_map(|(flag, kind)| arg_value(flag).and_then(|s| s.parse().ok()).map(|secs| (kind, secs)));
+    if let Some((kind, secs)) = deep {
+        game.face_deep_monster(kind);
+        let step = 1.0 / 60.0;
+        for _ in 0..(secs / step).round() as u32 {
+            game.update(step, &game::Input::default());
         }
     }
     // `--closet`: stand in the mouth of the first monster closet below.
@@ -222,7 +236,7 @@ async fn main() {
                     menu.show(menu::Page::Main);
                 }
                 menu.sounds.push(sounds::Sfx::MenuConfirm);
-            } else if fall.is_none() {
+            } else if fall.is_none() && deep.is_none() {
                 settings.hotkeys();
                 game.update(dt, &game::Input::read());
             }

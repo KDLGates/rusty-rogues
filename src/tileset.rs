@@ -77,8 +77,13 @@ pub const RUBBLE: usize = 58;
 pub const MUSHROOMS: usize = 59;
 pub const BANNER: usize = 60;
 pub const SHELF: usize = 61;
+// The deep Black Hollows: a slag-lobber, the crawler that lays egg-sacs, and what hatches from them.
+pub const SLAGSPITTER: usize = 62;
+pub const HOLLOW_MOTHER: usize = 63;
+pub const EGG_SAC: usize = 64;
+pub const MITE: usize = 65;
 // Walk frames: two cells for each mover in `WALK`, in its order, from here on.
-const WALK_CELLS: usize = 62;
+const WALK_CELLS: usize = 66;
 const COUNT: usize = WALK_CELLS + 2 * WALK.len();
 
 pub const CUSTOM_PATH: &str = "assets/tileset.png";
@@ -283,7 +288,7 @@ const ART: [(usize, [&str; 8]); 0] = [];
 /// The 16x16 sprites, drawn in `hi_palette` with dark outlines. Creatures and
 /// people face right.
 #[rustfmt::skip]
-const HI: [(usize, [&str; 16]); 45] = [
+const HI: [(usize, [&str; 16]); 49] = [
     // Steps down into the dark.
     (STAIRS, [
         "dddddddddddddddd",
@@ -504,6 +509,82 @@ const HI: [(usize, [&str; 16]); 45] = [
         "kKdKdKdKdKdKkkk.",
         ".k.k.k.k.k.k....",
         "................",
+        "................",
+    ]),
+    // A squat, heat-cracked rock creature with a glowing slag-filled maw.
+    (SLAGSPITTER, [
+        "................",
+        "................",
+        "................",
+        "................",
+        "......k.........",
+        "...kkkKkkk......",
+        "..kKGcGGGGkkkk..",
+        ".kGGGxGGKGGGGGk.",
+        "kGKGGGxGGGGyGGGk",
+        "kGGGKGGGxGGGGxyy",
+        "kGGxGGGKGGGGGxcx",
+        ".kdddddddddddxxk",
+        "..kdddddddkdddk.",
+        "...kkkdkkk.kkk..",
+        "...kk.kk.kk.....",
+        "................",
+    ]),
+    // A swollen pale crawler with egg-clusters bulging on its back.
+    (HOLLOW_MOTHER, [
+        "................",
+        "................",
+        ".....kkk........",
+        "..kkkwwwk.......",
+        ".kwwwwwwkkk.....",
+        ".kwwweeewwwk....",
+        ".keewwweeeek....",
+        ".keeeeeeeeeek...",
+        "keeeeeeeeeeeBkk.",
+        "keeeBeeBeeBeUUUk",
+        "keeeBeeBeeBUUrrZ",
+        ".kBBBBBBBBBUUUUZ",
+        "..kBBBBBBBBkZZkk",
+        "..kkkBBBBkkkkkkk",
+        "..k..kkkk..k....",
+        ".k..k..k..k.....",
+    ]),
+    // A leathery egg-sac with something stirring inside.
+    (EGG_SAC, [
+        "................",
+        "................",
+        "................",
+        "................",
+        "................",
+        "......kkkk......",
+        ".....keeeek.....",
+        "....keeeeewk....",
+        "...keZZeeeewk...",
+        "...keZeeveeBk...",
+        "..keweeVVVeBBk..",
+        "...keeeeeZZBk...",
+        "...kBBZBBZBBk...",
+        "....kBBBBBBk....",
+        ".....kBBBBk.....",
+        "......kkkk......",
+    ]),
+    // A fast little pale mite, hatched from a sac.
+    (MITE, [
+        "................",
+        "................",
+        "................",
+        "................",
+        "................",
+        "................",
+        "................",
+        "................",
+        "................",
+        "......kkkk......",
+        "....kkuuuukk....",
+        "..k.kuuGGuurk.k.",
+        "..k.kGuuuuGk.k..",
+        ".k..k.kkkk.k..k.",
+        "k...k......k...k",
         "................",
     ]),
     // A hulking jailer gone bad: a brimmed iron helm with pale eyes in its

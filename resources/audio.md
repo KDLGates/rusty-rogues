@@ -98,10 +98,16 @@ Every prompt below already ends with the right exclusions, so paste it as is.
 | `death_skeleton` | 1.5 s |  | A skeleton collapsing: dry bones clattering and rattling into a heap on a stone floor. No music. |
 | `death_gloamwing` | 1 s |  | A large cave bat's thin, piercing dying shriek and a last leathery flutter of wings, then a soft thump on dirt. No music. |
 | `death_cragback` | 1.5 s |  | A heavy armored cave creature collapsing: a deep stony crunch and grinding plates, then a slow scrape of claws settling on rock. No voice, no music. |
+| `death_slagspitter` | 1.5 s |  | A squat, heat-cracked rock creature dying in a cave: a wet, hissing gurgle like water on hot iron, a dull crack of cooling stone, then a slow ticking as it settles. No voice, no music. |
+| `death_hollow_mother` | 2 s |  | A huge swollen insect-like cave crawler dying: a long, wet, rattling wheeze, a soft bursting squelch, and many tiny skittering legs going still on rock. No voice, no words, no music. |
 | `deflect` | 0.5 s | 2 takes | A blade glancing off a hard stony shell: a dull, gritty clack with a short scrape and no ring. No voice, no music. |
 | `death_warden` | 2.5 s |  | A huge robed figure collapsing in a stone crypt: a long, hollow, rattling exhale, then heavy cloth, old bones and iron crumpling onto flagstones, and a deep settling silence. Dark and weighty. No words, no bells, no music. |
 | `warden_chain` | 1.5 s |  | A heavy rusted iron chain being whirled overhead in a stone crypt: a rising whoosh with loose links rattling and grinding, ending in a sharp metallic snap as it is cast out. No ringing, no bells, no voice, no music. |
 | `warden_cleave` | 1 s |  | A huge figure heaving a heavy rusted iron chain back and sweeping it low and wide through the air in a stone crypt: a short grinding rattle of links drawn back, then one deep, heavy whoosh. No impact, no ringing, no bells, no voice, no music. |
+| `slag_lob` | 1 s |  | A thick glob of molten rock being coughed up and hurled in a high arc in a dark cave: a wet gurgling hawk, a hot hiss, and a rising whistle of something burning through the air. No voice, no music. |
+| `slag_impact` | 1 s |  | A lump of molten slag splashing down on cold stone: a heavy wet splat with a sharp hiss and spit of sparks, then crackling as it cools. No voice, no music. |
+| `egg_break` | 0.5 s |  | A leathery egg-sac split open by a blow: a short, wet, tearing pop with a little slop of fluid. No voice, no music. |
+| `sac_hatch` | 1 s |  | Many tiny creatures bursting out of a leathery egg-sac at once: a wet tearing split, then a flurry of high, thin chittering and skittering. No words, no music. |
 | `player_death` | 3 s |  | A somber, low descending drone with a faint last exhaled breath, fading into silence. Dark and final. No bells, no melody, no words. |
 
 ## Items and progress
@@ -141,7 +147,8 @@ Every prompt below already ends with the right exclusions, so paste it as is.
 | `bell` | 6 s |  | One single toll of a huge, very old bronze abbey bell, heard from just below the tower: a deep, slightly dull strike that swells and hangs in the cold evening air, then fades slowly with a long, warm hum. One strike only, no melody, no voices, no music. |
 A sound with no files yet plays a stand-in from `Sfx::stand_in` in `src/sounds.rs`
 (currently `death_skeleton` for `death_warden`, `coin` for `clapper`, `swing` for
-`warden_chain` and `warden_cleave`, and `denied` for `door_open` and `door_close`); remove the stand-in
+`warden_chain`, `warden_cleave` and `slag_lob`, `denied` for `door_open` and `door_close`, `death_cragback` for
+`death_slagspitter`, `splash` for `slag_impact`, and `death_slime` for `death_hollow_mother`, `egg_break` and `sac_hatch`); remove the stand-in
 once the real files are in.
 
 The game trims trailing silence, so short sounds like `ui_move` can be generated at
