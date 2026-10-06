@@ -6,7 +6,9 @@
 
 use crate::class::{self, Class};
 use crate::game::Game;
+use crate::journal;
 use crate::lore;
+use crate::notebook;
 use crate::profile::{self, Profile};
 use crate::render::shadow_text;
 use crate::sounds::Sfx;
@@ -91,6 +93,10 @@ pub enum Page {
     Main,
     /// Picking a class for a new run.
     Class,
+    /// The current objective and how the run stands.
+    Journal,
+    /// The feats on offer and which are earned.
+    Feats,
     /// Swearing vows for a new run, from the class page.
     Vows,
     /// The record of past runs.
@@ -107,6 +113,8 @@ impl Page {
             "title" => Page::Title,
             "main" => Page::Main,
             "class" => Page::Class,
+            "journal" => Page::Journal,
+            "feats" => Page::Feats,
             "vows" => Page::Vows,
             "history" => Page::History,
             "help" => Page::Help,
@@ -139,6 +147,8 @@ pub enum Action {
 enum Entry {
     Resume,
     NewRun,
+    Journal,
+    Feats,
     Daily,
     History,
     Help,
@@ -154,6 +164,8 @@ impl Entry {
         match self {
             Entry::Resume => "Resume",
             Entry::NewRun => "New Run",
+            Entry::Journal => "Journal",
+            Entry::Feats => "Feats",
             Entry::Daily => "Daily Descent",
             Entry::History => "Run History",
             Entry::Help => "How to Play",
@@ -166,8 +178,8 @@ impl Entry {
     }
 }
 
-const PAUSE_ENTRIES: [Entry; 6] =
-    [Entry::Resume, Entry::Help, Entry::Controls, Entry::Options, Entry::Developer, Entry::SaveAndQuit];
+const PAUSE_ENTRIES: [Entry; 7] =
+    [Entry::Resume, Entry::Journal, Entry::Help, Entry::Controls, Entry::Options, Entry::Developer, Entry::SaveAndQuit];
 
 const ROW_H: f32 = 40.0;
 pub(crate) const PAD: f32 = 32.0;
@@ -249,7 +261,7 @@ impl Menu {
     pub fn show(&mut self, page: Page) {
         self.open = true;
         self.page = page;
-        self.root = if matches!(page, Page::Title | Page::Class | Page::Vows | Page::History) {
+        self.root = if matches!(page, Page::Title | Page::Class | Page::Vows | Page::History | Page::Feats) {
             Page::Title
         } else {
             Page::Main
@@ -286,6 +298,7 @@ impl Menu {
                         Entry::NewRun,
                         Entry::Daily,
                         Entry::History,
+                        Entry::Feats,
                         Entry::Help,
                         Entry::Controls,
                         Entry::Options,
@@ -317,6 +330,8 @@ impl Menu {
             Page::Title => self.title_page(&keys, game, profile),
             Page::Main => self.main_page(&keys),
             Page::Class => self.class_page(&keys, tiles, profile),
+            Page::Journal => self.journal_page(&keys, game),
+            Page::Feats => self.feats_page(&keys, profile),
             Page::Vows => self.vows_page(&keys),
             Page::History => self.history_page(&keys, profile),
             Page::Options => self.options_page(&keys, settings),
@@ -343,6 +358,8 @@ impl Menu {
     fn back_to_main(&mut self) {
         // Reselect the entry that led to this page.
         let from = match self.page {
+            Page::Journal => Entry::Journal,
+            Page::Feats => Entry::Feats,
             Page::Help => Entry::Help,
             Page::Controls => Entry::Controls,
             Page::Options => Entry::Options,
@@ -368,6 +385,8 @@ impl Menu {
                 self.daily = entry == Entry::Daily;
                 self.goto(Page::Class);
             }
+            Entry::Journal => self.goto(Page::Journal),
+            Entry::Feats => self.goto(Page::Feats),
             Entry::History => {
                 self.scroll = 0;
                 self.goto(Page::History);
@@ -820,6 +839,79 @@ impl Menu {
         for (text, dy, heading) in &layout {
             let (s, c) = if *heading { (size * 1.15, GOLD_TEXT) } else { (size, BODY_TEXT) };
             shadow_text(text, x + PAD, y + HEADER_H + dy, s, c);
+        }
+        self.back_row(keys, x, y + HEADER_H + content_h, pw, ph)
+    }
+
+    /// The journal: the objective and how the run stands, as `journal::sections` has it.
+    fn journal_page(&mut self, keys: &Keys, game: &Game) -> Action {
+        let pw = (screen_width() - 32.0).min(760.0);
+        let inner = pw - 2.0 * PAD;
+        let sections = journal::sections(game);
+        let paragraphs: Vec<(&str, Vec<&str>)> =
+            sections.iter().map(|s| (s.heading, s.lines.iter().map(String::as_str).collect())).collect();
+        let sections: Vec<(&str, &[&str])> = paragraphs.iter().map(|(h, p)| (*h, p.as_slice())).collect();
+
+        // Shrink the text until the page fits the window.
+        let mut size = 20.0;
+        let (layout, content_h) = loop {
+            let (layout, h) = layout_sections(&sections, inner, size);
+            if HEADER_H + h + ROW_H + FOOTER_H <= screen_height() - 16.0 || size <= 13.0 {
+                break (layout, h);
+            }
+            size -= 1.0;
+        };
+        let ph = HEADER_H + content_h + ROW_H + FOOTER_H;
+        let (x, y) = panel(pw, ph);
+        page_title("JOURNAL", x, y, pw);
+        let mut first = true;
+        for (text, dy, heading) in &layout {
+            // The objective's first line is the thing to do; the rest is detail.
+            let (s, c) = if *heading {
+                first = true;
+                (size * 1.15, GOLD_TEXT)
+            } else if std::mem::take(&mut first) {
+                (size * 1.15, WHITE)
+            } else {
+                (size, BODY_TEXT)
+            };
+            shadow_text(text, x + PAD, y + HEADER_H + dy, s, c);
+        }
+        self.back_row(keys, x, y + HEADER_H + content_h, pw, ph)
+    }
+
+    /// The feats: what each asks, and whether it has been earned.
+    fn feats_page(&mut self, keys: &Keys, profile: &Profile) -> Action {
+        let notebook = &profile.notebook;
+        let pw = (screen_width() - 32.0).min(640.0);
+        let inner = pw - 2.0 * PAD;
+        let size = 20.0;
+        let line_h = size * 1.4;
+        // (text, baseline below the top, colour, size, right-aligned)
+        let mut ops = Vec::new();
+        let mut dy = 12.0;
+        for feat in notebook::FEATS {
+            let (name, how) = lore::feat_text(feat);
+            let earned = notebook.has(feat);
+            dy += line_h + 8.0;
+            let (color, mark) = if earned { (GOLD_TEXT, "Earned") } else { (BODY_TEXT, "Not yet") };
+            ops.push((name.to_string(), dy, color, size, false));
+            ops.push((mark.to_string(), dy, if earned { GOLD_TEXT } else { DIM_TEXT }, size - 2.0, true));
+            for line in wrap(how, inner, size - 2.0) {
+                dy += line_h;
+                ops.push((line, dy, DIM_TEXT, size - 2.0, false));
+            }
+        }
+        dy += line_h + 8.0;
+        let seen = format!("Hints shown so far: {} of {}.", notebook.hints_seen(), notebook::HINTS.len());
+        ops.push((seen, dy, DIM_TEXT, size - 2.0, false));
+        let content_h = dy + 12.0;
+        let ph = HEADER_H + content_h + ROW_H + FOOTER_H;
+        let (x, y) = panel(pw, ph);
+        page_title("FEATS", x, y, pw);
+        for (text, dy, color, s, right) in &ops {
+            let tx = if *right { x + pw - PAD - measure_text(text, None, *s as u16, 1.0).width } else { x + PAD };
+            shadow_text(text, tx, y + HEADER_H + dy, *s, *color);
         }
         self.back_row(keys, x, y + HEADER_H + content_h, pw, ph)
     }

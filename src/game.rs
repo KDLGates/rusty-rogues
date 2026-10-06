@@ -7,6 +7,7 @@ use crate::class::{self, Class};
 use crate::fov;
 use crate::lore;
 use crate::map::{self, DIRS8, Map, Theme, Tile};
+use crate::notebook::{self, Event, Feat, Hint};
 use crate::profile::{self, RunRecord};
 use crate::rng::Rng;
 use crate::sounds::{Ambience, Sfx};
@@ -297,6 +298,10 @@ pub struct Actor {
     pub alert: bool,
     /// Lies in wait in a monster closet, not wandering, until roused.
     lurking: bool,
+    /// The monster closet it belongs to (an index into `Map::closets`), for the
+    /// feat of clearing one unharmed.
+    #[serde(default)]
+    closet: Option<usize>,
     /// An eel that has not yet broken the surface: unseen and unattackable as it
     /// patrols its lake, until the player comes close.
     pub submerged: bool,
@@ -361,6 +366,7 @@ impl Actor {
             alive: true,
             alert: false,
             lurking: false,
+            closet: None,
             submerged: kind == Kind::Eel,
             patrol: false,
             route: Vec::new(),
@@ -417,6 +423,15 @@ pub struct Banner {
     /// A title line followed by smaller lines.
     pub lines: &'static [&'static str],
     pub icon: Option<usize>,
+    /// Value of `Game::time` when it went up.
+    pub at: f32,
+}
+
+/// A line of words held near the top of the screen: a first-time hint, or a feat just earned.
+pub struct Toast {
+    /// A small line above the words, as on a feat.
+    pub title: Option<&'static str>,
+    pub text: String,
     /// Value of `Game::time` when it went up.
     pub at: f32,
 }
@@ -775,6 +790,16 @@ pub struct Game {
     pub armor: u8,
     pub deepest: i32,
     pub town_visits: u32,
+    /// Potions drunk this run, for the feat of going deep dry.
+    #[serde(default)]
+    pub potions_drunk: u32,
+    /// Times the player has been struck this run.
+    #[serde(default)]
+    pub hits_taken: u32,
+    /// For each monster closet whose pack has been roused (keyed by depth * 1000
+    /// plus its index), `hits_taken` as the fight began.
+    #[serde(default)]
+    closet_fights: BTreeMap<i32, u32>,
     /// Story events reached: laying the Warden to rest, taking up the clapper it
     /// drops, then ringing the great bell with it.
     pub milestones: Vec<Milestone>,
@@ -787,6 +812,12 @@ pub struct Game {
     /// The last story banner put up.
     #[serde(skip)]
     pub banner: Option<Banner>,
+    /// The last hint or feat put up.
+    #[serde(skip)]
+    pub toast: Option<Toast>,
+    /// Hints and feats this run has come to; the main loop drains these into the notebook.
+    #[serde(skip)]
+    pub events: Vec<Event>,
     /// The town is regenerated from this seed on every visit so it stays the same.
     town_seed: u64,
     /// Dungeon levels visited this run, by depth, as they were left. Each is
@@ -873,11 +904,16 @@ impl Game {
             armor: class.start.armor,
             deepest: 0,
             town_visits: 0,
+            potions_drunk: 0,
+            hits_taken: 0,
+            closet_fights: BTreeMap::new(),
             milestones: Vec::new(),
             bell_rung_at: None,
             level_up_at: None,
             fall: None,
             banner: None,
+            toast: None,
+            events: Vec::new(),
             town_seed,
             levels: BTreeMap::new(),
             checkpoint: false,
@@ -1134,6 +1170,9 @@ impl Game {
         self.items.clear();
         self.depth = depth;
         self.deepest = self.deepest.max(depth);
+        if depth >= notebook::DRY_DESCENT_DEPTH && self.potions_drunk == 0 {
+            self.events.push(Event::Feat(Feat::DryDescent));
+        }
         self.npcs.clear();
         self.walkers.clear();
         self.ground_floor = None;
@@ -1436,7 +1475,7 @@ impl Game {
         let monsters = ((4 + self.depth * 2) * 4 / 3).min(40);
         // Each closet packs in a few more monsters, all of one kind, with a
         // little gold they were sitting on.
-        for (min, size) in self.map.closets.clone() {
+        for (n, (min, size)) in self.map.closets.clone().into_iter().enumerate() {
             let kind = self.pick_monster();
             let mut spots: Vec<IVec2> = (0..size.y).flat_map(|y| (0..size.x).map(move |x| min + ivec2(x, y))).collect();
             let pack = size.x * size.y / 2 + 1;
@@ -1444,6 +1483,7 @@ impl Game {
                 let p = spots.swap_remove(self.rng.range(0, spots.len() as i32) as usize);
                 let mut a = Actor::new(kind, p, self.depth);
                 a.lurking = true;
+                a.closet = Some(n);
                 self.actors.push(a);
             }
             let pos = spots[self.rng.range(0, spots.len() as i32) as usize];
@@ -1634,6 +1674,7 @@ impl Game {
             self.log("You are already at full health.", GRAY);
         } else {
             self.potions -= 1;
+            self.potions_drunk += 1;
             self.drinking = DRINK_TIME;
             self.stride = None;
             self.sound(Sfx::Drink);
@@ -1716,6 +1757,9 @@ impl Game {
             self.log("The rope moves, but the bell has no clapper. It makes no sound.", GRAY);
         } else {
             self.reach(Milestone::BellRung);
+            if self.armor <= self.class().start.armor {
+                self.events.push(Event::Feat(Feat::PlainCloth));
+            }
             self.bell_rung_at = Some(self.time);
             self.sound(Sfx::Bell);
             self.shake = 0.6;
@@ -2115,6 +2159,9 @@ impl Game {
                 self.actors[i].cooldown = delay;
                 self.actors[i].step_speed = length / delay;
                 if i == 0 {
+                    if slow > 1.0 {
+                        self.events.push(Event::Hint(Hint::Water));
+                    }
                     self.step_sound(if slow > 1.0 { Sfx::Splash } else { Sfx::Step }, stats.move_delay * slow);
                     self.on_player_moved();
                 }
@@ -2151,6 +2198,7 @@ impl Game {
         if player {
             self.stride = None;
             self.sound(Sfx::DoorOpen);
+            self.events.push(Event::Hint(Hint::Door));
         } else {
             self.sound_at(Sfx::DoorOpen, at);
         }
@@ -2226,6 +2274,9 @@ impl Game {
 
         if t == 0 {
             self.slain_by = Some(self.actors[a].kind);
+            self.hits_taken += 1;
+        } else {
+            self.begin_closet_fight(t);
         }
         let target = &mut self.actors[t];
         target.hp -= dmg;
@@ -2243,6 +2294,9 @@ impl Game {
         self.burst(at, kind.blood(), 6);
         if t == 0 {
             self.shake = 0.25;
+            if hp > 0 && hp * 3 <= self.actors[0].max_hp && self.potions > 0 {
+                self.events.push(Event::Hint(Hint::Faint));
+            }
         }
         if hp <= 0 {
             self.kill(t);
@@ -2287,6 +2341,7 @@ impl Game {
         let stats = kind.stats();
         self.actors[t].alive = false;
         self.kills += 1;
+        self.finish_closet_fight(t);
         self.sound_at(kind.death_sound(), pos);
         self.log(format!("You slay the {}.", stats.name), LIGHTGRAY);
         self.burst(at, kind.blood(), 16);
@@ -2445,9 +2500,10 @@ impl Game {
             a.cleave_ready -= dt;
             a.shock_ready -= dt;
             let noticed = sees && !a.alert;
+            let mut roused = false;
             if sees {
                 a.alert = true;
-                a.lurking = false;
+                roused = std::mem::take(&mut a.lurking);
                 a.lost = 0.0;
             } else if a.alert {
                 a.lost += dt;
@@ -2455,6 +2511,10 @@ impl Game {
                 a.alert = a.lost < 5.0 || a.kind == Kind::Warden;
             }
             let (alert, ready, at) = (a.alert, a.cooldown <= 0.0, a.draw);
+            if roused {
+                self.begin_closet_fight(i);
+                self.events.push(Event::Hint(Hint::Closet));
+            }
             if noticed {
                 self.actors[i].route.clear();
                 self.float_text(at - vec2(0.0, 0.3), "!", YELLOW);
@@ -2512,6 +2572,7 @@ impl Game {
                 if to_player.x != 0 {
                     a.flip = to_player.x < 0;
                 }
+                self.events.push(Event::Hint(Hint::WindUp));
                 continue;
             }
             if !ready {
@@ -2821,6 +2882,7 @@ impl Game {
         a.bump = d.as_vec2() * 0.35;
         self.sound_at(Sfx::Swing, at);
         self.float_text(at.as_vec2(), "miss", LIGHTGRAY);
+        self.events.push(Event::Hint(Hint::Opening));
     }
 
     /// The tiles a chain cast from `from` toward `at` would sweep, nearest first:
@@ -2864,6 +2926,7 @@ impl Game {
             a.flip = at.x < from.x;
         }
         self.sound_at(Sfx::WardenChain, from);
+        self.events.push(Event::Hint(Hint::Chain));
         true
     }
 
@@ -2946,6 +3009,7 @@ impl Game {
         }
         let at = a.pos;
         self.sound_at(Sfx::WardenCleave, at);
+        self.events.push(Event::Hint(Hint::WindUp));
     }
 
     /// A cleave sweeps its arc. It strikes the player hard if they are still in it
@@ -3095,6 +3159,43 @@ impl Game {
         for m in &mut self.messages {
             m.age += dt;
         }
+    }
+
+    /// Where this level's closet `n` is kept in `closet_fights`.
+    fn closet_key(&self, n: usize) -> i32 {
+        self.depth * 1000 + n as i32
+    }
+
+    /// Notes how many blows the player had taken when a fight with monster `i`'s
+    /// closet pack began, if it belongs to one and the fight hasn't begun already.
+    fn begin_closet_fight(&mut self, i: usize) {
+        if let Some(n) = self.actors[i].closet {
+            let key = self.closet_key(n);
+            self.closet_fights.entry(key).or_insert(self.hits_taken);
+        }
+    }
+
+    /// Monster `t` has fallen: if it was the last of a closet's pack and the player
+    /// took no blow through the whole fight, that's a feat.
+    fn finish_closet_fight(&mut self, t: usize) {
+        let Some(n) = self.actors[t].closet else { return };
+        let others = self.actors.iter().any(|a| a.alive && a.closet == Some(n));
+        if !others && self.closet_fights.get(&self.closet_key(n)) == Some(&self.hits_taken) {
+            self.events.push(Event::Feat(Feat::CleanDoorway));
+        }
+    }
+
+    /// Puts a first-time hint up, in the log as well so it can be read again.
+    pub fn show_hint(&mut self, text: &str) {
+        self.toast = Some(Toast { title: None, text: text.to_string(), at: self.time });
+        self.log(text, SKYBLUE);
+    }
+
+    /// Announces a feat just earned.
+    pub fn show_feat(&mut self, feat: Feat) {
+        let (name, how) = lore::feat_text(feat);
+        self.toast = Some(Toast { title: Some(lore::FEAT_EARNED), text: format!("{name}: {how}"), at: self.time });
+        self.log(format!("Feat earned: {name}."), GOLD);
     }
 
     fn log(&mut self, text: impl Into<String>, color: Color) {
@@ -4794,6 +4895,207 @@ mod tests {
         let expected = POTION_DROP * POTION_RATE;
         assert!((rate - expected).abs() < 0.015, "potion drop rate {rate}, expected {expected}");
     }
+
+    fn raised(g: &Game, e: Event) -> bool {
+        g.events.contains(&e)
+    }
+
+    #[test]
+    fn a_wind_up_and_a_whiff_raise_their_hints() {
+        let mut g = duel(Kind::Skeleton, 1);
+        g.actors[1].alert = true;
+        g.actors[1].cooldown = 0.0;
+        g.update(DT, &Input::default());
+        assert!(raised(&g, Event::Hint(Hint::WindUp)));
+        assert!(!raised(&g, Event::Hint(Hint::Opening)), "nothing has missed yet");
+
+        let p = g.actors[0].pos;
+        let away = DIRS8.into_iter().find(|&d| g.map.can_step(p, d) && g.occupant(p + d).is_none()).unwrap();
+        g.update(DT, &Input { dir: away, ..Default::default() });
+        for _ in 0..(Kind::Skeleton.stats().windup / DT) as usize + 2 {
+            g.update(DT, &Input::default());
+        }
+        assert!(raised(&g, Event::Hint(Hint::Opening)), "the dodged blow whiffed");
+    }
+
+    #[test]
+    fn low_health_with_a_potion_raises_the_faint_hint() {
+        let mut g = duel(Kind::Skeleton, 1);
+        g.actors[0].hp = g.actors[0].max_hp / 3 + 8;
+        g.potions = 0;
+        g.attack(1, 0);
+        assert!(g.actors[0].hp > 0 && !raised(&g, Event::Hint(Hint::Faint)), "no potion to suggest");
+        g.potions = 1;
+        g.actors[0].hp = g.actors[0].max_hp / 3 + 1;
+        g.attack(1, 0);
+        assert!(g.actors[0].hp > 0);
+        assert!(raised(&g, Event::Hint(Hint::Faint)));
+    }
+
+    #[test]
+    fn heaving_a_door_open_raises_the_door_hint() {
+        let (mut g, door, outside, _) = door_level();
+        put_player(&mut g, outside);
+        g.events.clear();
+        g.update(DT, &Input { dir: door - outside, ..Default::default() });
+        assert!(raised(&g, Event::Hint(Hint::Door)));
+    }
+
+    #[test]
+    fn being_struck_is_counted() {
+        let mut g = duel(Kind::Goblin, 1);
+        g.attack(1, 0);
+        g.attack(1, 0);
+        assert_eq!(g.hits_taken, 2);
+        g.attack(0, 1);
+        assert_eq!(g.hits_taken, 2, "blows the player lands don't count");
+    }
+
+    #[test]
+    fn a_closet_pack_remembers_its_closet() {
+        let mut g = Game::new(5);
+        for _ in 0..3 {
+            g.descend();
+        }
+        for (n, &(min, size)) in g.map.closets.iter().enumerate() {
+            let inside = |p: IVec2| p.cmpge(min).all() && p.cmplt(min + size).all();
+            for a in g.actors.iter().skip(1).filter(|a| inside(a.pos)) {
+                assert_eq!(a.closet, Some(n), "a pack member forgot its closet");
+            }
+        }
+        assert!(g.actors.iter().skip(1).any(|a| a.closet.is_some()), "no closet pack on depth 3");
+    }
+
+    /// The first closet's pack on a level a few below, and its length.
+    fn closet_pack() -> (Game, Vec<usize>) {
+        let mut g = Game::new(5);
+        for _ in 0..3 {
+            g.descend();
+        }
+        let pack: Vec<usize> = (1..g.actors.len()).filter(|&i| g.actors[i].closet == Some(0)).collect();
+        assert!(pack.len() >= 3, "a pack of {}", pack.len());
+        (g, pack)
+    }
+
+    #[test]
+    fn clearing_a_closet_unharmed_is_a_feat() {
+        let (mut g, pack) = closet_pack();
+        g.events.clear();
+        for &i in &pack {
+            // The fight is joined by rousing or striking the pack.
+            g.begin_closet_fight(i);
+        }
+        for &i in &pack[..pack.len() - 1] {
+            g.kill(i);
+            assert!(!raised(&g, Event::Feat(Feat::CleanDoorway)), "the pack isn't cleared yet");
+        }
+        g.kill(*pack.last().unwrap());
+        assert!(raised(&g, Event::Feat(Feat::CleanDoorway)));
+    }
+
+    #[test]
+    fn a_blow_taken_in_the_fight_spoils_the_feat() {
+        let (mut g, pack) = closet_pack();
+        g.events.clear();
+        g.begin_closet_fight(pack[0]);
+        g.hits_taken += 1;
+        for &i in &pack {
+            g.kill(i);
+        }
+        assert!(!raised(&g, Event::Feat(Feat::CleanDoorway)));
+    }
+
+    #[test]
+    fn a_blow_taken_before_the_fight_doesnt_spoil_it() {
+        let (mut g, pack) = closet_pack();
+        g.events.clear();
+        g.hits_taken = 3;
+        g.begin_closet_fight(pack[0]);
+        for &i in &pack {
+            g.kill(i);
+        }
+        assert!(raised(&g, Event::Feat(Feat::CleanDoorway)));
+    }
+
+    #[test]
+    fn rousing_a_closet_pack_raises_the_closet_hint_and_starts_the_fight() {
+        let (mut g, pack) = closet_pack();
+        g.events.clear();
+        // Standing beside a member of the pack, in its sight, rouses it.
+        let at = g.actors[pack[0]].pos;
+        let beside = DIRS8
+            .into_iter()
+            .map(|d| at + d)
+            .find(|&p| g.map.tile(p).walkable() && g.occupant(p).is_none())
+            .expect("room beside the pack");
+        g.arrive(beside);
+        g.update(DT, &Input::default());
+        assert!(g.actors[pack[0]].alert, "the pack member didn't notice");
+        assert!(raised(&g, Event::Hint(Hint::Closet)));
+        assert!(g.closet_fights.contains_key(&(g.depth * 1000)), "the fight wasn't noted");
+    }
+
+    #[test]
+    fn ringing_the_bell_in_plain_cloth_is_a_feat() {
+        let pull = Input { descend: true, ..Default::default() };
+        for (armor, feat) in [(0, true), (1, false)] {
+            let mut g = Game::new(3);
+            g.armor = armor;
+            g.climb_tower();
+            g.actors[0].pos = g.map.bell;
+            g.milestones.push(Milestone::BellClapperFound);
+            g.update(DT, &pull);
+            assert!(g.has(Milestone::BellRung));
+            assert_eq!(raised(&g, Event::Feat(Feat::PlainCloth)), feat, "armour tier {armor}");
+        }
+    }
+
+    #[test]
+    fn reaching_depth_ten_without_a_potion_is_a_feat() {
+        let mut g = Game::new(2);
+        g.enter_level(notebook::DRY_DESCENT_DEPTH - 1, Arrival::Ladder);
+        assert!(!raised(&g, Event::Feat(Feat::DryDescent)), "one level short");
+        g.enter_level(notebook::DRY_DESCENT_DEPTH, Arrival::Ladder);
+        assert!(raised(&g, Event::Feat(Feat::DryDescent)));
+
+        // A potion drunk along the way spoils it, for the rest of the run.
+        let mut g = Game::new(2);
+        g.potions = 1;
+        g.actors[0].hp = 1;
+        g.update(DT, &Input { quaff: true, ..Default::default() });
+        assert_eq!(g.potions_drunk, 1);
+        g.enter_level(notebook::DRY_DESCENT_DEPTH, Arrival::Ladder);
+        assert!(!raised(&g, Event::Feat(Feat::DryDescent)));
+    }
+
+    #[test]
+    fn a_run_saved_before_these_counters_still_loads() {
+        let g = Game::new(6);
+        let mut json: serde_json::Value = serde_json::from_str(&crate::save::to_json(&g)).unwrap();
+        let game = json["game"].as_object_mut().unwrap();
+        for key in ["potions_drunk", "hits_taken", "closet_fights"] {
+            assert!(game.remove(key).is_some(), "{key} wasn't saved");
+        }
+        for a in game["actors"].as_array_mut().unwrap() {
+            a.as_object_mut().unwrap().remove("closet");
+        }
+        let back = crate::save::from_json(&json.to_string()).expect("an older save loads");
+        assert_eq!((back.potions_drunk, back.hits_taken), (0, 0));
+    }
+
+    #[test]
+    fn showing_a_hint_or_feat_puts_up_a_toast_and_a_log_line() {
+        let mut g = Game::new(1);
+        g.show_hint("Step aside.");
+        assert_eq!(g.toast.as_ref().map(|t| t.text.as_str()), Some("Step aside."));
+        assert!(g.toast.as_ref().unwrap().title.is_none());
+        assert!(g.messages.iter().any(|m| m.text == "Step aside."));
+        g.show_feat(Feat::DryDescent);
+        let t = g.toast.as_ref().unwrap();
+        assert!(t.title.is_some() && t.text.contains("Dry Descent"));
+        assert!(g.messages.iter().any(|m| m.text.contains("Dry Descent")));
+    }
+
     // ---------------------------------------------------------------- vows, daily descents, history
 
     /// A run under `vows`, started as the class's default.
