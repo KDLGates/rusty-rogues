@@ -2,9 +2,11 @@ mod audio;
 mod class;
 mod fov;
 mod game;
+mod journal;
 mod lore;
 mod map;
 mod menu;
+mod notebook;
 mod post;
 mod profile;
 mod records;
@@ -161,7 +163,8 @@ async fn main() {
     }
     let mut menu = menu::Menu::new();
     menu.vows = profile.vows.clone();
-    // `--menu <page>`: open the menu at a page (main, class, help, controls, options, records, pages, dev), or
+    // `--menu <page>`: open the menu at a page (main, class, journal, feats, records, pages, help, controls, options,
+    // dev), or
     // the title screen: `title` as for a fresh run, `resume` over a suspended one.
     match arg_value("--menu").as_deref() {
         Some("resume") => menu.show_title(true),
@@ -276,6 +279,25 @@ async fn main() {
                 game.update(dt, &game::Input::read());
             }
             render::draw(&game, &tiles, &settings, &mut post, false);
+        }
+
+        // Hints and feats the run came to, weighed against what this player has seen and done.
+        for event in std::mem::take(&mut game.events) {
+            match event {
+                notebook::Event::Hint(hint) => {
+                    if let Some(text) = profile.notebook.notice(hint) {
+                        game.show_hint(text);
+                    }
+                }
+                notebook::Event::Feat(feat) => {
+                    if profile.notebook.earn(feat) {
+                        game.show_feat(feat);
+                    }
+                }
+            }
+        }
+        if profile.notebook.take_dirty() {
+            save_profile(&profile);
         }
 
         // Death ends the run for good; arriving somewhere new saves it.

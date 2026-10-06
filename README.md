@@ -5,9 +5,12 @@
 A small real-time roguelike prototype built on [macroquad](https://macroquad.rs).
 
 - **Real-time, grid-based**: every creature acts on its own cooldown; nothing waits for your turn.
-- **Hollowmere**: the starting town, with five townsfolk whose dialogue changes as you
+- **Hollowmere**: the starting town, with six townsfolk whose dialogue changes as you
   progress (they keep to their spots, so they're easy to find), passers-by and Pell's sheep
-  going about their business, and Mara's shop with tiered weapons and armor (15% off once the Warden falls). The ruined abbey's stair leads
+  going about their business, and Mara's shop with tiered weapons and armor (15% off once the Warden falls).
+  The buildings have furnished interiors: shelves and a counter in the shop, a hearth, tables and a bar
+  with Bram behind it in the tavern, The Hollow Mere, beds and hearths in the homes, and pews and an altar
+  in the abbey's nave. Furniture is made of voxels and stops you walking through it. The ruined abbey's stair leads
   down. On every dungeon level a ladder climbs to the level above, and a rope beside it
   climbs straight back to town.
 - **Generated levels**: rooms-and-corridors crypts down to depth 5 (corridors join or cross
@@ -60,6 +63,12 @@ A small real-time roguelike prototype built on [macroquad](https://macroquad.rs)
   write down its numbers, and a hundred add a further line (the wardens' own note where they
   knew the creature, Edric's margin where they didn't). Torn pages of the wardens' records lie in
   the middle of some shrines on the crypt levels and are copied into the records once found.
+- **Journal, hints and feats**: Esc → Journal states the current objective (find what the Warden
+  keeps, take up the clapper, ring the bell) and how the run stands. The first time something
+  happens that a newcomer might not know, such as a monster drawing back to strike, a one-line hint
+  appears, once, ever. The title screen's Feats lists three: ring the great bell without buying
+  armour, clear a monster closet without being struck, and reach depth 10 without drinking a
+  potion. Hints seen and feats earned live in the profile.
 - Shadowcast field of view with torch lighting, monsters that notice and chase you, potions,
   gold, XP and levels, a minimap, and an Esc menu with help, controls and options.
 
@@ -79,7 +88,7 @@ cargo run --release
 | F11 | Toggle fullscreen |
 | F12 | Save a screenshot |
 | R | New run (after death) |
-| Esc | Menu: resume, how to play, controls, options, developer, save & quit (after death: the title screen) |
+| Esc | Menu: resume, journal, how to play, controls, options, developer, save & quit (after death: the title screen) |
 
 Command-line flags: `--seed <n>` (seeds a new run), `--save <file>` (keep the save there instead
 of the per-user data directory), `--profile <file>` (likewise for the profile; screenshots only read it), `--depth <n>` (start n levels down),
@@ -87,7 +96,7 @@ of the per-user data directory), `--profile <file>` (likewise for the profile; s
 `--screenshot <file.png>` (render briefly, save a frame, exit), `--warden` (stand in the Warden's
 hall), `--fall <secs>` (lay the Warden to rest and hold the frame that many seconds into its fall;
 add `--take` to then pick up the clapper), `--closet` (stand in the mouth of the first monster closet below), `--page` (stand near the first torn page lying in a shrine), `--lake` (stand by the first lake with an eel; add `--shock` to wade in and hold the eel half way through a charge), `--at <x>,<y>` (stand
-on that tile), `--belfry` (climb the bell tower), `--menu <title|resume|class|daily|vows|history|main|records|pages|help|controls|options|dev>` (`title` as at launch, `resume` with the
+on that tile), `--belfry` (climb the bell tower), `--menu <title|resume|class|daily|vows|history|feats|journal|main|records|pages|help|controls|options|dev>` (`title` as at launch, `resume` with the
 run suspended beneath it, `class` for the class screen, `daily` for its daily-descent version; `vows` shows once the
 profile has rung the bell), `--die` (end the run where it stands), `--talk <n>` and `--shop`.
 These scene flags, and `--screenshot`, start straight in a new run instead of at the title screen
@@ -154,6 +163,8 @@ and update it when the canon changes.
 | `src/save.rs` | Saving and loading a run, and where the save lives |
 | `src/profile.rs` | The profile kept across runs (history, best depth, vows unlocked), the daily seed and date helpers |
 | `src/records.rs` | Edric's records: kill tallies, torn pages found, and what each kill unlocks in the bestiary |
+| `src/notebook.rs` | Hints shown and feats earned (a profile section), and the events a run reports to it |
+| `src/journal.rs` | The journal page's contents: the objective and how the run stands |
 | `src/vow.rs` | Vows as data: the handicaps offered once the bell has been rung |
 | `src/render.rs` | World and HUD drawing |
 | `src/post.rs` | Tilt-shift lens: blur, tilt, glow and colour applied to the drawn world |
