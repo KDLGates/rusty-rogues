@@ -51,7 +51,7 @@ pub const CONTROLS: &[(&str, &str)] = &[
     ("F11", "Toggle fullscreen"),
     ("F12", "Save a screenshot"),
     ("R", "New run (after death)"),
-    ("Esc", "Menu"),
+    ("Esc", "Menu, and Save & Quit"),
 ];
 
 const TIPS: &[[&str; 2]] = &[
@@ -60,6 +60,7 @@ const TIPS: &[[&str; 2]] = &[
     ["Press Q to drink a potion", "and recover 40% of your health."],
     ["Levelling up fully", "restores your health."],
     ["Break line of sight and", "pursuers soon lose your trail."],
+    ["Patrols grow wary of any", "door you leave standing open."],
     ["The deeper you go,", "the tougher they get."],
 ];
 
@@ -85,6 +86,8 @@ pub const CLAPPER_TAKEN: &str = "You take up the clapper of the great bell. Brot
 /// What the Warden's chain and cleave say when they land.
 pub const WARDEN_CHAINED: &str = "The Warden's chain catches you and drags you in!";
 pub const WARDEN_CLEAVED: &str = "The Warden's chain cleaves into you and throws you back!";
+/// Log line when an eel's shock catches someone wading.
+pub const EEL_SHOCKED: &str = "The eel's shock jolts through the water!";
 
 /// The sign on the Warden's level, while the Warden still stands.
 pub const WARDEN_SIGN: &[&str] = &["THE WARDEN'S DOOR", "Something keeps the stair down", "It will not let you pass"];

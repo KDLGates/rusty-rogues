@@ -57,6 +57,16 @@ mod tests {
     }
 
     #[test]
+    fn saves_write_handles_as_ids() {
+        assert_eq!(serde_json::to_string(&Kind::Eel).unwrap(), "\"eel\"");
+        assert_eq!(serde_json::to_string(&Theme::DrownedCaves).unwrap(), "\"drowned_caves\"");
+        assert_eq!(serde_json::to_string(&Decor::Candles).unwrap(), "\"candles\"");
+        assert_eq!(serde_json::to_string(&Milestone::BellRung).unwrap(), "\"bell_rung\"");
+        assert_eq!(serde_json::from_str::<Kind>("\"warden\"").unwrap(), Kind::Warden);
+        assert!(serde_json::from_str::<Kind>("\"dragon\"").is_err(), "an unknown id is an error, not a guess");
+    }
+
+    #[test]
     fn handles_name_their_definitions() {
         let kinds = [
             (Kind::Player, "player"),
@@ -66,6 +76,7 @@ mod tests {
             (Kind::Skeleton, "skeleton"),
             (Kind::Gloamwing, "gloamwing"),
             (Kind::Cragback, "cragback"),
+            (Kind::Eel, "eel"),
             (Kind::Warden, "warden"),
         ];
         assert_eq!(kinds.len(), MONSTERS.len());
@@ -147,6 +158,18 @@ mod tests {
             if let Some(s) = m.spawn {
                 assert!(s.weight > 0 && m.boss.is_none(), "{}", m.id);
             }
+        }
+    }
+
+    #[test]
+    fn water_creatures_are_set_in_lakes_and_never_in_the_general_pool() {
+        for m in &MONSTERS {
+            assert_eq!(m.traits.shock.is_some() || m.lair.is_some(), m.traits.swims.is_some(), "{}", m.id);
+            let Some(lair) = m.lair else { continue };
+            assert!(m.spawn.is_none(), "{}: lairs are not in the general pool", m.id);
+            assert_eq!(m.native_depth(), Some(lair.min_depth));
+            assert!(lair.min_depth > LAST_CRYPT, "{}: lakes of worked stone are too shallow", m.id);
+            assert!(lair.often >= lair.seldom && lair.until >= lair.min_depth, "{}", m.id);
         }
     }
 

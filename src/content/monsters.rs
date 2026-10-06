@@ -29,8 +29,10 @@ impl Kind {
     pub const Skeleton: Kind = Kind(4);
     pub const Gloamwing: Kind = Kind(5);
     pub const Cragback: Kind = Kind(6);
+    /// Lives in cavern lakes and never leaves the water: see `Lair`.
+    pub const Eel: Kind = Kind(7);
     /// The boss of the deep crypt. Never spawned at random: see `content::quest`.
-    pub const Warden: Kind = Kind(7);
+    pub const Warden: Kind = Kind(8);
 }
 
 impl fmt::Debug for Kind {
@@ -50,6 +52,11 @@ impl Kind {
 
     pub fn from_id(id: &str) -> Option<Kind> {
         MONSTERS.iter().position(|m| m.id == id).map(|i| Kind(i as u8))
+    }
+
+    /// Every creature there is, in table order.
+    pub fn all() -> impl Iterator<Item = Kind> {
+        (0..MONSTERS.len() as u8).map(Kind)
     }
 
     /// Every creature that can appear at random on `depth`, in table order.
@@ -77,6 +84,16 @@ impl Kind {
         self.stats().traits.cleave.is_some()
     }
 
+    /// Never leaves the water, and swims without wading's slowdown.
+    pub fn swims(self) -> bool {
+        self.stats().traits.swims.is_some()
+    }
+
+    /// Charges the water it swims in and shocks everything wading there.
+    pub fn shocks(self) -> bool {
+        self.stats().traits.shock.is_some()
+    }
+
     /// Darts back out of reach after each bite, so it has to be caught as it comes in.
     pub fn flits(self) -> bool {
         self.stats().traits.flits
@@ -88,6 +105,19 @@ impl Kind {
 
     pub fn blood(self) -> Color {
         self.stats().blood
+    }
+}
+
+impl serde::Serialize for Kind {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(self.id())
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for Kind {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let id = String::deserialize(d)?;
+        Kind::from_id(&id).ok_or_else(|| serde::de::Error::custom(format!("unknown Kind {id:?}")))
     }
 }
 
@@ -142,6 +172,54 @@ pub struct CleaveSpec {
     pub sound: Sfx,
 }
 
+/// A creature that lives in water and never leaves it. It starts out submerged,
+/// unseen and unattackable, and breaks the surface when the player comes within
+/// `surface_range` tiles.
+#[derive(Clone, Copy)]
+pub struct Swim {
+    pub surface_range: i32,
+}
+
+/// A shock: the creature charges the water it swims in for `windup` seconds, the
+/// whole telegraphed area lit, then discharges through it, hurting a foe still
+/// wading there for `damage` (numerator, denominator) of a normal blow and
+/// stunning them for `stagger` seconds. A lake of `small_lake` tiles or fewer is
+/// shocked from end to end; in a bigger one it reaches `radius` tiles.
+#[derive(Clone, Copy)]
+pub struct ShockSpec {
+    pub windup: f32,
+    pub cooldown: f32,
+    pub radius: i32,
+    pub small_lake: usize,
+    pub damage: (i32, i32),
+    pub stagger: f32,
+    /// Seconds after spawning before the first charge.
+    pub first: f32,
+    /// What the log says when it hurts someone.
+    pub catch: &'static str,
+    /// Heard as the charge begins, and as it discharges.
+    pub charge: Sfx,
+    pub discharge: Sfx,
+}
+
+/// Where a creature is set at random when a level is populated, apart from the
+/// general pool: in the bodies of water. A lake of at least `min_water` tiles
+/// holds one, and another for every `per_tiles` tiles, up to `1 + more` in all;
+/// each is there with chance `often` on the levels down to `until` and `seldom`
+/// below, never on those above `min_depth`, and never within `away` steps of
+/// where the player arrives.
+#[derive(Clone, Copy)]
+pub struct Lair {
+    pub min_depth: i32,
+    pub min_water: usize,
+    pub per_tiles: usize,
+    pub more: usize,
+    pub until: i32,
+    pub often: f32,
+    pub seldom: f32,
+    pub away: i32,
+}
+
 /// What sets a creature apart in a fight and in how it behaves.
 #[derive(Clone, Copy)]
 pub struct Traits {
@@ -155,6 +233,8 @@ pub struct Traits {
     pub sentinel: bool,
     pub chain: Option<ChainSpec>,
     pub cleave: Option<CleaveSpec>,
+    pub swims: Option<Swim>,
+    pub shock: Option<ShockSpec>,
 }
 
 const PLAIN: Traits = Traits {
@@ -165,6 +245,8 @@ const PLAIN: Traits = Traits {
     sentinel: false,
     chain: None,
     cleave: None,
+    swims: None,
+    shock: None,
 };
 
 pub struct MonsterDef {
@@ -186,6 +268,8 @@ pub struct MonsterDef {
     pub xp: i32,
     /// `None` for creatures that are never rolled for at random.
     pub spawn: Option<Spawn>,
+    /// Where it is set in the water instead.
+    pub lair: Option<Lair>,
     pub blood: Color,
     pub death: Sfx,
     pub motion: Motion,
@@ -197,11 +281,19 @@ pub struct MonsterDef {
     pub traits: Traits,
 }
 
+impl MonsterDef {
+    /// The depth below which it grows tougher with every level: where it first
+    /// turns up, in the general pool or in the water.
+    pub fn native_depth(&self) -> Option<i32> {
+        self.spawn.map(|s| s.min_depth).or(self.lair.map(|l| l.min_depth))
+    }
+}
+
 const fn red() -> Color {
     Color::from_rgba(190, 30, 40, 255)
 }
 
-pub static MONSTERS: [MonsterDef; 8] = [
+pub static MONSTERS: [MonsterDef; 9] = [
     MonsterDef {
         id: "player",
         name: "you",
@@ -214,6 +306,7 @@ pub static MONSTERS: [MonsterDef; 8] = [
         sight: FOV_RADIUS,
         xp: 0,
         spawn: None,
+        lair: None,
         blood: red(),
         death: Sfx::RatDeath,
         motion: Motion::Walk,
@@ -233,6 +326,7 @@ pub static MONSTERS: [MonsterDef; 8] = [
         sight: 7,
         xp: 1,
         spawn: Some(Spawn { min_depth: 1, weight: 4 }),
+        lair: None,
         blood: red(),
         death: Sfx::RatDeath,
         motion: Motion::Walk,
@@ -252,6 +346,7 @@ pub static MONSTERS: [MonsterDef; 8] = [
         sight: 5,
         xp: 2,
         spawn: Some(Spawn { min_depth: 1, weight: 3 }),
+        lair: None,
         blood: Color::from_rgba(100, 200, 90, 255),
         death: Sfx::SlimeDeath,
         motion: Motion::Walk,
@@ -271,6 +366,7 @@ pub static MONSTERS: [MonsterDef; 8] = [
         sight: 8,
         xp: 3,
         spawn: Some(Spawn { min_depth: 2, weight: 3 }),
+        lair: None,
         blood: red(),
         death: Sfx::GoblinDeath,
         motion: Motion::Walk,
@@ -290,6 +386,7 @@ pub static MONSTERS: [MonsterDef; 8] = [
         sight: 9,
         xp: 5,
         spawn: Some(Spawn { min_depth: 3, weight: 3 }),
+        lair: None,
         blood: Color::from_rgba(230, 230, 220, 255),
         death: Sfx::SkeletonDeath,
         motion: Motion::Walk,
@@ -309,6 +406,7 @@ pub static MONSTERS: [MonsterDef; 8] = [
         sight: 10,
         xp: 6,
         spawn: Some(Spawn { min_depth: 6, weight: 3 }),
+        lair: None,
         blood: red(),
         death: Sfx::GloamwingDeath,
         motion: Motion::Wingbeat,
@@ -328,12 +426,57 @@ pub static MONSTERS: [MonsterDef; 8] = [
         sight: 6,
         xp: 10,
         spawn: Some(Spawn { min_depth: 8, weight: 2 }),
+        lair: None,
         blood: Color::from_rgba(120, 112, 96, 255),
         death: Sfx::CragbackDeath,
         motion: Motion::Walk,
         scale: 1.0,
         boss: None,
         traits: Traits { shell: 2, ..PLAIN },
+    },
+    MonsterDef {
+        id: "eel",
+        name: "eel",
+        sprite: ts::EEL,
+        hp: 18,
+        atk: (3, 6),
+        move_delay: 0.2,
+        attack_delay: 0.9,
+        windup: 0.3,
+        sight: 9,
+        xp: 8,
+        spawn: None,
+        lair: Some(Lair {
+            min_depth: 6,
+            min_water: 12,
+            per_tiles: 90,
+            more: 2,
+            until: 8,
+            often: 0.85,
+            seldom: 0.2,
+            away: 6,
+        }),
+        blood: Color::from_rgba(90, 170, 190, 255),
+        death: Sfx::EelDeath,
+        motion: Motion::Walk,
+        scale: 1.0,
+        boss: None,
+        traits: Traits {
+            swims: Some(Swim { surface_range: 2 }),
+            shock: Some(ShockSpec {
+                windup: 1.0,
+                cooldown: 5.0,
+                radius: 4,
+                small_lake: 30,
+                damage: (3, 2),
+                stagger: 0.35,
+                first: 1.0,
+                catch: lore::EEL_SHOCKED,
+                charge: Sfx::EelCharge,
+                discharge: Sfx::EelShock,
+            }),
+            ..PLAIN
+        },
     },
     MonsterDef {
         id: "warden",
@@ -347,6 +490,7 @@ pub static MONSTERS: [MonsterDef; 8] = [
         sight: 10,
         xp: 40,
         spawn: None,
+        lair: None,
         blood: Color::from_rgba(230, 230, 220, 255),
         death: Sfx::WardenDeath,
         motion: Motion::Walk,

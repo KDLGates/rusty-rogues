@@ -88,6 +88,19 @@ impl Theme {
     }
 }
 
+impl serde::Serialize for Theme {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(self.id())
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for Theme {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let id = String::deserialize(d)?;
+        Theme::from_id(&id).ok_or_else(|| serde::de::Error::custom(format!("unknown Theme {id:?}")))
+    }
+}
+
 pub struct ThemeDef {
     /// Stable name, for saves and lookups.
     pub id: &'static str,
@@ -95,7 +108,11 @@ pub struct ThemeDef {
     pub layout: Layout,
     pub furnish: Furnish,
     pub palette: Palette,
+    /// The background loop for the place.
     pub ambience: Ambience,
+    /// How loud the sound of nearby water is laid over the bed, 0 to 1 (a bed that is
+    /// already all water needs it only to bring the water closer).
+    pub water_layer: f32,
     pub signs: Signs,
     /// Loose props that lie about the bare floor: one tile in `odds` has one of `props`.
     pub litter: Option<Litter>,
@@ -134,7 +151,19 @@ pub struct RoomsSpec {
     pub flood: Option<f32>,
     /// Chance of a burial niche cut into each stretch of wall.
     pub niches: Option<f32>,
+    /// Doors hung in the doorways of some rooms.
+    pub doors: Option<Doors>,
 }
+
+/// Doors in a level's rooms: the share of rooms whose doorways all get one (only a
+/// room whose every way in is a plain one-tile gap in its wall can), and the share
+/// of those doors left standing open when the level is made.
+pub struct Doors {
+    pub rooms: f32,
+    pub open: f32,
+}
+
+const DOORS: Option<Doors> = Some(Doors { rooms: 0.35, open: 0.25 });
 
 /// Pillars `inset` tiles in from a room's walls and `step` apart, in rooms at
 /// least `min_room` across. Each stands alone in open floor, so none can cut a path.
@@ -238,6 +267,7 @@ pub static THEMES: [ThemeDef; 7] = [
             floor: PLAIN, wall: PLAIN, moss: PLAIN, water: PLAIN, vignette: 0.0, motes: Motes::None,
         },
         ambience: Ambience::Town,
+        water_layer: 1.0,
         signs: Signs { fixed: Some(lore::SIGN_TOWN), first: None },
         litter: None,
         cracks: None,
@@ -249,7 +279,7 @@ pub static THEMES: [ThemeDef; 7] = [
         layout: Layout::Rooms(RoomsSpec {
             max: 10, w: (8, 16), h: (6, 11), winding: false,
             pillars: Some(Pillars { inset: 2, step: 3, min_room: (7, 6) }),
-            moss: Some(0.15), flood: None, niches: None,
+            moss: Some(0.15), flood: None, niches: None, doors: DOORS,
         }),
         furnish: Furnish::Rooms(&[(&RUNNER, 4), (&SHRINE, 2), (&WEBBED, 2), (&BARE, 3)]),
         palette: Palette {
@@ -258,7 +288,8 @@ pub static THEMES: [ThemeDef; 7] = [
             floor: [1.0, 0.8, 0.6], wall: [1.0, 0.84, 0.66], moss: PLAIN, water: PLAIN,
             vignette: 0.1, motes: Motes::Dust,
         },
-        ambience: Ambience::Crypt,
+        ambience: Ambience::Undercroft,
+        water_layer: 1.0,
         signs: Signs { fixed: Some(lore::SIGN_UNDERCROFT), first: None },
         litter: None,
         cracks: None,
@@ -268,7 +299,7 @@ pub static THEMES: [ThemeDef; 7] = [
         name: "Crypt",
         layout: Layout::Rooms(RoomsSpec {
             max: 14, w: (5, 13), h: (4, 9), winding: false,
-            pillars: None, moss: Some(0.25), flood: Some(0.2), niches: Some(0.35),
+            pillars: None, moss: Some(0.25), flood: Some(0.2), niches: Some(0.35), doors: DOORS,
         }),
         furnish: Furnish::Rooms(&[(&TOMB, 4), (&SHRINE, 2), (&WEBBED, 3), (&BARE, 2)]),
         palette: Palette {
@@ -277,6 +308,7 @@ pub static THEMES: [ThemeDef; 7] = [
             floor: PLAIN, wall: PLAIN, moss: PLAIN, water: PLAIN, vignette: 0.25, motes: Motes::Dust,
         },
         ambience: Ambience::Crypt,
+        water_layer: 1.0,
         signs: Signs { fixed: None, first: Some(lore::HINT_CRYPT) },
         litter: Some(Litter { odds: 40, props: BONES }),
         cracks: None,
@@ -287,7 +319,7 @@ pub static THEMES: [ThemeDef; 7] = [
         name: "Ossuary",
         layout: Layout::Rooms(RoomsSpec {
             max: 22, w: (3, 8), h: (3, 6), winding: true,
-            pillars: None, moss: None, flood: None, niches: Some(0.6),
+            pillars: None, moss: None, flood: None, niches: Some(0.6), doors: DOORS,
         }),
         furnish: Furnish::Rooms(&[(&CHARNEL, 4), (&SHRINE, 1), (&WEBBED, 3), (&BARE, 2)]),
         palette: Palette {
@@ -296,7 +328,8 @@ pub static THEMES: [ThemeDef; 7] = [
             floor: [1.0, 0.98, 0.84], wall: [0.66, 0.82, 0.74], moss: PLAIN, water: [0.7, 0.9, 0.8],
             vignette: 0.55, motes: Motes::Dust,
         },
-        ambience: Ambience::Crypt,
+        ambience: Ambience::Ossuary,
+        water_layer: 1.0,
         signs: Signs { fixed: None, first: Some(lore::HINT_OSSUARY) },
         litter: Some(Litter { odds: 5, props: BONES }),
         cracks: None,
@@ -312,6 +345,7 @@ pub static THEMES: [ThemeDef; 7] = [
             floor: PLAIN, wall: PLAIN, moss: PLAIN, water: PLAIN, vignette: 0.3, motes: Motes::Drips,
         },
         ambience: Ambience::Caverns,
+        water_layer: 1.0,
         signs: Signs { fixed: None, first: Some(lore::HINT_CAVERNS) },
         litter: None,
         cracks: None,
@@ -328,7 +362,8 @@ pub static THEMES: [ThemeDef; 7] = [
             floor: [0.74, 0.94, 1.0], wall: [0.68, 0.88, 1.0], moss: [0.7, 1.0, 0.95], water: [0.55, 0.8, 0.7],
             vignette: 0.45, motes: Motes::Drips,
         },
-        ambience: Ambience::Caverns,
+        ambience: Ambience::DrownedCaves,
+        water_layer: 0.5,
         signs: Signs { fixed: None, first: Some(lore::HINT_DROWNED) },
         litter: None,
         cracks: None,
@@ -346,7 +381,8 @@ pub static THEMES: [ThemeDef; 7] = [
             floor: [0.78, 0.58, 0.56], wall: [0.82, 0.54, 0.5], moss: [0.9, 0.62, 1.0], water: [0.45, 0.4, 0.55],
             vignette: 0.7, motes: Motes::Embers,
         },
-        ambience: Ambience::Caverns,
+        ambience: Ambience::BlackHollows,
+        water_layer: 1.0,
         signs: Signs { fixed: None, first: Some(lore::HINT_HOLLOWS) },
         litter: None,
         cracks: Some(11),

@@ -7,6 +7,7 @@
 //! belong. A `Dressing` is a recipe for furnishing one room out of props: themes
 //! pick among dressings by weight (see `themes`).
 
+use crate::sounds::Ambience;
 use crate::tileset as ts;
 use crate::voxel::Prop;
 use std::fmt;
@@ -55,6 +56,24 @@ impl Decor {
     pub fn from_id(id: &str) -> Option<Decor> {
         PROPS.iter().position(|p| p.id == id).map(|i| Decor(i as u8))
     }
+
+    /// The props that make a sound of their own, and the sound each makes.
+    pub fn humming() -> impl Iterator<Item = (Decor, Ambience)> {
+        PROPS.iter().enumerate().filter_map(|(i, p)| p.hum.map(|hum| (Decor(i as u8), hum)))
+    }
+}
+
+impl serde::Serialize for Decor {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(self.id())
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for Decor {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let id = String::deserialize(d)?;
+        Decor::from_id(&id).ok_or_else(|| serde::de::Error::custom(format!("unknown Decor {id:?}")))
+    }
 }
 
 /// How a prop is drawn.
@@ -85,16 +104,22 @@ pub struct PropDef {
     pub form: Form,
     /// Shines with its own light, flickering, even beyond the torch.
     pub glows: bool,
+    /// Makes a sound of its own, heard as a layer over the background loop when it is close.
+    pub hum: Option<Ambience>,
 }
 
 const fn prop(id: &'static str, form: Form) -> PropDef {
-    PropDef { id, form, glows: false }
+    PropDef { id, form, glows: false, hum: None }
 }
 
 pub static PROPS: [PropDef; 10] = [
     prop("none", Form::Nothing),
     prop("slab", Form::Standing { model: Prop::Slab, loose: false, mirror: false }),
-    PropDef { glows: true, ..prop("candles", Form::Standing { model: Prop::Candles, loose: false, mirror: true }) },
+    PropDef {
+        glows: true,
+        hum: Some(Ambience::Candles),
+        ..prop("candles", Form::Standing { model: Prop::Candles, loose: false, mirror: true })
+    },
     prop("cobweb_left", Form::Flat { sprite: ts::COBWEB, mirrored: false, under_shade: false }),
     prop("cobweb_right", Form::Flat { sprite: ts::COBWEB, mirrored: true, under_shade: false }),
     prop("rubble", Form::Standing { model: Prop::Rubble, loose: true, mirror: true }),

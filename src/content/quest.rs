@@ -8,6 +8,7 @@
 
 use super::monsters::Kind;
 use crate::lore;
+use crate::sounds::Ambience;
 use crate::tileset as ts;
 use macroquad::prelude::IVec2;
 use std::fmt;
@@ -41,6 +42,19 @@ impl Milestone {
 
     pub fn from_id(id: &str) -> Option<Milestone> {
         QUEST.milestones().into_iter().find(|m| m.0 == id)
+    }
+}
+
+impl serde::Serialize for Milestone {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(self.id())
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for Milestone {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let id = String::deserialize(d)?;
+        Milestone::from_id(&id).ok_or_else(|| serde::de::Error::custom(format!("unknown Milestone {id:?}")))
     }
 }
 
@@ -83,6 +97,8 @@ pub struct Hall {
     pub size: IVec2,
     /// Pillars stand this far in from each corner, each alone in open floor, to duck behind.
     pub pillars: i32,
+    /// The sound that swells as the player nears it, while the boss still stands.
+    pub ambience: Ambience,
 }
 
 /// What the boss leaves behind, carried home.
@@ -108,7 +124,7 @@ pub static QUEST: Quest = Quest {
     boss: Boss {
         monster: Kind::Warden,
         depth: crate::map::LAST_CRYPT,
-        hall: Hall { size: IVec2::new(15, 11), pillars: 3 },
+        hall: Hall { size: IVec2::new(15, 11), pillars: 3, ambience: Ambience::WardenHall },
         slain: Milestone::WardenLaidToRest,
         sign: lore::WARDEN_SIGN,
         fallen: lore::WARDEN_FALLEN,
