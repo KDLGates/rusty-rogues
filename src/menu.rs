@@ -7,9 +7,11 @@
 use crate::class::{self, Class};
 use crate::game::Game;
 use crate::lore;
+use crate::profile::{self, Profile};
 use crate::render::shadow_text;
 use crate::sounds::Sfx;
 use crate::tileset::Tileset;
+use crate::vow::{self, Vow};
 use macroquad::prelude::*;
 
 const MIN_ZOOM: f32 = 2.0;
@@ -89,6 +91,10 @@ pub enum Page {
     Main,
     /// Picking a class for a new run.
     Class,
+    /// Swearing vows for a new run, from the class page.
+    Vows,
+    /// The record of past runs.
+    History,
     Help,
     Controls,
     Options,
@@ -101,6 +107,8 @@ impl Page {
             "title" => Page::Title,
             "main" => Page::Main,
             "class" => Page::Class,
+            "vows" => Page::Vows,
+            "history" => Page::History,
             "help" => Page::Help,
             "controls" => Page::Controls,
             "options" => Page::Options,
@@ -114,8 +122,10 @@ pub enum Action {
     None,
     /// Leave the title screen for the run beneath it.
     Resume,
-    /// Start a new run as `class::ALL[i]`.
+    /// Start a new run as `class::ALL[i]`, under the vows in `Menu::vows`.
     NewRun(usize),
+    /// Start today's daily descent as `class::ALL[i]`, under the vows in `Menu::vows`.
+    NewDaily(usize),
     SaveAndQuit,
     /// Load `assets/sounds/` again, picking up files added since startup.
     ReloadSounds,
@@ -129,6 +139,8 @@ pub enum Action {
 enum Entry {
     Resume,
     NewRun,
+    Daily,
+    History,
     Help,
     Controls,
     Options,
@@ -142,6 +154,8 @@ impl Entry {
         match self {
             Entry::Resume => "Resume",
             Entry::NewRun => "New Run",
+            Entry::Daily => "Daily Descent",
+            Entry::History => "Run History",
             Entry::Help => "How to Play",
             Entry::Controls => "Controls",
             Entry::Options => "Options",
@@ -202,6 +216,12 @@ pub struct Menu {
     selected: usize,
     /// The class showing on the class page, an index into `class::ALL`.
     class: usize,
+    /// The class page is for the daily descent.
+    daily: bool,
+    /// The vows to swear for the next run, picked on the vows page.
+    pub vows: Vec<Vow>,
+    /// How far the history is scrolled, in runs from the newest.
+    scroll: usize,
     /// Mouse position last frame; `None` right after opening, so a resting
     /// cursor doesn't steal the selection.
     last_mouse: Option<Vec2>,
@@ -218,6 +238,9 @@ impl Menu {
             notice: None,
             selected: 0,
             class: 0,
+            daily: false,
+            vows: Vec::new(),
+            scroll: 0,
             last_mouse: None,
         }
     }
@@ -226,8 +249,13 @@ impl Menu {
     pub fn show(&mut self, page: Page) {
         self.open = true;
         self.page = page;
-        self.root = if matches!(page, Page::Title | Page::Class) { Page::Title } else { Page::Main };
+        self.root = if matches!(page, Page::Title | Page::Class | Page::Vows | Page::History) {
+            Page::Title
+        } else {
+            Page::Main
+        };
         self.selected = 0;
+        self.scroll = 0;
         self.last_mouse = None;
     }
 
@@ -236,6 +264,12 @@ impl Menu {
     pub fn show_title(&mut self, resumable: bool) {
         self.show(Page::Title);
         self.resumable = resumable;
+    }
+
+    /// Opens the class page for the daily descent.
+    pub fn show_daily(&mut self) {
+        self.show(Page::Class);
+        self.daily = true;
     }
 
     pub fn on_title(&self) -> bool {
@@ -248,7 +282,15 @@ impl Menu {
                 let resume = self.resumable.then_some(Entry::Resume);
                 resume
                     .into_iter()
-                    .chain([Entry::NewRun, Entry::Help, Entry::Controls, Entry::Options, Entry::Quit])
+                    .chain([
+                        Entry::NewRun,
+                        Entry::Daily,
+                        Entry::History,
+                        Entry::Help,
+                        Entry::Controls,
+                        Entry::Options,
+                        Entry::Quit,
+                    ])
                     .collect()
             }
             _ => PAUSE_ENTRIES.to_vec(),
@@ -261,6 +303,7 @@ impl Menu {
     pub fn frame(
         &mut self,
         game: &Game,
+        profile: &Profile,
         tiles: &Tileset,
         settings: &mut Settings,
         assets: &str,
@@ -271,9 +314,11 @@ impl Menu {
         let (w, h) = (screen_width(), screen_height());
         draw_rectangle(0.0, 0.0, w, h, Color::new(0.02, 0.02, 0.04, 0.72));
         let action = match self.page {
-            Page::Title => self.title_page(&keys, game),
+            Page::Title => self.title_page(&keys, game, profile),
             Page::Main => self.main_page(&keys),
-            Page::Class => self.class_page(&keys, tiles),
+            Page::Class => self.class_page(&keys, tiles, profile),
+            Page::Vows => self.vows_page(&keys),
+            Page::History => self.history_page(&keys, profile),
             Page::Options => self.options_page(&keys, settings),
             Page::Help => self.help_page(&keys),
             Page::Controls => self.controls_page(&keys),
@@ -302,8 +347,10 @@ impl Menu {
             Page::Controls => Entry::Controls,
             Page::Options => Entry::Options,
             Page::Developer => Entry::Developer,
+            Page::Class if self.daily => Entry::Daily,
             Page::Class => Entry::NewRun,
-            Page::Main | Page::Title => Entry::Resume,
+            Page::History => Entry::History,
+            Page::Vows | Page::Main | Page::Title => Entry::Resume,
         };
         self.page = self.root;
         self.selected = self.entries().iter().position(|&e| e == from).unwrap_or(0);
@@ -316,9 +363,14 @@ impl Menu {
                 self.open = false;
                 return Action::Resume;
             }
-            Entry::NewRun => {
+            Entry::NewRun | Entry::Daily => {
                 self.class = self.class.min(class::ALL.len() - 1);
+                self.daily = entry == Entry::Daily;
                 self.goto(Page::Class);
+            }
+            Entry::History => {
+                self.scroll = 0;
+                self.goto(Page::History);
             }
             Entry::Help => self.goto(Page::Help),
             Entry::Controls => self.goto(Page::Controls),
@@ -367,7 +419,7 @@ impl Menu {
 
     /// The title screen: the game's name over the run beneath, which is suspended
     /// (and can be resumed), fresh, or ended in death.
-    fn title_page(&mut self, keys: &Keys, game: &Game) -> Action {
+    fn title_page(&mut self, keys: &Keys, game: &Game, profile: &Profile) -> Action {
         // Esc returns to a run there is to return to: a suspended one, or the death screen.
         if keys.back && (self.resumable || game.dead) {
             self.open = false;
@@ -396,15 +448,28 @@ impl Menu {
         y += 52.0;
         if game.dead {
             centered("YOU DIED", 0.0, w, y, 40.0, Color::new(0.9, 0.2, 0.2, 1.0));
-            centered(&summary, 0.0, w, y + 30.0, 20.0, BODY_TEXT);
+            if let Some(cause) = game.cause_of_death() {
+                centered(&cause, 0.0, w, y + 30.0, 22.0, BODY_TEXT);
+            }
+            centered(&summary, 0.0, w, y + 56.0, 20.0, DIM_TEXT);
+            if profile.best_depth > 0 {
+                let best = if game.deepest >= profile.best_depth {
+                    format!("A new best: depth {}", game.deepest)
+                } else {
+                    format!("Best depth {}", profile.best_depth)
+                };
+                centered(&best, 0.0, w, y + 80.0, 18.0, GOLD_TEXT);
+            }
         } else if self.resumable {
             centered("Run suspended", 0.0, w, y, 24.0, BODY_TEXT);
             centered(&summary, 0.0, w, y + 30.0, 20.0, DIM_TEXT);
         }
 
         let lw = 300.0;
-        let list_y = (y + 56.0).max(h * 0.5).min(h - FOOTER_H - entries.len() as f32 * ROW_H - 24.0);
-        let rows: Vec<(String, Option<String>)> = entries.iter().map(|e| (e.label().to_string(), None)).collect();
+        let list_y = (y + 100.0).max(h * 0.5).min(h - FOOTER_H - entries.len() as f32 * ROW_H - 24.0);
+        let today = profile::date_string(profile::today());
+        let rows: Vec<(String, Option<String>)> =
+            entries.iter().map(|e| (e.label().to_string(), (*e == Entry::Daily).then(|| today.clone()))).collect();
         let clicked = self.list(((w - lw) / 2.0).round(), list_y, lw, &rows);
         if let Some(notice) = &self.notice {
             centered(notice, 0.0, w, list_y + entries.len() as f32 * ROW_H + 28.0, 18.0, GOLD_TEXT);
@@ -429,15 +494,20 @@ impl Menu {
 
     /// The class page: an overview of each class and what it starts with, and the
     /// way into a new run. Left and right switch class once there is more than one.
-    fn class_page(&mut self, keys: &Keys, tiles: &Tileset) -> Action {
+    fn class_page(&mut self, keys: &Keys, tiles: &Tileset, profile: &Profile) -> Action {
         if keys.back {
             self.back_to_main();
             return Action::None;
         }
         let count = class::ALL.len();
         self.class = (self.class + keys.right as usize + count - keys.left as usize) % count;
-        self.navigate(keys, 2);
+        // Vows open once the bell has been rung, between beginning and going back.
+        let vows_open = profile.bell_rung;
+        let row_count = if vows_open { 3 } else { 2 };
+        self.navigate(keys, row_count);
         let class = &class::ALL[self.class];
+        // The daily descent says which day's dungeon it is.
+        let note_h = if self.daily { 44.0 } else { 0.0 };
 
         let pw = (screen_width() - 32.0).min(720.0);
         let inner = pw - 2.0 * PAD;
@@ -445,14 +515,15 @@ impl Menu {
         let mut size = 19.0;
         let (ops, content_h) = loop {
             let (ops, h) = class_layout(class, count, inner, size);
-            if HEADER_H + h + 2.0 * ROW_H + FOOTER_H <= screen_height() - 16.0 || size <= 13.0 {
+            let rows_h = row_count as f32 * ROW_H;
+            if HEADER_H + h + note_h + rows_h + FOOTER_H <= screen_height() - 16.0 || size <= 13.0 {
                 break (ops, h);
             }
             size -= 1.0;
         };
-        let ph = HEADER_H + content_h + 2.0 * ROW_H + FOOTER_H;
+        let ph = HEADER_H + content_h + note_h + row_count as f32 * ROW_H + FOOTER_H;
         let (x, y) = panel(pw, ph);
-        page_title("CHOOSE YOUR CALLING", x, y, pw);
+        page_title(if self.daily { "THE DAILY DESCENT" } else { "CHOOSE YOUR CALLING" }, x, y, pw);
         let top = y + HEADER_H;
         for op in &ops {
             let tx = if op.center {
@@ -466,8 +537,20 @@ impl Menu {
         let scale = 6.0;
         tiles.draw(class.sprite, x + PAD + 4.0, top + size * 4.4, scale, WHITE, false);
 
-        let rows = [("Begin".to_string(), None), ("Back".to_string(), None)];
-        let clicked = self.list(x + PAD, top + content_h, inner, &rows);
+        if self.daily {
+            let day = profile::today();
+            let best = profile.daily_best(day).map_or("none yet".to_string(), |d| format!("depth {d}"));
+            let line =
+                format!("{}  -  the same dungeon for all, today  -  your best: {best}", profile::date_string(day));
+            centered(&line, x, pw, top + content_h + 24.0, 18.0, BODY_TEXT);
+        }
+        let vows = if self.vows.is_empty() { "None".to_string() } else { format!("{} sworn", self.vows.len()) };
+        let mut rows = vec![("Begin".to_string(), None)];
+        if vows_open {
+            rows.push(("Vows".to_string(), Some(vows)));
+        }
+        rows.push(("Back".to_string(), None));
+        let clicked = self.list(x + PAD, top + content_h + note_h, inner, &rows);
         let hint = if count > 1 {
             "A/D: class   W/S: select   Enter: choose   Esc: back"
         } else {
@@ -477,7 +560,11 @@ impl Menu {
         match clicked.or(keys.confirm.then_some(self.selected)) {
             Some(0) => {
                 self.open = false;
-                Action::NewRun(self.class)
+                if self.daily { Action::NewDaily(self.class) } else { Action::NewRun(self.class) }
+            }
+            Some(1) if vows_open => {
+                self.goto(Page::Vows);
+                Action::None
             }
             Some(_) => {
                 self.back_to_main();
@@ -485,6 +572,129 @@ impl Menu {
             }
             None => Action::None,
         }
+    }
+
+    /// The vows page: handicaps to swear for the next run, each a toggle.
+    fn vows_page(&mut self, keys: &Keys) -> Action {
+        let count = vow::ALL.len();
+        let back = |menu: &mut Self| {
+            // Return to the class page, on its Vows row.
+            menu.goto(Page::Class);
+            menu.selected = 1;
+        };
+        if keys.back {
+            back(self);
+            return Action::None;
+        }
+        self.navigate(keys, count + 1);
+        let pw = (screen_width() - 32.0).min(640.0);
+        let inner = pw - 2.0 * PAD;
+        let blurb_size = 18.0;
+        let blurb_h = vow::ALL.iter().map(|i| wrap(i.blurb, inner, blurb_size).len()).max().unwrap_or(1) as f32 * 24.0;
+        let ph = HEADER_H + (count + 1) as f32 * ROW_H + blurb_h + 40.0 + FOOTER_H;
+        let (x, y) = panel(pw, ph);
+        page_title("SWEAR VOWS", x, y, pw);
+        let mut rows: Vec<(String, Option<String>)> = vow::ALL
+            .iter()
+            .map(|i| (i.name.to_string(), Some(if self.vows.contains(&i.vow) { "Sworn" } else { "-" }.to_string())))
+            .collect();
+        rows.push(("Done".to_string(), None));
+        let clicked = self.list(x + PAD, y + HEADER_H, inner, &rows);
+        let blurb_y = y + HEADER_H + rows.len() as f32 * ROW_H + 30.0;
+        let text = match vow::ALL.get(self.selected) {
+            Some(info) => info.blurb,
+            None => "A vow is a handicap, sworn before the stair. It is marked on the run in your history.",
+        };
+        for (i, line) in wrap(text, inner, blurb_size).iter().enumerate() {
+            shadow_text(line, x + PAD, blurb_y + i as f32 * 24.0, blurb_size, DIM_TEXT);
+        }
+        footer(x, y, pw, ph, "W/S: select   Enter: swear or forswear   Esc: back");
+        match clicked.or(keys.confirm.then_some(self.selected)) {
+            Some(i) if i < count => {
+                let vow = vow::ALL[i].vow;
+                match self.vows.iter().position(|&v| v == vow) {
+                    Some(at) => {
+                        self.vows.remove(at);
+                    }
+                    None => self.vows.push(vow),
+                }
+                self.sounds.push(Sfx::MenuConfirm);
+            }
+            Some(_) => back(self),
+            None => {}
+        }
+        Action::None
+    }
+
+    /// The history page: past runs, newest first, and the best depth.
+    fn history_page(&mut self, keys: &Keys, profile: &Profile) -> Action {
+        if keys.back {
+            self.back_to_main();
+            return Action::None;
+        }
+        const RUN_H: f32 = 50.0;
+        let runs = profile.history.len();
+        let pw = (screen_width() - 32.0).min(760.0);
+        let inner = pw - 2.0 * PAD;
+        // As many runs as the window fits, up to ten.
+        let room = screen_height() - 16.0 - HEADER_H - 56.0 - ROW_H - FOOTER_H;
+        let shown = ((room / RUN_H) as usize).clamp(3, 10).min(runs.max(1));
+        let list_h = shown as f32 * RUN_H;
+        let ph = HEADER_H + 56.0 + list_h + ROW_H + FOOTER_H;
+        let (x, y) = panel(pw, ph);
+        page_title("RUN HISTORY", x, y, pw);
+
+        let max_scroll = runs.saturating_sub(shown);
+        let wheel = mouse_wheel().1;
+        if keys.up || wheel > 0.0 {
+            self.scroll = self.scroll.saturating_sub(1);
+        }
+        if keys.down || wheel < 0.0 {
+            self.scroll = (self.scroll + 1).min(max_scroll);
+        }
+
+        let summary = if runs == 0 {
+            "No runs yet".to_string()
+        } else {
+            let daily = profile.daily_runs();
+            let daily = if daily > 0 { format!("  -  {daily} daily") } else { String::new() };
+            format!("Best depth {}  -  {runs} runs{daily}", profile.best_depth)
+        };
+        centered(&summary, x, pw, y + HEADER_H + 22.0, 20.0, GOLD_TEXT);
+        let top = y + HEADER_H + 56.0;
+        if runs == 0 {
+            centered("Your first descent will be written here.", x, pw, top + 30.0, 18.0, DIM_TEXT);
+        }
+        for (i, run) in profile.history.iter().rev().skip(self.scroll).take(shown).enumerate() {
+            let row_y = top + i as f32 * RUN_H;
+            let head = format!(
+                "{}    Depth {}    Level {}    {}",
+                profile::date_string(run.day),
+                run.depth,
+                run.level,
+                profile::clock(run.time)
+            );
+            shadow_text(&head, x + PAD, row_y + 20.0, 20.0, BODY_TEXT);
+            shadow_text(&run.cause(), x + PAD, row_y + 40.0, 17.0, DIM_TEXT);
+            let tags = run.tags().join("  -  ");
+            let tw = measure_text(&tags, None, 17, 1.0).width;
+            shadow_text(&tags, x + pw - PAD - tw, row_y + 40.0, 17.0, GOLD_TEXT);
+            draw_rectangle(x + PAD, row_y + RUN_H - 3.0, inner, 1.0, Color::new(0.95, 0.78, 0.4, 0.12));
+        }
+        if max_scroll > 0 {
+            let note = format!("{}-{} of {runs}", self.scroll + 1, self.scroll + shown);
+            let nw = measure_text(&note, None, 16, 1.0).width;
+            shadow_text(&note, x + pw - PAD - nw, y + HEADER_H + 22.0, 16.0, DIM_TEXT);
+        }
+        let panel_bottom = top + list_h;
+        self.selected = 0;
+        let rows = [("Back".to_string(), None)];
+        let clicked = self.list(x + PAD, panel_bottom, inner, &rows);
+        footer(x, y, pw, ph, if max_scroll > 0 { "W/S: scroll   Enter or Esc: back" } else { "Enter or Esc: back" });
+        if clicked.is_some() || keys.confirm {
+            self.back_to_main();
+        }
+        Action::None
     }
 
     fn goto(&mut self, page: Page) {
