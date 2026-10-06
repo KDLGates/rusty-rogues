@@ -254,7 +254,7 @@ pub fn poll(dt: f32) {
             }
         }
         if stick_x.is_some() || stick_y.is_some() {
-            pad.set_stick(stick_x.unwrap_or(pad.stick.x), stick_y.map_or(-pad.stick.y, |y| y));
+            pad.set_stick(stick_x.unwrap_or(pad.stick.x), stick_y.unwrap_or(-pad.stick.y));
         }
         pad.settle(dt);
     });
