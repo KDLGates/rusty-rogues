@@ -144,8 +144,8 @@ impl Tileset {
         let texture = Texture2D::from_image(&image);
         texture.set_filter(FilterMode::Nearest);
         let mut white = image.clone();
-        for px in white.bytes.chunks_exact_mut(4) {
-            px[..3].fill(255);
+        for i in (0..white.bytes.len()).step_by(4) {
+            white.bytes[i..i + 3].fill(255);
         }
         let silhouette = Texture2D::from_image(&white);
         silhouette.set_filter(FilterMode::Nearest);
