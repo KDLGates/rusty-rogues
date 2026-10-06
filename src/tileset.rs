@@ -77,13 +77,17 @@ pub const RUBBLE: usize = 58;
 pub const MUSHROOMS: usize = 59;
 pub const BANNER: usize = 60;
 pub const SHELF: usize = 61;
+pub const EEL: usize = 62; // Drawn over water.
+// The tavern: its sign, and the keeper who stands behind the bar.
+pub const TAVERN_SIGN: usize = 63;
+pub const KEEPER: usize = 64;
 // The deep Black Hollows: a slag-lobber, the crawler that lays egg-sacs, and what hatches from them.
-pub const SLAGSPITTER: usize = 62;
-pub const HOLLOW_MOTHER: usize = 63;
-pub const EGG_SAC: usize = 64;
-pub const MITE: usize = 65;
+pub const SLAGSPITTER: usize = 65;
+pub const HOLLOW_MOTHER: usize = 66;
+pub const EGG_SAC: usize = 67;
+pub const MITE: usize = 68;
 // Walk frames: two cells for each mover in `WALK`, in its order, from here on.
-const WALK_CELLS: usize = 66;
+const WALK_CELLS: usize = 69;
 const COUNT: usize = WALK_CELLS + 2 * WALK.len();
 
 pub const CUSTOM_PATH: &str = "assets/tileset.png";
@@ -288,7 +292,7 @@ const ART: [(usize, [&str; 8]); 0] = [];
 /// The 16x16 sprites, drawn in `hi_palette` with dark outlines. Creatures and
 /// people face right.
 #[rustfmt::skip]
-const HI: [(usize, [&str; 16]); 49] = [
+const HI: [(usize, [&str; 16]); 52] = [
     // Steps down into the dark.
     (STAIRS, [
         "dddddddddddddddd",
@@ -403,6 +407,46 @@ const HI: [(usize, [&str; 16]); 49] = [
         ".kkkkkkkkkkkkk..",
         "................",
     ]),
+    // The tavern's sign, The Hollow Mere: a board with a foaming mug painted
+    // on it, hung on chains from an iron bracket.
+    (TAVERN_SIGN, [
+        "................",
+        "kkkkkkkkkkkkkk..",
+        "kGGGGGGGGGGGGGk.",
+        "kkkkkkkkkkkkkk..",
+        "...kGk...kGk....",
+        ".kkkkkkkkkkkkk..",
+        ".kNnnnnnnnnnNk..",
+        ".knnkwwwwknnnk..",
+        ".knnkyyyykkknk..",
+        ".knnkyyyyknknk..",
+        ".knnkyyyyknknk..",
+        ".knnkyYyykkknk..",
+        ".knnkkkkkknnnk..",
+        ".kNnnnnnnnnnNk..",
+        ".kkkkkkkkkkkkk..",
+        "................",
+    ]),
+    // Bram, who keeps the tavern: bald and moustached, shirtsleeves, a brown
+    // vest under a grey apron, a mug in his hand.
+    (KEEPER, [
+        ".....kkkkk......",
+        "....kppppPk.....",
+        "...kpppppppk....",
+        "..kMkpppppppk...",
+        "..kMkpkpppkpk...",
+        "..kMkpPpppPpk...",
+        "...kMMMMMMMk....",
+        "....kkqqqqkk....",
+        "...kwwwwwwwwk...",
+        "..kwwNwwwwNwwk..",
+        ".kpwNWWWWWWNwk..",
+        ".kpwNWWWWWWNwkkk",
+        "..kkNWWWWWWNkyyk",
+        "...kNWWWWWWNkwyk",
+        "...kNNWWWWNNkkk.",
+        "...kkkkkkkkkk...",
+    ]),
     (RAT, [
         "................",
         "................",
@@ -508,6 +552,25 @@ const HI: [(usize, [&str; 16]); 49] = [
         "kdddddddddddkOwk",
         "kKdKdKdKdKdKkkk.",
         ".k.k.k.k.k.k....",
+        "................",
+        "................",
+    ]),
+    // A long electric eel in dark water, head to the right, a spark by its eye.
+    (EEL, [
+        "..............y.",
+        "...........X....",
+        "................",
+        "................",
+        "................",
+        ".....kkkkk......",
+        "....kk111kkkkkkk",
+        "...kk12221kk1y1k",
+        "...k12333211222k",
+        "..kk23kkk322322k",
+        "kkk13kk.kk33k33k",
+        "k212kk...kkkkkkk",
+        "kk2kk...........",
+        ".kkk............",
         "................",
         "................",
     ]),
@@ -1478,6 +1541,9 @@ fn hi_palette(ch: char) -> Option<Color> {
         'J' => rgb(98, 52, 36),
         'U' => rgb(146, 154, 128), // Sickly grey skin.
         'Z' => rgb(104, 112, 92),
+        '1' => rgb(34, 78, 96), // Eel back, flank and belly.
+        '2' => rgb(58, 128, 142),
+        '3' => rgb(168, 214, 200),
         _ => return None,
     })
 }
@@ -1486,7 +1552,7 @@ fn hi_palette(ch: char) -> Option<Color> {
 /// bottom rows of the sprite they replace (legs, a hem, or a slime's whole
 /// body). Between them the sprite itself stands in as the passing pose.
 #[rustfmt::skip]
-const WALK: [(usize, [&[&str]; 2]); 16] = [
+const WALK: [(usize, [&[&str]; 2]); 17] = [
     (PLAYER, [&[
         "..kNNk..kNk.n...",
         "........kNNkn...",
@@ -1656,6 +1722,19 @@ const WALK: [(usize, [&[&str]; 2]); 16] = [
         "...kdk..kdk.....",
         "....kdkkdk......",
         "....kk..kk......",
+    ]]),
+    (EEL, [&[
+        "kk2kk....kkkkkkk",
+        "k22kk...........",
+        "kkkk............",
+        "................",
+        "................",
+    ], &[
+        "k1221k...kkkkkkk",
+        ".kkkk...........",
+        "................",
+        "................",
+        "................",
     ]]),
 ];
 

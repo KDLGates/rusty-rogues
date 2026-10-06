@@ -26,9 +26,17 @@ that is not yet decided, so don't write about other callings as canon. The class
 - **Hollowmere**: a small, dwindling village in a forest clearing. It has a cobbled
   north road to the abbey, a cross street, a few houses, a well, and a pond. It is lit
   by lanterns and windows. Townsfolk speak of it fondly but know it is fading. The houses
-  keep their doors shut; only Mara's shop, Hollowmere Provisions, stands open, with a sign
-  painted with a potion hanging beside its door. Pell's sheep graze the meadow by the road
-  in, well away from the abbey.
+  keep their doors shut. Only two doors stand open: Mara's shop, Hollowmere Provisions, with
+  a sign painted with a potion hanging beside its door, and the tavern, The Hollow Mere, with
+  a sign painted with a foaming mug. Pell's sheep graze the meadow by the road in, well away
+  from the abbey.
+- **Interiors**: every building is furnished plainly, in oak and pine. The shop has shelves of
+  bottles and jars along its back wall and a counter with a gap where Mara stands. The tavern
+  has a hearth in one corner, two tables with stools, and a long bar across the back, with
+  kegs and bottles behind it and a gap where Bram stands. The homes have beds, a hearth, a
+  table and stools, and a rug by the door. The bell tower's ground floor holds a few stores.
+  In the abbey's nave stand an altar under banners, candles still lit, and rows of pews,
+  some of them broken and fallen to rubble.
 - **The abbey**: a roofless ruin north of town with crumbling walls and four standing
   pillars in the nave. Its stair down into the Underkeep is the only known entrance, until
   the lamplighter reaches the caverns.
@@ -87,10 +95,11 @@ that is not yet decided, so don't write about other callings as canon. The class
 | Captain Hask | Retired watch captain | Gruff and fatherly; gives tactical advice in soldier's idiom. |
 | Pell | Farmer | Rambling and comic, but notices real omens (green lights, the well humming, iron-tasting water). Lost a sheep named Clover. |
 | Wren | Village child | Eager and fearless. Wants "something shiny"; believes rats hoard gold. |
+| Bram | Keeper of The Hollow Mere | Genial and unhurried; a good listener who hears every rumour in the village and keeps his own counsel. Stays behind his bar. Humour is dry and warm. |
 
-Besides these five, a few unnamed villagers go about their errands: a woodcutter and a
+Besides these six, a few unnamed villagers go about their errands: a woodcutter and a
 washerwoman walk the streets, and pass a remark when the lamplighter gets in their way. They
-have no conversations of their own. The five above keep to their usual spots, so they can
+have no conversations of their own. The six above keep to their usual spots, so they can
 always be found.
 
 Dialogue changes with progress: **first visit** (welcome), **returning** (after going
@@ -106,6 +115,7 @@ below), **deepest depth reached** (2, 5, 8 so far), then **story milestones**.
 | Skeleton | Appears from depth 3. The wardens' risen charges. Hits hard. |
 | Gloamwing | Appears from depth 6. A big, pale cave bat from below the stonework. Bites and darts back out of reach, so it must be struck as it comes in. |
 | Cragback | Appears from depth 8. A slow, hulking crawler of the deep caverns whose stony shell turns 2 damage from every blow. Hits very hard. |
+| Eel | Appears in lakes from depth 6: nearly every lake in the caverns (6 to 8) holds one, and below that about one lake in five. A long, dark-backed eel with a pale belly and a flicker of blue light along it, never found out of the water. It patrols submerged and unseen, stalks anyone at the water's edge, and bursts out when they wade in or come close. It bites at the water's edge. Every few seconds it gathers a charge in the water, lighting it for about a second: the whole of a small lake, or the stretch around the eel in a big one, then jolts whoever is still wading in it, a harder blow than a bite that staggers them. Dry ground is never shocked, and a shock that finds no one leaves the eel stunned and open. If the lamplighter slips away it sinks back under and patrols again. |
 | The Warden | Stands beside the stair down at depth 5, the last of the crypts, in the Warden's hall: the one wide, open room in the Ossuary, held up by four pillars, where a few of the dead keep watch with it. It looks like a jailer gone bad: a hulking figure in a brimmed iron helm with pale eyes in its shadow, a sickly grey scowl, rust-eaten pauldrons over mail, a faded red tabard, a ring of keys at its belt, and a length of chain ending in a shackle. It swings the chain overhead and casts it down a straight line; whoever is still on that line when it lands is struck and dragged to the Warden's feet, while a cast that misses leaves it hauling the chain back, open to blows. Walls and pillars stop the chain. Up close it heaves the chain back and sweeps it low across the ground before it and to either side, a heavier blow than any other that throws the lamplighter back a pace; only stepping clear of the sweep avoids it, and a sweep that finds no one leaves it open. It holds its post until roused, then never loses the trail, though if the lamplighter leaves its floor it returns to its post, its wounds closed. While it stands, it will not let the lamplighter take the stair. Struck down, it reels and topples, and as it hits the floor the clapper of the great bell falls from its robes; the body crumbles to dust while a pale shade rises from it and fades. Laid to rest, it does not rise again. (Open: what it was, why it held the clapper, and what lies beyond the door it kept.) |
 
 Monsters grow tougher with depth, and some always keep watch near the stairs down. About
@@ -131,7 +141,7 @@ then (or a lucky heavy one) drives it back a pace. The Warden alone gives no gro
 - **Green lights** moving in the abbey ruin at night, "not lamplight". (Open.)
 - **The humming well** and its iron-tasting water since the bells stopped. Pell reports
   that the humming fades as the lamplighter goes deeper. (Open.)
-- **Shallow water** below slows anyone who wades through it, monster or lamplighter.
+- **Shallow water** below slows anyone who wades through it, monster or lamplighter, except the eels that live in it.
 
 ## Items and economy
 

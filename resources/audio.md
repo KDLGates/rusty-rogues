@@ -108,6 +108,9 @@ Every prompt below already ends with the right exclusions, so paste it as is.
 | `slag_impact` | 1 s |  | A lump of molten slag splashing down on cold stone: a heavy wet splat with a sharp hiss and spit of sparks, then crackling as it cools. No voice, no music. |
 | `egg_break` | 0.5 s |  | A leathery egg-sac split open by a blow: a short, wet, tearing pop with a little slop of fluid. No voice, no music. |
 | `sac_hatch` | 1 s |  | Many tiny creatures bursting out of a leathery egg-sac at once: a wet tearing split, then a flurry of high, thin chittering and skittering. No words, no music. |
+| `death_eel` | 1 s |  | A large eel dying in shallow cave water: a thrashing slap and splash, a wet rasping gurgle, then water lapping still. No voice, no music. |
+| `eel_charge` | 1 s |  | Electricity building under dark water in a stone cave: a low, rising electrical hum with a crackle of tiny sparks and a faint bubbling, growing tense. No voice, no ringing, no bells, no music. |
+| `eel_shock` | 1 s |  | A sudden violent electric discharge through water in a cave: one sharp, loud crackling zap with a hissing, spluttering splash, then silence. No voice, no ringing, no bells, no music. |
 | `player_death` | 3 s |  | A somber, low descending drone with a faint last exhaled breath, fading into silence. Dark and final. No bells, no melody, no words. |
 
 ## Items and progress
@@ -147,8 +150,8 @@ Every prompt below already ends with the right exclusions, so paste it as is.
 | `bell` | 6 s |  | One single toll of a huge, very old bronze abbey bell, heard from just below the tower: a deep, slightly dull strike that swells and hangs in the cold evening air, then fades slowly with a long, warm hum. One strike only, no melody, no voices, no music. |
 A sound with no files yet plays a stand-in from `Sfx::stand_in` in `src/sounds.rs`
 (currently `death_skeleton` for `death_warden`, `coin` for `clapper`, `swing` for
-`warden_chain`, `warden_cleave` and `slag_lob`, `denied` for `door_open` and `door_close`, `death_cragback` for
-`death_slagspitter`, `splash` for `slag_impact`, and `death_slime` for `death_hollow_mother`, `egg_break` and `sac_hatch`); remove the stand-in
+`warden_chain`, `warden_cleave` and `slag_lob`, `death_cragback` for `death_slagspitter`, `splash` for
+`slag_impact`, and `death_slime` for `death_hollow_mother`, `egg_break` and `sac_hatch`); remove the stand-in
 once the real files are in.
 
 The game trims trailing silence, so short sounds like `ui_move` can be generated at
