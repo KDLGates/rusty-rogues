@@ -193,7 +193,7 @@ fn shop(g: &mut Game, tiles: &Tileset) {
         };
         tiles.draw(ware.sprite(), rect.x + 14.0, rect.y + 13.0, 4.0, icon_tint, false);
 
-        let dim = matches!(stock, Stock::Owned | Stock::Locked(_));
+        let dim = matches!(stock, Stock::Owned | Stock::Locked(_) | Stock::Foresworn);
         let name_color = if dim {
             DIM_TEXT
         } else if active {
@@ -207,6 +207,7 @@ fn shop(g: &mut Game, tiles: &Tileset) {
         let (status, color) = match stock {
             Stock::Owned => ("Owned".to_string(), Color::new(0.5, 0.8, 0.5, 1.0)),
             Stock::Locked(needed) => (format!("Needs {needed}"), DIM_TEXT),
+            Stock::Foresworn => ("Foresworn".to_string(), DIM_TEXT),
             Stock::TooDear => (format!("{} gold", g.price(ware)), Color::new(0.85, 0.35, 0.3, 1.0)),
             Stock::Available => (format!("{} gold", g.price(ware)), GOLD_TEXT),
         };
