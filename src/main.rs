@@ -7,6 +7,7 @@ mod map;
 mod menu;
 mod post;
 mod render;
+mod restore;
 mod rng;
 mod save;
 mod sound_file;
@@ -78,6 +79,11 @@ async fn main() {
     let depth: i32 = arg_value("--depth").and_then(|s| s.parse().ok()).unwrap_or(0);
     for _ in 0..depth {
         game.descend();
+    }
+    // `--restored <names|all>`: Hollowmere restored as far as the named pieces (lanterns,
+    // winch, banners, stair), in this run only; nothing is written to the profile.
+    if let Some(names) = arg_value("--restored") {
+        game.set_fund(restore::Fund::from_names(&names));
     }
     // `--warden`: stand in the Warden's hall, a few paces from the Warden.
     if std::env::args().any(|a| a == "--warden") {

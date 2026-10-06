@@ -6,6 +6,7 @@
 //! its own theme, and the themes get more cramped, flooded or open, and darker,
 //! the deeper they lie; see `Theme::for_depth`.
 
+use crate::restore::{Fund, Restoration};
 use crate::rng::Rng;
 use macroquad::prelude::{IVec2, Rect, Vec2, ivec2, vec2};
 use serde::{Deserialize, Serialize};
@@ -95,6 +96,16 @@ pub enum Decor {
     Banner,
     /// A shelf of skulls cut into the wall.
     Shelf,
+    /// An iron lantern on a post by the north road in town: cold until relit.
+    Lantern {
+        lit: bool,
+    },
+    /// The old well's winch in town: cracked and rotted until mended.
+    Winch {
+        mended: bool,
+    },
+    /// New timber steps at the foot of the bell tower.
+    Steps,
 }
 
 /// A door set in the wall of a dungeon room, where a corridor comes in. Whether
@@ -611,6 +622,50 @@ fn town(rng: &mut Rng) -> Map {
         *v = rng.range(0, 4) as u8;
     }
     m
+}
+
+/// Lantern posts either side of the north road, by row.
+const LANTERN_ROWS: [i32; 4] = [12, 16, 25, 29];
+/// Banners hang on the abbey's north wall at these columns, where it can't have crumbled
+/// away (the stretch within two tiles of the middle never does) or, for the outer pair,
+/// only if it hasn't.
+const BANNER_COLUMNS: [i32; 4] = [22, 25, 29, 32];
+
+/// Where the lanterns stand along the north road (the tile of each post).
+pub fn lantern_posts() -> impl Iterator<Item = IVec2> {
+    LANTERN_ROWS.into_iter().flat_map(|y| [ivec2(26, y), ivec2(29, y)])
+}
+
+/// Dresses the town for what Hollowmere has been given. Safe to run again as more is
+/// given, and on a town already dressed: each fixture is set outright from `fund`.
+/// Everything is decor, so nothing here is in anyone's way.
+pub fn restore_town(m: &mut Map, fund: &Fund) {
+    if m.theme != Theme::Town {
+        return;
+    }
+    let set = |m: &mut Map, p: IVec2, d: Decor, on: &[Tile]| {
+        if on.contains(&m.tile(p)) {
+            let i = m.idx(p);
+            m.decor[i] = d;
+        }
+    };
+    let lit = fund.restored(Restoration::Lanterns);
+    for p in lantern_posts() {
+        set(m, p, Decor::Lantern { lit }, &[Tile::Grass]);
+    }
+    let mended = fund.restored(Restoration::Winch);
+    set(m, m.well + ivec2(1, -1), Decor::Winch { mended }, &[Tile::Grass]);
+    for x in BANNER_COLUMNS {
+        let up = fund.restored(Restoration::Banners);
+        set(m, ivec2(x, 2), if up { Decor::Banner } else { Decor::None }, &[Tile::Wall]);
+    }
+    // The foot of the tower is choked with fallen planks until the stair is mended.
+    let foot = TOWER[0] + ivec2(1, 1);
+    let steps = fund.restored(Restoration::Stair);
+    for p in [foot + ivec2(0, 1), foot + ivec2(2, 2), foot + ivec2(0, 3)] {
+        set(m, p, if steps { Decor::None } else { Decor::Rubble }, &[Tile::Floor]);
+    }
+    set(m, foot, if steps { Decor::Steps } else { Decor::None }, &[Tile::Floor]);
 }
 
 /// The bell tower's walls in town, corner to corner. The belfry sits on top.

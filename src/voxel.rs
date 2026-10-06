@@ -25,11 +25,33 @@ pub enum Prop {
     Mushrooms,
     /// A grave slab raised a little off the floor, a cross cut in its lid.
     Slab,
+    /// An iron lantern on a post by the north road, cold.
+    LanternCold,
+    /// The same lantern, burning.
+    LanternLit,
+    /// The old well's winch, its frame snapped and the rope frayed through.
+    WinchBroken,
+    /// The winch mended: a frame, a crank and a bucket on a rope.
+    WinchMended,
+    /// New timber steps, three of them, rising towards the back of the tile.
+    Steps,
 }
 
 impl Prop {
-    pub const ALL: [Prop; 7] =
-        [Prop::Skull, Prop::Bone, Prop::BoneSlant, Prop::Rubble, Prop::Candles, Prop::Mushrooms, Prop::Slab];
+    pub const ALL: [Prop; 12] = [
+        Prop::Skull,
+        Prop::Bone,
+        Prop::BoneSlant,
+        Prop::Rubble,
+        Prop::Candles,
+        Prop::Mushrooms,
+        Prop::Slab,
+        Prop::LanternCold,
+        Prop::LanternLit,
+        Prop::WinchBroken,
+        Prop::WinchMended,
+        Prop::Steps,
+    ];
 
     pub fn model(self) -> Model {
         match self {
@@ -40,6 +62,11 @@ impl Prop {
             Prop::Candles => candles(),
             Prop::Mushrooms => mushrooms(),
             Prop::Slab => slab(),
+            Prop::LanternCold => lantern(false),
+            Prop::LanternLit => lantern(true),
+            Prop::WinchBroken => winch(false),
+            Prop::WinchMended => winch(true),
+            Prop::Steps => steps(),
         }
     }
 }
@@ -356,6 +383,88 @@ fn slab() -> Model {
             *v = Some(cut);
         }
     });
+    m
+}
+
+const IRON: (u8, u8, u8) = (62, 62, 72);
+const TIMBER: (u8, u8, u8) = (154, 108, 62);
+const ROPE: (u8, u8, u8) = (196, 168, 112);
+
+/// An iron lantern on a post at the front of its tile, so it can stand tall: a
+/// plinth, a thin shaft, and a cage of glass under a pointed cap. Cold, the glass
+/// is dull and sooted; lit, it is amber and a flame burns inside.
+fn lantern(lit: bool) -> Model {
+    let mut m = Model::new();
+    let iron = rgb(IRON.0, IRON.1, IRON.2);
+    let glass = if lit { rgb(250, 196, 96) } else { rgb(84, 90, 98) };
+    m.cuboid(vec3(6.0, 13.0, 0.0), vec3(10.0, 16.0, 2.0), |p| grain(settle(iron, p.z, 3.0), p, 0.1));
+    m.cuboid(vec3(7.0, 14.0, 2.0), vec3(9.0, 16.0, 9.0), |p| grain(settle(iron, p.z, 8.0), p, 0.1));
+    // The cage: glass between four iron corner posts.
+    m.cuboid(vec3(6.0, 13.0, 9.0), vec3(10.0, 16.0, 13.0), |p| grain(glass, p, 0.08));
+    for (x, y) in [(6.0, 13.0), (9.0, 13.0), (6.0, 15.0), (9.0, 15.0)] {
+        m.cuboid(vec3(x, y, 9.0), vec3(x + 1.0, y + 1.0, 13.0), |p| grain(iron, p, 0.1));
+    }
+    m.cuboid(vec3(5.0, 13.0, 13.0), vec3(11.0, 16.0, 14.0), |p| grain(iron, p, 0.1));
+    m.cuboid(vec3(7.0, 14.0, 14.0), vec3(9.0, 16.0, 15.0), |p| grain(iron, p, 0.1));
+    if lit {
+        m.flames.push(vec3(8.0, 14.5, 10.0));
+    }
+    m
+}
+
+/// The well's winch: two posts and a roller across them, with a crank at one end
+/// and a bucket hanging by the rope. Broken, one post is snapped short, the roller
+/// lies on the ground and the bucket has rolled loose with a length of rope.
+fn winch(mended: bool) -> Model {
+    let mut m = Model::new();
+    let timber = |p: Vec3| grain(settle(rgb(TIMBER.0, TIMBER.1, TIMBER.2), p.z, 9.0), p, 0.14);
+    let rope = rgb(ROPE.0, ROPE.1, ROPE.2);
+    let iron = rgb(IRON.0, IRON.1, IRON.2);
+    let bucket = |m: &mut Model, c: Vec2, z0: f32| {
+        m.cylinder(c, 2.2, z0, z0 + 3.0, |p| grain(settle(rgb(120, 86, 52), p.z, 6.0), p, 0.12));
+        m.cylinder(c, 2.4, z0 + 1.0, z0 + 1.8, |p| grain(iron, p, 0.1));
+    };
+    if mended {
+        m.cuboid(vec3(2.0, 11.0, 0.0), vec3(4.0, 14.0, 10.0), timber);
+        m.cuboid(vec3(12.0, 11.0, 0.0), vec3(14.0, 14.0, 10.0), timber);
+        // A cap across the posts' tops, the roller beneath it, and the rope wound on it.
+        m.cuboid(vec3(2.0, 11.0, 10.0), vec3(14.0, 14.0, 11.0), timber);
+        m.capsule(vec3(3.0, 12.5, 8.0), vec3(13.0, 12.5, 8.0), 1.4, |p| grain(settle(rgb(176, 130, 78), p.z, 9.0), p, 0.12));
+        m.capsule(vec3(6.0, 12.5, 8.0), vec3(10.0, 12.5, 8.0), 1.9, |p| grain(rope, p, 0.14));
+        // The crank, out past the right-hand post.
+        m.capsule(vec3(13.0, 12.5, 8.0), vec3(15.0, 12.5, 8.0), 0.6, |p| grain(iron, p, 0.1));
+        m.capsule(vec3(14.5, 12.5, 8.0), vec3(14.5, 12.5, 5.0), 0.6, |p| grain(iron, p, 0.1));
+        // The rope down to the bucket.
+        m.cuboid(vec3(8.0, 12.0, 5.0), vec3(9.0, 13.0, 7.0), |p| grain(rope, p, 0.14));
+        bucket(&mut m, vec2(8.5, 12.5), 2.0);
+    } else {
+        m.cuboid(vec3(2.0, 11.0, 0.0), vec3(4.0, 14.0, 10.0), timber);
+        // The right-hand post is snapped off short, its splinters standing.
+        m.cuboid(vec3(12.0, 11.0, 0.0), vec3(14.0, 14.0, 3.0), timber);
+        m.cuboid(vec3(12.0, 12.0, 3.0), vec3(13.0, 13.0, 5.0), timber);
+        // The roller lies aslant on the ground, with a coil of rope.
+        m.capsule(vec3(5.0, 14.5, 1.2), vec3(11.0, 11.5, 1.2), 1.3, |p| grain(settle(rgb(150, 108, 66), p.z, 4.0), p, 0.14));
+        m.cylinder(vec2(8.0, 13.0), 2.2, 0.0, 1.0, |p| grain(rope, p, 0.16));
+        // The bucket on its side, a frayed end of rope trailing from the roller.
+        m.capsule(vec3(3.5, 14.0, 1.4), vec3(5.5, 14.0, 1.4), 1.6, |p| grain(settle(rgb(120, 86, 52), p.z, 5.0), p, 0.12));
+        m.cuboid(vec3(3.0, 11.0, 9.0), vec3(5.0, 12.0, 10.0), |p| grain(rope, p, 0.14));
+        m.cuboid(vec3(3.0, 11.0, 6.0), vec3(4.0, 12.0, 9.0), |p| grain(rope, p, 0.14));
+    }
+    m
+}
+
+/// Three timber steps rising towards the back of the tile, between two rails.
+fn steps() -> Model {
+    let mut m = Model::new();
+    let tread = |p: Vec3| grain(settle(rgb(TIMBER.0 + 10, TIMBER.1 + 8, TIMBER.2 + 4), p.z, 6.0), p, 0.14);
+    for (y0, y1, h) in [(11.0, 16.0, 2.0), (8.0, 11.0, 4.0), (5.0, 8.0, 6.0)] {
+        m.cuboid(vec3(3.0, y0, 0.0), vec3(13.0, y1, h), tread);
+        // A paler edge on the tread's lip, where new wood is still bright.
+        m.cuboid(vec3(3.0, y1 - 1.0, h - 1.0), vec3(13.0, y1, h), |p| grain(rgb(196, 148, 92), p, 0.1));
+    }
+    for x in [2.0, 13.0] {
+        m.cuboid(vec3(x, 5.0, 0.0), vec3(x + 1.0, 16.0, 1.0), |p| grain(rgb(112, 76, 44), p, 0.12));
+    }
     m
 }
 

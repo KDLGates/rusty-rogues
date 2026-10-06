@@ -8,6 +8,7 @@
 //!
 //! `{deepest}` in any line is replaced with the deepest level reached.
 
+use crate::restore;
 use crate::tileset as ts;
 use serde::{Deserialize, Serialize};
 
@@ -58,6 +59,10 @@ impl When {
 pub enum Goto {
     Node(usize),
     Shop,
+    /// The window for giving gold to Hollowmere's restoration.
+    Fund,
+    /// What they make of the town now, picked from the restorations done.
+    Remark,
     End,
 }
 
@@ -89,6 +94,10 @@ pub struct Townsperson {
     /// something to say stays within a step of home and holds still while the
     /// player is near, so nobody has to be chased down for a word.
     pub wander: i32,
+    /// Takes the town's gifts: a way to give to the restoration is among their replies.
+    pub keeps_fund: bool,
+    /// What they make of each restoration, once it is done, in `restore::ALL` order.
+    pub remarks: [&'static str; restore::COUNT],
     pub topics: &'static [Topic],
 }
 
@@ -108,7 +117,12 @@ const fn choice(label: &'static str, goto: Goto) -> Choice {
     Choice { label, goto }
 }
 
-const BYE: Choice = choice("Farewell.", Goto::End);
+pub const BYE: Choice = choice("Farewell.", Goto::End);
+/// Offered by whoever keeps the fund, from the start.
+pub const FUND: Choice = choice("I'd like to give to Hollowmere's restoration.", Goto::Fund);
+/// Offered by everyone once anything has been restored.
+pub const REMARK: Choice = choice("How does the town look to you?", Goto::Remark);
+pub const MORE_REMARKS: Choice = choice("Anything else you've noticed?", Goto::Remark);
 const SHOP: Choice = choice("Show me your wares.", Goto::Shop);
 
 /// In `Map::npc_spots` order.
@@ -118,6 +132,13 @@ pub const ALL: [Townsperson; 5] = [
         role: "Provisioner",
         sprite: ts::SHOPKEEPER,
         wander: 0,
+        keeps_fund: false,
+        remarks: [
+            "The road's lit again, and folk can see my sign from the abbey. You've done my advertising for me, lamplighter. Free of charge, I notice.",
+            "That well winch turns like butter. I've sold three buckets and a coil of rope since it was mended. Don't tell Pell the well is good for business.",
+            "Red banners in the abbey again. They say it looks like a place that expects visitors. I'd hang one in the shop, if cloth weren't so dear.",
+            "The tower stair was bad for business and worse for ankles. Now I can sell lamp oil to anyone who'll climb it.",
+        ],
         topics: &[
             Topic {
                 when: When::FirstVisit,
@@ -191,6 +212,13 @@ pub const ALL: [Townsperson; 5] = [
         role: "Last of the abbey",
         sprite: ts::ELDER,
         wander: 0,
+        keeps_fund: true,
+        remarks: [
+            "The road to the abbey is lit again. I stood at the gate at dusk and watched the lanterns catch, one by one. It has been long since I did not walk home in the dark.",
+            "The wardens drew water from that well for three hundred years. It does me good to hear the winch turn. It sounds a little like a prayer.",
+            "The banners came down that winter, and I lacked the heart to hang them again. You have done it for me. The nave looks like a nave once more.",
+            "The foot of the tower is clear and its stair is sound. Whenever the bell speaks again, I shall reach it without breaking my neck.",
+        ],
         topics: &[
             Topic {
                 when: When::FirstVisit,
@@ -266,6 +294,13 @@ pub const ALL: [Townsperson; 5] = [
         role: "Retired watch captain",
         sprite: ts::GUARD,
         wander: 0,
+        keeps_fund: false,
+        remarks: [
+            "Lanterns all the way up the road. You can see anyone coming a hundred paces off. Nothing creeps up on Hollowmere now.",
+            "No garrison can do without a good winch. You mended it, so you may have the first bucket. Keep the rope dry.",
+            "Banners in the nave. Colours up, even in a ruin. That's how you tell the enemy the place still has a garrison, even if it's one stubborn monk.",
+            "A clear stair and a sound step, that's a watch tower. I'd post a lookout up there, if Hollowmere still had a watch. Instead I'll go up myself, knee permitting.",
+        ],
         topics: &[
             Topic {
                 when: When::FirstVisit,
@@ -334,6 +369,13 @@ pub const ALL: [Townsperson; 5] = [
         role: "Farmer",
         sprite: ts::VILLAGER,
         wander: 1,
+        keeps_fund: false,
+        remarks: [
+            "Lanterns lit all along the road! The sheep think it's morning. Clover would have loved it. She loved anything that glowed, silly creature.",
+            "The well's got a proper winch again, and it only hums a little when you turn it. Is that normal? I don't think that's normal. Lovely rope, though.",
+            "Red cloth flapping in the abbey, right where red cloth should be. I took it for a fox in a coat, at first. This is better, I suppose.",
+            "They tell me you fixed the tower stair! I keep the lambs well away from it. Steps are a mystery to a sheep and a danger to everyone else.",
+        ],
         topics: &[
             Topic {
                 when: When::FirstVisit,
@@ -390,6 +432,13 @@ pub const ALL: [Townsperson; 5] = [
         role: "Curious child",
         sprite: ts::CHILD,
         wander: 1,
+        keeps_fund: false,
+        remarks: [
+            "The road glows now, like a path of little orange stars! I counted the lanterns. Eight. Twice.",
+            "I dropped a pebble down the well after they fixed the winch, and it took ages to land. Do you think the rats keep their gold down there?",
+            "The banners are so red! Better than shiny. Nearly. I touched one when nobody was looking, and it was soft.",
+            "Captain Hask says I can't climb the tower. So I looked at the new steps for a really long time. They're good steps.",
+        ],
         topics: &[
             Topic {
                 when: When::FirstVisit,

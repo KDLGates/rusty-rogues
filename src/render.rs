@@ -8,6 +8,7 @@ use crate::lore;
 use crate::map::{self, Decor, Map, Theme, Tile};
 use crate::menu::{self, Settings};
 use crate::post::{self, Lens, Post};
+use crate::restore::Restoration;
 use crate::tileset::{self as ts, TILE, Tileset};
 use crate::townsfolk::{Milestone, Slot};
 use crate::voxel::{self, Prop};
@@ -235,7 +236,26 @@ fn light(g: &Game, p: Vec2) -> f32 {
     let radius = g.light_radius() as f32 + 0.5 + flicker;
     let d = (p - g.player().draw).length();
     let ambient = palette(g.map.theme).ambient;
-    ambient + (1.0 - ambient) * (1.0 - (d / radius).powi(2)).clamp(0.0, 1.0)
+    let torch = ambient + (1.0 - ambient) * (1.0 - (d / radius).powi(2)).clamp(0.0, 1.0);
+    torch.max(lantern_light(g, p, ambient))
+}
+
+/// How far a relit lantern's light reaches, in tiles.
+const LANTERN_REACH: f32 = 5.5;
+
+/// Light from the lanterns along the north road, once relit: the town brightens
+/// in pools around each post, as bright as the torch is close by.
+fn lantern_light(g: &Game, p: Vec2, ambient: f32) -> f32 {
+    if g.depth != 0 || g.in_belfry() || !g.restored(Restoration::Lanterns) {
+        return 0.0;
+    }
+    let flicker = (g.time * 6.1).sin() * 0.03;
+    map::lantern_posts()
+        .map(|post| {
+            let d = (p - (post.as_vec2() + vec2(0.5, 0.5))).length();
+            ambient + (1.0 - ambient + flicker) * (1.0 - (d / LANTERN_REACH).powi(2)).clamp(0.0, 1.0)
+        })
+        .fold(0.0, f32::max)
 }
 
 /// Torchlight of strength `l`, in the current theme's torch colour.
@@ -543,6 +563,16 @@ struct Placed {
 /// What stands on the floor at `p`: a room's furnishings (see `map::Decor`),
 /// otherwise scattered bones in the crypts, heaped in the ossuary.
 fn prop_at(g: &Game, p: IVec2) -> Option<Placed> {
+    // The town's restorations stand on grass as readily as on flagstones.
+    let fixture = match g.map.decor(p) {
+        Decor::Lantern { lit } => Some(if lit { Prop::LanternLit } else { Prop::LanternCold }),
+        Decor::Winch { mended } => Some(if mended { Prop::WinchMended } else { Prop::WinchBroken }),
+        Decor::Steps => Some(Prop::Steps),
+        _ => None,
+    };
+    if let Some(prop) = fixture {
+        return Some(Placed { prop, offset: Vec2::ZERO, flip: false });
+    }
     if g.map.tile(p) != Tile::Floor {
         return None;
     }
@@ -570,7 +600,13 @@ fn prop_at(g: &Game, p: IVec2) -> Option<Placed> {
             };
             (bone, loose)
         }
-        Decor::Rug | Decor::Cobweb { .. } | Decor::Banner | Decor::Shelf => return None,
+        Decor::Rug
+        | Decor::Cobweb { .. }
+        | Decor::Banner
+        | Decor::Shelf
+        | Decor::Lantern { .. }
+        | Decor::Winch { .. }
+        | Decor::Steps => return None,
     };
     Some(Placed { prop, offset, flip })
 }
@@ -579,7 +615,7 @@ fn prop_at(g: &Game, p: IVec2) -> Option<Placed> {
 /// flickering a little.
 fn prop_tint(g: &Game, p: IVec2, prop: Prop, pal: &Palette) -> Color {
     let tint = tile_tint(g, p, pal);
-    if prop != Prop::Candles {
+    if !matches!(prop, Prop::Candles | Prop::LanternLit) {
         return tint;
     }
     let f = 0.85 + 0.15 * (g.time * 9.0 + (hash(p, 0x0DD5) % 31) as f32).sin();
@@ -616,6 +652,19 @@ fn draw_prop(g: &Game, tiles: &Tileset, p: IVec2, placed: &Placed, v: &View, pal
     tiles.props.draw(placed.prop, s, px, lean, tint, placed.flip);
     for f in tiles.props.flames(placed.prop, px, lean, placed.flip) {
         draw_flame(g, s + f, px, hash(p, f.x.to_bits()), g.map.is_visible(p));
+        if placed.prop == Prop::LanternLit {
+            // A halo round the lamp, which the lens lets bloom.
+            let flicker = 0.85 + 0.15 * (g.time * 8.0 + (hash(p, 0x1A4E) % 29) as f32).sin();
+            let c = s + f - vec2(0.0, px);
+            draw_circle(c.x, c.y, px * 5.0 * flicker, Color::new(1.0, 0.8, 0.4, 0.13));
+            draw_circle(c.x, c.y, px * 2.8 * flicker, Color::new(1.0, 0.85, 0.5, 0.16));
+            // And a pool on the ground below, squashed to lie in the tilted plane.
+            let foot = s + vec2(0.5, 0.9) * v.tpx;
+            for k in 1..=9 {
+                let r = k as f32 * 0.3 * flicker;
+                draw_ellipse(foot.x, foot.y, v.tpx * r, v.tpx * r * 0.6, 0.0, Color::new(1.0, 0.72, 0.3, 0.022));
+            }
+        }
     }
 }
 

@@ -7,6 +7,7 @@ use crate::class::{self, Class};
 use crate::fov;
 use crate::lore;
 use crate::map::{self, DIRS8, Map, Theme, Tile};
+use crate::restore::{self, Fund, Restoration};
 use crate::rng::Rng;
 use crate::sounds::{Ambience, Sfx};
 use crate::tileset as ts;
@@ -453,8 +454,14 @@ pub struct Talk {
     /// `None` while showing the greeting, else the follow-up node.
     pub node: Option<usize>,
     pub shopping: bool,
+    /// Giving to Hollowmere's restoration instead of talking.
+    pub funding: bool,
+    /// What they are saying about a restoration, in place of the topic.
+    pub remark: Option<Restoration>,
+    /// How many restorations are done, which decides whether they have anything to say.
+    pub restored: usize,
     pub selected: usize,
-    /// Outcome of the last purchase attempt: (message, succeeded).
+    /// Outcome of the last purchase or gift: (message, succeeded).
     pub notice: Option<(String, bool)>,
 }
 
@@ -464,6 +471,9 @@ impl Talk {
     }
 
     pub fn text(&self, deepest: i32) -> String {
+        if let Some(r) = self.remark {
+            return townsfolk::fill(self.person().remarks[r as usize], deepest);
+        }
         let topic = &self.person().topics[self.topic];
         let raw = match self.node {
             None => topic.greetings[self.greeting],
@@ -472,12 +482,45 @@ impl Talk {
         townsfolk::fill(raw, deepest)
     }
 
-    pub fn choices(&self) -> &'static [Choice] {
+    /// The replies on offer. Whoever keeps the fund can always be given to, and once
+    /// anything is restored everyone can be asked about it; both come just before the
+    /// farewell.
+    pub fn choices(&self) -> Vec<&'static Choice> {
+        if self.remark.is_some() {
+            let more = (self.restored > 1).then_some(&townsfolk::MORE_REMARKS);
+            return more.into_iter().chain([&townsfolk::BYE]).collect();
+        }
         let topic = &self.person().topics[self.topic];
-        match self.node {
+        let mut choices: Vec<&'static Choice> = match self.node {
             None => topic.choices,
             Some(n) => topic.nodes[n].choices,
         }
+        .iter()
+        .collect();
+        if self.node.is_some() {
+            return choices;
+        }
+        let mut extra = Vec::new();
+        if self.person().keeps_fund {
+            extra.push(&townsfolk::FUND);
+        }
+        if self.restored > 0 {
+            extra.push(&townsfolk::REMARK);
+        }
+        if extra.is_empty() {
+            return choices;
+        }
+        // Slot them in before the farewell, or after everything if there isn't one.
+        let at = match choices.last() {
+            Some(last) if last.goto == Goto::End => choices.len() - 1,
+            Some(_) => choices.len(),
+            None => {
+                choices.push(&townsfolk::BYE);
+                0
+            }
+        };
+        choices.splice(at..at, extra);
+        choices
     }
 }
 
@@ -726,6 +769,13 @@ pub struct Game {
     /// save. The main loop clears it.
     #[serde(skip)]
     pub checkpoint: bool,
+    /// What Hollowmere has been given across all runs. It belongs to the profile,
+    /// not the run: the main loop hands it in (`set_fund`), and writes it back
+    /// whenever `fund_changed` is set.
+    #[serde(skip)]
+    pub fund: Fund,
+    #[serde(skip)]
+    pub fund_changed: bool,
 }
 
 /// `Game::flow_origin` before any flow field has been worked out.
@@ -794,6 +844,8 @@ impl Game {
             town_seed,
             levels: BTreeMap::new(),
             checkpoint: false,
+            fund: Fund::default(),
+            fund_changed: false,
         };
         game.enter_level(0, Arrival::Ladder);
         game.log("Welcome to Hollowmere. The abbey stair to the north leads down.", GOLD);
@@ -857,12 +909,14 @@ impl Game {
 
     /// Starts a fresh run, seeded from this one.
     pub fn restart(&mut self) {
-        *self = Game::with_class(self.rng.next_u64(), self.class());
+        self.restart_as(self.class());
     }
 
-    /// Starts a fresh run as `class`.
+    /// Starts a fresh run as `class`. What Hollowmere has been given stays given.
     pub fn restart_as(&mut self, class: &Class) {
+        let fund = std::mem::take(&mut self.fund);
         *self = Game::with_class(self.rng.next_u64(), class);
+        self.set_fund(fund);
     }
 
     /// The class being played.
@@ -1028,6 +1082,7 @@ impl Game {
                 let well = self.map.well;
                 self.map.set(well, Tile::Well);
             }
+            map::restore_town(&mut self.map, &self.fund);
             self.spawn_townsfolk();
         }
         let at = match (depth, arrival) {
@@ -1154,6 +1209,52 @@ impl Game {
 
     pub fn has(&self, m: Milestone) -> bool {
         self.milestones.contains(&m)
+    }
+
+    /// Whether Hollowmere has been given everything `r` needs, in this or an earlier
+    /// run. This is what the curio and bounty tables gate their entries on
+    /// (see `restore::Info::unlocks`).
+    pub fn restored(&self, r: Restoration) -> bool {
+        self.fund.restored(r)
+    }
+
+    /// Takes in what Hollowmere has been given (from the profile) and dresses the
+    /// town to match, wherever it is now: underfoot, or below the belfry.
+    pub fn set_fund(&mut self, fund: Fund) {
+        self.fund = fund;
+        match self.ground_floor.as_mut() {
+            Some(below) => map::restore_town(&mut below.map, &self.fund),
+            None => map::restore_town(&mut self.map, &self.fund),
+        }
+    }
+
+    /// Gives up to `restore::STEP` gold towards `r`. The work is done when its cost has
+    /// been given in full, over as many runs as it takes.
+    pub fn donate(&mut self, r: Restoration) -> Result<String, String> {
+        let info = r.info();
+        let refusal = if self.fund.restored(r) {
+            Some("That work is finished.".to_string())
+        } else if self.gold <= 0 {
+            Some("You have no gold to give.".to_string())
+        } else {
+            None
+        };
+        if let Some(refusal) = refusal {
+            self.sound(Sfx::Denied);
+            return Err(refusal);
+        }
+        let taken = self.fund.give(r, self.gold.min(restore::STEP));
+        self.gold -= taken;
+        self.fund_changed = true;
+        self.sound(Sfx::Purchase);
+        if self.fund.restored(r) {
+            map::restore_town(&mut self.map, &self.fund);
+            self.log(info.done, GOLD);
+            return Ok(info.done.to_string());
+        }
+        let text = format!("You give {taken} gold. {} of {} given.", self.fund.given(r), info.cost);
+        self.log(text.clone(), GOLD);
+        Ok(text)
     }
 
     fn reach(&mut self, m: Milestone) {
@@ -1744,7 +1845,18 @@ impl Game {
         let greeting = self.rng.range(0, person.topics[topic].greetings.len() as i32) as usize;
         // Turn to face the player.
         self.npcs[n].flip = self.actors[0].pos.x < self.npcs[n].pos.x;
-        self.talk = Some(Talk { who, topic, greeting, node: None, shopping: false, selected: 0, notice: None });
+        self.talk = Some(Talk {
+            who,
+            topic,
+            greeting,
+            node: None,
+            shopping: false,
+            funding: false,
+            remark: None,
+            restored: self.fund.restored_count(),
+            selected: 0,
+            notice: None,
+        });
         self.sound(Sfx::Talk);
     }
 
@@ -1762,6 +1874,22 @@ impl Game {
                 talk.selected = 0;
                 talk.notice = None;
                 self.sound(Sfx::MenuConfirm);
+            }
+            Goto::Fund => {
+                talk.funding = true;
+                talk.selected = 0;
+                talk.notice = None;
+                self.sound(Sfx::MenuConfirm);
+            }
+            Goto::Remark => {
+                // Any restoration they haven't just spoken of.
+                let done: Vec<Restoration> =
+                    restore::ALL.iter().map(|i| i.which).filter(|&r| self.fund.restored(r) && talk.remark != Some(r)).collect();
+                if !done.is_empty() {
+                    talk.remark = Some(done[self.folk_rng.range(0, done.len() as i32) as usize]);
+                    talk.selected = 0;
+                    self.sound(Sfx::Talk);
+                }
             }
             Goto::End => self.end_talk(),
         }
