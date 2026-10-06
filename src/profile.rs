@@ -18,6 +18,8 @@
 //! Like the rest of the game's logic this is headless: the main loop owns the file
 //! and passes the profile to the menus.
 
+use crate::notebook::Notebook;
+use crate::records::Records;
 use crate::vow::Vow;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -42,11 +44,23 @@ pub struct Profile {
     pub vows: Vec<Vow>,
     /// Runs that have ended, oldest first.
     pub history: Vec<RunRecord>,
+    /// Edric's records: the bestiary tallies and the torn pages found (see `records.rs`).
+    pub records: Records,
+    /// First-time hints shown, and feats earned.
+    pub notebook: Notebook,
 }
 
 impl Default for Profile {
     fn default() -> Self {
-        Self { version: VERSION, best_depth: 0, bell_rung: false, vows: Vec::new(), history: Vec::new() }
+        Self {
+            version: VERSION,
+            best_depth: 0,
+            bell_rung: false,
+            vows: Vec::new(),
+            history: Vec::new(),
+            records: Records::default(),
+            notebook: Notebook::default(),
+        }
     }
 }
 
@@ -314,6 +328,18 @@ mod tests {
         assert_eq!((p.version, p.best_depth, p.history.len()), (VERSION, 0, 0));
         let p = from_json(r#"{"best_depth": 4, "history": [{"depth": 4}], "someday": {"a": 1}}"#).expect("reads");
         assert_eq!((p.best_depth, p.history.len(), p.history[0].depth), (4, 1, 4));
+    }
+
+    #[test]
+    fn hints_and_feats_are_part_of_the_profile() {
+        use crate::notebook::{Feat, Hint};
+        let mut p = Profile::default();
+        p.notebook.notice(Hint::WindUp);
+        p.notebook.earn(Feat::PlainCloth);
+        let back = from_json(&to_json(&p)).expect("reads back");
+        assert!(back.notebook.has(Feat::PlainCloth));
+        assert_eq!(back.notebook.hints_seen(), 1);
+        assert!(from_json(r#"{"best_depth": 2}"#).expect("an older profile loads").notebook.hints_seen() == 0);
     }
 
     #[test]

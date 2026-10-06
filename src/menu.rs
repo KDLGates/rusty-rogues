@@ -6,8 +6,12 @@
 
 use crate::class::{self, Class};
 use crate::game::Game;
+use crate::gamepad::{self, Button};
+use crate::journal;
 use crate::lore;
+use crate::notebook;
 use crate::profile::{self, Profile};
+use crate::records;
 use crate::render::shadow_text;
 use crate::sounds::Sfx;
 use crate::tileset::Tileset;
@@ -59,13 +63,13 @@ impl Settings {
     pub fn hotkeys(&mut self) {
         let pressed = |keys: &[KeyCode]| keys.iter().any(|&k| is_key_pressed(k));
         let wheel = mouse_wheel().1;
-        if pressed(&[KeyCode::Equal, KeyCode::KpAdd]) || wheel > 0.0 {
+        if pressed(&[KeyCode::Equal, KeyCode::KpAdd]) || wheel > 0.0 || gamepad::pressed(Button::ZoomIn) {
             self.zoom_by(1.0);
         }
-        if pressed(&[KeyCode::Minus, KeyCode::KpSubtract]) || wheel < 0.0 {
+        if pressed(&[KeyCode::Minus, KeyCode::KpSubtract]) || wheel < 0.0 || gamepad::pressed(Button::ZoomOut) {
             self.zoom_by(-1.0);
         }
-        if pressed(&[KeyCode::M, KeyCode::Tab]) {
+        if pressed(&[KeyCode::M, KeyCode::Tab]) || gamepad::pressed(Button::Map) {
             self.minimap = !self.minimap;
         }
         if pressed(&[KeyCode::F11]) {
@@ -91,6 +95,10 @@ pub enum Page {
     Main,
     /// Picking a class for a new run.
     Class,
+    /// The current objective and how the run stands.
+    Journal,
+    /// The feats on offer and which are earned.
+    Feats,
     /// Swearing vows for a new run, from the class page.
     Vows,
     /// The record of past runs.
@@ -98,6 +106,8 @@ pub enum Page {
     Help,
     Controls,
     Options,
+    /// Edric's records: the bestiary and the torn pages found.
+    Records,
     Developer,
 }
 
@@ -107,11 +117,14 @@ impl Page {
             "title" => Page::Title,
             "main" => Page::Main,
             "class" => Page::Class,
+            "journal" => Page::Journal,
+            "feats" => Page::Feats,
             "vows" => Page::Vows,
             "history" => Page::History,
             "help" => Page::Help,
             "controls" => Page::Controls,
             "options" => Page::Options,
+            "records" => Page::Records,
             "developer" | "dev" => Page::Developer,
             _ => return None,
         })
@@ -139,11 +152,14 @@ pub enum Action {
 enum Entry {
     Resume,
     NewRun,
+    Journal,
+    Feats,
     Daily,
     History,
     Help,
     Controls,
     Options,
+    Records,
     Developer,
     SaveAndQuit,
     Quit,
@@ -154,11 +170,14 @@ impl Entry {
         match self {
             Entry::Resume => "Resume",
             Entry::NewRun => "New Run",
+            Entry::Journal => "Journal",
+            Entry::Feats => "Feats",
             Entry::Daily => "Daily Descent",
             Entry::History => "Run History",
             Entry::Help => "How to Play",
             Entry::Controls => "Controls",
             Entry::Options => "Options",
+            Entry::Records => "Edric's Records",
             Entry::Developer => "Developer",
             Entry::SaveAndQuit => "Save & Quit",
             Entry::Quit => "Quit",
@@ -166,8 +185,16 @@ impl Entry {
     }
 }
 
-const PAUSE_ENTRIES: [Entry; 6] =
-    [Entry::Resume, Entry::Help, Entry::Controls, Entry::Options, Entry::Developer, Entry::SaveAndQuit];
+const PAUSE_ENTRIES: [Entry; 8] = [
+    Entry::Resume,
+    Entry::Journal,
+    Entry::Records,
+    Entry::Help,
+    Entry::Controls,
+    Entry::Options,
+    Entry::Developer,
+    Entry::SaveAndQuit,
+];
 
 const ROW_H: f32 = 40.0;
 pub(crate) const PAD: f32 = 32.0;
@@ -191,13 +218,17 @@ pub(crate) struct Keys {
 impl Keys {
     pub fn read() -> Self {
         let p = |keys: &[KeyCode]| keys.iter().any(|&k| is_key_pressed(k));
+        let nav = gamepad::nav();
         Self {
-            up: p(&[KeyCode::Up, KeyCode::W, KeyCode::Kp8]),
-            down: p(&[KeyCode::Down, KeyCode::S, KeyCode::Kp2]),
-            left: p(&[KeyCode::Left, KeyCode::A, KeyCode::Kp4]),
-            right: p(&[KeyCode::Right, KeyCode::D, KeyCode::Kp6]),
-            confirm: p(&[KeyCode::Enter, KeyCode::KpEnter, KeyCode::Space, KeyCode::E]),
-            back: p(&[KeyCode::Escape, KeyCode::Backspace]),
+            up: p(&[KeyCode::Up, KeyCode::W, KeyCode::Kp8]) || nav.y < 0,
+            down: p(&[KeyCode::Down, KeyCode::S, KeyCode::Kp2]) || nav.y > 0,
+            left: p(&[KeyCode::Left, KeyCode::A, KeyCode::Kp4]) || nav.x < 0,
+            right: p(&[KeyCode::Right, KeyCode::D, KeyCode::Kp6]) || nav.x > 0,
+            confirm: p(&[KeyCode::Enter, KeyCode::KpEnter, KeyCode::Space, KeyCode::E])
+                || gamepad::pressed(Button::Confirm),
+            back: p(&[KeyCode::Escape, KeyCode::Backspace])
+                || gamepad::pressed(Button::Back)
+                || gamepad::pressed(Button::Menu),
         }
     }
 }
@@ -216,6 +247,8 @@ pub struct Menu {
     selected: usize,
     /// The class showing on the class page, an index into `class::ALL`.
     class: usize,
+    /// The tab showing on the records page: 0 for the bestiary, 1 for the torn pages.
+    records_tab: usize,
     /// The class page is for the daily descent.
     daily: bool,
     /// The vows to swear for the next run, picked on the vows page.
@@ -238,6 +271,7 @@ impl Menu {
             notice: None,
             selected: 0,
             class: 0,
+            records_tab: 0,
             daily: false,
             vows: Vec::new(),
             scroll: 0,
@@ -249,7 +283,7 @@ impl Menu {
     pub fn show(&mut self, page: Page) {
         self.open = true;
         self.page = page;
-        self.root = if matches!(page, Page::Title | Page::Class | Page::Vows | Page::History) {
+        self.root = if matches!(page, Page::Title | Page::Class | Page::Vows | Page::History | Page::Feats) {
             Page::Title
         } else {
             Page::Main
@@ -264,6 +298,12 @@ impl Menu {
     pub fn show_title(&mut self, resumable: bool) {
         self.show(Page::Title);
         self.resumable = resumable;
+    }
+
+    /// Opens Edric's records at a tab (0 for the bestiary, 1 for the torn pages).
+    pub fn show_records(&mut self, tab: usize) {
+        self.show(Page::Records);
+        self.records_tab = tab;
     }
 
     /// Opens the class page for the daily descent.
@@ -286,6 +326,8 @@ impl Menu {
                         Entry::NewRun,
                         Entry::Daily,
                         Entry::History,
+                        Entry::Records,
+                        Entry::Feats,
                         Entry::Help,
                         Entry::Controls,
                         Entry::Options,
@@ -317,9 +359,12 @@ impl Menu {
             Page::Title => self.title_page(&keys, game, profile),
             Page::Main => self.main_page(&keys),
             Page::Class => self.class_page(&keys, tiles, profile),
+            Page::Journal => self.journal_page(&keys, game),
+            Page::Feats => self.feats_page(&keys, profile),
             Page::Vows => self.vows_page(&keys),
             Page::History => self.history_page(&keys, profile),
             Page::Options => self.options_page(&keys, settings),
+            Page::Records => self.records_page(&keys, game),
             Page::Help => self.help_page(&keys),
             Page::Controls => self.controls_page(&keys),
             Page::Developer => self.developer_page(&keys, assets, sounds),
@@ -343,9 +388,12 @@ impl Menu {
     fn back_to_main(&mut self) {
         // Reselect the entry that led to this page.
         let from = match self.page {
+            Page::Journal => Entry::Journal,
+            Page::Feats => Entry::Feats,
             Page::Help => Entry::Help,
             Page::Controls => Entry::Controls,
             Page::Options => Entry::Options,
+            Page::Records => Entry::Records,
             Page::Developer => Entry::Developer,
             Page::Class if self.daily => Entry::Daily,
             Page::Class => Entry::NewRun,
@@ -368,6 +416,8 @@ impl Menu {
                 self.daily = entry == Entry::Daily;
                 self.goto(Page::Class);
             }
+            Entry::Journal => self.goto(Page::Journal),
+            Entry::Feats => self.goto(Page::Feats),
             Entry::History => {
                 self.scroll = 0;
                 self.goto(Page::History);
@@ -375,6 +425,7 @@ impl Menu {
             Entry::Help => self.goto(Page::Help),
             Entry::Controls => self.goto(Page::Controls),
             Entry::Options => self.goto(Page::Options),
+            Entry::Records => self.goto(Page::Records),
             Entry::Developer => self.goto(Page::Developer),
             Entry::SaveAndQuit => return Action::SaveAndQuit,
             Entry::Quit => return Action::Quit,
@@ -409,7 +460,16 @@ impl Menu {
 
         let rows: Vec<(String, Option<String>)> = entries.iter().map(|e| (e.label().to_string(), None)).collect();
         let clicked = self.list(x + PAD, y + 116.0, pw - 2.0 * PAD, &rows);
-        footer(x, y, pw, ph, "W/S or arrows: select   Enter: choose   Esc: resume");
+        footer(
+            x,
+            y,
+            pw,
+            ph,
+            gamepad::hint(
+                "W/S or arrows: select   Enter: choose   Esc: resume",
+                "D-pad: select   A: choose   B: resume",
+            ),
+        );
 
         match clicked.or(keys.confirm.then_some(self.selected)) {
             Some(i) => self.choose(entries[i]),
@@ -474,12 +534,16 @@ impl Menu {
         if let Some(notice) = &self.notice {
             centered(notice, 0.0, w, list_y + entries.len() as f32 * ROW_H + 28.0, 18.0, GOLD_TEXT);
         }
-        let hint = if self.resumable {
-            "W/S or arrows: select   Enter: choose   Esc: resume"
-        } else if game.dead {
-            "W/S or arrows: select   Enter: choose   Esc: back"
-        } else {
-            "W/S or arrows: select   Enter: choose"
+        let hint = match (self.resumable, game.dead) {
+            (true, _) => gamepad::hint(
+                "W/S or arrows: select   Enter: choose   Esc: resume",
+                "D-pad: select   A: choose   B: resume",
+            ),
+            (_, true) => gamepad::hint(
+                "W/S or arrows: select   Enter: choose   Esc: back",
+                "D-pad: select   A: choose   B: back",
+            ),
+            _ => gamepad::hint("W/S or arrows: select   Enter: choose", "D-pad: select   A: choose"),
         };
         centered(hint, 0.0, w, h - 18.0, 16.0, DIM_TEXT);
 
@@ -552,9 +616,12 @@ impl Menu {
         rows.push(("Back".to_string(), None));
         let clicked = self.list(x + PAD, top + content_h + note_h, inner, &rows);
         let hint = if count > 1 {
-            "A/D: class   W/S: select   Enter: choose   Esc: back"
+            gamepad::hint(
+                "A/D: class   W/S: select   Enter: choose   Esc: back",
+                "D-pad: select or change class   A: choose   B: back",
+            )
         } else {
-            "W/S: select   Enter: choose   Esc: back"
+            gamepad::hint("W/S: select   Enter: choose   Esc: back", "D-pad: select   A: choose   B: back")
         };
         footer(x, y, pw, ph, hint);
         match clicked.or(keys.confirm.then_some(self.selected)) {
@@ -728,7 +795,16 @@ impl Menu {
         let (x, y) = panel(pw, ph);
         page_title("OPTIONS", x, y, pw);
         let clicked = self.list(x + PAD, y + HEADER_H, pw - 2.0 * PAD, &rows);
-        footer(x, y, pw, ph, "W/S: select   A/D or Enter: change   Esc: back");
+        footer(
+            x,
+            y,
+            pw,
+            ph,
+            gamepad::hint(
+                "W/S: select   A/D or Enter: change   Esc: back",
+                "D-pad: select or change   A: change   B: back",
+            ),
+        );
 
         let activated = clicked.or(keys.confirm.then_some(self.selected));
         let step = keys.right as i32 - keys.left as i32;
@@ -755,6 +831,86 @@ impl Menu {
             BACK if activated.is_some() => self.back_to_main(),
             _ => {}
         }
+        Action::None
+    }
+
+    /// Edric's records: the bestiary and the torn pages as two tabs, with the
+    /// selected entry written out beside the list.
+    fn records_page(&mut self, keys: &Keys, game: &Game) -> Action {
+        if keys.back {
+            self.back_to_main();
+            return Action::None;
+        }
+        let records = &game.records;
+        let beasts = records::beasts();
+        let pages = lore::TORN_PAGES;
+        let tabs = [
+            format!("Bestiary  {}/{}", beasts.iter().filter(|(_, e)| records.kills_of(e.id) > 0).count(), beasts.len()),
+            format!("Torn pages  {}/{}", pages.len() - records.pages_left(), pages.len()),
+        ];
+
+        let pw = (screen_width() - 32.0).min(900.0);
+        let inner = pw - 2.0 * PAD;
+        let list_w = (inner * 0.34).round();
+        let detail_w = inner - list_w - 28.0;
+        let (tab_h, row_h, size) = (40.0, 34.0, 18.0);
+
+        // A/D or a click on a tab switches between them.
+        let tab_rect = |i: usize| Rect::new(PAD + i as f32 * inner / 2.0, HEADER_H - 6.0, inner / 2.0, tab_h - 4.0);
+        let tab = self.records_tab;
+        if keys.left || keys.right {
+            self.records_tab = 1 - tab;
+            self.selected = 0;
+        }
+        let bestiary = self.records_tab == 0;
+
+        // Every entry's text is laid out up front, on both tabs, so the panel keeps one size
+        // as the selection moves and the tabs change.
+        let beast_layouts: Vec<_> = beasts.iter().map(|b| beast_layout(b, records, detail_w, size)).collect();
+        let page_layouts: Vec<_> = pages.iter().map(|p| page_layout(p, records, detail_w, size)).collect();
+        let tallest = |layouts: &[(Vec<Op>, f32)]| layouts.iter().map(|l| l.1).fold(0.0, f32::max);
+        let count = if bestiary { beasts.len() } else { pages.len() };
+        self.selected = self.selected.min(count - 1);
+        self.navigate(keys, count);
+        let rows_h = beasts.len().max(pages.len()) as f32 * row_h;
+        let content_h = rows_h.max(tallest(&beast_layouts)).max(tallest(&page_layouts));
+        let ph = HEADER_H + tab_h + content_h + 16.0 + FOOTER_H;
+        let (x, y) = panel(pw, ph);
+        page_title("EDRIC'S RECORDS", x, y, pw);
+        for (i, label) in tabs.iter().enumerate() {
+            let r = tab_rect(i);
+            let (color, selected) = if i == self.records_tab { (GOLD_TEXT, true) } else { (DIM_TEXT, false) };
+            centered(label, x + r.x, r.w, y + r.y + 24.0, 22.0, color);
+            if selected {
+                draw_rectangle(x + r.x + r.w * 0.2, y + r.y + 32.0, r.w * 0.6, 2.0, GOLD_TEXT);
+            } else if is_mouse_button_pressed(MouseButton::Left)
+                && Rect::new(x + r.x, y + r.y, r.w, r.h).contains(mouse_position().into())
+            {
+                self.records_tab = i;
+                self.selected = 0;
+            }
+        }
+
+        let top = y + HEADER_H + tab_h;
+        let rows: Vec<(String, Option<String>)> = if bestiary {
+            beasts
+                .iter()
+                .map(|(_, e)| match records.kills_of(e.id) {
+                    0 => ("- - -".to_string(), None),
+                    n => (e.name.to_string(), Some(n.to_string())),
+                })
+                .collect()
+        } else {
+            pages.iter().map(|p| (if records.has_page(p.id) { p.title } else { "- - -" }.to_string(), None)).collect()
+        };
+        self.list_sized(x + PAD, top, list_w, &rows, row_h, 20.0);
+        let divider_x = x + PAD + list_w + 14.0;
+        draw_rectangle(divider_x, top + 4.0, 1.0, content_h - 8.0, Color::new(0.95, 0.78, 0.4, 0.2));
+        let layouts = if bestiary { &beast_layouts } else { &page_layouts };
+        for op in &layouts[self.selected.min(count - 1)].0 {
+            shadow_text(&op.text, divider_x + 14.0 + op.x, top + op.y, op.size, op.color);
+        }
+        footer(x, y, pw, ph, "A/D: bestiary or torn pages   W/S: select   Esc: back");
         Action::None
     }
 
@@ -785,7 +941,13 @@ impl Menu {
             ("Back".to_string(), None),
         ];
         let clicked = self.list(x + PAD, y + HEADER_H + text_h, pw - 2.0 * PAD, &rows);
-        footer(x, y, pw, ph, "W/S: select   Enter: choose   Esc: back");
+        footer(
+            x,
+            y,
+            pw,
+            ph,
+            gamepad::hint("W/S: select   Enter: choose   Esc: back", "D-pad: select   A: choose   B: back"),
+        );
         match clicked.or(keys.confirm.then_some(self.selected)) {
             Some(0) => {
                 self.open = false;
@@ -824,15 +986,89 @@ impl Menu {
         self.back_row(keys, x, y + HEADER_H + content_h, pw, ph)
     }
 
+    /// The journal: the objective and how the run stands, as `journal::sections` has it.
+    fn journal_page(&mut self, keys: &Keys, game: &Game) -> Action {
+        let pw = (screen_width() - 32.0).min(760.0);
+        let inner = pw - 2.0 * PAD;
+        let sections = journal::sections(game);
+        let paragraphs: Vec<(&str, Vec<&str>)> =
+            sections.iter().map(|s| (s.heading, s.lines.iter().map(String::as_str).collect())).collect();
+        let sections: Vec<(&str, &[&str])> = paragraphs.iter().map(|(h, p)| (*h, p.as_slice())).collect();
+
+        // Shrink the text until the page fits the window.
+        let mut size = 20.0;
+        let (layout, content_h) = loop {
+            let (layout, h) = layout_sections(&sections, inner, size);
+            if HEADER_H + h + ROW_H + FOOTER_H <= screen_height() - 16.0 || size <= 13.0 {
+                break (layout, h);
+            }
+            size -= 1.0;
+        };
+        let ph = HEADER_H + content_h + ROW_H + FOOTER_H;
+        let (x, y) = panel(pw, ph);
+        page_title("JOURNAL", x, y, pw);
+        let mut first = true;
+        for (text, dy, heading) in &layout {
+            // The objective's first line is the thing to do; the rest is detail.
+            let (s, c) = if *heading {
+                first = true;
+                (size * 1.15, GOLD_TEXT)
+            } else if std::mem::take(&mut first) {
+                (size * 1.15, WHITE)
+            } else {
+                (size, BODY_TEXT)
+            };
+            shadow_text(text, x + PAD, y + HEADER_H + dy, s, c);
+        }
+        self.back_row(keys, x, y + HEADER_H + content_h, pw, ph)
+    }
+
+    /// The feats: what each asks, and whether it has been earned.
+    fn feats_page(&mut self, keys: &Keys, profile: &Profile) -> Action {
+        let notebook = &profile.notebook;
+        let pw = (screen_width() - 32.0).min(640.0);
+        let inner = pw - 2.0 * PAD;
+        let size = 20.0;
+        let line_h = size * 1.4;
+        // (text, baseline below the top, colour, size, right-aligned)
+        let mut ops = Vec::new();
+        let mut dy = 12.0;
+        for feat in notebook::FEATS {
+            let (name, how) = lore::feat_text(feat);
+            let earned = notebook.has(feat);
+            dy += line_h + 8.0;
+            let (color, mark) = if earned { (GOLD_TEXT, "Earned") } else { (BODY_TEXT, "Not yet") };
+            ops.push((name.to_string(), dy, color, size, false));
+            ops.push((mark.to_string(), dy, if earned { GOLD_TEXT } else { DIM_TEXT }, size - 2.0, true));
+            for line in wrap(how, inner, size - 2.0) {
+                dy += line_h;
+                ops.push((line, dy, DIM_TEXT, size - 2.0, false));
+            }
+        }
+        dy += line_h + 8.0;
+        let seen = format!("Hints shown so far: {} of {}.", notebook.hints_seen(), notebook::HINTS.len());
+        ops.push((seen, dy, DIM_TEXT, size - 2.0, false));
+        let content_h = dy + 12.0;
+        let ph = HEADER_H + content_h + ROW_H + FOOTER_H;
+        let (x, y) = panel(pw, ph);
+        page_title("FEATS", x, y, pw);
+        for (text, dy, color, s, right) in &ops {
+            let tx = if *right { x + pw - PAD - measure_text(text, None, *s as u16, 1.0).width } else { x + PAD };
+            shadow_text(text, tx, y + HEADER_H + dy, *s, *color);
+        }
+        self.back_row(keys, x, y + HEADER_H + content_h, pw, ph)
+    }
+
     fn controls_page(&mut self, keys: &Keys) -> Action {
         let pw = (screen_width() - 32.0).min(640.0);
         let line = 30.0;
-        let content_h = lore::CONTROLS.len() as f32 * line + 8.0;
+        let controls = if gamepad::active() { lore::PAD_CONTROLS } else { lore::CONTROLS };
+        let content_h = controls.len() as f32 * line + 8.0;
         let ph = HEADER_H + content_h + ROW_H + FOOTER_H;
         let (x, y) = panel(pw, ph);
         page_title("CONTROLS", x, y, pw);
         let split = x + PAD + (pw - 2.0 * PAD) * 0.42;
-        for (i, (keys_text, action)) in lore::CONTROLS.iter().enumerate() {
+        for (i, (keys_text, action)) in controls.iter().enumerate() {
             let row_y = y + HEADER_H + i as f32 * line + 20.0;
             shadow_text(keys_text, x + PAD, row_y, 20.0, GOLD_TEXT);
             shadow_text(action, split, row_y, 20.0, BODY_TEXT);
@@ -846,7 +1082,7 @@ impl Menu {
         let rows = [("Back".to_string(), None)];
         let clicked = self.list(x + PAD, row_y, pw - 2.0 * PAD, &rows);
         let panel_y = row_y + ROW_H + FOOTER_H - ph;
-        footer(x, panel_y, pw, ph, "Enter or Esc: back");
+        footer(x, panel_y, pw, ph, gamepad::hint("Enter or Esc: back", "A or B: back"));
         if clicked.is_some() || keys.confirm || keys.back {
             self.back_to_main();
         }
@@ -856,11 +1092,24 @@ impl Menu {
     /// Draws selectable rows (label, optional value) and handles the mouse.
     /// Returns the index of a row clicked this frame.
     fn list(&mut self, x: f32, y: f32, w: f32, rows: &[(String, Option<String>)]) -> Option<usize> {
+        self.list_sized(x, y, w, rows, ROW_H, 24.0)
+    }
+
+    /// `list` with its own row height and text size, for denser pages.
+    fn list_sized(
+        &mut self,
+        x: f32,
+        y: f32,
+        w: f32,
+        rows: &[(String, Option<String>)],
+        row_h: f32,
+        size: f32,
+    ) -> Option<usize> {
         let mouse: Vec2 = mouse_position().into();
         let moved = self.last_mouse.is_some_and(|last| last != mouse);
         let mut clicked = None;
         for (i, (label, value)) in rows.iter().enumerate() {
-            let rect = Rect::new(x, y + i as f32 * ROW_H, w, ROW_H);
+            let rect = Rect::new(x, y + i as f32 * row_h, w, row_h);
             if rect.contains(mouse) {
                 if moved {
                     self.selected = i;
@@ -876,11 +1125,11 @@ impl Menu {
                 draw_rectangle(rect.x, rect.y + 3.0, 3.0, rect.h - 6.0, GOLD_TEXT);
             }
             let color = if selected { GOLD_TEXT } else { BODY_TEXT };
-            let baseline = rect.y + rect.h * 0.5 + 8.0;
-            shadow_text(label, rect.x + 18.0, baseline, 24.0, color);
+            let baseline = rect.y + rect.h * 0.5 + size / 3.0;
+            shadow_text(label, rect.x + 18.0, baseline, size, color);
             if let Some(value) = value {
-                let vw = measure_text(value, None, 24, 1.0).width;
-                shadow_text(value, rect.x + rect.w - vw - 12.0, baseline, 24.0, color);
+                let vw = measure_text(value, None, size as u16, 1.0).width;
+                shadow_text(value, rect.x + rect.w - vw - 12.0, baseline, size, color);
             }
         }
         clicked
@@ -972,6 +1221,112 @@ fn class_layout(class: &Class, count: usize, inner: f32, size: f32) -> (Vec<Op>,
         }
     }
     (ops, y + size * 0.8)
+}
+
+/// Lays out one creature's entry in the bestiary at font `size`: what Edric has
+/// written so far, and what is still to come. Returns the lines and the height used.
+fn beast_layout(
+    beast: &(crate::game::Kind, &lore::BeastEntry),
+    records: &records::Records,
+    width: f32,
+    size: f32,
+) -> (Vec<Op>, f32) {
+    let (kind, e) = beast;
+    let kills = records.kills_of(e.id);
+    let mut ops = Vec::new();
+    let line_h = size * 1.35;
+    let mut y = size * 1.4;
+    let put = |ops: &mut Vec<Op>, x: f32, y: f32, text: &str, size: f32, color: Color| {
+        ops.push(Op { x, y, text: text.to_string(), size, color, center: false });
+    };
+    if kills == 0 {
+        put(&mut ops, 0.0, y, "Not yet recorded", size * 1.3, GOLD_TEXT);
+        for line in wrap("Slay one and Edric will write it up.", width, size) {
+            y += line_h * 1.3;
+            put(&mut ops, 0.0, y, &line, size, DIM_TEXT);
+        }
+        return (ops, y + size);
+    }
+    put(&mut ops, 0.0, y, e.name, size * 1.3, GOLD_TEXT);
+    y += line_h * 0.9;
+    let slain = if kills == 1 { "Slain once".to_string() } else { format!("Slain {kills} times") };
+    put(&mut ops, 0.0, y, &slain, size * 0.9, DIM_TEXT);
+    y += size * 0.3;
+    for line in wrap(e.entry, width, size) {
+        y += line_h;
+        put(&mut ops, 0.0, y, &line, size, BODY_TEXT);
+    }
+    // Only creatures that can be slain over and over have more to learn.
+    let Some((by, note)) = e.note else { return (ops, y + size) };
+    y += size * 0.6;
+    if kills >= lore::KILLS_FOR_NUMBERS {
+        y += line_h;
+        put(&mut ops, 0.0, y, "Its numbers", size * 1.1, GOLD_TEXT);
+        for pair in records::numbers(*kind).chunks(2) {
+            y += line_h;
+            for (i, (label, value)) in pair.iter().enumerate() {
+                let x = i as f32 * width * 0.5;
+                put(&mut ops, x, y, label, size * 0.9, DIM_TEXT);
+                put(&mut ops, x + width * 0.17, y, value, size * 0.9, BODY_TEXT);
+            }
+        }
+        y += line_h * 0.9;
+        put(
+            &mut ops,
+            0.0,
+            y,
+            "Each depth below its first adds 3 health and a little to its blows.",
+            size * 0.8,
+            DIM_TEXT,
+        );
+    } else {
+        y += line_h;
+        let wait = format!("Its numbers follow after {} kills ({kills} so far).", lore::KILLS_FOR_NUMBERS);
+        put(&mut ops, 0.0, y, &wait, size, DIM_TEXT);
+    }
+    y += size * 0.6;
+    if kills >= lore::KILLS_FOR_NOTE {
+        y += line_h;
+        put(&mut ops, 0.0, y, by, size * 1.1, GOLD_TEXT);
+        for line in wrap(note, width, size) {
+            y += line_h;
+            put(&mut ops, 0.0, y, &line, size, BODY_TEXT);
+        }
+    } else {
+        y += line_h;
+        let wait = format!("A further line follows after {} kills.", lore::KILLS_FOR_NOTE);
+        put(&mut ops, 0.0, y, &wait, size, DIM_TEXT);
+    }
+    (ops, y + size)
+}
+
+/// Lays out one torn page: its text once found, else a hint of where to look.
+fn page_layout(page: &lore::TornPage, records: &records::Records, width: f32, size: f32) -> (Vec<Op>, f32) {
+    let mut ops = Vec::new();
+    let line_h = size * 1.35;
+    let mut y = size * 1.4;
+    let put = |ops: &mut Vec<Op>, y: f32, text: &str, size: f32, color: Color| {
+        ops.push(Op { x: 0.0, y, text: text.to_string(), size, color, center: false });
+    };
+    let found = records.has_page(page.id);
+    put(&mut ops, y, if found { page.title } else { "Not yet found" }, size * 1.3, GOLD_TEXT);
+    let body = if found {
+        page.text.to_string()
+    } else {
+        "A page of the wardens' records, torn out and left lying.".to_string()
+    };
+    for line in wrap(&body, width, size) {
+        y += line_h;
+        put(&mut ops, y, &line, size, if found { BODY_TEXT } else { DIM_TEXT });
+    }
+    y += line_h * 1.6;
+    let hint = if page.from == page.to {
+        format!("Lies in a shrine on depth {}.", page.from)
+    } else {
+        format!("Lies in a shrine on depths {} to {}.", page.from, page.to)
+    };
+    put(&mut ops, y, &hint, size * 0.9, DIM_TEXT);
+    (ops, y + size)
 }
 
 /// Draws a centered panel and returns its top-left corner.
