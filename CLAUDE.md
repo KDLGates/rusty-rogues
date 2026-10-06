@@ -14,6 +14,9 @@ A real-time roguelike in Rust on macroquad. See README.md for features, controls
   cargo clippy --all-targets -- -D warnings
   cargo test
   ```
+- PRs land through the merge train, in ascending number order: a PR waits for every lower-numbered
+  open PR, so don't merge by hand or rely on auto-merge, and don't wait on or relay other PRs. React
+  to the `train:*` labels on your own PR. See `.claude/skills/steward/SKILL.md` and `docs/merge-train.md`.
 
 ## Code
 
