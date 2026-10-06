@@ -42,7 +42,7 @@ mod tests {
     use super::props::{DRESSINGS, Decor, Form, PROPS, Part};
     use super::quest::{Milestone, QUEST};
     use super::themes::{BANDS, Furnish, Layout, THEMES, Theme};
-    use super::town::TOWN;
+    use super::town::{Furnishing, TOWN};
     use crate::map::LAST_CRYPT;
     use crate::tileset::COUNT;
     use crate::townsfolk;
@@ -109,6 +109,16 @@ mod tests {
             (Decor::Mushrooms, "mushrooms"),
             (Decor::Banner, "banner"),
             (Decor::Shelf, "shelf"),
+            (Decor::Table, "table"),
+            (Decor::Stool, "stool"),
+            (Decor::Bed, "bed"),
+            (Decor::Barrel, "barrel"),
+            (Decor::Crate, "crate"),
+            (Decor::Hearth, "hearth"),
+            (Decor::Counter, "counter"),
+            (Decor::Rack, "rack"),
+            (Decor::Pew, "pew"),
+            (Decor::Altar, "altar"),
         ];
         assert_eq!(decor.len(), PROPS.len());
         for (d, id) in decor {
@@ -241,6 +251,21 @@ mod tests {
             assert_eq!(TOWN.homes.iter().filter(|h| h.0 == person.id).count(), 1, "{} needs one home", person.name);
         }
         assert_eq!(TOWN.homes.len(), townsfolk::ALL.len());
-        assert!(TOWN.shop < TOWN.houses.len());
+        for house in TOWN.houses {
+            if let Some((at, sprite)) = house.sign {
+                assert!(sprite < COUNT, "a sign needs a sprite");
+                assert!(at.cmpge(house.min).all() && at.cmple(house.max).all(), "a sign hangs on its own house");
+            }
+        }
+        // The furniture stands on boards or flagstones inside walls.
+        for step in TOWN.furnishings {
+            let tiles: &[(i32, i32)] = match step {
+                Furnishing::Lay(_, at) | Furnishing::Worn { at, .. } => at,
+                Furnishing::Hang(..) | Furnishing::Scatter { .. } => continue,
+            };
+            for &(x, y) in tiles {
+                assert!(x > 0 && y > 0 && x < TOWN.size.x && y < TOWN.size.y, "({x}, {y}) is off the map");
+            }
+        }
     }
 }

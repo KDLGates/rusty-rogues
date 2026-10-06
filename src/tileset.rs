@@ -78,8 +78,11 @@ pub const MUSHROOMS: usize = 59;
 pub const BANNER: usize = 60;
 pub const SHELF: usize = 61;
 pub const EEL: usize = 62; // Drawn over water.
+// The tavern: its sign, and the keeper who stands behind the bar.
+pub const TAVERN_SIGN: usize = 63;
+pub const KEEPER: usize = 64;
 // Walk frames: two cells for each mover in `WALK`, in its order, from here on.
-const WALK_CELLS: usize = 63;
+const WALK_CELLS: usize = 65;
 pub const COUNT: usize = WALK_CELLS + 2 * WALK.len();
 
 pub const CUSTOM_PATH: &str = "assets/tileset.png";
@@ -284,7 +287,7 @@ const ART: [(usize, [&str; 8]); 0] = [];
 /// The 16x16 sprites, drawn in `hi_palette` with dark outlines. Creatures and
 /// people face right.
 #[rustfmt::skip]
-const HI: [(usize, [&str; 16]); 46] = [
+const HI: [(usize, [&str; 16]); 48] = [
     // Steps down into the dark.
     (STAIRS, [
         "dddddddddddddddd",
@@ -398,6 +401,46 @@ const HI: [(usize, [&str; 16]); 46] = [
         ".kNnnnkkknnnNk..",
         ".kkkkkkkkkkkkk..",
         "................",
+    ]),
+    // The tavern's sign, The Hollow Mere: a board with a foaming mug painted
+    // on it, hung on chains from an iron bracket.
+    (TAVERN_SIGN, [
+        "................",
+        "kkkkkkkkkkkkkk..",
+        "kGGGGGGGGGGGGGk.",
+        "kkkkkkkkkkkkkk..",
+        "...kGk...kGk....",
+        ".kkkkkkkkkkkkk..",
+        ".kNnnnnnnnnnNk..",
+        ".knnkwwwwknnnk..",
+        ".knnkyyyykkknk..",
+        ".knnkyyyyknknk..",
+        ".knnkyyyyknknk..",
+        ".knnkyYyykkknk..",
+        ".knnkkkkkknnnk..",
+        ".kNnnnnnnnnnNk..",
+        ".kkkkkkkkkkkkk..",
+        "................",
+    ]),
+    // Bram, who keeps the tavern: bald and moustached, shirtsleeves, a brown
+    // vest under a grey apron, a mug in his hand.
+    (KEEPER, [
+        ".....kkkkk......",
+        "....kppppPk.....",
+        "...kpppppppk....",
+        "..kMkpppppppk...",
+        "..kMkpkpppkpk...",
+        "..kMkpPpppPpk...",
+        "...kMMMMMMMk....",
+        "....kkqqqqkk....",
+        "...kwwwwwwwwk...",
+        "..kwwNwwwwNwwk..",
+        ".kpwNWWWWWWNwk..",
+        ".kpwNWWWWWWNwkkk",
+        "..kkNWWWWWWNkyyk",
+        "...kNWWWWWWNkwyk",
+        "...kNNWWWWNNkkk.",
+        "...kkkkkkkkkk...",
     ]),
     (RAT, [
         "................",

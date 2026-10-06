@@ -101,7 +101,8 @@ const fn choice(label: &'static str, goto: Goto) -> Choice {
 const BYE: Choice = choice("Farewell.", Goto::End);
 const SHOP: Choice = choice("Show me your wares.", Goto::Shop);
 
-pub const ALL: [Townsperson; 5] = [
+/// In `Map::npc_spots` order.
+pub const ALL: [Townsperson; 6] = [
     Townsperson {
         id: "mara",
         name: "Mara",
@@ -441,6 +442,91 @@ pub const ALL: [Townsperson; 5] = [
                 ],
                 choices: &[choice("Once was enough.", Goto::Node(0))],
                 nodes: &[Node { text: "Fine. But I'm telling everyone it was me who sent you.", choices: &[] }],
+            },
+        ],
+    },
+    Townsperson {
+        id: "bram",
+        name: "Bram",
+        role: "Keeper of The Hollow Mere",
+        sprite: ts::KEEPER,
+        wander: 0,
+        topics: &[
+            Topic {
+                when: When::FirstVisit,
+                greetings: &[
+                    "Mind the step, lamplighter. Sit anywhere you like. There's nobody to stop you.",
+                    "A new lamp in the doorway! Welcome to The Hollow Mere. The fire's lit and the barrels are full.",
+                ],
+                choices: &[
+                    choice("What's the news?", Goto::Node(0)),
+                    choice("It's quiet in here.", Goto::Node(1)),
+                    BYE,
+                ],
+                nodes: &[
+                    Node {
+                        text: "Hask holds the corner table most nights, Pell sings to his sheep on the way home, and Mara counts her takings out loud. Hollowmere is smaller than it was, but it's still loud when it wants to be.",
+                        choices: &[BYE],
+                    },
+                    Node {
+                        text: "Quiet since the bells stopped. Folk used to come in after the dusk bell, and the walk made the drink taste earned. Now they sit at home with the shutters closed.",
+                        choices: &[BYE],
+                    },
+                ],
+            },
+            Topic {
+                when: When::Returning,
+                greetings: &[
+                    "Back in one piece, and the first one's on the house. Don't tell Mara.",
+                    "There you are. I'd begun setting a place for you by the fire.",
+                ],
+                choices: &[choice("Heard anything?", Goto::Node(0)), BYE],
+                nodes: &[Node {
+                    text: "Everything I hear comes up from the cellars by the same road, and it's you. Hask says you fight like a retired watchman. I'm told that's praise.",
+                    choices: &[BYE],
+                }],
+            },
+            Topic {
+                when: When::Deepest(2),
+                greetings: &[
+                    "The wardens' halls, is it? Folk go quiet when they say that. I pour a little slower.",
+                    "You've the look of someone who's seen the burial halls. Sit by the fire a while.",
+                ],
+                choices: &[choice("What do the regulars say?", Goto::Node(0)), BYE],
+                nodes: &[Node {
+                    text: "They talk of the crypts like a bad winter: everyone has an uncle who went in once. Nobody has a story worth buying a drink for. You might.",
+                    choices: &[BYE],
+                }],
+            },
+            Topic {
+                when: When::Deepest(5),
+                greetings: &[
+                    "Depth {deepest}. That's deeper than any cellar I ever heard of, and I've heard of a few.",
+                    "Down {deepest} floors and back up for a drink. You're the best customer this house has had in years.",
+                ],
+                choices: &[choice("Any rumours?", Goto::Node(0)), BYE],
+                nodes: &[Node {
+                    text: "Pell swears the well hums at night and Edric swears it's the bell. I pour what they ask for and keep my own counsel. Mind your footing down there.",
+                    choices: &[BYE],
+                }],
+            },
+            Topic {
+                when: When::Milestone(Milestone::WardenLaidToRest),
+                greetings: &[
+                    "The Warden laid to rest, and the corner table hasn't stopped cheering since. I'd tell them to quiet down, but I don't want to.",
+                    "They're drinking to you in the corner, lamplighter, and I'm not sure they know your name. Come and have one yourself.",
+                ],
+                choices: &[BYE],
+                nodes: &[],
+            },
+            Topic {
+                when: When::Milestone(Milestone::BellRung),
+                greetings: &[
+                    "I felt that bell through the floorboards. The whole room stopped, and then everyone started talking at once. Best night The Hollow Mere ever had.",
+                    "Every mug on the shelf hummed when the bell rang. I've left them where they are. Seems wrong to touch them.",
+                ],
+                choices: &[BYE],
+                nodes: &[],
             },
         ],
     },

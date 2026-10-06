@@ -9,6 +9,7 @@ use crate::game::{
     FALL_DROP, FALL_END, FALL_TOPPLE, Fall, Game, ItemKind, Npc, SIGN_BODY, SIGN_BODY_LINE, SIGN_TITLE,
     SIGN_TITLE_LINE, TEXT_LIFE, Walker, stride_frame,
 };
+use crate::gamepad;
 use crate::map::{Map, Tile};
 use crate::menu::{self, Settings};
 use crate::post::{self, Lens, Post};
@@ -138,6 +139,7 @@ pub fn draw(g: &Game, tiles: &Tileset, settings: &Settings, post: &mut Post, tit
     draw_hud(g, tiles, titled);
     draw_boss_bar(g);
     draw_banner(g, tiles);
+    draw_toast(g);
     if settings.minimap {
         draw_minimap(g);
     }
@@ -255,15 +257,17 @@ fn draw_terrain(g: &Game, tiles: &Tileset, v: &View, pal: &Palette) {
         let s = v.at(p.as_vec2());
         let (base, overlay) = tile_sprites(g, map, p);
         tiles.draw(base, s.x, s.y, v.zoom, cast(tint, material(map.tiles[i])(pal)), false);
+        // Trees, ladders and ropes stand up off the ground; see `draw_trees` and `draw_props`.
+        let stands = matches!(map.tiles[i], Tile::Tree | Tile::StairsUp | Tile::TowerLadder | Tile::Rope);
         if let Some(top) = overlay
-            && map.tiles[i] != Tile::Tree
+            && !stands
         {
             tiles.draw(top, s.x, s.y, v.zoom, tint, false);
         }
         if map.tiles[i] == Tile::Wall {
             draw_wall_edges(g, p, s, v, tint, pal);
-            if g.depth == 0 && !g.in_belfry() && p == map.shop_sign {
-                tiles.draw(ts::SHOP_SIGN, s.x, s.y, v.zoom, tint, false);
+            if g.depth == 0 && !g.in_belfry() {
+                draw_town_sign(map, p, s, v.zoom, tint, tiles);
             }
             let face = matches!(base, ts::WALL_FACE_BRICK | ts::WALL_FACE_ROCK);
             if let Form::Hanging { sprite } = map.decor[i].def().form
@@ -274,7 +278,9 @@ fn draw_terrain(g: &Game, tiles: &Tileset, v: &View, pal: &Palette) {
         } else {
             let floor = map.tiles[i] == Tile::Floor;
             // Some things lie flat, so wall shadows fall across them.
-            if floor && let Form::Flat { sprite, mirrored, under_shade: true } = map.decor[i].def().form {
+            if matches!(map.tiles[i], Tile::Floor | Tile::Wood)
+                && let Form::Flat { sprite, mirrored, under_shade: true } = map.decor[i].def().form
+            {
                 tiles.draw(sprite, s.x, s.y, v.zoom, tint, mirrored);
             }
             draw_wall_shade(map, p, s, v);
@@ -282,6 +288,13 @@ fn draw_terrain(g: &Game, tiles: &Tileset, v: &View, pal: &Palette) {
                 draw_decor(g, p, s, v, tiles, tint, map.visible[i]);
             }
         }
+    }
+}
+
+/// The shop's or the tavern's sign, if `p` is the wall it hangs from.
+fn draw_town_sign(town: &Map, p: IVec2, s: Vec2, zoom: f32, tint: Color, tiles: &Tileset) {
+    if let Some(&(_, sprite)) = town.signs.iter().find(|&&(at, _)| at == p) {
+        tiles.draw(sprite, s.x, s.y, zoom, tint, false);
     }
 }
 
@@ -332,9 +345,7 @@ fn draw_town_below(g: &Game, town: &Map, npcs: &[Npc], walkers: &[Walker], tiles
                 tiles.draw(top, s.x, s.y, v.zoom, moon, false);
             }
             if town.tile(p) == Tile::Wall {
-                if p == town.shop_sign {
-                    tiles.draw(ts::SHOP_SIGN, s.x, s.y, v.zoom, moon, false);
-                }
+                draw_town_sign(town, p, s, v.zoom, moon, tiles);
             } else if (1..town.w - 1).contains(&x) && (1..town.h - 1).contains(&y) {
                 // (Beyond the map edge is forest, not wall, so cast no shade there.)
                 draw_wall_shade(town, p, s, &v);
@@ -463,11 +474,16 @@ struct Placed {
     glows: bool,
 }
 
-/// What stands on the floor at `p`: a room's furnishings (see `Map::decor`),
-/// otherwise whatever the theme litters its bare floors with.
+/// What stands on the floor at `p`: the ladder up and the rope to town, a room's
+/// furnishings (see `Map::decor`), otherwise whatever the theme litters its bare
+/// floors with.
 fn prop_at(g: &Game, p: IVec2) -> Option<Placed> {
-    if g.map.tile(p) != Tile::Floor {
-        return None;
+    let hanging = |prop| Some(Placed { prop, offset: Vec2::ZERO, flip: false, glows: false });
+    match g.map.tile(p) {
+        Tile::StairsUp | Tile::TowerLadder => return hanging(Prop::Ladder),
+        Tile::Rope => return hanging(Prop::Rope),
+        Tile::Floor | Tile::Wood => {}
+        _ => return None,
     }
     let h = hash(p, 0x0DD5);
     let loose = vec2(nudge(h, 8), nudge(h, 11)) / voxel::SIDE as f32;
@@ -739,8 +755,38 @@ fn draw_items(g: &Game, tiles: &Tileset, v: &View) {
                 draw_relic_gleam(g, s, phase, v);
                 QUEST.relic.sprite
             }
+            ItemKind::Page => {
+                draw_page(s, torch(light(g, it.pos.as_vec2())), phase, v);
+                continue;
+            }
         };
         tiles.draw(sprite, s.x, s.y, v.zoom, torch(light(g, it.pos.as_vec2())), false);
+    }
+}
+
+/// A torn page lying on the floor: a slanted scrap of parchment with a few lines
+/// of ink and a notched corner, and a faint warm gleam so it isn't missed.
+fn draw_page(s: Vec2, tint: Color, phase: f32, v: &View) {
+    let c = s + v.tpx * 0.5;
+    let pulse = 0.5 + 0.5 * (phase * 0.8).sin();
+    draw_circle(c.x, c.y, v.tpx * 0.42, Color::new(1.0, 0.85, 0.5, 0.05 + 0.03 * pulse));
+    let (w, h) = (v.tpx * 0.44, v.tpx * 0.56);
+    let tilt = -0.28;
+    let tinted = |r: f32, g: f32, b: f32| Color::new(r * tint.r, g * tint.g, b * tint.b, 1.0);
+    let sheet = |x: f32, y: f32, w: f32, h: f32, color: Color| {
+        let params = DrawRectangleParams { offset: vec2(0.5, 0.5), rotation: tilt, color };
+        draw_rectangle_ex(c.x + x, c.y + y, w, h, params);
+    };
+    sheet(v.zoom * 0.5, v.zoom * 0.5, w, h, Color::new(0.0, 0.0, 0.0, 0.3));
+    sheet(0.0, 0.0, w, h, tinted(0.86, 0.78, 0.58));
+    // Ink, in lines that run to a ragged end.
+    let ink = tinted(0.3, 0.22, 0.16);
+    let line = (v.zoom * 0.7).max(1.0);
+    for (i, frac) in [0.8, 0.6, 0.7, 0.4].iter().enumerate() {
+        let y = -h * 0.3 + i as f32 * h * 0.2;
+        // The lines sit on the sheet's slant, so shift them along it.
+        let (dx, dy) = (-w * 0.5 * (1.0 - frac) * tilt.cos(), -w * 0.5 * (1.0 - frac) * tilt.sin());
+        sheet(dx - y * tilt.sin(), dy + y * tilt.cos(), w * 0.7 * frac, line, ink);
     }
 }
 
@@ -1305,9 +1351,15 @@ fn draw_hud(g: &Game, tiles: &Tileset, titled: bool) {
         return;
     }
     let help = if g.depth == 0 {
-        "WASD/Arrows: move   Walk into people: talk   Space: use stairs   Esc: menu & help"
+        gamepad::hint(
+            "WASD/Arrows: move   Walk into people: talk   Space: use stairs   Esc: menu & help",
+            "Stick: move   Walk into people: talk   A: use stairs   Start: menu & help",
+        )
     } else {
-        "WASD/Arrows: move & attack   Q: potion   Space: stairs / climb   Esc: menu & help"
+        gamepad::hint(
+            "WASD/Arrows: move & attack   Q: potion   Space: stairs / climb   Esc: menu & help",
+            "Stick: move & attack   X: potion   A: stairs / climb   Start: menu & help",
+        )
     };
     let dim = measure_text(help, None, 16, 1.0);
     draw_text(help, screen_width() - dim.width - 12.0, h - 10.0, 16.0, Color::new(1.0, 1.0, 1.0, 0.4));
@@ -1359,6 +1411,47 @@ fn draw_banner(g: &Game, tiles: &Tileset) {
         let dim = measure_text(line, None, size as u16, 1.0);
         y += if i == 0 { size * 0.8 } else { body_size + gap };
         shadow_text(line, ((w - dim.width) * 0.5).round(), y.round(), size, color);
+    }
+}
+
+/// How long a hint or feat stays up, in seconds, including its fades.
+const TOAST_SECS: f32 = 6.0;
+
+/// A hint or a feat just earned, on a dark pill at the top of the screen between
+/// the stats panel and the minimap.
+fn draw_toast(g: &Game) {
+    let Some(toast) = &g.toast else { return };
+    let t = g.time - toast.at;
+    let fade = (t / 0.3).min((TOAST_SECS - t) / 1.0).clamp(0.0, 1.0);
+    if fade <= 0.0 {
+        return;
+    }
+    let w = screen_width();
+    let size = 20.0;
+    let max_w = (w - 2.0 * 330.0).clamp(280.0, 640.0);
+    let lines = crate::menu::wrap(&toast.text, max_w, size);
+    let title_h = if toast.title.is_some() { 22.0 } else { 0.0 };
+    let (pad, line_h) = (12.0, size * 1.3);
+    let width = lines.iter().map(|l| measure_text(l, None, size as u16, 1.0).width).fold(0.0, f32::max);
+    let width = width.max(toast.title.map_or(0.0, |t| measure_text(t, None, 16, 1.0).width));
+    let height = title_h + lines.len() as f32 * line_h + pad * 2.0 - 4.0;
+    let (x, y) = (((w - width) * 0.5 - pad).round(), 14.0);
+    draw_rectangle(x, y, width + pad * 2.0, height, Color::new(0.04, 0.03, 0.06, 0.82 * fade));
+    let gold = Color::new(0.93, 0.76, 0.45, fade);
+    draw_rectangle_lines(x, y, width + pad * 2.0, height, 1.0, Color::new(0.93, 0.76, 0.45, 0.4 * fade));
+    let mut base = y + pad;
+    if let Some(title) = toast.title {
+        let tw = measure_text(title, None, 16, 1.0).width;
+        base += 14.0;
+        shadow_text(title, ((w - tw) * 0.5).round(), base.round(), 16.0, gold);
+        base += 8.0;
+    }
+    let color =
+        if toast.title.is_some() { Color::new(1.0, 0.95, 0.85, fade) } else { Color::new(0.85, 0.9, 0.95, fade) };
+    for line in &lines {
+        let tw = measure_text(line, None, size as u16, 1.0).width;
+        base += line_h;
+        shadow_text(line, ((w - tw) * 0.5).round(), (base - 6.0).round(), size, color);
     }
 }
 

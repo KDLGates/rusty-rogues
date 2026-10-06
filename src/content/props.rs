@@ -36,6 +36,22 @@ impl Decor {
     pub const Banner: Decor = Decor(8);
     /// A shelf of skulls cut into the wall.
     pub const Shelf: Decor = Decor(9);
+    // The town's furniture: all of it stands in the way.
+    pub const Table: Decor = Decor(10);
+    pub const Stool: Decor = Decor(11);
+    pub const Bed: Decor = Decor(12);
+    pub const Barrel: Decor = Decor(13);
+    pub const Crate: Decor = Decor(14);
+    /// A stone hearth with a fire laid in it.
+    pub const Hearth: Decor = Decor(15);
+    /// A bar or shop counter, a few set side by side.
+    pub const Counter: Decor = Decor(16);
+    /// A shop's shelves of bottles and jars.
+    pub const Rack: Decor = Decor(17);
+    /// A bench in the abbey's nave.
+    pub const Pew: Decor = Decor(18);
+    /// The abbey's altar.
+    pub const Altar: Decor = Decor(19);
 }
 
 impl fmt::Debug for Decor {
@@ -55,6 +71,11 @@ impl Decor {
 
     pub fn from_id(id: &str) -> Option<Decor> {
         PROPS.iter().position(|p| p.id == id).map(|i| Decor(i as u8))
+    }
+
+    /// Whether this is furniture that stops anyone walking onto its tile.
+    pub fn blocks(self) -> bool {
+        self.def().blocks
     }
 
     /// The props that make a sound of their own, and the sound each makes.
@@ -106,13 +127,20 @@ pub struct PropDef {
     pub glows: bool,
     /// Makes a sound of its own, heard as a layer over the background loop when it is close.
     pub hum: Option<Ambience>,
+    /// Stands in the way: nobody can walk onto its tile.
+    pub blocks: bool,
 }
 
 const fn prop(id: &'static str, form: Form) -> PropDef {
-    PropDef { id, form, glows: false, hum: None }
+    PropDef { id, form, glows: false, hum: None, blocks: false }
 }
 
-pub static PROPS: [PropDef; 10] = [
+/// Furniture: a model that stands in the way, flipped at random like the rest (`loose` ones sit a pixel or so off centre).
+const fn furniture(id: &'static str, model: Prop, loose: bool) -> PropDef {
+    PropDef { blocks: true, ..prop(id, Form::Standing { model, loose, mirror: true }) }
+}
+
+pub static PROPS: [PropDef; 20] = [
     prop("none", Form::Nothing),
     prop("slab", Form::Standing { model: Prop::Slab, loose: false, mirror: false }),
     PropDef {
@@ -127,6 +155,16 @@ pub static PROPS: [PropDef; 10] = [
     prop("mushrooms", Form::Standing { model: Prop::Mushrooms, loose: true, mirror: true }),
     prop("banner", Form::Hanging { sprite: ts::BANNER }),
     prop("shelf", Form::Hanging { sprite: ts::SHELF }),
+    furniture("table", Prop::Table, false),
+    furniture("stool", Prop::Stool, true),
+    furniture("bed", Prop::Bed, false),
+    furniture("barrel", Prop::Barrel, false),
+    furniture("crate", Prop::Crate, false),
+    PropDef { glows: true, ..furniture("hearth", Prop::Hearth, false) },
+    furniture("counter", Prop::Counter, false),
+    furniture("rack", Prop::Rack, false),
+    furniture("pew", Prop::Pew, false),
+    furniture("altar", Prop::Altar, false),
 ];
 
 /// Where in a room a prop goes.

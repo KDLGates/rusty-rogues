@@ -64,6 +64,16 @@ impl Kind {
         (0..MONSTERS.len() as u8).map(Kind).filter(move |k| k.stats().spawn.is_some_and(|s| s.min_depth <= depth))
     }
 
+    /// How a death at its hands is told: "a rat", "an eel", "the Warden" (a boss is named).
+    pub fn named(self) -> String {
+        let def = self.stats();
+        match def.name.chars().next() {
+            _ if def.boss.is_some() => format!("the {}", def.name),
+            Some('a' | 'e' | 'i' | 'o' | 'u') => format!("an {}", def.name),
+            _ => format!("a {}", def.name),
+        }
+    }
+
     /// Damage its hide or shell turns from every blow it takes (a hit always does at least 1).
     pub fn shell(self) -> i32 {
         self.stats().traits.shell
