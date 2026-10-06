@@ -5,9 +5,12 @@
 A small real-time roguelike prototype built on [macroquad](https://macroquad.rs).
 
 - **Real-time, grid-based**: every creature acts on its own cooldown; nothing waits for your turn.
-- **Hollowmere**: the starting town, with five townsfolk whose dialogue changes as you
+- **Hollowmere**: the starting town, with six townsfolk whose dialogue changes as you
   progress (they keep to their spots, so they're easy to find), passers-by and Pell's sheep
-  going about their business, and Mara's shop with tiered weapons and armor (15% off once the Warden falls). The ruined abbey's stair leads
+  going about their business, and Mara's shop with tiered weapons and armor (15% off once the Warden falls).
+  The buildings have furnished interiors: shelves and a counter in the shop, a hearth, tables and a bar
+  with Bram behind it in the tavern, The Hollow Mere, beds and hearths in the homes, and pews and an altar
+  in the abbey's nave. Furniture is made of voxels and stops you walking through it. The ruined abbey's stair leads
   down. On every dungeon level a ladder climbs to the level above, and a rope beside it
   climbs straight back to town.
 - **Generated levels**: rooms-and-corridors crypts down to depth 5 (corridors join or cross
@@ -36,12 +39,37 @@ A small real-time roguelike prototype built on [macroquad](https://macroquad.rs)
   of it; step out of the reddened tiles to dodge either. Lay it to rest to go deeper and recover
   the clapper of the abbey's silent bell, then climb the town's bell tower and ring the great
   bell in its belfry, high over the village, for the run's ending beat.
+- **Electric eels**: nearly every lake in the caverns (depths 6-8) hides one, and about one lake
+  in five deeper down. It patrols unseen under the water, stalks you along the shore and bursts out
+  when you wade in or come close. It bites anyone at the water's edge, and every few seconds
+  charges a shock: the water lights up for a second, then the whole of a small lake (or the stretch
+  of a big one around the eel) jolts anyone still wading in it. Get out of the lit water in time and
+  the shock fizzles, leaving the eel open to a blow. Dry ground is never shocked.
 - **A calling for each run**: New Run opens a class screen with an overview of the class and
   what it starts with. The lamplighter, a generalist, is the only one for now.
 - **Runs carry over**: the game opens on a title screen. Esc → Save & Quit (or just closing
   the window) suspends the run, which also saves itself whenever you arrive somewhere new; next
   time it waits beneath the title screen, ready to resume. Death ends it for good: the save is
   deleted, and Esc brings up the title screen over the fallen run to start a new one.
+- **Daily descent and run history**: the title screen's Daily Descent seeds the run from the
+  date (UTC), so everyone who plays that day gets the same dungeon, with results kept on your
+  machine only. Run History lists past runs with their depth, level, time and how they ended
+  ("Slain by a rat on depth 12"), plus the best depth. Both live in a small profile file beside
+  the save, which death doesn't delete; what carries over is records and variety, never power.
+- **Vows**: once the great bell has been rung, the class screen offers vows, optional handicaps
+  sworn before a run: *Dry Flask* (Mara's shop sells no potions) and *Waking Chain* (the Warden
+  is roused the moment you reach its floor). A run's history line shows the vows it was played under.
+- **Edric's records**: a bestiary in Brother Edric's voice, kept across runs in the profile and
+  reached from the title screen or Esc menu. A creature's first kill adds its entry, ten kills
+  write down its numbers, and a hundred add a further line (the wardens' own note where they
+  knew the creature, Edric's margin where they didn't). Torn pages of the wardens' records lie in
+  the middle of some shrines on the crypt levels and are copied into the records once found.
+- **Journal, hints and feats**: Esc → Journal states the current objective (find what the Warden
+  keeps, take up the clapper, ring the bell) and how the run stands. The first time something
+  happens that a newcomer might not know, such as a monster drawing back to strike, a one-line hint
+  appears, once, ever. The title screen's Feats lists three: ring the great bell without buying
+  armour, clear a monster closet without being struck, and reach depth 10 without drinking a
+  potion. Hints seen and feats earned live in the profile.
 - Shadowcast field of view with torch lighting, monsters that notice and chase you, potions,
   gold, XP and levels, a minimap, and an Esc menu with help, controls and options.
 
@@ -61,22 +89,39 @@ cargo run --release
 | F11 | Toggle fullscreen |
 | F12 | Save a screenshot |
 | R | New run (after death) |
-| Esc | Menu: resume, how to play, controls, options, developer, save & quit (after death: the title screen) |
+| Esc | Menu: resume, journal, how to play, controls, options, developer, save & quit (after death: the title screen) |
+
+A gamepad works too, for play and every menu (buttons are named by position, as on an Xbox pad):
+
+| Button | Action |
+| --- | --- |
+| Left stick / D-pad | Move (eight ways), attack, talk; select and change values in menus |
+| A | Use stairs, ladder or rope; choose; new run (after death) |
+| B | Back, in menus and conversations |
+| X | Drink a healing potion |
+| LB / RB | Zoom out / in |
+| Back / Select | Toggle minimap |
+| Start | Menu (and back out of it) |
+
+Y is held for the lamp flare. On Linux, building needs the udev headers (`libudev-dev`) for the gamepad library.
 
 Command-line flags: `--seed <n>` (seeds a new run), `--save <file>` (keep the save there instead
-of the per-user data directory), `--depth <n>` (start n levels down),
+of the per-user data directory), `--profile <file>` (likewise for the profile; screenshots only read it), `--depth <n>` (start n levels down),
 `--flat` (start with the tilt-shift lens off), `--export-tileset`, and for development,
 `--screenshot <file.png>` (render briefly, save a frame, exit), `--warden` (stand in the Warden's
 hall), `--fall <secs>` (lay the Warden to rest and hold the frame that many seconds into its fall;
-add `--take` to then pick up the clapper), `--closet` (stand in the mouth of the first monster closet below), `--at <x>,<y>` (stand
-on that tile), `--belfry` (climb the bell tower), `--menu <title|resume|class|main|help|controls|options|dev>` (`title` as at launch, `resume` with the
-run suspended beneath it, `class` for the class screen), `--die` (end the run where it stands), `--talk <n>` and `--shop`.
+add `--take` to then pick up the clapper), `--closet` (stand in the mouth of the first monster closet below), `--page` (stand near the first torn page lying in a shrine), `--lake` (stand by the first lake with an eel; add `--shock` to wade in and hold the eel half way through a charge), `--at <x>,<y>` (stand
+on that tile), `--belfry` (climb the bell tower), `--menu <title|resume|class|daily|vows|history|feats|journal|main|records|pages|help|controls|options|dev>` (`title` as at launch, `resume` with the
+run suspended beneath it, `class` for the class screen, `daily` for its daily-descent version; `vows` shows once the
+profile has rung the bell), `--die` (end the run where it stands), `--talk <n>` and `--shop`.
 These scene flags, and `--screenshot`, start straight in a new run instead of at the title screen
 and leave any saved run alone.
 
 Saves go in `%APPDATA%\Rusty Rogues` on Windows, `~/Library/Application Support/Rusty Rogues` on
 macOS, and `$XDG_DATA_HOME/rusty-rogues` (usually `~/.local/share/rusty-rogues`) elsewhere. A save
-from an older, incompatible build is discarded with a note on the title screen.
+from an older, incompatible build is discarded with a note on the title screen. The profile
+(`profile.json`) sits beside the save; one this build can't read is set aside as
+`profile.json.unreadable` rather than deleted.
 
 ## Assets
 
@@ -126,11 +171,17 @@ and update it when the canon changes.
 | `src/game.rs` | Game state, real-time simulation, combat, monster AI, town, shop logic |
 | `src/map.rs` | Tiles, the town layout, and the two dungeon generators |
 | `src/townsfolk.rs` | Townsfolk, progress-keyed dialogue topics, shop stock |
-| `src/lore.rs` | How to Play text, control legend, level signs |
+| `src/lore.rs` | How to Play text, control legend, level signs, Edric's bestiary entries and the torn pages |
 | `src/talk.rs` | Dialogue and shop windows |
+| `src/gamepad.rs` | Gamepad input through gilrs: sticks, D-pad and buttons, merged into `Input` and the menu keys |
 | `src/menu.rs` | Title screen, Esc menu and view settings |
 | `src/class.rs` | Player classes as data (the lamplighter): overview, starting template and level-up growth |
 | `src/save.rs` | Saving and loading a run, and where the save lives |
+| `src/profile.rs` | The profile kept across runs (history, best depth, vows unlocked), the daily seed and date helpers |
+| `src/records.rs` | Edric's records: kill tallies, torn pages found, and what each kill unlocks in the bestiary |
+| `src/notebook.rs` | Hints shown and feats earned (a profile section), and the events a run reports to it |
+| `src/journal.rs` | The journal page's contents: the objective and how the run stands |
+| `src/vow.rs` | Vows as data: the handicaps offered once the bell has been rung |
 | `src/render.rs` | World and HUD drawing |
 | `src/post.rs` | Tilt-shift lens: blur, tilt, glow and colour applied to the drawn world |
 | `src/fov.rs` | Recursive shadowcasting |
