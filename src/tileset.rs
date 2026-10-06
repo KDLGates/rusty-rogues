@@ -16,7 +16,8 @@ pub const TILE: f32 = 8.0;
 /// Starting zoom, so a tile is 48 screen pixels.
 pub const DEFAULT_ZOOM: f32 = 6.0;
 /// Size of a cell in the sheet, in pixels.
-const T: u32 = 16;
+pub const SIZE: u32 = 16;
+const T: u32 = SIZE;
 
 pub const FLOOR_STONE: usize = 0; // 4 variants
 pub const FLOOR_DIRT: usize = 4; // 4 variants
@@ -154,6 +155,17 @@ impl Tileset {
 
     pub fn draw(&self, idx: usize, x: f32, y: f32, scale: f32, tint: Color, flip_x: bool) {
         self.draw_turned(idx, x, y, scale, tint, flip_x, 0.0);
+    }
+
+    /// Draws `rows` sheet pixel rows of a sprite, starting `from` rows down, with
+    /// their bottom left corner at `at`: a strip standing on top of a sprite drawn there.
+    pub fn draw_strip(&self, idx: usize, at: Vec2, scale: f32, tint: Color, from: u32, rows: u32) {
+        let mut source = self.source(idx);
+        source.y = from as f32;
+        source.h = rows as f32;
+        let size = vec2(TILE * scale, rows as f32 * TILE * scale / T as f32);
+        let params = DrawTextureParams { dest_size: Some(size), source: Some(source), ..Default::default() };
+        draw_texture_ex(&self.texture, at.x, (at.y - size.y).round(), tint, params);
     }
 
     /// Draws a sprite turned clockwise by `rotation` radians about its centre.

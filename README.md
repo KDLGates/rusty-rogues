@@ -28,7 +28,8 @@ A small real-time roguelike prototype built on [macroquad](https://macroquad.rs)
   and bottom of the screen, the ground tilts slightly away as if seen from an angle, bright
   light glows, and figures, trees and walls cast shadows, so the dungeon reads like a model on
   a table. Candles, bones, grave slabs, rubble and mushrooms are small voxel models that stand
-  up off the floor and show a side as you walk past, while the figures stay flat sprites.
+  up off the floor and show a side as you walk past, while the figures stay flat sprites. Walls
+  of the dungeon stand a tile and a half tall, so the rooms read as rooms.
   Turn the lens off in Esc → Options → Tilt-shift.
 - **The Warden**: a boss standing over the stair at depth 5, the last of the crypts. It casts its
   chain to drag you in from afar and, up close, heaves it back to cleave the three tiles in front
