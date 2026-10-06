@@ -1,4 +1,5 @@
 mod audio;
+mod bounty;
 mod class;
 mod fov;
 mod game;

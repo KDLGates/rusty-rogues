@@ -10,6 +10,9 @@ A small real-time roguelike prototype built on [macroquad](https://macroquad.rs)
   going about their business, and Mara's shop with tiered weapons and armor (15% off once the Warden falls). The ruined abbey's stair leads
   down. On every dungeon level a ladder climbs to the level above, and a rope beside it
   climbs straight back to town.
+- **Hask's bounties**: ask Captain Hask for work and he posts one job for the next trip down:
+  clear the pack out of a closet you left on a level you've been to, or reach a new depth and
+  come back without drinking a potion. He pays in gold when you're back and have told him.
 - **Generated levels**: rooms-and-corridors crypts down to depth 5 (corridors join or cross
   rather than run side by side, and rooms are furnished by theme: grave slabs, shrines,
   cobwebs, skull shelves), then cellular-automata caves below. Now and then a pack lies in
@@ -124,6 +127,7 @@ and update it when the canon changes.
 | --- | --- |
 | `src/game.rs` | Game state, real-time simulation, combat, monster AI, town, shop logic |
 | `src/map.rs` | Tiles, the town layout, and the two dungeon generators |
+| `src/bounty.rs` | Captain Hask's bounties: the tasks, their rewards and his words |
 | `src/townsfolk.rs` | Townsfolk, progress-keyed dialogue topics, shop stock |
 | `src/lore.rs` | How to Play text, control legend, level signs |
 | `src/talk.rs` | Dialogue and shop windows |
