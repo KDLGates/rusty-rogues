@@ -355,8 +355,10 @@ fn draw_terrain(g: &Game, tiles: &Tileset, v: &View, pal: &Palette) {
         let s = v.at(p.as_vec2());
         let (base, overlay) = tile_sprites(g, map, p);
         tiles.draw(base, s.x, s.y, v.zoom, cast(tint, material(map.tiles[i])(pal)), false);
+        // Trees, ladders and ropes stand up off the ground; see `draw_trees` and `draw_props`.
+        let stands = matches!(map.tiles[i], Tile::Tree | Tile::StairsUp | Tile::TowerLadder | Tile::Rope);
         if let Some(top) = overlay
-            && map.tiles[i] != Tile::Tree
+            && !stands
         {
             tiles.draw(top, s.x, s.y, v.zoom, tint, false);
         }
@@ -571,8 +573,9 @@ struct Placed {
     flip: bool,
 }
 
-/// What stands on the floor at `p`: a room's furnishings (see `map::Decor`),
-/// otherwise scattered bones in the crypts, heaped in the ossuary.
+/// What stands on the floor at `p`: the ladder up and the rope to town, a
+/// room's furnishings (see `map::Decor`), otherwise scattered bones in the
+/// crypts, heaped in the ossuary.
 fn prop_at(g: &Game, p: IVec2) -> Option<Placed> {
     // The town's restorations stand on grass as readily as on flagstones.
     let fixture = match g.map.decor(p) {
@@ -584,8 +587,12 @@ fn prop_at(g: &Game, p: IVec2) -> Option<Placed> {
     if let Some(prop) = fixture {
         return Some(Placed { prop, offset: Vec2::ZERO, flip: false });
     }
-    if !matches!(g.map.tile(p), Tile::Floor | Tile::Wood) {
-        return None;
+    let hanging = |prop| Some(Placed { prop, offset: Vec2::ZERO, flip: false });
+    match g.map.tile(p) {
+        Tile::StairsUp | Tile::TowerLadder => return hanging(Prop::Ladder),
+        Tile::Rope => return hanging(Prop::Rope),
+        Tile::Floor | Tile::Wood => {}
+        _ => return None,
     }
     let h = hash(p, 0x0DD5);
     let loose = vec2(nudge(h, 8), nudge(h, 11)) / voxel::SIDE as f32;

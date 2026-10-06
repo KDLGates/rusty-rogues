@@ -42,6 +42,8 @@ pub struct Info {
     pub done: &'static str,
     /// Gold that has to be given before the work is done.
     pub cost: i32,
+    // Read by the curio and bounty tables, which gate entries on `Game::restored`, once they land.
+    #[allow(dead_code)]
     pub unlocks: Pool,
 }
 

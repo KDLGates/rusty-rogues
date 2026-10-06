@@ -25,6 +25,10 @@ pub enum Prop {
     Mushrooms,
     /// A grave slab raised a little off the floor, a cross cut in its lid.
     Slab,
+    /// The rope ladder up to the level above, hanging down out of the dark.
+    Ladder,
+    /// The rope to town, hanging down a shaft and coiled on the floor.
+    Rope,
     // The town's furniture.
     Table,
     Stool,
@@ -54,7 +58,7 @@ pub enum Prop {
 }
 
 impl Prop {
-    pub const ALL: [Prop; 22] = [
+    pub const ALL: [Prop; 24] = [
         Prop::Skull,
         Prop::Bone,
         Prop::BoneSlant,
@@ -62,6 +66,8 @@ impl Prop {
         Prop::Candles,
         Prop::Mushrooms,
         Prop::Slab,
+        Prop::Ladder,
+        Prop::Rope,
         Prop::Table,
         Prop::Stool,
         Prop::Bed,
@@ -88,6 +94,8 @@ impl Prop {
             Prop::Candles => candles(),
             Prop::Mushrooms => mushrooms(),
             Prop::Slab => slab(),
+            Prop::Ladder => ladder(),
+            Prop::Rope => rope(),
             Prop::Table => table(),
             Prop::Stool => stool(),
             Prop::Bed => bed(),
@@ -418,6 +426,51 @@ fn slab() -> Model {
         } else if p.z > 1.0 && p.z < 2.0 && (cross(p) || letters(p)) {
             *v = Some(cut);
         }
+    });
+    m
+}
+
+/// Things that hang down from above fade into the dark towards the top.
+fn into_the_dark(c: Color, z: f32) -> Color {
+    let k = 1.0 - 0.45 * (z / (MAX_HEIGHT - 1) as f32).powi(2);
+    Color::new(c.r * k, c.g * k, c.b * k, 1.0)
+}
+
+/// A rope ladder: wooden sides and rope rungs, hanging straight down at the
+/// front of its tile from a hatch somewhere up in the dark.
+fn ladder() -> Model {
+    let mut m = Model::new();
+    let wood = rgb(132, 88, 52);
+    let rung = rgb(196, 168, 110);
+    let top = (MAX_HEIGHT - 1) as f32;
+    for x in [4.0, 11.0] {
+        m.cuboid(vec3(x, 13.0, 0.0), vec3(x + 1.0, 14.0, top), |p| into_the_dark(grain(wood, p, 0.12), p.z));
+    }
+    for z in (1..MAX_HEIGHT - 1).step_by(3) {
+        let z = z as f32;
+        m.cuboid(vec3(5.0, 13.0, z), vec3(11.0, 14.0, z + 1.0), |p| into_the_dark(grain(rung, p, 0.1), p.z));
+    }
+    m
+}
+
+/// A rope hanging down a shaft, twisted, the slack of it coiled on the floor.
+fn rope() -> Model {
+    let mut m = Model::new();
+    let light = rgb(196, 168, 110);
+    let dark = rgb(166, 132, 74);
+    let twist = |p: Vec3| if (p.z as i32 + p.x as i32) % 3 == 0 { dark } else { light };
+    let centre = vec2(8.0, 12.5);
+    // The coil, two turns of it, the upper one a little smaller.
+    for (z, outer, inner) in [(0.0, 3.6, 1.8), (1.0, 3.0, 1.4)] {
+        m.each(|p, v| {
+            let d = ((p.xy() - centre) * vec2(1.0, 1.3)).length();
+            if p.z > z && p.z < z + 1.0 && d <= outer && d >= inner {
+                *v = Some(grain(twist(p), p, 0.1));
+            }
+        });
+    }
+    m.cuboid(vec3(7.0, 13.0, 0.0), vec3(9.0, 15.0, (MAX_HEIGHT - 1) as f32), |p| {
+        into_the_dark(grain(twist(p), p, 0.08), p.z)
     });
     m
 }
@@ -841,6 +894,18 @@ mod tests {
             let wick = m.get(f.x as usize, f.y as usize, f.z as usize - 1);
             assert!(wick.is_some(), "no wick under the flame at {f}");
             assert!(m.get(f.x as usize, f.y as usize, f.z as usize).is_none(), "flame at {f} is inside wax");
+        }
+    }
+
+    /// The ladder has its rungs, and both it and the rope reach up into the
+    /// dark rather than stopping short.
+    #[test]
+    fn ladders_and_ropes_climb_out_of_sight() {
+        let ladder = Prop::Ladder.model();
+        let rungs = (0..MAX_HEIGHT).filter(|&z| ladder.get(7, 13, z).is_some()).count();
+        assert!(rungs >= 4, "only {rungs} rungs");
+        for prop in [Prop::Ladder, Prop::Rope] {
+            assert_eq!(prop.model().height(), MAX_HEIGHT - 1, "{prop:?} stops short");
         }
     }
 

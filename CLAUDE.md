@@ -38,7 +38,7 @@ A real-time roguelike in Rust on macroquad. See README.md for features, controls
 Run the game to render a frame and save it, then view the PNG:
 
 ```
-cargo run -- --seed 7 [--depth N | --warden | --fall SECS [--take] | --closet | --belfry | --at X,Y | --menu PAGE | --die | --talk N | --shop] [--profile FILE] --screenshot out.png
+cargo run -- --seed 7 [--depth N | --warden | --fall SECS [--take] | --closet | --belfry | --at X,Y | --menu PAGE | --die | --talk N | --shop] [--profile FILE] [--restored all|lanterns,winch,banners,stair | --fund] --screenshot out.png
 ```
 
 `PAGE` is one of title, resume, class, daily, vows, history, main, help, controls, options or dev (`title` is the launch screen
@@ -69,6 +69,11 @@ only when an old file would load wrongly; a newer-version file is set aside, nev
 Carry-over is records and variety (unlocks), never power. The main loop owns the file and passes
 `&Profile` to the menus; game logic stays headless and builds records (`Game::run_record`) for the
 loop to store. A screenshot reads a profile (`--profile FILE`) but never writes one.
+
+Hollowmere's restorations (`src/restore.rs`) are the example of a section: `Profile::fund` holds gold
+given per restoration, `Game::fund` mirrors it (not saved with the run) and sets `fund_changed` for
+the loop to write. A system that unlocks something for later runs gates it on `Game::restored(r)`.
+A new piece is a row in `restore::ALL` (and its `Restoration` variant, art and `remarks` lines).
 
 ## Content
 
