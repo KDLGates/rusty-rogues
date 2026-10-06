@@ -38,10 +38,10 @@ A real-time roguelike in Rust on macroquad. See README.md for features, controls
 Run the game to render a frame and save it, then view the PNG:
 
 ```
-cargo run -- --seed 7 [--depth N | --warden | --fall SECS [--take] | --closet | --haunt N | --belfry | --at X,Y | --menu PAGE | --die | --talk N | --shop] --screenshot out.png
+cargo run -- --seed 7 [--depth N | --warden | --fall SECS [--take] | --closet | --haunt N | --page | --belfry | --at X,Y | --menu PAGE | --die | --talk N | --shop] [--profile FILE] --screenshot out.png
 ```
 
-`PAGE` is one of title, resume, class, main, help, controls, options or dev (`title` is the launch screen
+`PAGE` is one of title, resume, class, daily, vows, history, journal, feats, main, records, pages, help, controls, options or dev (`title` is the launch screen
 over a fresh run, `resume` over a suspended one; add `--die` for the death screen's version); `N`
 for `--talk` is an index into `townsfolk::ALL`. Screenshots skip the title screen and never touch
 the save.
@@ -58,6 +58,17 @@ same fields, so a new class needs no code beyond its entry (and art if it has it
 `#[serde(skip)]`. A new field on a saved type needs `#[serde(default)]` or old saves are
 discarded on load, and a change that would load wrongly rather than fail needs `save::VERSION`
 bumped.
+
+## Profile
+
+What a player keeps across runs lives in `src/profile.rs`: one versioned JSON file beside the save
+that death doesn't delete (run history, best depth, whether the bell has been rung, the vows last
+sworn). Add a section as a field on `Profile` with a type that derives `Default`; every field falls
+back to its default when missing, so old files load without a migration. Bump `profile::VERSION`
+only when an old file would load wrongly; a newer-version file is set aside, never overwritten.
+Carry-over is records and variety (unlocks), never power. The main loop owns the file and passes
+`&Profile` to the menus; game logic stays headless and builds records (`Game::run_record`) for the
+loop to store. A screenshot reads a profile (`--profile FILE`) but never writes one.
 
 ## Content
 
