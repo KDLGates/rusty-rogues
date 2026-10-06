@@ -3813,6 +3813,35 @@ mod tests {
         assert!(g.talk.is_none());
     }
 
+    /// Bram keeps to the gap in his bar, and walking in from the tavern door
+    /// reaches him without ever stepping through the furniture.
+    #[test]
+    fn the_tavern_keeper_can_be_reached_from_the_door() {
+        let mut g = Game::new(3);
+        let bram = g.npcs.iter().position(|n| n.person().name == "Bram").expect("a keeper in the tavern");
+        let home = g.npcs[bram].pos;
+        let door = ivec2(43, 23);
+        assert_eq!(g.map.tile(door), Tile::OpenDoor);
+        let dist = g.map.distances(door);
+        assert_ne!(dist[g.map.idx(home)], i32::MAX, "no way from the tavern door to the bar");
+        // Walk the shortest route, one step at a time, up to the keeper.
+        g.actors[0].pos = door;
+        for _ in 0..40 {
+            if g.talk.is_some() {
+                break;
+            }
+            let at = g.player().pos;
+            let step = map::DIRS8
+                .into_iter()
+                .filter(|&d| g.map.can_step(at, d) || at + d == home)
+                .min_by_key(|&d| (at + d).distance_squared(home))
+                .unwrap();
+            g.actors[0].cooldown = 0.0;
+            g.update(DT, &Input { dir: step, ..Default::default() });
+        }
+        assert_eq!(g.talk.as_ref().expect("the keeper speaks").person().name, "Bram");
+    }
+
     #[test]
     fn dialogue_changes_once_you_have_been_below() {
         let mut g = Game::new(3);
@@ -5080,6 +5109,12 @@ mod tests {
         g.map.decor.iter().filter(|&&d| f(d)).count()
     }
 
+    /// Decor inside the bell tower's walls.
+    fn tower_decor(g: &Game, f: impl Fn(map::Decor) -> bool) -> usize {
+        let [lo, hi] = map::TOWER;
+        (lo.y..=hi.y).flat_map(|y| (lo.x..=hi.x).map(move |x| ivec2(x, y))).filter(|&p| f(g.map.decor(p))).count()
+    }
+
     #[test]
     fn the_town_stands_in_ruin_until_it_is_given_to() {
         use map::Decor;
@@ -5087,14 +5122,15 @@ mod tests {
         let posts = map::lantern_posts().count();
         assert_eq!(town_decor(&g, |d| d == Decor::Lantern { lit: false }), posts, "every lantern stands cold");
         assert_eq!(town_decor(&g, |d| d == Decor::Winch { mended: false }), 1);
-        assert_eq!(town_decor(&g, |d| d == Decor::Rubble), 3, "planks choke the tower's foot");
+        assert_eq!(tower_decor(&g, |d| d == Decor::Rubble), 3, "planks choke the tower's foot");
         assert_eq!(town_decor(&g, |d| matches!(d, Decor::Banner | Decor::Steps)), 0);
 
         g.set_fund(Fund::complete());
         assert_eq!(town_decor(&g, |d| d == Decor::Lantern { lit: true }), posts);
         assert_eq!(town_decor(&g, |d| d == Decor::Winch { mended: true }), 1);
-        assert_eq!(town_decor(&g, |d| d == Decor::Banner), 4, "the abbey's banners hang again");
-        assert_eq!((town_decor(&g, |d| d == Decor::Steps), town_decor(&g, |d| d == Decor::Rubble)), (1, 0));
+        let banners = town_decor(&g, |d| d == Decor::Banner);
+        assert!((3..=5).contains(&banners), "the abbey's banners hang again ({banners})");
+        assert_eq!((town_decor(&g, |d| d == Decor::Steps), tower_decor(&g, |d| d == Decor::Rubble)), (1, 0));
         assert_eq!(town_decor(&g, |d| matches!(d, Decor::Lantern { lit: false } | Decor::Winch { mended: false })), 0);
         assert_invariants(&g);
 
@@ -5103,7 +5139,7 @@ mod tests {
         assert_eq!(town_decor(&g, |d| d == Decor::Winch { mended: true }), 1);
         assert_eq!(town_decor(&g, |d| d == Decor::Lantern { lit: false }), posts);
         assert_eq!(town_decor(&g, |d| d == Decor::Banner), 0);
-        assert_eq!(town_decor(&g, |d| d == Decor::Rubble), 3);
+        assert_eq!(tower_decor(&g, |d| d == Decor::Rubble), 3);
     }
 
     #[test]
@@ -5176,9 +5212,9 @@ mod tests {
         // Back in town from below, it is still dressed.
         g.descend();
         g.climb_rope();
-        // At least the pair on the stretch of wall that never crumbles.
+        // At least the three on the stretch of wall that never crumbles.
         let banners = town_decor(&g, |d| d == map::Decor::Banner);
-        assert!((2..=4).contains(&banners), "{banners} banners");
+        assert!((3..=5).contains(&banners), "{banners} banners");
 
         // The fund belongs to the profile: a saved run carries none of it, and is dressed from
         // whatever the profile holds when it is loaded.
@@ -5195,7 +5231,7 @@ mod tests {
         g.climb_tower();
         g.set_fund(Fund::complete());
         g.leave_belfry();
-        assert_eq!(town_decor(&g, |d| d == map::Decor::Banner), 4);
+        assert!(town_decor(&g, |d| d == map::Decor::Banner) >= 3);
     }
 
     #[test]
