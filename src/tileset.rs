@@ -98,6 +98,9 @@ pub enum Source {
 
 pub struct Tileset {
     pub texture: Texture2D,
+    /// The same sheet with every visible pixel white, drawn over a figure for a
+    /// flash (see `Pose::white`).
+    silhouette: Texture2D,
     pub image: Image,
     pub source: Source,
     /// The voxel props that stand on the floor, sliced for stacking.
@@ -136,7 +139,13 @@ impl Tileset {
     fn from_image(image: Image, source: Source) -> Self {
         let texture = Texture2D::from_image(&image);
         texture.set_filter(FilterMode::Nearest);
-        Self { texture, image, source, props: crate::voxel::Sheet::new() }
+        let mut white = image.clone();
+        for px in white.bytes.chunks_exact_mut(4) {
+            px[..3].fill(255);
+        }
+        let silhouette = Texture2D::from_image(&white);
+        silhouette.set_filter(FilterMode::Nearest);
+        Self { texture, silhouette, image, source, props: crate::voxel::Sheet::new() }
     }
 
     pub fn describe(&self) -> &'static str {
@@ -172,6 +181,42 @@ impl Tileset {
                 ..Default::default()
             },
         );
+    }
+}
+
+/// How a figure is drawn out of its resting shape: squashed by a blow, or
+/// washed with white by a hit or a wind-up.
+#[derive(Clone, Copy, Default)]
+pub struct Pose {
+    /// Sheet pixels added to the sprite's width and height; it stays planted on its feet.
+    pub stretch: Vec2,
+    /// How strongly a white silhouette is laid over it, from 0 to 1.
+    pub white: f32,
+}
+
+impl Tileset {
+    /// Draws a sprite in `pose`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_posed(&self, idx: usize, x: f32, y: f32, scale: f32, tint: Color, flip_x: bool, pose: Pose) {
+        let stretch = pose.stretch * (TILE / T as f32) * scale;
+        let size = vec2(TILE, TILE) * scale + stretch;
+        // Feet stay put and the sprite stays centred over them.
+        let at = vec2(x - stretch.x * 0.5, y - stretch.y);
+        let sheets = [(&self.texture, tint), (&self.silhouette, Color::new(1.0, 1.0, 1.0, pose.white))];
+        for (texture, color) in sheets.into_iter().take(if pose.white > 0.0 { 2 } else { 1 }) {
+            draw_texture_ex(
+                texture,
+                at.x.round(),
+                at.y.round(),
+                color,
+                DrawTextureParams {
+                    dest_size: Some(size.round()),
+                    source: Some(self.source(idx)),
+                    flip_x,
+                    ..Default::default()
+                },
+            );
+        }
     }
 }
 

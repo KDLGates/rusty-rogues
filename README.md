@@ -23,6 +23,13 @@ A small real-time roguelike prototype built on [macroquad](https://macroquad.rs)
 - **Persistent levels**: each level is generated once per run and kept, so going back finds
   it as you left it: the same layout, the dead still dead, wounds unhealed and loot where it
   fell. Only the Warden recovers, returning to its post while you're away.
+- **Blows you can feel**: every hit holds the game still for a few frames (50 ms, 90 on a crit,
+  120 on a kill), flashes the struck figure white and then red, lunges the attacker and squashes
+  the target, and kills burst apart by kind (bone shards, ichor, fur, grit). What died leaves
+  marks on the floor that stay with the level. Hitstop and the slow death follow the Screen
+  shake option. Monsters draw back, brighten and glint before every strike, so it can be read
+  and sidestepped. When the lamplighter dies the world slows for half a second and the lamp
+  gutters out before the death card.
 - **Tileset graphics**: a 16x16 pixel-art sheet generated on first run and cached.
 - **Miniature look**: a tilt-shift lens keeps a band around you sharp and blurs towards the top
   and bottom of the screen, the ground tilts slightly away as if seen from an angle, bright
@@ -69,7 +76,9 @@ of the per-user data directory), `--depth <n>` (start n levels down),
 hall), `--fall <secs>` (lay the Warden to rest and hold the frame that many seconds into its fall;
 add `--take` to then pick up the clapper), `--closet` (stand in the mouth of the first monster closet below), `--at <x>,<y>` (stand
 on that tile), `--belfry` (climb the bell tower), `--menu <title|resume|class|main|help|controls|options|dev>` (`title` as at launch, `resume` with the
-run suspended beneath it, `class` for the class screen), `--die` (end the run where it stands), `--talk <n>` and `--shop`.
+run suspended beneath it, `class` for the class screen), `--die` (end the run where it stands), `--dying <secs>` (hold
+the death scene that long), `--clash <kind>:<stage>` (a monster beside you at a stage of a fight: hit, kill, windup,
+glint or remains), `--talk <n>` and `--shop`.
 These scene flags, and `--screenshot`, start straight in a new run instead of at the title screen
 and leave any saved run alone.
 

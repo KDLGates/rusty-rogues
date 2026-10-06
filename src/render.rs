@@ -1,14 +1,14 @@
 //! Drawing: world (terrain, items, actors, effects) and the HUD.
 
 use crate::game::{
-    CHAIN_WINDUP, CLEAVE_WINDUP, FALL_DROP, FALL_END, FALL_TOPPLE, Fall, Game, ItemKind, Kind, Npc, SIGN_BODY,
-    SIGN_BODY_LINE, SIGN_TITLE, SIGN_TITLE_LINE, TEXT_LIFE, Walker, stride_frame,
+    Actor, Bit, CHAIN_WINDUP, CLEAVE_WINDUP, FALL_DROP, FALL_END, FALL_TOPPLE, FLASH_RED, Fall, GHOST_LIFE, Game,
+    ItemKind, Kind, Npc, SIGN_BODY, SIGN_BODY_LINE, SIGN_TITLE, SIGN_TITLE_LINE, TEXT_LIFE, Walker, stride_frame,
 };
 use crate::lore;
 use crate::map::{self, Decor, Map, Theme, Tile};
 use crate::menu::{self, Settings};
 use crate::post::{self, Lens, Post};
-use crate::tileset::{self as ts, TILE, Tileset};
+use crate::tileset::{self as ts, Pose, TILE, Tileset};
 use crate::townsfolk::{Milestone, Slot};
 use crate::voxel::{self, Prop};
 use macroquad::prelude::*;
@@ -185,6 +185,7 @@ pub fn draw(g: &Game, tiles: &Tileset, settings: &Settings, post: &mut Post, tit
     }
 
     draw_terrain(g, tiles, &view, &pal);
+    draw_remains(g, &view, &pal);
     draw_props(g, tiles, &view, &pal);
     draw_trees(g, tiles, &view, &pal);
     draw_items(g, tiles, &view);
@@ -214,6 +215,9 @@ pub fn draw(g: &Game, tiles: &Tileset, settings: &Settings, post: &mut Post, tit
     draw_health_bars(g, &over);
     draw_floating_text(g, &over);
     draw_vignette(pal.vignette);
+    if !titled {
+        draw_blackout(g);
+    }
     draw_hud(g, tiles, titled);
     draw_boss_bar(g);
     draw_banner(g, tiles);
@@ -232,10 +236,21 @@ pub fn draw(g: &Game, tiles: &Tileset, settings: &Settings, post: &mut Post, tit
 /// by lanterns and windows, so it never gets as dark.
 fn light(g: &Game, p: Vec2) -> f32 {
     let flicker = (g.time * 7.3).sin() * 0.12 + (g.time * 12.7).sin() * 0.08;
-    let radius = g.light_radius() as f32 + 0.5 + flicker;
+    let radius = ((g.light_radius() as f32 + 0.5 + flicker) * lamp_level(g)).max(0.05);
     let d = (p - g.player().draw).length();
     let ambient = palette(g.map.theme).ambient;
     ambient + (1.0 - ambient) * (1.0 - (d / radius).powi(2)).clamp(0.0, 1.0)
+}
+
+/// How much of its light the lamp still gives: all of it, until the lamplighter
+/// dies and it gutters out, stuttering as it goes.
+fn lamp_level(g: &Game) -> f32 {
+    let out = g.gutter();
+    if out <= 0.0 {
+        return 1.0;
+    }
+    let stutter = 0.6 + 0.4 * (g.time * 26.0).sin().abs();
+    (1.0 - out).powf(1.3) * stutter
 }
 
 /// Torchlight of strength `l`, in the current theme's torch colour.
@@ -1037,14 +1052,29 @@ fn draw_name_tags(g: &Game, v: &View) {
 }
 
 fn draw_actors(g: &Game, tiles: &Tileset, v: &View) {
+    // The slain, caught in white for the length of the blow that killed them.
+    for ghost in g.ghosts.iter().filter(|x| g.map.is_visible(x.draw.round().as_ivec2())) {
+        let s = v.at(ghost.draw);
+        let fade = (ghost.life / GHOST_LIFE).clamp(0.0, 1.0);
+        let tint = Color::new(1.0, 1.0, 1.0, fade);
+        tiles.draw_posed(
+            ghost.kind.stats().sprite,
+            s.x,
+            s.y,
+            v.zoom,
+            tint,
+            ghost.flip,
+            Pose { white: fade, ..Pose::default() },
+        );
+    }
     // Reverse so the player (index 0) is drawn on top.
     for (i, a) in g.actors.iter().enumerate().rev() {
         if i != 0 && !g.map.is_visible(a.pos) {
             continue;
         }
-        // A winding-up monster draws back from its target and glows hotter until it strikes.
-        let (windup, aim) = windup_of(a);
-        let at = a.draw + a.bump - aim * 0.2 * windup;
+        // A winding-up monster draws back from its target and brightens until it strikes.
+        let tell = tell(a);
+        let at = a.draw + a.bump + tell.back;
         let s = v.at(at);
         let frame = if a.kind == Kind::Gloamwing {
             // Always on the wing: base, wings up, base, wings down.
@@ -1055,10 +1085,15 @@ fn draw_actors(g: &Game, tiles: &Tileset, v: &View) {
         };
         let sprite = pose(a.kind.stats().sprite, frame);
         draw_shadow(g, tiles, sprite, at, a.flip, i == 0, v);
+        // A blow shows white for a moment, then red; a wind-up warms and brightens.
+        let mut pose = Pose { stretch: squash_stretch(a.squash), white: tell.white };
         let tint = if a.flash > 0.0 {
+            if a.flash > FLASH_RED {
+                pose.white = 1.0;
+            }
             Color::new(1.0, 0.25, 0.25, 1.0)
-        } else if windup > 0.0 {
-            Color::new(1.0, 1.0 - 0.3 * windup, 0.55 - 0.4 * windup, 1.0)
+        } else if tell.windup > 0.0 {
+            Color::new(1.0, 1.0 - 0.3 * tell.windup, 0.55 - 0.4 * tell.windup, 1.0)
         } else if i == 0 && g.dead {
             Color::new(0.45, 0.1, 0.1, 1.0)
         } else {
@@ -1068,11 +1103,13 @@ fn draw_actors(g: &Game, tiles: &Tileset, v: &View) {
             // The Warden looms half again as large, standing on its own tile.
             let k = 1.5;
             let (x, y) = (s.x - v.tpx * (k - 1.0) * 0.5, s.y - v.tpx * (k - 1.0));
-            tiles.draw(sprite, x, y, v.zoom * k, tint, a.flip);
+            tiles.draw_posed(sprite, x, y, v.zoom * k, tint, a.flip, pose);
+            draw_glint(&tell, s + vec2(0.0, -v.tpx * 0.25), v);
             continue; // Its health shows in the boss bar instead.
         }
-        tiles.draw(sprite, s.x, s.y, v.zoom, tint, a.flip);
-        if i == 0 && !g.dead {
+        tiles.draw_posed(sprite, s.x, s.y, v.zoom, tint, a.flip, pose);
+        draw_glint(&tell, s, v);
+        if i == 0 {
             draw_lantern_glow(g, s, a.flip, v);
             if let Some(t) = g.drink_progress() {
                 draw_drinking(tiles, s, a.flip, t, tint, v);
@@ -1086,8 +1123,59 @@ fn pose(sprite: usize, frame: Option<usize>) -> usize {
     frame.map_or(sprite, |f| ts::walk_frame(sprite, f))
 }
 
+/// How far a figure draws back from the blow it is winding up, in tiles.
+const DRAW_BACK: f32 = 3.0 / 16.0;
+/// The share of a wind-up, at its end, that is shown as a glint.
+const GLINT_AT: f32 = 0.88;
+
+/// What a wind-up looks like at this moment: the figure leans back, brightens, and
+/// glints just before the blow lands, so a strike can be read and sidestepped.
+struct Tell {
+    /// Progress through the wind-up, from 0 (not winding up) to 1.
+    windup: f32,
+    /// Where the figure sits relative to where it stands.
+    back: Vec2,
+    /// The way the blow will fall.
+    aim: Vec2,
+    /// How strongly white is washed over the figure.
+    white: f32,
+    glint: bool,
+}
+
+fn tell(a: &Actor) -> Tell {
+    let (windup, aim) = windup_of(a);
+    let aim = aim.normalize_or_zero();
+    // It draws back quickly, then holds, rather than creeping.
+    let lean = 1.0 - (1.0 - windup) * (1.0 - windup);
+    let glint = windup >= GLINT_AT;
+    Tell { windup, back: -aim * DRAW_BACK * lean, aim, white: if glint { 0.8 } else { windup * 0.4 }, glint }
+}
+
+/// A figure squashed by a blow: narrower and a touch taller when hit from the
+/// side, shorter and a touch wider when hit from above or below. Whole sheet
+/// pixels, so it stays crisp: up to 2 pixels at the moment of contact.
+fn squash_stretch(squash: Vec2) -> Vec2 {
+    let n = (squash.length() * 2.0).round();
+    let give = (n * 0.5).round();
+    if squash.x.abs() >= squash.y.abs() { vec2(-n, give) } else { vec2(give, -n) }
+}
+
+/// A small four-pointed spark off the blade at the end of a wind-up.
+fn draw_glint(tell: &Tell, s: Vec2, v: &View) {
+    if !tell.glint {
+        return;
+    }
+    let texel = v.tpx / 16.0;
+    let c = s + v.tpx * 0.5 + tell.aim * v.tpx * 0.42 - vec2(0.0, texel * 2.0);
+    let white = Color::new(1.0, 1.0, 0.9, 0.95);
+    for (dx, dy, len) in [(1.0, 0.0, 3.0), (0.0, 1.0, 3.0), (0.7, 0.7, 1.6), (0.7, -0.7, 1.6)] {
+        let d = vec2(dx, dy) * texel * len;
+        draw_line(c.x - d.x, c.y - d.y, c.x + d.x, c.y + d.y, texel.max(1.0), white);
+    }
+}
+
 /// How far through its wind-up a monster is, from 0 to 1.
-fn windup_of(a: &crate::game::Actor) -> (f32, Vec2) {
+fn windup_of(a: &Actor) -> (f32, Vec2) {
     if a.windup > 0.0 {
         (1.0 - a.windup / a.kind.stats().windup, a.windup_dir.as_vec2())
     } else if a.chain > 0.0 {
@@ -1109,8 +1197,7 @@ fn draw_health_bars(g: &Game, v: &View) {
         if !g.map.is_visible(a.pos) || a.kind == Kind::Warden || a.hp >= a.max_hp {
             continue;
         }
-        let (windup, aim) = windup_of(a);
-        let s = v.at(a.draw + a.bump - aim * 0.2 * windup);
+        let s = v.at(a.draw + a.bump + tell(a).back);
         let w = v.tpx * 0.75;
         let h = v.zoom.max(2.0);
         let (x, y) = (s.x + (v.tpx - w) * 0.5, s.y - h * 1.5);
@@ -1171,13 +1258,17 @@ fn draw_cleaves(g: &Game, v: &View) {
 
 /// A warm halo around the lantern hanging from the lamplighter's hook.
 fn draw_lantern_glow(g: &Game, s: Vec2, flip: bool, v: &View) {
+    let lamp = lamp_level(g);
+    if lamp <= 0.0 {
+        return;
+    }
     // The lantern's glass is around (14.5, 6) in the 16x16 sprite.
     let x = if flip { 1.5 } else { 14.5 };
     let texel = v.tpx / 16.0;
     let (cx, cy) = (s.x + x * texel, s.y + 6.0 * texel);
-    let flicker = 1.0 + (g.time * 9.1).sin() * 0.08 + (g.time * 15.3).sin() * 0.05;
+    let flicker = (1.0 + (g.time * 9.1).sin() * 0.08 + (g.time * 15.3).sin() * 0.05) * lamp;
     for (radius, alpha) in [(6.0, 0.1), (3.5, 0.16)] {
-        draw_circle(cx, cy, radius * texel * flicker, Color::new(1.0, 0.8, 0.4, alpha));
+        draw_circle(cx, cy, radius * texel * flicker, Color::new(1.0, 0.8, 0.4, alpha * lamp));
     }
 }
 
@@ -1232,9 +1323,138 @@ fn mix(a: Color, b: Color, t: f32) -> Color {
 fn draw_particles(g: &Game, v: &View) {
     for p in &g.particles {
         let s = v.at(p.pos);
+        let size = p.size * v.zoom;
         let mut c = p.color;
         c.a = (p.life / 0.3).min(1.0);
-        draw_rectangle(s.x, s.y, v.zoom, v.zoom, c);
+        match p.bit {
+            Bit::Dot => draw_rectangle(s.x, s.y, size, size, c),
+            Bit::Shard => {
+                let d = p.vel.normalize_or_zero() * size;
+                draw_line(s.x, s.y, s.x + d.x, s.y + d.y, v.zoom, c);
+            }
+            Bit::Blob => draw_circle(s.x, s.y, size * 0.5, c),
+            Bit::Puff => {
+                // Swells as it thins.
+                let left = (p.life / p.span).clamp(0.0, 1.0);
+                c.a *= 0.6 * left.sqrt();
+                draw_circle(s.x, s.y, size * 0.5 * (2.0 - left), c);
+            }
+        }
+    }
+}
+
+/// Marks on the floor where things died, lit like the floor they lie on.
+fn draw_remains(g: &Game, v: &View, pal: &Palette) {
+    let texel = v.tpx / 16.0;
+    let (w, h) = (screen_width(), screen_height());
+    for r in &g.remains {
+        if !g.map.in_bounds(r.pos) || !g.map.explored[g.map.idx(r.pos)] {
+            continue;
+        }
+        let s = v.at(r.pos.as_vec2());
+        if s.x < -v.tpx || s.y < -v.tpx || s.x > w || s.y > h {
+            continue;
+        }
+        let lit = tile_tint(g, r.pos, pal);
+        remains_marks(r.kind, hash(r.pos, 0xDEAD), |x, y, mw, mh, c| {
+            let c = Color::new(c.r * lit.r, c.g * lit.g, c.b * lit.b, c.a);
+            draw_rectangle(s.x + x * texel, s.y + y * texel, mw * texel, mh * texel, c);
+        });
+    }
+}
+
+/// The marks a kill leaves, as rectangles `(x, y, w, h, colour)` in sheet pixels
+/// within the 16x16 tile, scattered by `h` so no two look alike.
+fn remains_marks(kind: Kind, h: u32, mut mark: impl FnMut(f32, f32, f32, f32, Color)) {
+    let rgba = |r: u8, g: u8, b: u8, a: f32| Color::new(r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0, a);
+    let roll = |i: u32, n: u32| -> f32 {
+        let mut x = h ^ i.wrapping_mul(0x9E37_79B1);
+        x ^= x >> 15;
+        x = x.wrapping_mul(0x2C1B_3C6D);
+        x ^= x >> 12;
+        (x % n) as f32
+    };
+    // A scatter of bone, `n` bits across the middle of the tile.
+    let bones = |n: u32, salt: u32, mark: &mut dyn FnMut(f32, f32, f32, f32, Color)| {
+        for i in 0..n {
+            let (x, y) = (3.0 + roll(salt + i * 3, 8), 4.0 + roll(salt + i * 3 + 1, 8));
+            let (bw, bh) = if roll(salt + i * 3 + 2, 2) == 0.0 { (3.0, 1.0) } else { (1.0, 3.0) };
+            mark(x, y + 1.0, bw, bh, rgba(120, 112, 96, 0.6));
+            mark(x, y, bw, bh, rgba(226, 218, 192, 1.0));
+        }
+    };
+    match kind {
+        Kind::Skeleton => {
+            bones(6, 0, &mut mark);
+            // The skull.
+            let (x, y) = (6.0 + roll(40, 3), 7.0 + roll(41, 3));
+            mark(x, y, 3.0, 2.0, rgba(232, 226, 204, 1.0));
+            mark(x, y + 2.0, 2.0, 1.0, rgba(190, 182, 160, 1.0));
+            mark(x + 1.0, y + 1.0, 1.0, 1.0, rgba(40, 36, 34, 1.0));
+        }
+        Kind::Warden => {
+            mark(3.0, 6.0, 10.0, 5.0, rgba(40, 34, 32, 0.65));
+            bones(10, 0, &mut mark);
+        }
+        Kind::Slime => {
+            let green = rgba(76, 168, 78, 0.65);
+            for (x, y, w, h) in [(5.0, 7.0, 6.0, 1.0), (4.0, 8.0, 8.0, 3.0), (5.0, 11.0, 6.0, 1.0)] {
+                mark(x, y, w, h, green);
+            }
+            mark(6.0 + roll(0, 3), 8.0, 2.0, 1.0, rgba(150, 224, 130, 0.8));
+            for i in 1..3 {
+                mark(2.0 + roll(i, 12), 4.0 + roll(i + 9, 8), 1.0, 1.0, green);
+            }
+        }
+        Kind::Rat => {
+            mark(5.0 + roll(0, 3), 8.0 + roll(1, 2), 4.0, 2.0, rgba(112, 24, 30, 0.8));
+            for i in 0..3 {
+                mark(4.0 + roll(2 + i, 8), 6.0 + roll(5 + i, 5), 1.0 + roll(8 + i, 2), 1.0, rgba(132, 108, 84, 1.0));
+            }
+            mark(9.0, 10.0, 3.0, 1.0, rgba(176, 134, 134, 1.0));
+        }
+        Kind::Goblin => {
+            let blood = rgba(72, 16, 22, 0.85);
+            for (x, y, w, h) in [(5.0, 8.0, 5.0, 2.0), (7.0, 7.0, 3.0, 1.0), (6.0, 10.0, 4.0, 1.0)] {
+                mark(x, y, w, h, blood);
+            }
+            mark(9.0 + roll(0, 2), 9.0, 2.0, 2.0, rgba(90, 72, 50, 1.0));
+            mark(4.0, 10.0, 2.0, 1.0, rgba(70, 112, 60, 1.0));
+        }
+        Kind::Gloamwing => {
+            for i in 0..4 {
+                let (x, y) = (3.0 + roll(i, 7), 4.0 + roll(i + 4, 6));
+                for k in 0..3 {
+                    let tip = k == 2;
+                    mark(
+                        x + k as f32,
+                        y + k as f32,
+                        1.0,
+                        1.0,
+                        if tip { rgba(98, 78, 122, 1.0) } else { rgba(60, 44, 82, 1.0) },
+                    );
+                }
+            }
+            mark(7.0, 9.0, 2.0, 1.0, rgba(120, 28, 36, 0.8));
+        }
+        Kind::Cragback => {
+            mark(4.0, 8.0, 8.0, 3.0, rgba(96, 90, 80, 0.45));
+            for i in 0..4 {
+                let (x, y) = (3.0 + roll(i, 9), 5.0 + roll(i + 4, 7));
+                let w = 2.0 + roll(i + 8, 2);
+                mark(x, y, w, 2.0, rgba(118, 110, 96, 1.0));
+                mark(x, y, w, 1.0, rgba(172, 164, 148, 1.0));
+            }
+        }
+        Kind::Player => {}
+    }
+}
+
+/// The dark that falls as the lamp goes out, over the world but under the words.
+fn draw_blackout(g: &Game) {
+    let out = g.gutter();
+    if out > 0.0 {
+        draw_rectangle(0.0, 0.0, screen_width(), screen_height(), Color::new(0.0, 0.0, 0.0, out.powf(1.6)));
     }
 }
 
@@ -1477,8 +1697,13 @@ fn draw_ending(g: &Game, t: f32) {
 }
 
 fn draw_death(g: &Game) {
+    // Nothing until the lamp is out, then the card comes up out of the dark.
+    let fade = g.death_card();
+    if fade <= 0.0 {
+        return;
+    }
     let (w, h) = (screen_width(), screen_height());
-    draw_rectangle(0.0, 0.0, w, h, Color::new(0.05, 0.0, 0.0, 0.65));
+    draw_rectangle(0.0, 0.0, w, h, Color::new(0.05, 0.0, 0.0, 0.65 * fade));
     let lines = [
         ("YOU DIED", 72.0, RED),
         (
@@ -1491,7 +1716,7 @@ fn draw_death(g: &Game) {
     let mut y = h * 0.42;
     for (text, size, color) in lines {
         let dim = measure_text(text, None, size as u16, 1.0);
-        shadow_text(text, (w - dim.width) * 0.5, y, size, color);
+        shadow_text(text, (w - dim.width) * 0.5, y, size, Color { a: fade, ..color });
         y += size + 18.0;
     }
 }
@@ -1522,6 +1747,68 @@ mod tests {
 
     /// A candle hides the feet of someone standing on the tile behind it, but
     /// not of someone standing on its own tile or two tiles back.
+    /// A monster of the first kind on a level, winding up a blow to the east.
+    fn winding_up(progress: f32) -> Game {
+        let mut g = Game::new(7);
+        g.descend();
+        let a = &mut g.actors[1];
+        a.windup = a.kind.stats().windup * (1.0 - progress);
+        a.windup_dir = ivec2(1, 0);
+        g
+    }
+
+    #[test]
+    fn a_wind_up_leans_back_brightens_and_glints_at_its_end() {
+        let mut last = (0.0, 0.0);
+        for k in 1..=17 {
+            let g = winding_up(k as f32 / 20.0);
+            let t = tell(&g.actors[1]);
+            assert!(t.back.x < 0.0 && t.back.y == 0.0, "it draws back from where it will strike");
+            assert!(t.back.length() <= DRAW_BACK + 1e-4, "by no more than 3 pixels");
+            assert!(t.white >= last.0 && t.back.length() >= last.1, "and only more so as it goes");
+            assert_eq!(t.glint, t.windup >= GLINT_AT);
+            last = (t.white, t.back.length());
+        }
+        let calm = tell(&winding_up(0.0).actors[1]);
+        assert!(!calm.glint && calm.white == 0.0);
+        let glint = tell(&winding_up(0.95).actors[1]);
+        assert!(glint.glint && glint.white > last.0, "the glint is the brightest it gets");
+    }
+
+    #[test]
+    fn a_squashed_figure_stays_planted_and_within_two_pixels() {
+        assert_eq!(squash_stretch(Vec2::ZERO), Vec2::ZERO);
+        for (dir, narrower) in [(vec2(1.0, 0.0), true), (vec2(-1.0, 0.0), true), (vec2(0.0, 1.0), false)] {
+            let stretch = squash_stretch(dir);
+            let (along, across) = if narrower { (stretch.x, stretch.y) } else { (stretch.y, stretch.x) };
+            assert_eq!((along, across), (-2.0, 1.0), "squashed along the blow, a touch fuller across it");
+            // Fading out: a pixel, then nothing.
+            assert_eq!(squash_stretch(dir * 0.5).abs().max_element(), 1.0);
+            assert_eq!(squash_stretch(dir * 0.1), Vec2::ZERO);
+        }
+    }
+
+    #[test]
+    fn remains_stay_inside_their_tile() {
+        for kind in
+            [Kind::Rat, Kind::Slime, Kind::Goblin, Kind::Skeleton, Kind::Gloamwing, Kind::Cragback, Kind::Warden]
+        {
+            for h in (0..500u32).map(|n| n.wrapping_mul(0x9E37_79B1)) {
+                let mut marks = 0;
+                remains_marks(kind, h, |x, y, w, hh, c| {
+                    marks += 1;
+                    assert!(
+                        x >= 0.0 && y >= 0.0 && x + w <= 16.0 && y + hh <= 16.0,
+                        "{kind:?} mark at {x},{y} ({w}x{hh})"
+                    );
+                    assert!(c.a > 0.0);
+                });
+                assert!(marks > 0, "{kind:?} leaves something");
+            }
+        }
+        remains_marks(Kind::Player, 1, |_, _, _, _, _| panic!("the lamplighter leaves nothing here"));
+    }
+
     #[test]
     fn props_stand_in_front_of_figures_behind_them() {
         let m = Prop::Candles.model();
