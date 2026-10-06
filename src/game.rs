@@ -198,10 +198,13 @@ pub enum Kind {
     Warden,
 }
 
-#[rustfmt::skip]
-const MONSTERS: [Kind; 8] = [
-    Kind::Rat, Kind::Slime, Kind::Goblin, Kind::Skeleton, Kind::Gloamwing, Kind::Cragback, Kind::Slagspitter, Kind::HollowMother,
-];
+const MONSTERS: [Kind; 6] = [Kind::Rat, Kind::Slime, Kind::Goblin, Kind::Skeleton, Kind::Gloamwing, Kind::Cragback];
+
+/// The deep monsters, who aren't part of the random pool: from their depth down, each
+/// level adds this many of them (and one more for every `DEEP_STEP` levels below)
+/// on top of its usual monsters, so they never displace what would have been there.
+const DEEP_MONSTERS: [(Kind, i32); 2] = [(Kind::Slagspitter, 2), (Kind::HollowMother, 1)];
+const DEEP_STEP: i32 = 3;
 
 pub struct Stats {
     pub name: &'static str,
@@ -232,8 +235,8 @@ impl Kind {
             Kind::Skeleton => Stats { name: "skeleton", sprite: ts::SKELETON, hp: 15, atk: (3, 6), move_delay: 0.36, attack_delay: 0.9, windup: 0.38, sight: 9, xp: 5, min_depth: 3, weight: 3 },
             Kind::Gloamwing => Stats { name: "gloamwing", sprite: ts::GLOAMWING, hp: 12, atk: (3, 6), move_delay: 0.15, attack_delay: 0.8, windup: 0.2, sight: 10, xp: 6, min_depth: 6, weight: 3 },
             Kind::Cragback => Stats { name: "cragback", sprite: ts::CRAGBACK, hp: 28, atk: (5, 9), move_delay: 0.5, attack_delay: 1.2, windup: 0.5, sight: 6, xp: 10, min_depth: 8, weight: 2 },
-            Kind::Slagspitter => Stats { name: "slagspitter", sprite: ts::SLAGSPITTER, hp: 30, atk: (9, 12), move_delay: 0.5, attack_delay: 1.1, windup: 0.4, sight: 9, xp: 8, min_depth: 10, weight: 3 },
-            Kind::HollowMother => Stats { name: "hollow-mother", sprite: ts::HOLLOW_MOTHER, hp: 56, atk: (12, 16), move_delay: 0.6, attack_delay: 1.3, windup: 0.5, sight: 7, xp: 10, min_depth: 12, weight: 3 },
+            Kind::Slagspitter => Stats { name: "slagspitter", sprite: ts::SLAGSPITTER, hp: 30, atk: (9, 12), move_delay: 0.5, attack_delay: 1.1, windup: 0.4, sight: 9, xp: 8, min_depth: 10, weight: 0 },
+            Kind::HollowMother => Stats { name: "hollow-mother", sprite: ts::HOLLOW_MOTHER, hp: 56, atk: (12, 16), move_delay: 0.6, attack_delay: 1.3, windup: 0.5, sight: 7, xp: 10, min_depth: 12, weight: 0 },
             Kind::EggSac => Stats { name: "egg-sac", sprite: ts::EGG_SAC, hp: 2, atk: (0, 0), move_delay: 1.0, attack_delay: 1.0, windup: 0.0, sight: 0, xp: 0, min_depth: i32::MAX, weight: 0 },
             Kind::Mite => Stats { name: "mite", sprite: ts::MITE, hp: 2, atk: (1, 2), move_delay: 0.1, attack_delay: 0.5, windup: 0.14, sight: 10, xp: 0, min_depth: i32::MAX, weight: 0 },
             Kind::Eel => Stats { name: "eel", sprite: ts::EEL, hp: 18, atk: (3, 6), move_delay: 0.2, attack_delay: 0.9, windup: 0.3, sight: 9, xp: 8, min_depth: 6, weight: 0 },
@@ -1504,6 +1507,7 @@ impl Game {
             }
         }
         self.populate_lakes(&dist);
+        self.populate_deep(&dist);
         for _ in 0..self.rng.range(1, 4) {
             if !self.rng.chance(POTION_RATE) {
                 continue;
@@ -1567,6 +1571,22 @@ impl Game {
             }
         }
         None
+    }
+
+    /// Adds the deep monsters of this depth, roaming where the rest do, on top of the level's usual lot.
+    fn populate_deep(&mut self, dist: &[i32]) {
+        for (kind, base) in DEEP_MONSTERS {
+            let min = kind.stats().min_depth;
+            if self.depth < min {
+                continue;
+            }
+            for _ in 0..base + (self.depth - min) / DEEP_STEP {
+                let Some(p) = self.free_tile(dist, 7) else { continue };
+                if !self.map.in_hall(p) {
+                    self.actors.push(Actor::new(kind, p, self.depth));
+                }
+            }
+        }
     }
 
     fn pick_monster(&mut self) -> Kind {
@@ -4198,19 +4218,29 @@ mod tests {
     }
 
     #[test]
-    fn the_deep_monsters_wait_for_their_depths() {
+    fn the_deep_monsters_come_on_top_of_a_levels_usual_lot() {
+        let count = |g: &Game, kind: Kind| g.actors.iter().filter(|a| a.kind == kind).count();
+        for seed in 0..4 {
+            let mut g = Game::new(seed);
+            while g.depth < 9 {
+                g.descend();
+            }
+            let spitters = |g: &Game| count(g, Kind::Slagspitter);
+            assert_eq!((spitters(&g), count(&g, Kind::HollowMother)), (0, 0), "seed {seed}: nothing before depth 10");
+            g.descend();
+            assert!(spitters(&g) >= 1 && spitters(&g) <= 2, "seed {seed}: {} spitters at depth 10", spitters(&g));
+            assert_eq!(count(&g, Kind::HollowMother), 0, "seed {seed}: no mothers before depth 12");
+            // The usual lot is all still there.
+            let usual = g.actors[1..].iter().filter(|a| !matches!(a.kind, Kind::Slagspitter | Kind::Eel)).count();
+            assert!(usual >= ((4 + g.depth * 2) * 4 / 3).min(40) as usize, "seed {seed}: {usual} usual monsters");
+            g.descend();
+            g.descend();
+            assert!(count(&g, Kind::HollowMother) >= 1, "seed {seed}: a mother by depth 12");
+            assert!(!g.actors.iter().any(|a| a.kind.is_brood()), "eggs and mites only come from a mother");
+        }
         let mut g = Game::new(5);
-        let seen = |g: &mut Game, depth: i32| {
-            g.depth = depth;
-            (0..600).map(|_| g.pick_monster()).collect::<Vec<Kind>>()
-        };
-        let nine = seen(&mut g, 9);
-        assert!(!nine.iter().any(|k| matches!(k, Kind::Slagspitter | Kind::HollowMother)));
-        let ten = seen(&mut g, 10);
-        assert!(ten.contains(&Kind::Slagspitter) && !ten.contains(&Kind::HollowMother));
-        let twelve = seen(&mut g, 12);
-        assert!(twelve.contains(&Kind::Slagspitter) && twelve.contains(&Kind::HollowMother));
-        assert!(!twelve.iter().any(|k| k.is_brood()), "eggs and mites only come from a mother");
+        g.depth = 14;
+        assert!((0..800).map(|_| g.pick_monster()).all(|k| !matches!(k, Kind::Slagspitter | Kind::HollowMother)));
     }
 
     /// A slagspitter in view a few tiles from the player, roused and ready to lob.
