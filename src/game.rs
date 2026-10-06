@@ -2908,6 +2908,13 @@ impl Game {
         self.kill(0);
     }
 
+    /// Wounds the player and starts a potion down, for screenshots of the drinking pose.
+    pub fn drink_for_screenshot(&mut self) {
+        self.potions = self.potions.max(1);
+        self.actors[0].hp = self.actors[0].max_hp / 2;
+        self.quaff();
+    }
+
     pub fn take_clapper_for_screenshot(&mut self) {
         if let Some(at) = self.items.iter().find(|it| it.kind == ItemKind::Clapper).map(|it| it.pos) {
             self.arrive(at);

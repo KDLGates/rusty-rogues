@@ -7,7 +7,7 @@ A small real-time roguelike prototype built on [macroquad](https://macroquad.rs)
 - **Real-time, grid-based**: every creature acts on its own cooldown; nothing waits for your turn.
 - **Hollowmere**: the starting town, with six townsfolk whose dialogue changes as you
   progress (they keep to their spots, so they're easy to find), passers-by and Pell's sheep
-  going about their business, and Mara's shop with tiered weapons and armor (15% off once the Warden falls).
+  going about their business, and Mara's shop with tiered weapons and armor (15% off once the Warden falls); what you buy shows on the lamplighter, a sword slung at the back and a jerkin, mail or plate over the cloak, in the walk cycle, while drinking and on the class screen.
   The buildings have furnished interiors: shelves and a counter in the shop, a hearth, tables and a bar
   with Bram behind it in the tavern, The Hollow Mere, beds and hearths in the homes, and pews and an altar
   in the abbey's nave. Furniture is made of voxels and stops you walking through it. The ruined abbey's stair leads
@@ -122,7 +122,7 @@ of the per-user data directory), `--profile <file>` (likewise for the profile; s
 `--screenshot <file.png>` (render briefly, save a frame, exit), `--warden` (stand in the Warden's
 hall), `--fall <secs>` (lay the Warden to rest and hold the frame that many seconds into its fall;
 add `--take` to then pick up the clapper), `--closet` (stand in the mouth of the first monster closet below), `--haunt <n>` (stand in the middle of the nth haunt on the level), `--page` (stand near the first torn page lying in a shrine), `--lake` (stand by the first lake with an eel; add `--shock` to wade in and hold the eel half way through a charge), `--at <x>,<y>` (stand
-on that tile), `--belfry` (climb the bell tower), `--menu <title|resume|class|daily|vows|history|feats|journal|main|records|pages|help|controls|options|dev>` (`title` as at launch, `resume` with the
+on that tile), `--belfry` (climb the bell tower), `--gear <weapon>,<armor>` (wear those shop tiers, 0 to 3), `--drink` (hold a moment into drinking a potion), `--menu <title|resume|class|daily|vows|history|feats|journal|main|records|pages|help|controls|options|dev>` (`title` as at launch, `resume` with the
 run suspended beneath it, `class` for the class screen, `daily` for its daily-descent version; `vows` shows once the
 profile has rung the bell), `--die` (end the run where it stands), `--talk <n>`, `--shop` and `--fund` (Edric's window for giving to the restoration; `--restored <names|all>`, with `lanterns`, `winch`, `banners`, `stair`, shows the town restored that far, for screenshots).
 These scene flags, and `--screenshot`, start straight in a new run instead of at the title screen
