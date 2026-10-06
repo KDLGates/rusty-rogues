@@ -1,6 +1,8 @@
 //! Player-facing prose: the setting, the tutorial, the control legend, and the
 //! signs painted into the darkness at the start of each level.
 
+use crate::notebook::{Feat, Hint};
+
 /// The game's name, shown as the menu title and window title.
 pub const GAME_NAME: &str = "Rusty Rogues";
 
@@ -51,6 +53,19 @@ pub const CONTROLS: &[(&str, &str)] = &[
     ("F12", "Save a screenshot"),
     ("R", "New run (after death)"),
     ("Esc", "Menu, and Save & Quit"),
+    ("Gamepad", "Plug one in to see its buttons here"),
+];
+
+/// The same legend for a gamepad, named by position as on an Xbox pad.
+pub const PAD_CONTROLS: &[(&str, &str)] = &[
+    ("Left stick / D-pad", "Move (diagonals too), attack, talk"),
+    ("A", "Use stairs, ladder or rope; choose"),
+    ("X", "Drink a healing potion"),
+    ("B", "Back, in menus and talk"),
+    ("LB / RB", "Zoom out / in"),
+    ("Back / Select", "Toggle minimap"),
+    ("Start", "Menu, and Save & Quit"),
+    ("A (after death)", "New run"),
 ];
 
 const TIPS: &[[&str; 2]] = &[
@@ -110,3 +125,215 @@ pub fn level_sign(depth: i32, theme: &str) -> Vec<String> {
     };
     vec![format!("DEPTH {depth}: THE {}", theme.to_uppercase()), hint[0].into(), hint[1].into()]
 }
+
+/// Edric's entry for one kind of creature in his records (see `records.rs`). The
+/// entry opens with the first kill, the creature's numbers after 10, and `note`
+/// after 100. The creature is named by `id`, its lowercase `Kind` name. Where the
+/// wardens knew nothing of a creature, `note` is Edric's own line in the margin.
+pub struct BeastEntry {
+    pub id: &'static str,
+    pub name: &'static str,
+    pub entry: &'static str,
+    /// Who wrote `note`, and the note itself; none for creatures that can't be slain 100 times.
+    pub note: Option<(&'static str, &'static str)>,
+}
+
+const WARDENS_NOTES: &str = "From the wardens' notes";
+const EDRIC_MARGIN: &str = "Edric, in the margin";
+
+pub const BESTIARY: &[BeastEntry] = &[
+    BeastEntry {
+        id: "rat",
+        name: "Rat",
+        entry: "Rats came into the cellars with the grain, long before the dead stirred. They are small and \
+                quick and they bite at once, and the old ones in the deep halls bite harder than you would \
+                think. Wren swears they hoard gold, and it is true that they carry some.",
+        note: Some((WARDENS_NOTES, "Rats foul the lamp oil. Keep it sealed, and count the jars at dusk.")),
+    },
+    BeastEntry {
+        id: "slime",
+        name: "Slime",
+        entry: "A green, slow thing that gathers where the damp stands. It is tougher than it looks, and it \
+                draws back a long while before it strikes. Step aside and you will always have the time.",
+        note: Some((
+            WARDENS_NOTES,
+            "Damp in the lower stair again. Scrape the walls before the thaw, or the green will take the steps.",
+        )),
+    },
+    BeastEntry {
+        id: "goblin",
+        name: "Goblin",
+        entry: "A crooked, sharp-eyed creature of the lower halls, quick to strike and hard to shake. I do not \
+                know where they came from. They were not here in my youth.",
+        note: Some((
+            EDRIC_MARGIN,
+            "The wardens left no word of them. If they ever met one, they did not write it down.",
+        )),
+    },
+    BeastEntry {
+        id: "skeleton",
+        name: "Skeleton",
+        entry: "One of the wardens' own charges, risen from its niche. It is slow to start and it hits hard, so \
+                do not let it find you standing. Be sorry for it if you can, and fight it if you must.",
+        note: Some((
+            WARDENS_NOTES,
+            "If a charge rises, do not argue with it. Lead it back to its niche and say the evening prayer \
+             over it again.",
+        )),
+    },
+    BeastEntry {
+        id: "gloamwing",
+        name: "Gloamwing",
+        entry: "A big, pale bat of the cave country, from below the stonework. It bites and darts back out of \
+                reach, so strike it as it comes in, not as it leaves.",
+        note: Some((
+            EDRIC_MARGIN,
+            "The wardens' records end where the stonework does. This line is mine, and I have only your word \
+             for it.",
+        )),
+    },
+    BeastEntry {
+        id: "cragback",
+        name: "Cragback",
+        entry: "A slow, hulking crawler of the deep caverns. Its shell of stone turns aside the weakest blows, \
+                and it hits very hard. Do not trade blows with it. Make each one count.",
+        note: Some((
+            EDRIC_MARGIN,
+            "Of this one the wardens knew nothing. What I know of it, I have from you, lamplighter.",
+        )),
+    },
+    BeastEntry {
+        id: "warden",
+        name: "The Warden",
+        entry: "The last guardian of the crypts, laid to rest at the stair in the Ossuary's last hall. It \
+                swung its chain and gave no ground. It will not rise again, and I am glad of it.",
+        note: None,
+    },
+];
+
+/// A torn page of the wardens' records, found at a shrine. It turns up on the
+/// depths `from..=to`, and goes into Edric's records once it is found.
+pub struct TornPage {
+    pub id: &'static str,
+    pub title: &'static str,
+    pub from: i32,
+    pub to: i32,
+    pub text: &'static str,
+}
+
+pub const TORN_PAGES: &[TornPage] = &[
+    TornPage {
+        id: "cellar-candles",
+        title: "The cellar candles",
+        from: 1,
+        to: 2,
+        text: "Lit the cellar candles at dusk and snuffed them at dawn. Oil is dear this winter. The dead do \
+               not like the dark, so we pay it.",
+    },
+    TornPage {
+        id: "lower-store",
+        title: "The lower store",
+        from: 1,
+        to: 2,
+        text: "Candles, forty. Oil, six jars. Chalk, one box. Keys, three: the cellar, the long hall and the shrine.",
+    },
+    TornPage {
+        id: "youngest-brother",
+        title: "The youngest brother",
+        from: 1,
+        to: 3,
+        text: "The youngest of us walked the lower halls with the lamp tonight and brought it back burning. That \
+               is the whole of the work.",
+    },
+    TornPage {
+        id: "sealing-a-niche",
+        title: "On sealing a niche",
+        from: 2,
+        to: 3,
+        text: "A niche is sealed with lime and a name. Cut the name deep. The lime will not hold, but the name will.",
+    },
+    TornPage {
+        id: "long-dusk",
+        title: "The long dusk",
+        from: 2,
+        to: 5,
+        text: "Walked the long hall while the bell sounded behind me. The dead lie quieter on a good night, and \
+               every night was a good night.",
+    },
+    TornPage {
+        id: "slab-hall",
+        title: "The slab hall",
+        from: 3,
+        to: 4,
+        text: "Swept the slab hall, all forty slabs. Dust lay thick on every one, which is how it should be.",
+    },
+    TornPage {
+        id: "third-shelf",
+        title: "The third shelf",
+        from: 4,
+        to: 5,
+        text: "Counted the skulls on the third shelf at the turn of the season. The number was the same as last \
+               season, as it should be.",
+    },
+    TornPage {
+        id: "where-the-stone-ends",
+        title: "Where the stone ends",
+        from: 4,
+        to: 5,
+        text: "The ossuary is the last of our stonework. Below it the rock is not ours, and we have not dug there.",
+    },
+];
+
+/// Kills of one kind before Edric writes its entry's numbers, and the wardens' note.
+pub const KILLS_FOR_NUMBERS: u32 = 10;
+pub const KILLS_FOR_NOTE: u32 = 100;
+
+/// The one-line tip shown the first time its moment comes up (see `notebook::Hint`).
+pub fn hint_text(hint: Hint) -> &'static str {
+    match hint {
+        Hint::WindUp => "Step aside when it draws back. A blow that finds no one leaves it open.",
+        Hint::Opening => "A missed blow leaves it open. Strike now and it is driven back.",
+        Hint::Chain => "Step off the line before the chain lands, or it drags you to the Warden's feet.",
+        Hint::Water => "Shallow water slows anyone who wades through it, foes as well as you.",
+        Hint::Door => "A shut door takes a moment to heave open, and whatever hunts you will open it too.",
+        Hint::Closet => "A pack lay waiting in that chamber, sitting on a little gold.",
+        Hint::Faint => "Press Q to drink a potion, but you can't move or fight while you drink.",
+    }
+}
+
+/// A feat's name and what it asks (see `notebook::Feat`).
+pub fn feat_text(feat: Feat) -> (&'static str, &'static str) {
+    match feat {
+        Feat::PlainCloth => ("Plain Cloth", "Ring the great bell without ever buying armour."),
+        Feat::CleanDoorway => ("Clean Doorway", "Clear a monster closet without being struck."),
+        Feat::DryDescent => ("Dry Descent", "Reach depth 10 without drinking a potion."),
+    }
+}
+
+/// The feat banner's second line.
+pub const FEAT_EARNED: &str = "Feat earned";
+
+/// What the journal gives as the objective, by how far the story has got:
+/// a short line, then a sentence on where to go.
+pub const OBJECTIVE_DESCEND: [&str; 2] = [
+    "Find what the Warden keeps",
+    "The wardens' records say the Warden keeps the door. Take the abbey stair down through the crypts.",
+];
+pub const OBJECTIVE_WARDEN: [&str; 2] = [
+    "Lay the Warden to rest",
+    "It holds the stair down at depth 5, in the one wide hall of the Ossuary, and will not let you pass.",
+];
+pub const OBJECTIVE_CLAPPER: [&str; 2] =
+    ["Take up the bell's clapper", "It fell from the Warden's robes, where the body crumbled to dust."];
+pub const OBJECTIVE_RING_BELOW: [&str; 2] = [
+    "Ring the great bell",
+    "You carry the clapper. Climb back to Hollowmere, then up the bell tower west of the abbey ruin.",
+];
+pub const OBJECTIVE_RING: [&str; 2] =
+    ["Ring the great bell", "You carry the clapper. Climb the bell tower west of the abbey ruin and pull the rope."];
+pub const OBJECTIVE_DEEPER: [&str; 2] =
+    ["Go deeper", "The bell has rung, but the Underkeep is still below. See how deep you can go."];
+
+/// What the lamplighter wields and wears before buying any gear.
+pub const KIT_WEAPON: &str = "Lamp-hook";
+pub const KIT_ARMOR: &str = "Work Clothes";
