@@ -5,6 +5,7 @@ use crate::game::{Game, Stock, WARES, Ware};
 use crate::gamepad;
 use crate::menu::{BODY_TEXT, DIM_TEXT, GOLD_TEXT, Keys, PAD, centered, footer, panel, wrap};
 use crate::render::shadow_text;
+use crate::restore;
 use crate::sounds::Sfx;
 use crate::tileset::Tileset;
 use crate::townsfolk::{self, Slot};
@@ -26,6 +27,8 @@ pub fn frame(g: &mut Game, tiles: &Tileset) {
     let Some(talk) = &g.talk else { return };
     if talk.shopping {
         shop(g, tiles);
+    } else if talk.funding {
+        fund(g);
     } else {
         conversation(g, tiles);
     }
@@ -245,6 +248,108 @@ fn shop(g: &mut Game, tiles: &Tileset) {
 
     if let Some(i) = chosen {
         let result = g.buy(WARES[i]);
+        if let Some(talk) = &mut g.talk {
+            talk.notice = Some(match result {
+                Ok(text) => (text, true),
+                Err(text) => (text, false),
+            });
+        }
+    }
+    if let Some(talk) = &mut g.talk
+        && talk.selected != selected
+    {
+        talk.selected = selected;
+        g.sounds.push((Sfx::MenuMove, 1.0));
+    }
+}
+
+/// The window for giving gold to Hollowmere's restoration: the four pieces of the
+/// town, how much of each has been given, and what the selected one is.
+fn fund(g: &mut Game) {
+    let keys = Keys::read();
+    if keys.back || is_key_pressed(KeyCode::Q) {
+        return g.end_talk();
+    }
+    let count = restore::ALL.len();
+    let mut selected = g.talk.as_ref().map_or(0, |t| t.selected);
+    if keys.up {
+        selected = (selected + count - 1) % count;
+    }
+    if keys.down {
+        selected = (selected + 1) % count;
+    }
+    let mut chosen = keys.confirm.then_some(selected);
+
+    let sw = screen_width();
+    let w = (sw - 32.0).min(720.0);
+    let row_h = 52.0;
+    let blurb_lines = wrap(restore::ALL[selected].blurb, w - 2.0 * PAD, 18.0);
+    let h = 132.0 + count as f32 * row_h + 28.0 + blurb_lines.len() as f32 * 22.0 + 92.0;
+    let (x, y) = panel(w, h);
+    centered("HOLLOWMERE'S RESTORATION", x, w, y + 46.0, 30.0, GOLD_TEXT);
+    let purse = format!("Gold: {}", g.gold);
+    let pw = measure_text(&purse, None, 22, 1.0).width;
+    shadow_text(&purse, x + w - PAD - pw, y + 88.0, 22.0, GOLD_TEXT);
+    let given = format!("Restored: {} of {count}", g.fund.restored_count());
+    shadow_text(&given, x + PAD, y + 88.0, 18.0, DIM_TEXT);
+    draw_rectangle(x + PAD, y + 104.0, w - 2.0 * PAD, 1.0, Color::new(0.95, 0.78, 0.4, 0.25));
+
+    let mouse: Vec2 = mouse_position().into();
+    let rows_y = y + 116.0;
+    for (i, info) in restore::ALL.iter().enumerate() {
+        let rect = Rect::new(x + PAD, rows_y + i as f32 * row_h, w - 2.0 * PAD, row_h);
+        if rect.contains(mouse) {
+            if mouse_moved() {
+                selected = i;
+            }
+            if is_mouse_button_pressed(MouseButton::Left) {
+                selected = i;
+                chosen = Some(i);
+            }
+        }
+        let active = i == selected;
+        if active {
+            draw_rectangle(rect.x, rect.y + 3.0, rect.w, rect.h - 6.0, Color::new(1.0, 0.85, 0.5, 0.08));
+            draw_rectangle(rect.x, rect.y + 3.0, 3.0, rect.h - 6.0, GOLD_TEXT);
+        }
+        let done = g.fund.restored(info.which);
+        let name_color = if done {
+            DIM_TEXT
+        } else if active {
+            GOLD_TEXT
+        } else {
+            BODY_TEXT
+        };
+        shadow_text(info.name, rect.x + 14.0, rect.y + 24.0, 22.0, name_color);
+        // A bar of what has been given, then the sum.
+        let (bar_x, bar_y, bar_w) = (rect.x + 14.0, rect.y + 34.0, rect.w - 150.0);
+        draw_rectangle(bar_x, bar_y, bar_w, 7.0, Color::new(0.0, 0.0, 0.0, 0.45));
+        let frac = g.fund.given(info.which) as f32 / info.cost as f32;
+        let fill = if done { Color::new(0.5, 0.8, 0.5, 1.0) } else { Color::new(0.95, 0.78, 0.4, 1.0) };
+        draw_rectangle(bar_x, bar_y, bar_w * frac, 7.0, fill);
+        let (status, color) = if done {
+            ("Restored".to_string(), Color::new(0.5, 0.8, 0.5, 1.0))
+        } else {
+            (format!("{} / {}", g.fund.given(info.which), info.cost), GOLD_TEXT)
+        };
+        let st = measure_text(&status, None, 20, 1.0).width;
+        shadow_text(&status, rect.x + rect.w - st - 12.0, rect.y + 36.0, 20.0, color);
+    }
+
+    let mut ty = rows_y + count as f32 * row_h + 18.0;
+    for line in &blurb_lines {
+        ty += 22.0;
+        shadow_text(line, x + PAD, ty, 18.0, DIM_TEXT);
+    }
+    let talk = g.talk.as_ref().expect("fund open");
+    if let Some((notice, ok)) = &talk.notice {
+        let color = if *ok { Color::new(0.55, 0.85, 0.55, 1.0) } else { Color::new(0.9, 0.45, 0.4, 1.0) };
+        centered(notice, x, w, ty + 34.0, 20.0, color);
+    }
+    footer(x, y, w, h, &format!("W/S: select   Enter, E or click: give {} gold   Esc or Q: leave", restore::STEP));
+
+    if let Some(i) = chosen {
+        let result = g.donate(restore::ALL[i].which);
         if let Some(talk) = &mut g.talk {
             talk.notice = Some(match result {
                 Ok(text) => (text, true),

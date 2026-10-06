@@ -20,6 +20,7 @@
 
 use crate::notebook::Notebook;
 use crate::records::Records;
+use crate::restore::Fund;
 use crate::vow::Vow;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -48,6 +49,8 @@ pub struct Profile {
     pub records: Records,
     /// First-time hints shown, and feats earned.
     pub notebook: Notebook,
+    /// What Hollowmere has been given towards its restoration (see `restore.rs`).
+    pub fund: Fund,
 }
 
 impl Default for Profile {
@@ -60,6 +63,7 @@ impl Default for Profile {
             history: Vec::new(),
             records: Records::default(),
             notebook: Notebook::default(),
+            fund: Fund::default(),
         }
     }
 }
@@ -328,6 +332,18 @@ mod tests {
         assert_eq!((p.version, p.best_depth, p.history.len()), (VERSION, 0, 0));
         let p = from_json(r#"{"best_depth": 4, "history": [{"depth": 4}], "someday": {"a": 1}}"#).expect("reads");
         assert_eq!((p.best_depth, p.history.len(), p.history[0].depth), (4, 1, 4));
+    }
+
+    #[test]
+    fn what_hollowmere_was_given_is_kept_and_old_profiles_have_none() {
+        use crate::restore::Restoration;
+        let mut p = Profile::default();
+        p.fund.give(Restoration::Winch, 40);
+        p.fund.give(Restoration::Lanterns, Restoration::Lanterns.cost());
+        let back = from_json(&to_json(&p)).expect("reads back");
+        assert_eq!(back.fund, p.fund);
+        assert!(back.fund.restored(Restoration::Lanterns) && !back.fund.restored(Restoration::Winch));
+        assert_eq!(from_json(r#"{"best_depth": 2}"#).expect("reads").fund.restored_count(), 0);
     }
 
     #[test]

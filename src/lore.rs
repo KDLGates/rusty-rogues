@@ -26,7 +26,8 @@ pub const TUTORIAL: &[&str] = &[
      recover drives them back a step.",
     "Your descent begins in Hollowmere. Walk into townsfolk to talk to them; Mara the \
      provisioner sells potions and better weapons and armor for the gold you bring back, and \
-     Bram at the tavern hears every rumour. The \
+     Bram at the tavern hears every rumour, and Brother Edric at the abbey takes gold to mend \
+     Hollowmere: what is mended stays mended in every run after. The \
      stair in the ruined abbey leads down. On every level a ladder climbs to the one above, and a \
      rope beside it climbs straight back to town; the abbey stair returns you to the deepest crypt \
      you've reached. Levels stay as you left them.",
