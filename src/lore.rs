@@ -25,7 +25,8 @@ pub const TUTORIAL: &[&str] = &[
      glow before they strike: step off your tile and the blow misses, and a hit while they \
      recover drives them back a step.",
     "Your descent begins in Hollowmere. Walk into townsfolk to talk to them; Mara the \
-     provisioner sells potions and better weapons and armor for the gold you bring back. The \
+     provisioner sells potions and better weapons and armor for the gold you bring back, and \
+     Bram at the tavern hears every rumour. The \
      stair in the ruined abbey leads down. On every level a ladder climbs to the one above, and a \
      rope beside it climbs straight back to town; the abbey stair returns you to the deepest crypt \
      you've reached. Levels stay as you left them.",
