@@ -30,6 +30,10 @@ A small real-time roguelike prototype built on [macroquad](https://macroquad.rs)
   a table. Candles, bones, grave slabs, rubble and mushrooms are small voxel models that stand
   up off the floor and show a side as you walk past, while the figures stay flat sprites.
   Turn the lens off in Esc → Options → Tilt-shift.
+- **Ambient motion**: dust glints in the lamp's light, caverns drip and ring the floor, a bat
+  now and then crosses the edge of the light, chimneys smoke in Hollowmere and moths circle its
+  lights. It is all cosmetic; Esc → Options → Ambient motion turns it off. Esc → Options →
+  Outlines adds a dark one-pixel outline round creatures and people, for busy floors.
 - **The Warden**: a boss standing over the stair at depth 5, the last of the crypts. It casts its
   chain to drag you in from afar and, up close, heaves it back to cleave the three tiles in front
   of it; step out of the reddened tiles to dodge either. Lay it to rest to go deeper and recover
@@ -64,11 +68,11 @@ cargo run --release
 
 Command-line flags: `--seed <n>` (seeds a new run), `--save <file>` (keep the save there instead
 of the per-user data directory), `--depth <n>` (start n levels down),
-`--flat` (start with the tilt-shift lens off), `--export-tileset`, and for development,
+`--flat` (start with the tilt-shift lens off), `--outline` (start with figure outlines on), `--export-tileset`, and for development,
 `--screenshot <file.png>` (render briefly, save a frame, exit), `--warden` (stand in the Warden's
 hall), `--fall <secs>` (lay the Warden to rest and hold the frame that many seconds into its fall;
 add `--take` to then pick up the clapper), `--closet` (stand in the mouth of the first monster closet below), `--at <x>,<y>` (stand
-on that tile), `--belfry` (climb the bell tower), `--menu <title|resume|class|main|help|controls|options|dev>` (`title` as at launch, `resume` with the
+on that tile), `--belfry` (climb the bell tower), `--time <secs>` (set the clock, to catch a moment of the ambient motion), `--menu <title|resume|class|main|help|controls|options|dev>` (`title` as at launch, `resume` with the
 run suspended beneath it, `class` for the class screen), `--die` (end the run where it stands), `--talk <n>` and `--shop`.
 These scene flags, and `--screenshot`, start straight in a new run instead of at the title screen
 and leave any saved run alone.
@@ -131,6 +135,7 @@ and update it when the canon changes.
 | `src/class.rs` | Player classes as data (the lamplighter): overview, starting template and level-up growth |
 | `src/save.rs` | Saving and loading a run, and where the save lives |
 | `src/render.rs` | World and HUD drawing |
+| `src/ambient.rs` | Cosmetic ambient motion drawn over the world: cavern drips, a passing bat, chimney smoke, moths |
 | `src/post.rs` | Tilt-shift lens: blur, tilt, glow and colour applied to the drawn world |
 | `src/fov.rs` | Recursive shadowcasting |
 | `src/tileset.rs` | Procedural tileset and its cache |

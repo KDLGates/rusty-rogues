@@ -1,3 +1,4 @@
+mod ambient;
 mod audio;
 mod class;
 mod fov;
@@ -125,8 +126,17 @@ async fn main() {
     if std::env::args().any(|a| a == "--shop") {
         game.open_talk(0, true);
     }
-    // `--flat`: start with the miniature lens off.
-    let mut settings = menu::Settings { tilt_shift: !std::env::args().any(|a| a == "--flat"), ..Default::default() };
+    // `--flat`: start with the miniature lens off. `--outline`: draw figures with their dark
+    // outline, as the Outlines option does.
+    let mut settings = menu::Settings {
+        tilt_shift: !std::env::args().any(|a| a == "--flat"),
+        outlines: std::env::args().any(|a| a == "--outline"),
+        ..Default::default()
+    };
+    // `--time <secs>`: set the clock, to catch a moment of the ambient motion on a screenshot.
+    if let Some(secs) = arg_value("--time").and_then(|s| s.parse().ok()) {
+        game.time = secs;
+    }
     let mut post = post::Post::new();
     // `--die`: end the run where it stands.
     if std::env::args().any(|a| a == "--die") {

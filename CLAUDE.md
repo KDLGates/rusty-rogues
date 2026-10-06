@@ -20,7 +20,7 @@ A real-time roguelike in Rust on macroquad. See README.md for features, controls
 - Keep game logic headless so it can be tested. `Game::update` takes an `Input` struct rather
   than reading the keyboard, and nothing in `game.rs`, `map.rs`, `fov.rs` or `townsfolk.rs`
   may call macroquad input, window or drawing functions. Rendering and UI live in `render.rs`,
-  `post.rs`, `menu.rs` and `talk.rs`.
+  `ambient.rs`, `post.rs`, `menu.rs` and `talk.rs`.
 - Add a test for each new mechanic. `src/game.rs` has helpers: `duel()` sets up a fight, and
   the soak test plays random input across many seeds.
 - Audio: game logic requests sounds by pushing to `Game::sounds` (`sound()` / `sound_at()`);
@@ -38,7 +38,7 @@ A real-time roguelike in Rust on macroquad. See README.md for features, controls
 Run the game to render a frame and save it, then view the PNG:
 
 ```
-cargo run -- --seed 7 [--depth N | --warden | --fall SECS [--take] | --closet | --belfry | --at X,Y | --menu PAGE | --die | --talk N | --shop] --screenshot out.png
+cargo run -- --seed 7 [--depth N | --warden | --fall SECS [--take] | --closet | --belfry | --at X,Y | --time SECS | --outline | --menu PAGE | --die | --talk N | --shop] --screenshot out.png
 ```
 
 `PAGE` is one of title, resume, class, main, help, controls, options or dev (`title` is the launch screen
