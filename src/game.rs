@@ -8,10 +8,12 @@ use crate::fov;
 use crate::lore;
 use crate::map::{self, DIRS8, Map, Theme, Tile};
 use crate::restore::{self, Fund, Restoration};
+use crate::profile::{self, RunRecord};
 use crate::rng::Rng;
 use crate::sounds::{Ambience, Sfx};
 use crate::tileset as ts;
 use crate::townsfolk::{self, Choice, Goto, Milestone, Passerby, Progress, Slot, Townsperson};
+use crate::vow::{self, Vow};
 use macroquad::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, VecDeque};
@@ -68,6 +70,8 @@ const PATROL_PAUSE: (f32, f32) = (1.0, 3.0);
 /// Extra seconds a patroller spends hunting after finding a door left open, on
 /// top of the usual few before an alert monster gives up the trail.
 const DOOR_SUSPICION: f32 = 8.0;
+/// Mixed with the depth to seed a daily descent's levels.
+const LEVEL_SEED: u64 = 0x9E37_79B9_7F4A_7C15;
 /// The last crypt level, where the Warden stands over the stair down to the caverns.
 pub const WARDEN_DEPTH: i32 = map::LAST_CRYPT;
 /// The Warden's chain: seconds it swings the chain overhead before casting it,
@@ -208,6 +212,16 @@ impl Kind {
             Kind::Warden => Stats { name: "Warden", sprite: ts::WARDEN, hp: 160, atk: (7, 13), move_delay: 0.42, attack_delay: 1.0, windup: 0.55, sight: 10, xp: 40, min_depth: i32::MAX, weight: 0 },
         };
         s
+    }
+
+    /// How a death at its hands is told: "a rat", "an eel", "the Warden".
+    pub fn named(self) -> String {
+        let name = self.stats().name;
+        match name.chars().next() {
+            _ if self == Kind::Warden => format!("the {name}"),
+            Some('a' | 'e' | 'i' | 'o' | 'u') => format!("an {name}"),
+            _ => format!("a {name}"),
+        }
     }
 
     /// Damage its hide or shell turns from every blow it takes (a hit always does at least 1).
@@ -626,6 +640,8 @@ pub enum Stock {
     Owned,
     /// Needs the named lower tier first.
     Locked(&'static str),
+    /// Not sold, by the lamplighter's vow.
+    Foresworn,
     TooDear,
 }
 
@@ -830,6 +846,23 @@ pub struct Game {
     pub fund: Fund,
     #[serde(skip)]
     pub fund_changed: bool,
+    /// The vows sworn for this run (see `vow.rs`).
+    #[serde(default)]
+    pub vows: Vec<Vow>,
+    /// The day of the daily descent this run is, as days since 1970-01-01. Its levels are
+    /// laid out from the day's seed alone, so everyone playing that day gets the same dungeon.
+    #[serde(default)]
+    pub daily: Option<u32>,
+    /// What last dealt the player a blow, for the history if it proves the last.
+    #[serde(default)]
+    pub slain_by: Option<Kind>,
+}
+
+/// How a new run differs from the default: the daily descent and the vows sworn.
+#[derive(Clone, Default)]
+pub struct Setup {
+    pub daily: Option<u32>,
+    pub vows: Vec<Vow>,
 }
 
 /// `Game::flow_origin` before any flow field has been worked out.
@@ -900,6 +933,9 @@ impl Game {
             checkpoint: false,
             fund: Fund::default(),
             fund_changed: false,
+            vows: Vec::new(),
+            daily: None,
+            slain_by: None,
         };
         game.enter_level(0, Arrival::Ladder);
         game.log("Welcome to Hollowmere. The abbey stair to the north leads down.", GOLD);
@@ -961,16 +997,56 @@ impl Game {
         self.update_effects(dt);
     }
 
-    /// Starts a fresh run, seeded from this one.
+    /// Starts a fresh run, seeded from this one, under the same vows.
     pub fn restart(&mut self) {
-        self.restart_as(self.class());
+        let setup = Setup { daily: None, vows: self.vows.clone() };
+        self.restart_with(self.class(), setup);
     }
 
-    /// Starts a fresh run as `class`. What Hollowmere has been given stays given.
-    pub fn restart_as(&mut self, class: &Class) {
+    /// Starts a fresh run as `class`: seeded from this one, or from the day's seed for a
+    /// daily descent, with the vows sworn.
+    pub fn restart_with(&mut self, class: &Class, setup: Setup) {
+        let seed = match setup.daily {
+            Some(day) => profile::daily_seed(day),
+            None => self.rng.next_u64(),
+        };
         let fund = std::mem::take(&mut self.fund);
-        *self = Game::with_class(self.rng.next_u64(), class);
+        *self = Game::with_class(seed, class);
+        // What Hollowmere has been given stays given, whatever the run.
         self.set_fund(fund);
+        self.daily = setup.daily;
+        for info in vow::ALL.iter().filter(|i| setup.vows.contains(&i.vow)) {
+            self.vows.push(info.vow);
+            self.log(info.oath, GOLD);
+        }
+    }
+
+    /// Whether `vow` was sworn for this run.
+    pub fn vowed(&self, vow: Vow) -> bool {
+        self.vows.contains(&vow)
+    }
+
+    /// The run as the history records it, ended on `day` by death or by being given up.
+    pub fn run_record(&self, day: u32) -> RunRecord {
+        RunRecord {
+            day,
+            class: self.class.clone(),
+            depth: self.depth,
+            deepest: self.deepest,
+            level: self.level,
+            time: self.time,
+            kills: self.kills,
+            died: self.dead,
+            killer: self.slain_by.map(Kind::named),
+            bell: self.has(Milestone::BellRung),
+            daily: self.daily.is_some(),
+            vows: self.vows.clone(),
+        }
+    }
+
+    /// How the run ended, if it has: "Slain by a rat on depth 12".
+    pub fn cause_of_death(&self) -> Option<String> {
+        self.dead.then(|| self.run_record(0).cause())
     }
 
     /// The class being played.
@@ -1126,8 +1202,16 @@ impl Game {
                     self.settle_returning_monsters();
                 }
                 None => {
+                    // A daily descent lays each level out from the day's seed alone, whatever
+                    // the dice have done so far, so everyone gets the same dungeon.
+                    let level_rng =
+                        self.daily.map(|_| Rng::new(self.town_seed ^ (depth as u64).wrapping_mul(LEVEL_SEED)));
+                    let run_rng = level_rng.map(|r| std::mem::replace(&mut self.rng, r));
                     self.map = map::generate(depth, &mut self.rng);
                     self.populate();
+                    if let Some(run_rng) = run_rng {
+                        self.rng = run_rng;
+                    }
                 }
             }
         } else {
@@ -1174,6 +1258,7 @@ impl Game {
     /// a trip at a time.
     fn settle_returning_monsters(&mut self) {
         let post = (self.depth == WARDEN_DEPTH).then(|| self.warden_post());
+        let roused = self.vowed(Vow::WakingChain);
         for i in 1..self.actors.len() {
             if self.actors[i].kind == Kind::Warden
                 && let Some(post) = post
@@ -1184,7 +1269,7 @@ impl Game {
             let a = &mut self.actors[i];
             if a.kind == Kind::Warden {
                 a.hp = a.max_hp;
-                a.alert = false;
+                a.alert = roused;
             }
             a.draw = a.pos.as_vec2();
             a.bump = Vec2::ZERO;
@@ -1445,7 +1530,9 @@ impl Game {
         if self.depth == WARDEN_DEPTH && !self.has(Milestone::WardenLaidToRest) {
             // The Warden keeps the door: it stands beside the stair down.
             let post = self.warden_post();
-            self.actors.push(Actor::new(Kind::Warden, post, self.depth));
+            let mut warden = Actor::new(Kind::Warden, post, self.depth);
+            warden.alert = self.vowed(Vow::WakingChain);
+            self.actors.push(warden);
         }
         let to_exit = self.map.distances(self.map.exit);
         let monsters = ((4 + self.depth * 2) * 4 / 3).min(40);
@@ -2032,6 +2119,9 @@ impl Game {
     }
 
     pub fn stock(&self, ware: Ware) -> Stock {
+        if ware == Ware::Potion && self.vowed(Vow::DryFlask) {
+            return Stock::Foresworn;
+        }
         if let Ware::Gear(i) = ware {
             let gear = &townsfolk::GEAR[i];
             let have = self.tier(gear.slot);
@@ -2061,6 +2151,7 @@ impl Game {
         let refusal = match self.stock(ware) {
             Stock::Owned => Some("You already have that.".to_string()),
             Stock::Locked(needed) => Some(format!("You'll need the {needed} first.")),
+            Stock::Foresworn => Some("You swore off potions. Mara keeps them on the shelf.".to_string()),
             Stock::TooDear => Some(format!("You can't afford the {}.", ware.name())),
             Stock::Available => None,
         };
@@ -2262,6 +2353,9 @@ impl Game {
             (false, false) => self.sound_at(Sfx::Hit, self.actors[t].pos),
         }
 
+        if t == 0 {
+            self.slain_by = Some(self.actors[a].kind);
+        }
         let target = &mut self.actors[t];
         target.hp -= dmg;
         target.flash = 0.15;
@@ -3221,7 +3315,7 @@ mod tests {
         let mut g = crate::save::from_json(&crate::save::to_json(&g)).expect("loads");
         g.restart();
         assert_eq!(g.class().id, c.id);
-        g.restart_as(c);
+        g.restart_with(c, Setup::default());
         assert_eq!(g.player().max_hp, c.start.hp);
     }
 
@@ -4799,5 +4893,172 @@ mod tests {
         let rate = drops as f32 / kills as f32;
         let expected = POTION_DROP * POTION_RATE;
         assert!((rate - expected).abs() < 0.015, "potion drop rate {rate}, expected {expected}");
+    }
+    // ---------------------------------------------------------------- vows, daily descents, history
+
+    /// A run under `vows`, started as the class's default.
+    fn sworn(seed: u64, vows: &[Vow]) -> Game {
+        let mut g = Game::new(seed);
+        g.restart_with(class::DEFAULT, Setup { daily: None, vows: vows.to_vec() });
+        g
+    }
+
+    /// What a level holds, for comparing two runs' dungeons.
+    fn layout(g: &Game) -> (Vec<Tile>, Vec<(Kind, IVec2)>, Vec<IVec2>) {
+        let monsters = g.actors[1..].iter().map(|a| (a.kind, a.pos)).collect();
+        (g.map.tiles.clone(), monsters, g.items.iter().map(|i| i.pos).collect())
+    }
+
+    /// A daily descent's levels come from the day alone: fights and footsteps that have
+    /// used up the dice, or the order levels are reached in, change nothing.
+    #[test]
+    fn a_daily_descent_is_the_same_dungeon_for_everyone() {
+        let day = 20_731;
+        let mut a = Game::new(1);
+        a.restart_with(class::DEFAULT, Setup { daily: Some(day), vows: vec![] });
+        let mut b = Game::new(2);
+        b.restart_with(class::DEFAULT, Setup { daily: Some(day), vows: vec![] });
+        for _ in 0..50 {
+            b.rng.next_u64();
+        }
+        b.descend();
+        b.ascend();
+        for depth in 1..=4 {
+            a.descend();
+            b.descend();
+            assert_eq!(layout(&a), layout(&b), "depth {depth} differs between two runs of the same day");
+        }
+        let mut other = Game::new(3);
+        other.restart_with(class::DEFAULT, Setup { daily: Some(day + 1), vows: vec![] });
+        other.descend();
+        let mut first = Game::new(3);
+        first.restart_with(class::DEFAULT, Setup { daily: Some(day), vows: vec![] });
+        first.descend();
+        assert_ne!(layout(&first), layout(&other), "each day has its own dungeon");
+    }
+
+    /// An ordinary run is unchanged by the daily's rules: its dice keep shaping its levels.
+    #[test]
+    fn an_ordinary_run_still_lays_levels_from_the_dice() {
+        let mut a = Game::new(9);
+        let mut b = Game::new(9);
+        b.rng.next_u64();
+        a.descend();
+        b.descend();
+        assert_ne!(layout(&a), layout(&b));
+    }
+
+    #[test]
+    fn a_daily_descent_keeps_its_dice_for_the_fight() {
+        let mut a = Game::new(5);
+        a.restart_with(class::DEFAULT, Setup { daily: Some(7), vows: vec![] });
+        let mut b = Game::new(6);
+        b.restart_with(class::DEFAULT, Setup { daily: Some(7), vows: vec![] });
+        a.descend();
+        b.descend();
+        // The towns match (seeded from the day) and so does the rest of the run's seeding.
+        assert_eq!(a.town_seed, b.town_seed);
+        assert_eq!(a.rng.next_u64(), b.rng.next_u64(), "level generation left the run's dice as it found them");
+    }
+
+    #[test]
+    fn the_dry_flask_closes_the_potion_shelf() {
+        let mut g = sworn(3, &[Vow::DryFlask]);
+        g.gold = 500;
+        let potions = g.potions;
+        assert_eq!(g.stock(Ware::Potion), Stock::Foresworn);
+        assert!(g.buy(Ware::Potion).is_err());
+        assert_eq!((g.gold, g.potions), (500, potions), "nothing changed hands");
+        assert_eq!(g.stock(Ware::Gear(0)), Stock::Available, "gear is still for sale");
+        assert!(g.messages.iter().any(|m| m.text == "You swear off Mara's potions."));
+
+        let mut free = sworn(3, &[]);
+        free.gold = 500;
+        assert_eq!(free.stock(Ware::Potion), Stock::Available);
+        assert!(free.buy(Ware::Potion).is_ok());
+    }
+
+    #[test]
+    fn the_waking_chain_rouses_the_warden_at_once() {
+        for seed in 0..4 {
+            let mut g = sworn(seed, &[Vow::WakingChain]);
+            for _ in 0..WARDEN_DEPTH {
+                g.descend();
+            }
+            let w = g.actors.iter().position(|a| a.kind == Kind::Warden).expect("the Warden is here");
+            assert!(g.actors[w].alert, "seed {seed}: the Warden should be roused on arrival");
+            // It leaves its post to hunt, and goes on hunting after a trip away and back.
+            g.ascend();
+            g.descend();
+            let w = g.actors.iter().position(|a| a.kind == Kind::Warden).expect("the Warden is here");
+            assert!(g.actors[w].alert, "seed {seed}: the Warden should be roused again");
+        }
+        let (g, w) = warden_level(0);
+        assert!(!g.actors[w].alert, "without the vow the Warden keeps its post");
+    }
+
+    #[test]
+    fn vows_and_the_daily_survive_a_save_and_a_restart() {
+        let mut g = Game::new(8);
+        g.restart_with(class::DEFAULT, Setup { daily: Some(77), vows: vec![Vow::DryFlask, Vow::WakingChain] });
+        let loaded = crate::save::from_json(&crate::save::to_json(&g)).expect("loads");
+        assert_eq!(loaded.vows, [Vow::DryFlask, Vow::WakingChain]);
+        assert_eq!(loaded.daily, Some(77));
+        // Dying and starting again keeps the vows, but the daily is a one-off.
+        let mut again = loaded;
+        again.restart();
+        assert_eq!(again.vows, [Vow::DryFlask, Vow::WakingChain]);
+        assert_eq!(again.daily, None);
+        // A fresh run swears nothing unless told to.
+        again.restart_with(class::DEFAULT, Setup::default());
+        assert!(again.vows.is_empty());
+    }
+
+    /// Saves written before vows and the daily existed still load, with neither.
+    #[test]
+    fn older_saves_load_without_vows() {
+        let json = crate::save::to_json(&Game::new(2));
+        let mut value: serde_json::Value = serde_json::from_str(&json).expect("json");
+        let game = value["game"].as_object_mut().expect("game");
+        for key in ["vows", "daily", "slain_by"] {
+            assert!(game.remove(key).is_some(), "{key} is saved");
+        }
+        let g = crate::save::from_json(&value.to_string()).expect("an old save loads");
+        assert!(g.vows.is_empty() && g.daily.is_none() && g.slain_by.is_none());
+    }
+
+    #[test]
+    fn a_death_names_what_dealt_the_blow_and_where() {
+        let mut g = duel(Kind::Rat, 1);
+        g.actors[0].hp = 1;
+        assert_eq!(g.cause_of_death(), None, "still alive");
+        g.attack(1, 0);
+        assert!(g.dead);
+        assert_eq!(g.cause_of_death().as_deref(), Some("Slain by a rat on depth 1"));
+        let run = g.run_record(100);
+        assert_eq!((run.day, run.depth, run.deepest, run.level), (100, 1, 1, 1));
+        assert!(run.died && !run.daily && !run.bell && run.vows.is_empty());
+        assert_eq!(run.class, class::DEFAULT.id);
+        assert_eq!(run.killer.as_deref(), Some("a rat"));
+    }
+
+    #[test]
+    fn deaths_read_with_the_right_article() {
+        assert_eq!(Kind::Rat.named(), "a rat");
+        assert_eq!(Kind::Skeleton.named(), "a skeleton");
+        assert_eq!(Kind::Warden.named(), "the Warden");
+    }
+
+    #[test]
+    fn a_runs_history_line_carries_its_vows_the_daily_and_the_bell() {
+        let mut g = Game::new(1);
+        g.restart_with(class::DEFAULT, Setup { daily: Some(5), vows: vec![Vow::WakingChain] });
+        g.milestones.push(Milestone::BellRung);
+        g.time = 754.0;
+        let run = g.run_record(5);
+        assert_eq!(run.tags(), ["daily", "bell rung", "roused Warden"]);
+        assert_eq!(profile::clock(run.time), "12:34");
+        assert!(!run.died, "a run still going is recorded as given up");
+        assert_eq!(run.cause(), "Abandoned in Hollowmere");
     }
 }
