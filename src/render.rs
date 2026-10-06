@@ -1271,12 +1271,12 @@ fn draw_hud(g: &Game, tiles: &Tileset, titled: bool) {
     // While the clapper is carried, the panel grows a line to say so.
     let carrying = g.carrying_clapper();
     let panel_h = if carrying { 164.0 } else { 132.0 };
-    draw_rectangle(12.0, 12.0, 280.0, panel_h, Color::new(0.0, 0.0, 0.0, 0.6));
+    draw_rectangle(12.0, 12.0, 296.0, panel_h, Color::new(0.0, 0.0, 0.0, 0.6));
     // The panel glows gold for a moment after a level-up.
     let glow = g.level_up_glow();
     if glow > 0.0 {
-        draw_rectangle(12.0, 12.0, 280.0, panel_h, Color::new(1.0, 0.8, 0.3, glow * 0.12));
-        draw_rectangle_lines(12.0, 12.0, 280.0, panel_h, 2.0, Color::new(1.0, 0.85, 0.4, glow));
+        draw_rectangle(12.0, 12.0, 296.0, panel_h, Color::new(1.0, 0.8, 0.3, glow * 0.12));
+        draw_rectangle_lines(12.0, 12.0, 296.0, panel_h, 2.0, Color::new(1.0, 0.85, 0.4, glow));
     }
     if carrying {
         let y = 80.0 + 3.0 * 24.0;
@@ -1304,7 +1304,7 @@ fn draw_hud(g: &Game, tiles: &Tileset, titled: bool) {
     let bonus = g.gear_bonus(Slot::Weapon);
     let lines = [
         place,
-        format!("Lv {}   Gold {}   Potions {}", g.level, g.gold, g.potions),
+        format!("Lv {}  Gold {}  Potions {}/{}", g.level, g.gold, g.potions, g.potion_cap()),
         format!("Atk {}-{}   Def {}", p.atk.0 + bonus, p.atk.1 + bonus, g.gear_bonus(Slot::Armor)),
     ];
     for (k, line) in lines.iter().enumerate() {

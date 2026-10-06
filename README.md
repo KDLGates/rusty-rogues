@@ -41,7 +41,7 @@ A small real-time roguelike prototype built on [macroquad](https://macroquad.rs)
   the window) suspends the run, which also saves itself whenever you arrive somewhere new; next
   time it waits beneath the title screen, ready to resume. Death ends it for good: the save is
   deleted, and Esc brings up the title screen over the fallen run to start a new one.
-- Shadowcast field of view with torch lighting, monsters that notice and chase you, potions,
+- Shadowcast field of view with torch lighting, monsters that notice and chase you (and lose the trail at their own pace: rats fast, skeletons slowly), potions (carry up to five),
   gold, XP and levels, a minimap, and an Esc menu with help, controls and options.
 
 ## Run

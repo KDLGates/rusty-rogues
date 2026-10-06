@@ -186,7 +186,7 @@ fn shop(g: &mut Game, tiles: &Tileset) {
         };
         tiles.draw(ware.sprite(), rect.x + 14.0, rect.y + 13.0, 4.0, icon_tint, false);
 
-        let dim = matches!(stock, Stock::Owned | Stock::Locked(_));
+        let dim = matches!(stock, Stock::Owned | Stock::Locked(_) | Stock::Full);
         let name_color = if dim {
             DIM_TEXT
         } else if active {
@@ -199,6 +199,7 @@ fn shop(g: &mut Game, tiles: &Tileset) {
 
         let (status, color) = match stock {
             Stock::Owned => ("Owned".to_string(), Color::new(0.5, 0.8, 0.5, 1.0)),
+            Stock::Full => ("Full".to_string(), Color::new(0.5, 0.8, 0.5, 1.0)),
             Stock::Locked(needed) => (format!("Needs {needed}"), DIM_TEXT),
             Stock::TooDear => (format!("{} gold", g.price(ware)), Color::new(0.85, 0.35, 0.3, 1.0)),
             Stock::Available => (format!("{} gold", g.price(ware)), GOLD_TEXT),
@@ -206,6 +207,11 @@ fn shop(g: &mut Game, tiles: &Tileset) {
         let sw = measure_text(&status, None, 20, 1.0).width;
         let sx = rect.x + rect.w - sw - 12.0;
         shadow_text(&status, sx, rect.y + 35.0, 20.0, color);
+        if ware == Ware::Potion {
+            let held = format!("Carrying {}/{}", g.potions, g.potion_cap());
+            let hw = measure_text(&held, None, 16, 1.0).width;
+            shadow_text(&held, rect.x + rect.w - hw - 12.0, rect.y + 52.0, 16.0, DIM_TEXT);
+        }
         // After the Warden, the list price sits struck through beside Mara's discounted one.
         if matches!(stock, Stock::TooDear | Stock::Available) && g.price(ware) != ware.price() {
             let list = ware.price().to_string();
