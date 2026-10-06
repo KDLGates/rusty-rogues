@@ -1280,15 +1280,18 @@ impl Game {
     }
 
     /// Goes down to the first crypt level with a cracked wall and stands before it,
-    /// after `hits` blows (for `--secret` screenshots).
+    /// after `hits` blows, the wall broken open if that is enough (for `--secret` screenshots).
     pub fn peek_at_secret(&mut self, hits: u8) {
         while self.map.secrets.is_empty() && self.depth < map::LAST_CRYPT {
             self.descend();
         }
         let Some(s) = self.map.secrets.first_mut() else { return };
-        s.hits = hits;
-        let at = s.pos + ivec2(0, 2);
+        let (wall, at) = (s.pos, s.pos + ivec2(0, 1));
+        s.hits = hits.min(map::SECRET_BLOWS - 1);
         self.arrive(at);
+        if hits >= map::SECRET_BLOWS {
+            self.strike_wall(wall, ivec2(0, -1));
+        }
     }
 
     /// Hands the lamplighter a full pouch, with one more curio lying underfoot for

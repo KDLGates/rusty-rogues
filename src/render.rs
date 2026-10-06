@@ -1454,13 +1454,7 @@ fn draw_curio_offer(g: &Game, tiles: &Tileset) {
         shadow_text(line, x + 56.0, y + 54.0 + n as f32 * 22.0, 20.0, LIGHTGRAY);
     }
     let top = y + 36.0 * 2.0;
-    shadow_text(
-        "Your pouch is full. Press a number to leave that one behind, or step away:",
-        x + 12.0,
-        top + 18.0,
-        20.0,
-        WHITE,
-    );
+    shadow_text("Pouch full: press a number to leave one behind, or step away.", x + 12.0, top + 18.0, 18.0, WHITE);
     for (k, id) in g.curios.iter().enumerate() {
         let c = id.curio();
         let row = top + 28.0 + k as f32 * 36.0;
