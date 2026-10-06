@@ -12,7 +12,7 @@ use std::path::PathBuf;
 
 /// Bump when a change would make older saves load wrongly rather than fail to
 /// load; saves of any other version are discarded.
-const VERSION: u32 = 2;
+const VERSION: u32 = 3;
 
 const FILE_NAME: &str = "save.json";
 

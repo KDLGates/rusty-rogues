@@ -37,11 +37,13 @@ fn arg_value(flag: &str) -> Option<String> {
 
 /// Flags that set up a particular scene. They start straight in a new run rather
 /// than at the title screen with any saved run.
-const SCENE_FLAGS: [&str; 12] = [
+const SCENE_FLAGS: [&str; 14] = [
     "--depth",
     "--warden",
     "--fall",
     "--closet",
+    "--lake",
+    "--shock",
     "--at",
     "--belfry",
     "--talk",
@@ -134,6 +136,13 @@ async fn main() {
         && let (Ok(x), Ok(y)) = (x.parse(), y.parse())
     {
         game.arrive(macroquad::prelude::ivec2(x, y));
+    }
+    // `--lake`: stand by the first lake with an eel, time stopped. `--shock` wades
+    // out and holds the eel half way through charging its shock.
+    let shock_shot = std::env::args().any(|a| a == "--shock");
+    let lake_shot = shock_shot || std::env::args().any(|a| a == "--lake");
+    if lake_shot {
+        game.meet_eel(shock_shot);
     }
     // `--belfry`: climb the bell tower into the belfry.
     if std::env::args().any(|a| a == "--belfry") {
@@ -243,7 +252,7 @@ async fn main() {
                     menu.show(menu::Page::Main);
                 }
                 menu.sounds.push(sounds::Sfx::MenuConfirm);
-            } else if fall.is_none() {
+            } else if fall.is_none() && !lake_shot {
                 settings.hotkeys();
                 game.update(dt, &game::Input::read());
             }
