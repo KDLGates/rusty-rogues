@@ -37,8 +37,10 @@ fn arg_value(flag: &str) -> Option<String> {
 
 /// Flags that set up a particular scene. They start straight in a new run rather
 /// than at the title screen with any saved run.
-const SCENE_FLAGS: [&str; 11] =
-    ["--depth", "--warden", "--fall", "--closet", "--at", "--belfry", "--talk", "--shop", "--menu", "--die", "--flare"];
+const SCENE_FLAGS: [&str; 13] = [
+    "--depth", "--warden", "--fall", "--closet", "--lake", "--shock", "--at", "--belfry", "--talk", "--shop", "--menu",
+    "--die", "--flare",
+];
 
 fn save_screenshot(path: &str) {
     let mut img = get_screen_data();
@@ -118,6 +120,13 @@ async fn main() {
         && let (Ok(x), Ok(y)) = (x.parse(), y.parse())
     {
         game.arrive(macroquad::prelude::ivec2(x, y));
+    }
+    // `--lake`: stand by the first lake with an eel, time stopped. `--shock` wades
+    // out and holds the eel half way through charging its shock.
+    let shock_shot = std::env::args().any(|a| a == "--shock");
+    let lake_shot = shock_shot || std::env::args().any(|a| a == "--lake");
+    if lake_shot {
+        game.meet_eel(shock_shot);
     }
     // `--belfry`: climb the bell tower into the belfry.
     if std::env::args().any(|a| a == "--belfry") {
@@ -227,7 +236,7 @@ async fn main() {
                     menu.show(menu::Page::Main);
                 }
                 menu.sounds.push(sounds::Sfx::MenuConfirm);
-            } else if fall.is_none() && !flare {
+            } else if fall.is_none() && !lake_shot && !flare {
                 settings.hotkeys();
                 game.update(dt, &game::Input::read());
             }

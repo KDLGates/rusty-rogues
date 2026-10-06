@@ -103,6 +103,9 @@ Every prompt below already ends with the right exclusions, so paste it as is.
 | `warden_chain` | 1.5 s |  | A heavy rusted iron chain being whirled overhead in a stone crypt: a rising whoosh with loose links rattling and grinding, ending in a sharp metallic snap as it is cast out. No ringing, no bells, no voice, no music. |
 | `warden_cleave` | 1 s |  | A huge figure heaving a heavy rusted iron chain back and sweeping it low and wide through the air in a stone crypt: a short grinding rattle of links drawn back, then one deep, heavy whoosh. No impact, no ringing, no bells, no voice, no music. |
 | `flare` | 1 s |  | A lantern raised and flared up in a stone crypt: a sudden bright whoosh of flame bursting outward with a sharp crackling hiss, then a quick fading shimmer. No bells, no chimes, no voice, no music. |
+| `death_eel` | 1 s |  | A large eel dying in shallow cave water: a thrashing slap and splash, a wet rasping gurgle, then water lapping still. No voice, no music. |
+| `eel_charge` | 1 s |  | Electricity building under dark water in a stone cave: a low, rising electrical hum with a crackle of tiny sparks and a faint bubbling, growing tense. No voice, no ringing, no bells, no music. |
+| `eel_shock` | 1 s |  | A sudden violent electric discharge through water in a cave: one sharp, loud crackling zap with a hissing, spluttering splash, then silence. No voice, no ringing, no bells, no music. |
 | `player_death` | 3 s |  | A somber, low descending drone with a faint last exhaled breath, fading into silence. Dark and final. No bells, no melody, no words. |
 
 ## Items and progress

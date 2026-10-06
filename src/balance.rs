@@ -122,12 +122,13 @@ fn play(seed: u64, style: Style, policy: Policy) -> Outcome {
                     .filter(|&d| in_reach(&g, p + d) < in_reach(&g, p))
             })
             .flatten();
-        // A chain's path and a cleave's arc redden before they land: once a player
+        // A chain's path, a cleave's arc and an eel's lake redden before they land: once a player
         // would have reacted, step out of them.
         let marked = |at: IVec2| {
             g.actors[1..].iter().any(|a| {
                 (a.chain > 0.0 && a.chain < CHAIN_WINDUP - REACTION && a.chain_path.contains(&at))
                     || (a.cleave > 0.0 && a.cleave < CLEAVE_WINDUP - REACTION && a.cleave_arc.contains(&at))
+                    || (a.shock > 0.0 && a.shock < SHOCK_WINDUP - REACTION && a.shock_area.contains(&at))
             })
         };
         let sidestep = marked(p)
