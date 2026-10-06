@@ -59,6 +59,10 @@ impl When {
 pub enum Goto {
     Node(usize),
     Shop,
+    /// Hask's bounty: what he has posted, taking it up, collecting for it.
+    Bounty,
+    Accept,
+    Collect,
     /// The window for giving gold to Hollowmere's restoration.
     Fund,
     /// What they make of the town now, picked from the restorations done.
@@ -124,6 +128,7 @@ pub const FUND: Choice = choice("I'd like to give to Hollowmere's restoration.",
 pub const REMARK: Choice = choice("How does the town look to you?", Goto::Remark);
 pub const MORE_REMARKS: Choice = choice("Anything else you've noticed?", Goto::Remark);
 const SHOP: Choice = choice("Show me your wares.", Goto::Shop);
+const WORK: Choice = choice("Any work for me, Captain?", Goto::Bounty);
 
 /// In `Map::npc_spots` order.
 pub const ALL: [Townsperson; 6] = [
@@ -308,7 +313,7 @@ pub const ALL: [Townsperson; 6] = [
                     "Off to the abbey, are you? Then listen to an old soldier.",
                     "Lamplighter. You've the look of someone about to do something brave and stupid. Let me help with the stupid part.",
                 ],
-                choices: &[choice("I'm listening.", Goto::Node(0)), choice("Not now, Captain.", Goto::End)],
+                choices: &[choice("I'm listening.", Goto::Node(0)), WORK, choice("Not now, Captain.", Goto::End)],
                 nodes: &[
                     Node {
                         text: "Never fight in the open. Back into a corridor and let them come at you one at a time.",
@@ -326,7 +331,7 @@ pub const ALL: [Townsperson; 6] = [
                     "Still breathing. Good. That's the main thing they don't teach you.",
                     "Back from the dark! How's the sword arm?",
                 ],
-                choices: &[choice("Any more advice?", Goto::Node(0)), BYE],
+                choices: &[choice("Any more advice?", Goto::Node(0)), WORK, BYE],
                 nodes: &[Node {
                     text: "Break their line of sight and most of them lose interest. Rats forget you in a heartbeat. Skeletons take a little longer.",
                     choices: &[],
@@ -338,7 +343,7 @@ pub const ALL: [Townsperson; 6] = [
                     "Depth {deepest}. In my day we'd have given you a medal. Now all I've got is advice.",
                     "They say you've gone deeper than the old watch ever dared. Proud of you, lamplighter.",
                 ],
-                choices: &[choice("Let's hear the advice.", Goto::Node(0)), BYE],
+                choices: &[choice("Let's hear the advice.", Goto::Node(0)), WORK, BYE],
                 nodes: &[Node {
                     text: "Down there every one of them hits harder than the last. Steel and mail aren't vanity at that depth. They're your funeral savings.",
                     choices: &[],
@@ -350,7 +355,7 @@ pub const ALL: [Townsperson; 6] = [
                     "The Warden's done for? Then the watch salutes you. Both of us.",
                     "Laid the Warden to rest, did you? Knew you had it in you. Mostly.",
                 ],
-                choices: &[],
+                choices: &[WORK, BYE],
                 nodes: &[],
             },
             Topic {
@@ -359,7 +364,7 @@ pub const ALL: [Townsperson; 6] = [
                     "Heard that bell from the road. Haven't stood to attention that fast in twenty years.",
                     "That's the sound of a town that isn't finished yet. Well done, lamplighter.",
                 ],
-                choices: &[choice("Thanks, Captain.", Goto::End)],
+                choices: &[WORK, choice("Thanks, Captain.", Goto::End)],
                 nodes: &[],
             },
         ],

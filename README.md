@@ -13,6 +13,9 @@ A small real-time roguelike prototype built on [macroquad](https://macroquad.rs)
   in the abbey's nave. Furniture is made of voxels and stops you walking through it. The ruined abbey's stair leads
   down. On every dungeon level a ladder climbs to the level above, and a rope beside it
   climbs straight back to town.
+- **Hask's bounties**: ask Captain Hask for work and he posts one job for the next trip down:
+  clear the pack out of a closet you left on a level you've been to, or reach a new depth and
+  come back without drinking a potion. He pays in gold when you're back and have told him.
 - **Relight Hollowmere**: the town starts in ruin, and Brother Edric keeps a fund for mending it.
   Give gold, a little at a time, to relight the lanterns along the north road, mend the well's winch,
   rehang the abbey's banners and repair the bell tower's stair; each shows in the town as soon as
@@ -178,6 +181,7 @@ and update it when the canon changes.
 | --- | --- |
 | `src/game.rs` | Game state, real-time simulation, combat, monster AI, town, shop logic |
 | `src/map.rs` | Tiles, the town layout, and the two dungeon generators |
+| `src/bounty.rs` | Captain Hask's bounties: the tasks, their rewards and his words |
 | `src/townsfolk.rs` | Townsfolk, progress-keyed dialogue topics, shop stock |
 | `src/lore.rs` | How to Play text, control legend, level signs, Edric's bestiary entries and the torn pages |
 | `src/talk.rs` | Dialogue and shop windows |
