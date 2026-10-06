@@ -13,6 +13,12 @@ A small real-time roguelike prototype built on [macroquad](https://macroquad.rs)
   in the abbey's nave. Furniture is made of voxels and stops you walking through it. The ruined abbey's stair leads
   down. On every dungeon level a ladder climbs to the level above, and a rope beside it
   climbs straight back to town.
+- **Relight Hollowmere**: the town starts in ruin, and Brother Edric keeps a fund for mending it.
+  Give gold, a little at a time, to relight the lanterns along the north road, mend the well's winch,
+  rehang the abbey's banners and repair the bell tower's stair; each shows in the town as soon as
+  it is paid for. What is given is kept in the profile, so it outlives the run: dying costs the gold
+  you carry, never what Hollowmere has been given. Restorations unlock variety (new finds for
+  later runs and new things for the villagers to say), never power.
 - **Generated levels**: rooms-and-corridors crypts down to depth 5 (corridors join or cross
   rather than run side by side, and rooms are furnished by theme: grave slabs, shrines,
   cobwebs, skull shelves), then cellular-automata caves below. Now and then a pack lies in
@@ -112,7 +118,7 @@ hall), `--fall <secs>` (lay the Warden to rest and hold the frame that many seco
 add `--take` to then pick up the clapper), `--closet` (stand in the mouth of the first monster closet below), `--page` (stand near the first torn page lying in a shrine), `--lake` (stand by the first lake with an eel; add `--shock` to wade in and hold the eel half way through a charge), `--at <x>,<y>` (stand
 on that tile), `--belfry` (climb the bell tower), `--menu <title|resume|class|daily|vows|history|feats|journal|main|records|pages|help|controls|options|dev>` (`title` as at launch, `resume` with the
 run suspended beneath it, `class` for the class screen, `daily` for its daily-descent version; `vows` shows once the
-profile has rung the bell), `--die` (end the run where it stands), `--talk <n>` and `--shop`.
+profile has rung the bell), `--die` (end the run where it stands), `--talk <n>`, `--shop` and `--fund` (Edric's window for giving to the restoration; `--restored <names|all>`, with `lanterns`, `winch`, `banners`, `stair`, shows the town restored that far, for screenshots).
 These scene flags, and `--screenshot`, start straight in a new run instead of at the title screen
 and leave any saved run alone.
 
