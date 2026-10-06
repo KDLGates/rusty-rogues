@@ -1,9 +1,10 @@
 //! Drawing: world (terrain, items, actors, effects) and the HUD.
 
 use crate::game::{
-    CHAIN_WINDUP, CLEAVE_WINDUP, FALL_DROP, FALL_END, FALL_TOPPLE, Fall, Game, ItemKind, Kind, Npc, SIGN_BODY,
-    SIGN_BODY_LINE, SIGN_TITLE, SIGN_TITLE_LINE, TEXT_LIFE, Walker, stride_frame,
+    CHAIN_WINDUP, CLEAVE_WINDUP, FALL_DROP, FALL_END, FALL_TOPPLE, Fall, Game, ItemKind, Kind, Npc, SHOCK_WINDUP,
+    SIGN_BODY, SIGN_BODY_LINE, SIGN_TITLE, SIGN_TITLE_LINE, TEXT_LIFE, Walker, stride_frame,
 };
+use crate::gamepad;
 use crate::lore;
 use crate::map::{self, Decor, Map, Theme, Tile};
 use crate::menu::{self, Settings};
@@ -191,6 +192,7 @@ pub fn draw(g: &Game, tiles: &Tileset, settings: &Settings, post: &mut Post, tit
     draw_townsfolk(g, tiles, &view);
     draw_chains(g, &view);
     draw_cleaves(g, &view);
+    draw_shocks(g, &view);
     if let Some(f) = &g.fall {
         draw_fall(g, f, tiles, &view);
     }
@@ -217,6 +219,7 @@ pub fn draw(g: &Game, tiles: &Tileset, settings: &Settings, post: &mut Post, tit
     draw_hud(g, tiles, titled);
     draw_boss_bar(g);
     draw_banner(g, tiles);
+    draw_toast(g);
     if settings.minimap {
         draw_minimap(g);
     }
@@ -254,6 +257,9 @@ fn tile_sprites(g: &Game, map: &Map, p: IVec2) -> (usize, Option<usize>) {
     let floor = if map.theme.is_cave() { ts::FLOOR_DIRT + v } else { ts::FLOOR_STONE + v };
     match map.tile(p) {
         Tile::Tree => (ts::GRASS + v % 2, Some(ts::TREE)),
+        // Dungeon doors are hung in stone doorways, with flagstones under them.
+        Tile::Door if map.theme != Theme::Town => (floor, Some(ts::DOOR)),
+        Tile::OpenDoor if map.theme != Theme::Town => (floor, Some(ts::OPEN_DOOR)),
         Tile::Door => (ts::WOOD, Some(ts::DOOR)),
         Tile::OpenDoor => (ts::WOOD, Some(ts::OPEN_DOOR)),
         Tile::StairsUp | Tile::TowerLadder => (floor, Some(ts::STAIRS_UP)),
@@ -331,15 +337,17 @@ fn draw_terrain(g: &Game, tiles: &Tileset, v: &View, pal: &Palette) {
         let s = v.at(p.as_vec2());
         let (base, overlay) = tile_sprites(g, map, p);
         tiles.draw(base, s.x, s.y, v.zoom, cast(tint, material(map.tiles[i])(pal)), false);
+        // Trees, ladders and ropes stand up off the ground; see `draw_trees` and `draw_props`.
+        let stands = matches!(map.tiles[i], Tile::Tree | Tile::StairsUp | Tile::TowerLadder | Tile::Rope);
         if let Some(top) = overlay
-            && map.tiles[i] != Tile::Tree
+            && !stands
         {
             tiles.draw(top, s.x, s.y, v.zoom, tint, false);
         }
         if map.tiles[i] == Tile::Wall {
             draw_wall_edges(g, p, s, v, tint, pal);
-            if g.depth == 0 && !g.in_belfry() && p == map.shop_sign {
-                tiles.draw(ts::SHOP_SIGN, s.x, s.y, v.zoom, tint, false);
+            if g.depth == 0 && !g.in_belfry() {
+                draw_town_sign(map, p, s, v.zoom, tint, tiles);
             }
             let face = matches!(base, ts::WALL_FACE_BRICK | ts::WALL_FACE_ROCK);
             match map.decor[i] {
@@ -350,7 +358,7 @@ fn draw_terrain(g: &Game, tiles: &Tileset, v: &View, pal: &Palette) {
         } else {
             let floor = map.tiles[i] == Tile::Floor;
             // Rugs lie flat, so wall shadows fall across them.
-            if floor && map.decor[i] == Decor::Rug {
+            if matches!(map.tiles[i], Tile::Floor | Tile::Wood) && map.decor[i] == Decor::Rug {
                 tiles.draw(ts::RUG, s.x, s.y, v.zoom, tint, false);
             }
             draw_wall_shade(map, p, s, v);
@@ -359,6 +367,18 @@ fn draw_terrain(g: &Game, tiles: &Tileset, v: &View, pal: &Palette) {
             }
         }
     }
+}
+
+/// The shop's or the tavern's sign, if `p` is the wall it hangs from.
+fn draw_town_sign(town: &Map, p: IVec2, s: Vec2, zoom: f32, tint: Color, tiles: &Tileset) {
+    let sign = if p == town.shop_sign {
+        ts::SHOP_SIGN
+    } else if p == town.tavern_sign {
+        ts::TAVERN_SIGN
+    } else {
+        return;
+    };
+    tiles.draw(sign, s.x, s.y, zoom, tint, false);
 }
 
 /// How much smaller the town looks from up in the belfry. It is that much
@@ -409,9 +429,7 @@ fn draw_town_below(g: &Game, town: &Map, npcs: &[Npc], walkers: &[Walker], tiles
                 tiles.draw(top, s.x, s.y, v.zoom, moon, false);
             }
             if town.tile(p) == Tile::Wall {
-                if p == town.shop_sign {
-                    tiles.draw(ts::SHOP_SIGN, s.x, s.y, v.zoom, moon, false);
-                }
+                draw_town_sign(town, p, s, v.zoom, moon, tiles);
             } else if (1..town.w - 1).contains(&x) && (1..town.h - 1).contains(&y) {
                 // (Beyond the map edge is forest, not wall, so cast no shade there.)
                 draw_wall_shade(town, p, s, &v);
@@ -537,11 +555,16 @@ struct Placed {
     flip: bool,
 }
 
-/// What stands on the floor at `p`: a room's furnishings (see `map::Decor`),
-/// otherwise scattered bones in the crypts, heaped in the ossuary.
+/// What stands on the floor at `p`: the ladder up and the rope to town, a
+/// room's furnishings (see `map::Decor`), otherwise scattered bones in the
+/// crypts, heaped in the ossuary.
 fn prop_at(g: &Game, p: IVec2) -> Option<Placed> {
-    if g.map.tile(p) != Tile::Floor {
-        return None;
+    let hanging = |prop| Some(Placed { prop, offset: Vec2::ZERO, flip: false });
+    match g.map.tile(p) {
+        Tile::StairsUp | Tile::TowerLadder => return hanging(Prop::Ladder),
+        Tile::Rope => return hanging(Prop::Rope),
+        Tile::Floor | Tile::Wood => {}
+        _ => return None,
     }
     let h = hash(p, 0x0DD5);
     let loose = vec2(nudge(h, 8), nudge(h, 11)) / voxel::SIDE as f32;
@@ -551,6 +574,16 @@ fn prop_at(g: &Game, p: IVec2) -> Option<Placed> {
         Decor::Slab => return Some(Placed { prop: Prop::Slab, offset: Vec2::ZERO, flip: false }),
         Decor::Rubble => (Prop::Rubble, loose),
         Decor::Mushrooms => (Prop::Mushrooms, loose),
+        Decor::Table => (Prop::Table, Vec2::ZERO),
+        Decor::Stool => (Prop::Stool, loose),
+        Decor::Bed => (Prop::Bed, Vec2::ZERO),
+        Decor::Barrel => (Prop::Barrel, Vec2::ZERO),
+        Decor::Crate => (Prop::Crate, Vec2::ZERO),
+        Decor::Hearth => (Prop::Hearth, Vec2::ZERO),
+        Decor::Counter => (Prop::Counter, Vec2::ZERO),
+        Decor::Rack => (Prop::Rack, Vec2::ZERO),
+        Decor::Pew => (Prop::Pew, Vec2::ZERO),
+        Decor::Altar => (Prop::Altar, Vec2::ZERO),
         Decor::None => {
             let odds = match g.map.theme {
                 Theme::Crypt => 40,
@@ -576,7 +609,7 @@ fn prop_at(g: &Game, p: IVec2) -> Option<Placed> {
 /// flickering a little.
 fn prop_tint(g: &Game, p: IVec2, prop: Prop, pal: &Palette) -> Color {
     let tint = tile_tint(g, p, pal);
-    if prop != Prop::Candles {
+    if !matches!(prop, Prop::Candles | Prop::Hearth) {
         return tint;
     }
     let f = 0.85 + 0.15 * (g.time * 9.0 + (hash(p, 0x0DD5) % 31) as f32).sin();
@@ -819,8 +852,38 @@ fn draw_items(g: &Game, tiles: &Tileset, v: &View) {
                 draw_clapper_gleam(g, s, phase, v);
                 ts::CLAPPER
             }
+            ItemKind::Page => {
+                draw_page(s, torch(light(g, it.pos.as_vec2())), phase, v);
+                continue;
+            }
         };
         tiles.draw(sprite, s.x, s.y, v.zoom, torch(light(g, it.pos.as_vec2())), false);
+    }
+}
+
+/// A torn page lying on the floor: a slanted scrap of parchment with a few lines
+/// of ink and a notched corner, and a faint warm gleam so it isn't missed.
+fn draw_page(s: Vec2, tint: Color, phase: f32, v: &View) {
+    let c = s + v.tpx * 0.5;
+    let pulse = 0.5 + 0.5 * (phase * 0.8).sin();
+    draw_circle(c.x, c.y, v.tpx * 0.42, Color::new(1.0, 0.85, 0.5, 0.05 + 0.03 * pulse));
+    let (w, h) = (v.tpx * 0.44, v.tpx * 0.56);
+    let tilt = -0.28;
+    let tinted = |r: f32, g: f32, b: f32| Color::new(r * tint.r, g * tint.g, b * tint.b, 1.0);
+    let sheet = |x: f32, y: f32, w: f32, h: f32, color: Color| {
+        let params = DrawRectangleParams { offset: vec2(0.5, 0.5), rotation: tilt, color };
+        draw_rectangle_ex(c.x + x, c.y + y, w, h, params);
+    };
+    sheet(v.zoom * 0.5, v.zoom * 0.5, w, h, Color::new(0.0, 0.0, 0.0, 0.3));
+    sheet(0.0, 0.0, w, h, tinted(0.86, 0.78, 0.58));
+    // Ink, in lines that run to a ragged end.
+    let ink = tinted(0.3, 0.22, 0.16);
+    let line = (v.zoom * 0.7).max(1.0);
+    for (i, frac) in [0.8, 0.6, 0.7, 0.4].iter().enumerate() {
+        let y = -h * 0.3 + i as f32 * h * 0.2;
+        // The lines sit on the sheet's slant, so shift them along it.
+        let (dx, dy) = (-w * 0.5 * (1.0 - frac) * tilt.cos(), -w * 0.5 * (1.0 - frac) * tilt.sin());
+        sheet(dx - y * tilt.sin(), dy + y * tilt.cos(), w * 0.7 * frac, line, ink);
     }
 }
 
@@ -1040,6 +1103,10 @@ fn draw_actors(g: &Game, tiles: &Tileset, v: &View) {
             continue;
         }
         // A winding-up monster draws back from its target and glows hotter until it strikes.
+        if a.submerged {
+            draw_ripples(g, a.draw, v);
+            continue;
+        }
         let (windup, aim) = windup_of(a);
         let at = a.draw + a.bump - aim * 0.2 * windup;
         let s = v.at(at);
@@ -1051,9 +1118,16 @@ fn draw_actors(g: &Game, tiles: &Tileset, v: &View) {
             stride_frame(a.stride, a.draw, a.pos)
         };
         let sprite = pose(a.kind.stats().sprite, frame);
-        draw_shadow(g, tiles, sprite, at, a.flip, i == 0, v);
+        if a.kind != Kind::Eel {
+            draw_shadow(g, tiles, sprite, at, a.flip, i == 0, v);
+        }
         let tint = if a.flash > 0.0 {
             Color::new(1.0, 0.25, 0.25, 1.0)
+        } else if a.shock > 0.0 {
+            // Charging: it crackles brighter and flickers faster until it lets go.
+            let t = 1.0 - a.shock / SHOCK_WINDUP;
+            let flicker = 0.5 + 0.5 * (g.time * (20.0 + 30.0 * t)).sin();
+            Color::new(0.6 + 0.4 * flicker * t, 0.9 + 0.1 * flicker, 1.0, 1.0)
         } else if windup > 0.0 {
             Color::new(1.0, 1.0 - 0.3 * windup, 0.55 - 0.4 * windup, 1.0)
         } else if i == 0 && g.dead {
@@ -1103,7 +1177,7 @@ fn windup_of(a: &crate::game::Actor) -> (f32, Vec2) {
 /// Health bars over wounded monsters (the Warden's is the boss bar).
 fn draw_health_bars(g: &Game, v: &View) {
     for a in g.actors.iter().skip(1) {
-        if !g.map.is_visible(a.pos) || a.kind == Kind::Warden || a.hp >= a.max_hp {
+        if !g.map.is_visible(a.pos) || a.kind == Kind::Warden || a.submerged || a.hp >= a.max_hp {
             continue;
         }
         let (windup, aim) = windup_of(a);
@@ -1162,6 +1236,42 @@ fn draw_cleaves(g: &Game, v: &View) {
             let r = v.tpx * (0.95 + 0.04 * n as f32);
             let at = centre + vec2(angle.cos(), angle.sin()) * r;
             draw_rectangle(at.x, at.y, v.zoom * 1.5, v.zoom * 1.5, Color::new(0.62, 0.6, 0.58, 1.0));
+        }
+    }
+}
+
+/// Rings spreading on the water where a submerged eel swims: all that shows of it.
+fn draw_ripples(g: &Game, at: Vec2, v: &View) {
+    let s = v.at(at) + vec2(v.tpx * 0.5, v.tpx * 0.6);
+    for k in 0..2 {
+        let phase = (g.time * 0.9 + k as f32 * 0.5).fract();
+        let r = v.tpx * (0.12 + 0.3 * phase);
+        draw_ellipse_lines(s.x, s.y, r, r * 0.4, 0.0, v.zoom * 0.6, Color::new(0.75, 0.9, 1.0, 0.35 * (1.0 - phase)));
+    }
+}
+
+/// The water an eel is charging to shock, lit tile by tile with crackling arcs,
+/// flickering faster and brighter until the shock lets go.
+fn draw_shocks(g: &Game, v: &View) {
+    for a in g.actors.iter().filter(|a| a.shock > 0.0 && g.map.is_visible(a.pos)) {
+        let t = 1.0 - a.shock / SHOCK_WINDUP;
+        let pulse = 0.5 + 0.5 * (g.time * (14.0 + 26.0 * t)).sin();
+        for p in &a.shock_area {
+            let s = v.at(p.as_vec2());
+            let inset = v.tpx * 0.04;
+            let c = Color::new(0.45 + 0.4 * pulse, 0.85, 1.0, 0.18 + 0.3 * t + 0.15 * pulse);
+            draw_rectangle(s.x + inset, s.y + inset, v.tpx - inset * 2.0, v.tpx - inset * 2.0, c);
+            // A short jagged arc in the tile, which jumps about every few frames.
+            let h = hash(*p, (g.time * 12.0) as u32);
+            if !h.is_multiple_of(3) {
+                continue;
+            }
+            let from = s + vec2(nudge(h, 4), nudge(h, 6)) * v.tpx * 0.4 + vec2(v.tpx * 0.5, v.tpx * 0.5);
+            let mid = from + vec2(nudge(h, 8), nudge(h, 10)) * v.tpx * 0.5;
+            let to = mid + vec2(nudge(h, 12), nudge(h, 14)) * v.tpx * 0.5;
+            let arc = Color::new(0.85, 1.0, 1.0, 0.5 + 0.4 * t);
+            draw_line(from.x, from.y, mid.x, mid.y, v.zoom * 0.7, arc);
+            draw_line(mid.x, mid.y, to.x, to.y, v.zoom * 0.7, arc);
         }
     }
 }
@@ -1334,9 +1444,15 @@ fn draw_hud(g: &Game, tiles: &Tileset, titled: bool) {
         return;
     }
     let help = if g.depth == 0 {
-        "WASD/Arrows: move   Walk into people: talk   Space: use stairs   Esc: menu & help"
+        gamepad::hint(
+            "WASD/Arrows: move   Walk into people: talk   Space: use stairs   Esc: menu & help",
+            "Stick: move   Walk into people: talk   A: use stairs   Start: menu & help",
+        )
     } else {
-        "WASD/Arrows: move & attack   Q: potion   Space: stairs / climb   Esc: menu & help"
+        gamepad::hint(
+            "WASD/Arrows: move & attack   Q: potion   Space: stairs / climb   Esc: menu & help",
+            "Stick: move & attack   X: potion   A: stairs / climb   Start: menu & help",
+        )
     };
     let dim = measure_text(help, None, 16, 1.0);
     draw_text(help, screen_width() - dim.width - 12.0, h - 10.0, 16.0, Color::new(1.0, 1.0, 1.0, 0.4));
@@ -1391,6 +1507,47 @@ fn draw_banner(g: &Game, tiles: &Tileset) {
     }
 }
 
+/// How long a hint or feat stays up, in seconds, including its fades.
+const TOAST_SECS: f32 = 6.0;
+
+/// A hint or a feat just earned, on a dark pill at the top of the screen between
+/// the stats panel and the minimap.
+fn draw_toast(g: &Game) {
+    let Some(toast) = &g.toast else { return };
+    let t = g.time - toast.at;
+    let fade = (t / 0.3).min((TOAST_SECS - t) / 1.0).clamp(0.0, 1.0);
+    if fade <= 0.0 {
+        return;
+    }
+    let w = screen_width();
+    let size = 20.0;
+    let max_w = (w - 2.0 * 330.0).clamp(280.0, 640.0);
+    let lines = crate::menu::wrap(&toast.text, max_w, size);
+    let title_h = if toast.title.is_some() { 22.0 } else { 0.0 };
+    let (pad, line_h) = (12.0, size * 1.3);
+    let width = lines.iter().map(|l| measure_text(l, None, size as u16, 1.0).width).fold(0.0, f32::max);
+    let width = width.max(toast.title.map_or(0.0, |t| measure_text(t, None, 16, 1.0).width));
+    let height = title_h + lines.len() as f32 * line_h + pad * 2.0 - 4.0;
+    let (x, y) = (((w - width) * 0.5 - pad).round(), 14.0);
+    draw_rectangle(x, y, width + pad * 2.0, height, Color::new(0.04, 0.03, 0.06, 0.82 * fade));
+    let gold = Color::new(0.93, 0.76, 0.45, fade);
+    draw_rectangle_lines(x, y, width + pad * 2.0, height, 1.0, Color::new(0.93, 0.76, 0.45, 0.4 * fade));
+    let mut base = y + pad;
+    if let Some(title) = toast.title {
+        let tw = measure_text(title, None, 16, 1.0).width;
+        base += 14.0;
+        shadow_text(title, ((w - tw) * 0.5).round(), base.round(), 16.0, gold);
+        base += 8.0;
+    }
+    let color =
+        if toast.title.is_some() { Color::new(1.0, 0.95, 0.85, fade) } else { Color::new(0.85, 0.9, 0.95, fade) };
+    for line in &lines {
+        let tw = measure_text(line, None, size as u16, 1.0).width;
+        base += line_h;
+        shadow_text(line, ((w - tw) * 0.5).round(), (base - 6.0).round(), size, color);
+    }
+}
+
 /// A health bar across the top of the screen once the Warden is roused.
 fn draw_boss_bar(g: &Game) {
     let Some(w) = g.actors.iter().find(|a| a.alive && a.kind == Kind::Warden && a.alert) else { return };
@@ -1439,7 +1596,7 @@ fn draw_minimap(g: &Game) {
         draw_rectangle(x - 1.0, y - 1.0, cell + 2.0, cell + 2.0, Color::from_rgba(120, 220, 230, 255));
     }
     for (i, a) in g.actors.iter().enumerate() {
-        if i == 0 || map.is_visible(a.pos) {
+        if i == 0 || (map.is_visible(a.pos) && !a.submerged) {
             let c = if i == 0 { WHITE } else { RED };
             let x = ox + a.pos.x as f32 * cell;
             let y = oy + a.pos.y as f32 * cell;
