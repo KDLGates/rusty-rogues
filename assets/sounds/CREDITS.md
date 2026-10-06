@@ -57,3 +57,5 @@ the one in `resources/audio.md` unchanged.
 | `death_eel.mp3` | ElevenLabs Sound Effects API | free plan | 2026-10-05 | see audio.md | |
 | `eel_charge.mp3` | ElevenLabs Sound Effects API | free plan | 2026-10-05 | see audio.md | |
 | `eel_shock.mp3` | ElevenLabs Sound Effects API | free plan | 2026-10-05 | see audio.md | |
+| `door_open.mp3` | ElevenLabs Sound Effects API | free plan | 2026-10-05 | see audio.md | |
+| `door_close.mp3` | ElevenLabs Sound Effects API | free plan | 2026-10-05 | see audio.md | |

@@ -3,6 +3,7 @@
 //! Movement is grid-based but not turn-based: every actor has a cooldown that
 //! ticks down in real time, and acts (moves or attacks) whenever it reaches zero.
 
+use crate::class::{self, Class};
 use crate::fov;
 use crate::lore;
 use crate::map::{self, DIRS8, Map, Theme, Tile};
@@ -11,20 +12,17 @@ use crate::sounds::{Ambience, Sfx};
 use crate::tileset as ts;
 use crate::townsfolk::{self, Choice, Goto, Milestone, Passerby, Progress, Slot, Townsperson};
 use macroquad::prelude::*;
-use std::collections::{HashMap, VecDeque};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 
 pub const FOV_RADIUS: i32 = 9;
 /// Sight radius in town, which is lit by lanterns and windows.
 const TOWN_LIGHT: i32 = 18;
-const STARTING_GOLD: i32 = 35;
 pub const TEXT_LIFE: f32 = 0.9;
 const MAX_MESSAGES: usize = 6;
 const WATER_SLOWDOWN: f32 = 1.8;
 /// Each level costs this much XP times the current level.
 const XP_PER_LEVEL: i32 = 16;
-/// What a level-up adds: max health, and both ends of the attack roll.
-const LEVEL_HP: i32 = 12;
-const LEVEL_ATK: i32 = 2;
 /// Sparks in the ring that bursts from the player on a level-up.
 const LEVEL_UP_SPARKS: usize = 16;
 /// Townsfolk hold still while the player is within this many tiles.
@@ -53,6 +51,20 @@ const POTION_RATE: f32 = 0.35;
 const POTION_DROP: f32 = 0.12;
 /// A slain monster drops gold on a roll from `POTION_DROP` up to this.
 const GOLD_DROP: f32 = 0.5;
+/// Seconds anyone spends heaving a shut door open before they can move on.
+pub const DOOR_TIME: f32 = 0.45;
+/// Seconds after a patroller opens a door until it pulls it shut behind it.
+const DOOR_CLOSE_DELAY: f32 = 2.4;
+/// Share of the monsters that roam (those not keeping watch at the stair) who
+/// walk a patrol round rather than wandering: about one monster in five overall.
+const PATROL_SHARE: f32 = 0.25;
+/// Patrollers stroll: their steps take this much longer than a chase's.
+const PATROL_PACE: f32 = 1.5;
+/// Seconds a patroller stands at each stop on its round.
+const PATROL_PAUSE: (f32, f32) = (1.0, 3.0);
+/// Extra seconds a patroller spends hunting after finding a door left open, on
+/// top of the usual few before an alert monster gives up the trail.
+const DOOR_SUSPICION: f32 = 8.0;
 /// The last crypt level, where the Warden stands over the stair down to the caverns.
 pub const WARDEN_DEPTH: i32 = map::LAST_CRYPT;
 /// The Warden's chain: seconds it swings the chain overhead before casting it,
@@ -142,7 +154,7 @@ const SIGN_KEEP_OUT: [Rect; 4] = [
     view_rect(688.0, 768.0, 592.0, 32.0), // Controls hint, bottom right.
 ];
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub enum Kind {
     Player,
     Rat,
@@ -254,6 +266,7 @@ impl Kind {
     }
 }
 
+#[derive(Serialize, Deserialize)]
 pub struct Actor {
     pub kind: Kind,
     /// Logical tile position.
@@ -271,6 +284,11 @@ pub struct Actor {
     /// An eel that has not yet broken the surface: unseen and unattackable as it
     /// patrols its lake, until the player comes close.
     pub submerged: bool,
+    /// Walks a round of the level's halls instead of wandering, opening doors
+    /// and shutting them behind it, and grows wary at doors left open.
+    pub patrol: bool,
+    /// A patroller's way to the next stop on its round, next step first.
+    route: Vec<IVec2>,
     /// Seconds since an alert monster last saw the player.
     lost: f32,
     /// Remaining time of the red hit flash.
@@ -328,6 +346,8 @@ impl Actor {
             alert: false,
             lurking: false,
             submerged: kind == Kind::Eel,
+            patrol: false,
+            route: Vec::new(),
             lost: 0.0,
             flash: 0.0,
             bump: Vec2::ZERO,
@@ -350,7 +370,7 @@ impl Actor {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ItemKind {
     Potion,
     Gold(i32),
@@ -358,12 +378,14 @@ pub enum ItemKind {
     Clapper,
 }
 
+#[derive(Serialize, Deserialize)]
 pub struct Item {
     pub kind: ItemKind,
     pub pos: IVec2,
 }
 
 /// The Warden's last moments, played out where it fell (drawn by `render.rs`).
+#[derive(Serialize, Deserialize)]
 pub struct Fall {
     pub pos: IVec2,
     pub draw: Vec2,
@@ -421,6 +443,7 @@ pub fn stride_frame(stride: f32, draw: Vec2, pos: IVec2) -> Option<usize> {
 }
 
 /// A resident of Hollowmere, walking about the town.
+#[derive(Serialize, Deserialize)]
 pub struct Npc {
     /// Index into `townsfolk::ALL`.
     pub who: usize,
@@ -439,6 +462,7 @@ impl Npc {
 }
 
 /// Someone (or some sheep) going about their business in town.
+#[derive(Serialize, Deserialize)]
 pub struct Walker {
     /// Index into `townsfolk::PASSERSBY`.
     pub what: usize,
@@ -462,6 +486,7 @@ impl Walker {
 }
 
 /// The town as it was left while the player is up in the belfry.
+#[derive(Serialize, Deserialize)]
 struct GroundFloor {
     map: Map,
     npcs: Vec<Npc>,
@@ -560,6 +585,7 @@ pub enum Stock {
 }
 
 /// Text painted into the darkness near the start of a level, anchored to the map.
+#[derive(Serialize, Deserialize)]
 pub struct Sign {
     /// Top-left tile and size of the block of void the text is centered in.
     pub min: IVec2,
@@ -636,6 +662,7 @@ impl Input {
 }
 
 /// A dungeon level the player has left, kept as it was for their return.
+#[derive(Serialize, Deserialize)]
 struct Level {
     map: Map,
     /// Its monsters (never the player).
@@ -654,12 +681,17 @@ pub enum Arrival {
     Rope,
 }
 
+#[derive(Serialize, Deserialize)]
 pub struct Message {
     pub text: String,
+    #[serde(with = "crate::save::color")]
     pub color: Color,
     pub age: f32,
 }
 
+/// Everything about a run that a save keeps. Fields marked `skip` are fleeting
+/// (effects, sounds, an open conversation) and start empty when a run is loaded.
+#[derive(Serialize, Deserialize)]
 pub struct Game {
     rng: Rng,
     pub map: Map,
@@ -667,11 +699,15 @@ pub struct Game {
     /// Index 0 is always the player.
     pub actors: Vec<Actor>,
     pub items: Vec<Item>,
+    #[serde(skip)]
     pub texts: Vec<FloatText>,
+    #[serde(skip)]
     pub particles: Vec<Particle>,
     pub messages: Vec<Message>,
     /// Distance-to-player field that monsters descend to chase the player.
+    #[serde(skip)]
     flow: Vec<i32>,
+    #[serde(skip, default = "no_flow")]
     flow_origin: IVec2,
     pub level: i32,
     pub xp: i32,
@@ -696,19 +732,26 @@ pub struct Game {
     /// Drives the townsfolk's wandering, apart from `rng` so that town life
     /// doesn't change how the dungeon generates.
     folk_rng: Rng,
+    #[serde(skip)]
     pub talk: Option<Talk>,
     /// Sounds requested this frame, with a gain (0 to 1). The game never plays
     /// audio itself; the main loop drains this into the audio player.
+    #[serde(skip)]
     pub sounds: Vec<(Sfx, f32)>,
     /// Ignore movement until the keys are released after a conversation, so
     /// a held direction doesn't immediately re-open it.
+    #[serde(skip)]
     hold_after_talk: bool,
     /// Footfalls keep time with the walk rather than with tiles, so diagonal
     /// steps (which take sqrt(2) as long) sound as brisk as straight ones. While
     /// walking, `stride` holds the footfall sound and the time between footfalls,
     /// and `footfall` counts down to the next one.
+    #[serde(skip)]
     stride: Option<(Sfx, f32)>,
+    #[serde(skip)]
     footfall: f32,
+    /// Key of the class being played (see `class::ALL`).
+    class: String,
     /// Equipped gear tiers (0 = starting kit).
     pub weapon: u8,
     pub armor: u8,
@@ -724,20 +767,38 @@ pub struct Game {
     /// The Warden falling, from the killing blow until it is gone.
     pub fall: Option<Fall>,
     /// The last story banner put up.
+    #[serde(skip)]
     pub banner: Option<Banner>,
     /// The town is regenerated from this seed on every visit so it stays the same.
     town_seed: u64,
     /// Dungeon levels visited this run, by depth, as they were left. Each is
     /// generated once and kept, so returning finds it as it was.
-    levels: HashMap<i32, Level>,
+    levels: BTreeMap<i32, Level>,
+    /// Set on arriving somewhere new (another level, the belfry): a good moment to
+    /// save. The main loop clears it.
+    #[serde(skip)]
+    pub checkpoint: bool,
+}
+
+/// `Game::flow_origin` before any flow field has been worked out.
+fn no_flow() -> IVec2 {
+    ivec2(-1, -1)
 }
 
 impl Game {
     pub fn new(seed: u64) -> Self {
+        Self::with_class(seed, class::DEFAULT)
+    }
+
+    /// A new run, as `class` with its starting template.
+    pub fn with_class(seed: u64, class: &Class) -> Self {
         let mut rng = Rng::new(seed);
         let town_seed = rng.next_u64();
         let map = map::generate(0, &mut Rng::new(town_seed));
-        let player = Actor::new(Kind::Player, map.start, 1);
+        let mut player = Actor::new(Kind::Player, map.start, 1);
+        player.hp = class.start.hp;
+        player.max_hp = class.start.hp;
+        player.atk = class.start.atk;
         let camera = map.start.as_vec2();
         let sign = Sign::place(&map, map.start, lore::level_sign(0, map.theme.name()));
         let mut game = Self {
@@ -750,11 +811,11 @@ impl Game {
             particles: Vec::new(),
             messages: Vec::new(),
             flow: Vec::new(),
-            flow_origin: ivec2(-1, -1),
+            flow_origin: no_flow(),
             level: 1,
             xp: 0,
-            gold: STARTING_GOLD,
-            potions: 1,
+            gold: class.start.gold,
+            potions: class.start.potions,
             drinking: 0.0,
             kills: 0,
             dead: false,
@@ -772,8 +833,9 @@ impl Game {
             hold_after_talk: false,
             stride: None,
             footfall: 0.0,
-            weapon: 0,
-            armor: 0,
+            class: class.id.to_string(),
+            weapon: class.start.weapon,
+            armor: class.start.armor,
             deepest: 0,
             town_visits: 0,
             milestones: Vec::new(),
@@ -782,7 +844,8 @@ impl Game {
             fall: None,
             banner: None,
             town_seed,
-            levels: HashMap::new(),
+            levels: BTreeMap::new(),
+            checkpoint: false,
         };
         game.enter_level(0, Arrival::Ladder);
         game.log("Welcome to Hollowmere. The abbey stair to the north leads down.", GOLD);
@@ -791,6 +854,22 @@ impl Game {
 
     pub fn player(&self) -> &Actor {
         &self.actors[0]
+    }
+
+    /// Whether a loaded run is whole: the player first among the actors, standing on
+    /// the map, and every map's layers the right size. A save that isn't is refused.
+    pub fn is_consistent(&self) -> bool {
+        let whole = |m: &Map| {
+            let n = (m.w.max(0) * m.h.max(0)) as usize;
+            n > 0 && [m.tiles.len(), m.variant.len(), m.explored.len(), m.visible.len(), m.decor.len()] == [n; 5]
+        };
+        let player = self.actors.first().is_some_and(|p| p.kind == Kind::Player);
+        player
+            && self.actors[1..].iter().all(|a| a.kind != Kind::Player)
+            && whole(&self.map)
+            && self.map.in_bounds(self.player().pos)
+            && self.levels.values().all(|l| whole(&l.map))
+            && self.ground_floor.as_ref().is_none_or(|b| whole(&b.map))
     }
 
     pub fn xp_next(&self) -> i32 {
@@ -811,6 +890,7 @@ impl Game {
             self.update_player(dt, input);
             self.refresh_view();
             self.update_monsters(dt);
+            self.update_doors(dt);
             self.update_npcs(dt);
             self.update_walkers(dt);
             if self.in_belfry() {
@@ -829,7 +909,17 @@ impl Game {
 
     /// Starts a fresh run, seeded from this one.
     pub fn restart(&mut self) {
-        *self = Game::new(self.rng.next_u64());
+        *self = Game::with_class(self.rng.next_u64(), self.class());
+    }
+
+    /// Starts a fresh run as `class`.
+    pub fn restart_as(&mut self, class: &Class) {
+        *self = Game::with_class(self.rng.next_u64(), class);
+    }
+
+    /// The class being played.
+    pub fn class(&self) -> &'static Class {
+        class::by_id(&self.class).unwrap_or(class::DEFAULT)
     }
 
     // ---------------------------------------------------------------- levels
@@ -984,6 +1074,7 @@ impl Game {
         self.sign = Sign::place(&self.map, at, lines);
         self.level_start = self.time;
         self.refresh_view();
+        self.checkpoint = true;
     }
 
     /// Monsters on a level the player returns to pick up where they were left,
@@ -1029,7 +1120,7 @@ impl Game {
         let spot = (0..dist.len())
             .filter(|&j| dist[j] > 0 && dist[j] != i32::MAX)
             .map(|j| self.map.pos(j))
-            .filter(|&p| self.occupant(p).is_none() && !matches!(self.map.tile(p), Tile::Water))
+            .filter(|&p| self.occupant(p).is_none() && self.map.tile(p).walkable() && self.map.tile(p) != Tile::Water)
             .min_by_key(|&p| dist[self.map.idx(p)]);
         if let Some(p) = spot {
             self.actors[i].pos = p;
@@ -1158,6 +1249,38 @@ impl Game {
         }
     }
 
+    /// Goes down to the first level with a shut door and stands a pace in front
+    /// of it, with a patroller on the far side (for `--door` screenshots).
+    pub fn peek_at_door(&mut self) {
+        let shut = |g: &Game| g.map.doors.iter().any(|d| g.map.tile(d.pos) == Tile::Door);
+        while !shut(self) && self.depth < map::LAST_CRYPT {
+            self.descend();
+        }
+        let Some(door) = self.map.doors.iter().map(|d| d.pos).find(|&p| self.map.tile(p) == Tile::Door) else {
+            return;
+        };
+        let ways: Vec<IVec2> = DIRS8[..4].iter().copied().filter(|&d| self.map.tile(door + d).walkable()).collect();
+        let Some(&d) = ways.iter().find(|&&d| ways.contains(&-d)) else { return };
+        let (me, them) = (door - d * 2, door + d * 2);
+        for (i, &at) in [me, them].iter().enumerate() {
+            if !self.map.tile(at).walkable() {
+                return;
+            }
+            if i == 0 {
+                let player = &mut self.actors[0];
+                player.pos = at;
+                player.draw = at.as_vec2();
+                self.camera = at.as_vec2();
+            } else if self.occupant(at).is_none() {
+                let mut a = Actor::new(Kind::Goblin, at, self.depth);
+                a.patrol = true;
+                a.cooldown = 30.0;
+                self.actors.push(a);
+            }
+        }
+        self.refresh_view();
+    }
+
     pub fn warden_alive(&self) -> bool {
         self.actors.iter().any(|a| a.alive && a.kind == Kind::Warden)
     }
@@ -1227,7 +1350,10 @@ impl Game {
             }
             if let Some(p) = spot {
                 let kind = self.pick_monster();
-                self.actors.push(Actor::new(kind, p, self.depth));
+                let mut a = Actor::new(kind, p, self.depth);
+                // Some of those who roam walk a round instead.
+                a.patrol = !guard && self.rng.chance(PATROL_SHARE);
+                self.actors.push(a);
             }
         }
         self.populate_lakes(&dist);
@@ -1285,7 +1411,7 @@ impl Game {
             let tile = self.map.tile(p);
             if d != i32::MAX
                 && d >= min_dist
-                && !matches!(tile, Tile::Stairs | Tile::StairsUp | Tile::Rope)
+                && !matches!(tile, Tile::Stairs | Tile::StairsUp | Tile::Rope | Tile::Door | Tile::OpenDoor)
                 && !self.map.in_closet(p)
                 && self.occupant(p).is_none()
                 && !self.items.iter().any(|it| it.pos == p)
@@ -1491,6 +1617,7 @@ impl Game {
             level_start: std::mem::replace(&mut self.level_start, self.time),
         });
         self.arrive(at);
+        self.checkpoint = true;
         self.sound(Sfx::Stairs);
         self.log("You climb up into the belfry, where the great bell hangs from its beam.", GOLD);
     }
@@ -1504,6 +1631,7 @@ impl Game {
         self.sign = below.sign;
         self.level_start = below.level_start;
         self.arrive(self.map.tower);
+        self.checkpoint = true;
         self.sound(Sfx::Stairs);
         self.log("You climb back down the tower.", GOLD);
     }
@@ -1800,10 +1928,14 @@ impl Game {
         self.actors.iter().position(|a| a.alive && a.pos == p)
     }
 
-    /// Moves actor `i` by `d`, or attacks whoever is there. Returns whether it acted.
+    /// Moves actor `i` by `d`, attacks whoever is there, or opens the door
+    /// there. Returns whether it acted.
     fn try_act(&mut self, i: usize, d: IVec2) -> bool {
         let from = self.actors[i].pos;
         let to = from + d;
+        if self.map.tile(to) == Tile::Door && self.map.can_path(from, d) {
+            return self.opens_doors(i) && self.open_door(i, to);
+        }
         if !self.map.can_step(from, d) {
             return false;
         }
@@ -1862,6 +1994,67 @@ impl Game {
                 }
                 true
             }
+        }
+    }
+
+    /// Whether actor `i` will open a shut door: the lamplighter, any monster on
+    /// the hunt, and patrollers on their rounds. The rest wander only where
+    /// the way is open.
+    fn opens_doors(&self, i: usize) -> bool {
+        let a = &self.actors[i];
+        i == 0 || a.alert || a.patrol
+    }
+
+    /// Actor `i` heaves open the door at `at`, which takes it `DOOR_TIME`. A
+    /// patroller pulls it shut again behind itself; one the lamplighter opens
+    /// stays open, for patrollers to find.
+    fn open_door(&mut self, i: usize, at: IVec2) -> bool {
+        let d = at - self.actors[i].pos;
+        self.map.set(at, Tile::OpenDoor);
+        let (player, patrolling) = (i == 0, self.actors[i].patrol && !self.actors[i].alert);
+        if let Some(door) = self.map.doorway(at) {
+            door.tampered |= player;
+            door.closing = if patrolling { DOOR_CLOSE_DELAY } else { 0.0 };
+        }
+        let a = &mut self.actors[i];
+        a.cooldown = DOOR_TIME;
+        a.bump = d.as_vec2() * 0.2;
+        if d.x != 0 {
+            a.flip = d.x < 0;
+        }
+        if player {
+            self.stride = None;
+            self.sound(Sfx::DoorOpen);
+        } else {
+            self.sound_at(Sfx::DoorOpen, at);
+        }
+        true
+    }
+
+    /// Doors patrollers opened swing shut once the doorway is clear.
+    fn update_doors(&mut self, dt: f32) {
+        for k in 0..self.map.doors.len() {
+            let door = self.map.doors[k];
+            if door.closing <= 0.0 {
+                continue;
+            }
+            let closing = door.closing - dt;
+            self.map.doors[k].closing = closing.max(0.0);
+            if closing > 0.0 {
+                continue;
+            }
+            let p = door.pos;
+            let clear = self.occupant(p).is_none() && !self.items.iter().any(|it| it.pos == p);
+            if self.map.tile(p) != Tile::OpenDoor {
+                continue;
+            }
+            if !clear {
+                self.map.doors[k].closing = 0.5; // Wait for the doorway to clear.
+                continue;
+            }
+            self.map.set(p, Tile::Door);
+            self.map.doors[k].tampered = false;
+            self.sound_at(Sfx::DoorClose, p);
         }
     }
 
@@ -1988,10 +2181,12 @@ impl Game {
         while self.xp >= self.xp_next() {
             self.xp -= self.xp_next();
             self.level += 1;
+            let grow = &self.class().start;
+            let (hp, atk) = (grow.hp_per_level, grow.atk_per_level);
             let p = &mut self.actors[0];
-            p.max_hp += LEVEL_HP;
+            p.max_hp += hp;
             p.hp = p.max_hp;
-            p.atk = (p.atk.0 + LEVEL_ATK, p.atk.1 + LEVEL_ATK);
+            p.atk = (p.atk.0 + atk, p.atk.1 + atk);
             let at = p.draw;
             self.float_text(at - vec2(0.0, 0.4), format!("LEVEL {}", self.level), GOLD);
             // An even ring of rising sparks; no dice, so it leaves the run's rolls alone.
@@ -2003,7 +2198,7 @@ impl Game {
             self.level_up_at = Some(self.time);
             self.shake = self.shake.max(0.12);
             self.sound(Sfx::LevelUp);
-            self.log(format!("You reach level {}! +{LEVEL_HP} health, +{LEVEL_ATK} attack.", self.level), GOLD);
+            self.log(format!("You reach level {}! +{hp} health, +{atk} attack.", self.level), GOLD);
         }
     }
 
@@ -2082,6 +2277,12 @@ impl Game {
     }
 
     /// Steps onto the clapper where it lies (for `--fall --take` screenshots).
+    /// Ends the run where the player stands (the `--die` dev flag).
+    pub fn die(&mut self) {
+        self.actors[0].hp = 0;
+        self.kill(0);
+    }
+
     pub fn take_clapper_for_screenshot(&mut self) {
         if let Some(at) = self.items.iter().find(|it| it.kind == ItemKind::Clapper).map(|it| it.pos) {
             self.arrive(at);
@@ -2126,8 +2327,11 @@ impl Game {
             }
             let (alert, ready, at) = (a.alert, a.cooldown <= 0.0, a.draw);
             if noticed {
+                self.actors[i].route.clear();
                 self.float_text(at - vec2(0.0, 0.3), "!", YELLOW);
                 self.sound_at(Sfx::Alert, pos);
+            } else if !alert && self.actors[i].patrol {
+                self.check_doors(i, stats.sight);
             }
             if self.actors[i].windup > 0.0 {
                 self.actors[i].windup -= dt;
@@ -2205,6 +2409,8 @@ impl Game {
                 // Lost the trail: slip back under and patrol again.
                 self.actors[i].submerged = true;
                 self.actors[i].cooldown = 0.3;
+            } else if self.actors[i].patrol {
+                self.patrol(i);
             } else {
                 // The Warden stands its post and closet packs lie in wait until
                 // roused; the rest wander.
@@ -2378,6 +2584,94 @@ impl Game {
         let p = &mut self.actors[0];
         p.cooldown = p.cooldown.max(SHOCK_STAGGER);
         self.log("The eel's shock jolts through the water!", RED);
+    }
+
+    /// A patroller looks for doors the lamplighter has left open within its
+    /// sight. Finding one, it knows someone has passed and goes hunting.
+    fn check_doors(&mut self, i: usize, sight: i32) {
+        let pos = self.actors[i].pos;
+        let Some(k) = self.map.doors.iter().position(|d| {
+            d.tampered
+                && self.map.tile(d.pos) == Tile::OpenDoor
+                && (d.pos - pos).abs().max_element() <= sight
+                && self.map.clear_line(pos, d.pos)
+        }) else {
+            return;
+        };
+        self.map.doors[k].tampered = false;
+        let a = &mut self.actors[i];
+        a.alert = true;
+        a.lost = -DOOR_SUSPICION;
+        a.route.clear();
+        let (at, name) = (a.draw, a.kind.stats().name);
+        if self.map.is_visible(pos) {
+            self.float_text(at - vec2(0.0, 0.3), "?", YELLOW);
+            self.sound_at(Sfx::Alert, pos);
+            self.log(format!("The {name} finds a door standing open, and comes looking."), ORANGE);
+        }
+    }
+
+    /// A patroller's round: it walks to a stop somewhere on the level, stands
+    /// there a while, then sets off for the next, opening doors on the way.
+    fn patrol(&mut self, i: usize) {
+        let pos = self.actors[i].pos;
+        let stats = self.actors[i].kind.stats();
+        let next = self.actors[i].route.first().copied();
+        let Some(next) = next.filter(|&n| (n - pos).abs().max_element() == 1) else {
+            // At the stop (or knocked off the way): look about, then plan the next leg.
+            let had_route = !self.actors[i].route.is_empty();
+            self.actors[i].route = self.patrol_route(pos);
+            let (lo, hi) = PATROL_PAUSE;
+            self.actors[i].cooldown = if had_route { 0.3 } else { lo + self.rng.f32() * (hi - lo) };
+            return;
+        };
+        if self.try_act(i, next - pos) {
+            let a = &mut self.actors[i];
+            if a.pos == next {
+                a.route.remove(0);
+                a.cooldown *= PATROL_PACE;
+                a.step_speed /= PATROL_PACE;
+            }
+        } else {
+            // Someone's in the way: wait a moment, and now and then give up on this stop.
+            self.actors[i].cooldown = stats.move_delay + 0.3;
+            if self.rng.chance(0.2) {
+                self.actors[i].route.clear();
+            }
+        }
+    }
+
+    /// A way from `from` to a fresh stop on a patrol round: somewhere in a
+    /// room on worked-stone levels, anywhere open in the caves, but not in a
+    /// monster closet and not too close.
+    fn patrol_route(&mut self, from: IVec2) -> Vec<IVec2> {
+        let map = &self.map;
+        let stop = (0..30).find_map(|_| {
+            let p = if map.rooms.is_empty() {
+                map.random_tile(&mut self.rng, |t| t == Tile::Floor)?
+            } else {
+                let (min, size) = map.rooms[self.rng.range(0, map.rooms.len() as i32) as usize];
+                min + ivec2(self.rng.range(0, size.x), self.rng.range(0, size.y))
+            };
+            let ok = map.tile(p).walkable() && !map.in_closet(p) && (p - from).abs().max_element() >= 8;
+            ok.then_some(p)
+        });
+        let Some(stop) = stop else { return Vec::new() };
+        let dist = map.distances(stop);
+        if dist[map.idx(from)] == i32::MAX {
+            return Vec::new();
+        }
+        let mut route = Vec::new();
+        let mut at = from;
+        while at != stop {
+            let here = dist[map.idx(at)];
+            let Some(d) = DIRS8.into_iter().find(|&d| map.can_path(at, d) && dist[map.idx(at + d)] == here - 1) else {
+                break;
+            };
+            at += d;
+            route.push(at);
+        }
+        route
     }
 
     /// A monster's wound-up blow comes down: on the player if they're still on
@@ -2601,7 +2895,7 @@ impl Game {
         let offset = self.rng.range(0, 8) as usize; // Randomize tie-breaking.
         for k in 0..8 {
             let d = DIRS8[(offset + k) % 8];
-            if !self.map.can_step(pos, d) || self.occupant(pos + d).is_some() {
+            if !self.map.can_path(pos, d) || self.occupant(pos + d).is_some() {
                 continue;
             }
             let v = self.flow[self.map.idx(pos + d)];
@@ -2746,6 +3040,25 @@ mod tests {
             .expect("a visible tile at that distance");
         g.actors.push(Actor::new(kind, g.map.pos(i), 1));
         g
+    }
+
+    #[test]
+    fn a_run_starts_from_its_class_template() {
+        let c = class::DEFAULT;
+        let g = Game::new(4);
+        let p = g.player();
+        assert_eq!((p.hp, p.max_hp, p.atk), (c.start.hp, c.start.hp, c.start.atk));
+        assert_eq!(
+            (g.gold, g.potions, g.weapon, g.armor),
+            (c.start.gold, c.start.potions, c.start.weapon, c.start.armor)
+        );
+        assert_eq!(g.class().id, c.id);
+        // Restarting keeps the class, and a saved run remembers it.
+        let mut g = crate::save::from_json(&crate::save::to_json(&g)).expect("loads");
+        g.restart();
+        assert_eq!(g.class().id, c.id);
+        g.restart_as(c);
+        assert_eq!(g.player().max_hp, c.start.hp);
     }
 
     #[test]
@@ -3201,7 +3514,7 @@ mod tests {
         let mut g = Game::new(3);
         assert_eq!(g.stock(Ware::Gear(2)), Stock::Locked("Iron Sword"));
         assert!(g.buy(Ware::Gear(0)).is_ok());
-        assert_eq!((g.weapon, g.gold), (1, STARTING_GOLD - 30));
+        assert_eq!((g.weapon, g.gold), (1, class::DEFAULT.start.gold - 30));
         assert_eq!(g.stock(Ware::Gear(0)), Stock::Owned);
         assert_eq!(g.stock(Ware::Gear(2)), Stock::TooDear);
         g.gold = 500;
@@ -3283,11 +3596,6 @@ mod tests {
     fn put_eel(g: &mut Game, at: IVec2) -> usize {
         g.actors.push(Actor::new(Kind::Eel, at, 6));
         g.actors.len() - 1
-    }
-
-    fn put_player(g: &mut Game, at: IVec2) {
-        g.arrive(at);
-        g.actors[0].cooldown = 0.0;
     }
 
     fn run(g: &mut Game, secs: f32, input: &Input) {
@@ -3435,6 +3743,29 @@ mod tests {
     }
 
     #[test]
+    fn eels_and_a_charging_shock_survive_a_save() {
+        let (mut g, min) = lake_level(5, 5);
+        let lurker = put_eel(&mut g, min + ivec2(4, 0));
+        let charger = put_eel(&mut g, min + ivec2(0, 4));
+        g.actors[charger].submerged = false;
+        g.actors[charger].alert = true;
+        g.actors[charger].shock_ready = 0.0;
+        g.actors[charger].cooldown = 0.5;
+        put_player(&mut g, min + ivec2(1, 3));
+        run(&mut g, 0.3, &Input::default());
+        assert!(g.actors[charger].shock > 0.0 && g.actors[lurker].submerged);
+        let json = crate::save::to_json(&g);
+        let mut loaded = crate::save::from_json(&json).expect("loads");
+        assert_eq!(crate::save::to_json(&loaded), json);
+        assert!(loaded.actors[lurker].submerged);
+        assert_eq!(loaded.actors[charger].shock_area, g.actors[charger].shock_area);
+        // The loaded shock still lands.
+        let hp = loaded.actors[0].hp;
+        run(&mut loaded, SHOCK_WINDUP, &Input::default());
+        assert!(loaded.actors[0].hp < hp, "a shock charging when the run was saved should still land");
+    }
+
+    #[test]
     fn eels_fill_the_caverns_and_are_uncommon_below() {
         let share = |depths: std::ops::RangeInclusive<i32>| {
             let (mut lakes, mut eels) = (0, 0);
@@ -3536,6 +3867,168 @@ mod tests {
             }
         }
         assert!(checked >= 3, "only {checked} closets on depth 3 over 30 seeds");
+    }
+
+    /// A depth-1 game with the monsters cleared, a shut door, and the two tiles
+    /// either side of it, `(outside, inside)`, both open floor.
+    fn door_level() -> (Game, IVec2, IVec2, IVec2) {
+        for seed in 0..200 {
+            let mut g = Game::new(seed);
+            g.descend();
+            g.actors.truncate(1);
+            for k in 0..g.map.doors.len() {
+                let p = g.map.doors[k].pos;
+                if g.map.tile(p) != Tile::Door {
+                    continue;
+                }
+                let d = [ivec2(1, 0), ivec2(0, 1)].into_iter().find(|&d| g.map.tile(p + d).walkable());
+                if let Some(d) = d {
+                    return (g, p, p - d, p + d);
+                }
+            }
+        }
+        panic!("no level with a shut door");
+    }
+
+    fn put_player(g: &mut Game, at: IVec2) {
+        let p = &mut g.actors[0];
+        p.pos = at;
+        p.draw = at.as_vec2();
+        p.cooldown = 0.0;
+        g.refresh_view();
+    }
+
+    fn push(dir: IVec2) -> Input {
+        Input { dir, ..Input::default() }
+    }
+
+    #[test]
+    fn a_shut_door_blocks_sight_and_takes_a_moment_to_open() {
+        let (mut g, door, before, beyond) = door_level();
+        put_player(&mut g, before);
+        assert!(!g.map.is_visible(beyond), "saw through a shut door");
+        let d = door - before;
+        g.update(DT, &push(d));
+        assert_eq!(g.map.tile(door), Tile::OpenDoor, "the door stayed shut");
+        assert_eq!(g.actors[0].pos, before, "walked through a shut door");
+        assert!(g.actors[0].cooldown > DOOR_TIME - 0.1, "opening was instant");
+        assert!(g.map.doors.iter().any(|w| w.pos == door && w.tampered), "an opened door isn't marked");
+        for _ in 0..(DOOR_TIME / DT) as usize + 2 {
+            g.update(DT, &Input::default());
+        }
+        g.update(DT, &push(d));
+        assert_eq!(g.actors[0].pos, door, "couldn't walk through the open door");
+        g.update(DT, &Input::default());
+        assert!(g.map.is_visible(beyond), "an open door still blocks sight");
+    }
+
+    /// Puts a rat of the given kind of mind at `at`, a patroller if asked.
+    fn rat_at(g: &mut Game, at: IVec2, patrol: bool) -> usize {
+        let mut a = Actor::new(Kind::Rat, at, 1);
+        a.patrol = patrol;
+        a.cooldown = 0.0;
+        g.actors.push(a);
+        g.actors.len() - 1
+    }
+
+    #[test]
+    fn wanderers_cannot_open_doors_but_patrollers_can_and_shut_them_behind() {
+        let (mut g, door, before, beyond) = door_level();
+        // Far from the player, so it isn't noticed.
+        let start = g.map.start;
+        put_player(&mut g, start);
+        let d = door - before;
+        let stray = rat_at(&mut g, before, false);
+        assert!(!g.try_act(stray, d), "a wandering rat opened a door");
+        assert_eq!(g.map.tile(door), Tile::Door);
+        g.actors[stray].alive = false;
+
+        let rat = rat_at(&mut g, before, true);
+        assert!(g.try_act(rat, d), "a patroller couldn't open a door");
+        assert_eq!(g.map.tile(door), Tile::OpenDoor);
+        assert!(g.map.doors.iter().any(|w| w.pos == door && !w.tampered && w.closing > 0.0));
+        g.actors[rat].pos = beyond; // It walks on through.
+        for _ in 0..((DOOR_CLOSE_DELAY + 0.5) / DT) as usize {
+            g.update_doors(DT);
+        }
+        assert_eq!(g.map.tile(door), Tile::Door, "the patroller left the door open");
+    }
+
+    #[test]
+    fn a_door_is_not_shut_on_someone_standing_in_it() {
+        let (mut g, door, before, _) = door_level();
+        let start = g.map.start;
+        put_player(&mut g, start);
+        let rat = rat_at(&mut g, before, true);
+        assert!(g.try_act(rat, door - before));
+        g.actors[rat].pos = door;
+        for _ in 0..((DOOR_CLOSE_DELAY + 1.0) / DT) as usize {
+            g.update_doors(DT);
+        }
+        assert_eq!(g.map.tile(door), Tile::OpenDoor, "the door shut on the patroller");
+    }
+
+    #[test]
+    fn a_patroller_who_finds_a_door_left_open_goes_hunting() {
+        let (mut g, door, before, beyond) = door_level();
+        let far = g.map.start;
+        put_player(&mut g, far);
+        // The lamplighter has been through: the door stands open, marked.
+        g.map.set(door, Tile::OpenDoor);
+        g.map.doorway(door).unwrap().tampered = true;
+        let rat = rat_at(&mut g, before, true);
+        g.actors[rat].cooldown = 5.0;
+        let alert_before = g.actors[rat].alert;
+        g.update_monsters(DT);
+        assert!(!alert_before && g.actors[rat].alert, "the patroller didn't notice the open door");
+        // A door that was open from the start raises no alarm.
+        g.actors[rat].alert = false;
+        g.map.doorway(door).unwrap().tampered = false;
+        g.update_monsters(DT);
+        assert!(!g.actors[rat].alert, "a door that was always open alarmed it");
+        let _ = beyond;
+    }
+
+    #[test]
+    fn patrollers_walk_rounds_of_the_level() {
+        let mut g = Game::new(5);
+        for _ in 0..4 {
+            g.descend();
+        }
+        let patrols: Vec<usize> = (1..g.actors.len()).filter(|&i| g.actors[i].patrol).collect();
+        assert!(!patrols.is_empty(), "no patrollers on the level");
+        let (mut patrolling, mut total) = (0, 0);
+        for seed in 0..30 {
+            let mut g = Game::new(seed);
+            for _ in 0..4 {
+                g.descend();
+            }
+            patrolling += g.actors.iter().filter(|a| a.patrol).count();
+            total += g.actors.len() - 1;
+        }
+        let share = patrolling as f32 / total as f32;
+        assert!((0.12..=0.3).contains(&share), "{share:.2} of monsters patrol");
+        // Out of the player's sight they roam, covering a good deal of the level.
+        g.actors[0].hp = 100_000;
+        g.actors[0].max_hp = 100_000;
+        let start: Vec<IVec2> = patrols.iter().map(|&i| g.actors[i].pos).collect();
+        let mut seen: Vec<std::collections::HashSet<IVec2>> = patrols.iter().map(|_| Default::default()).collect();
+        for _ in 0..(90.0 / DT) as usize {
+            g.update(DT, &Input::default());
+            for (k, &i) in patrols.iter().enumerate() {
+                seen[k].insert(g.actors[i].pos);
+            }
+        }
+        let roamed = patrols
+            .iter()
+            .enumerate()
+            .filter(|&(k, &i)| {
+                g.actors[i].alive && g.actors[i].alert
+                    || seen[k].iter().any(|&p| (p - start[k]).abs().max_element() > 10)
+            })
+            .count();
+        assert!(roamed >= 1, "no patroller ever left its corner");
+        assert_invariants(&g);
     }
 
     fn warden_level(seed: u64) -> (Game, usize) {
@@ -4043,6 +4536,10 @@ mod tests {
                 }
                 if frame % 1500 == 1499 && !g.dead {
                     g.descend();
+                }
+                // Suspend and resume the run now and then: it must carry on from any moment.
+                if frame % 1000 == 999 {
+                    g = crate::save::from_json(&crate::save::to_json(&g)).expect("a saved run loads");
                 }
                 let hp = g.actors[0].hp;
                 g.update(DT, &input);

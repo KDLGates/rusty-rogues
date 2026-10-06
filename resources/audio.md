@@ -121,6 +121,8 @@ Every prompt below already ends with the right exclusions, so paste it as is.
 
 | File | Duration | Notes | Prompt |
 | --- | --- | --- | --- |
+| `door_open` | 1 s |  | A heavy old oak door with iron bands pushed open in a stone crypt: a short, dry groan of rusted hinges and a soft scrape of wood over flagstones. No knock, no slam, no voice, no music. |
+| `door_close` | 0.5 s |  | A heavy old oak door swung shut in a stone crypt: a brief hinge creak, then one dull, solid wooden thud as it settles into its frame. No echoing slam, no latch ring, no voice, no music. |
 | `stairs` | 1.5 s |  | Several footsteps hurrying down worn stone stairs into a deeper, colder, echoing space. No music. |
 | `rope` | 1.5 s |  | Climbing a hemp rope hand over hand: creaking fibers, effortful gender-neutral breaths, a final scrape onto stone. No words, no music. |
 
@@ -141,9 +143,8 @@ Every prompt below already ends with the right exclusions, so paste it as is.
 | --- | --- | --- | --- |
 | `bell` | 6 s |  | One single toll of a huge, very old bronze abbey bell, heard from just below the tower: a deep, slightly dull strike that swells and hangs in the cold evening air, then fades slowly with a long, warm hum. One strike only, no melody, no voices, no music. |
 A sound with no files yet plays a stand-in from `Sfx::stand_in` in `src/sounds.rs`
-(currently `death_skeleton` for `death_warden`, `coin` for `clapper` and `swing` for
-`warden_chain` and `warden_cleave`, `alert`, `crit` and `death_slime` for
-`eel_charge`, `eel_shock` and `death_eel`); remove the stand-in
+(currently `death_skeleton` for `death_warden`, `coin` for `clapper`, `swing` for
+`warden_chain` and `warden_cleave`, and `denied` for `door_open` and `door_close`); remove the stand-in
 once the real files are in.
 
 The game trims trailing silence, so short sounds like `ui_move` can be generated at

@@ -15,8 +15,13 @@ const GOAL: i32 = 20;
 const REACTION: f32 = 0.2;
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Style {
+    /// Hunts down every monster on each level, then takes the stairs.
+    ClearAll,
     /// Hunts down most of the monsters on each level, then takes the stairs.
     Clear,
+    /// Looks into every corner, closet and side room for loot on the way to
+    /// the stairs, fighting whatever it meets there but hunting nothing down.
+    Explore,
     /// Heads straight for the stairs, fighting only what gets in the way.
     Dive,
 }
@@ -46,6 +51,8 @@ impl Policy {
     fn for_style(self, style: Style) -> Self {
         match style {
             Style::Clear => self,
+            Style::ClearAll => Self { clear_share: 1.0, ..self },
+            Style::Explore => Self { clear_share: 0.0, loot_range: 1000, ..self },
             // A diver uses the same reflexes but never hunts, and only grabs loot on its way.
             Style::Dive => Self { clear_share: 0.0, loot_range: self.loot_range.min(3), ..self },
         }
@@ -126,7 +133,7 @@ fn play(seed: u64, style: Style, policy: Policy) -> Outcome {
             input.dir = d;
         } else if let Some(d) = escape {
             input.dir = d;
-        } else if style == Style::Clear
+        } else if style != Style::Dive
             && let Some(i) = adjacent
         {
             // Fight anything in reach first (a diver only if it blocks the way, below).
@@ -138,7 +145,18 @@ fn play(seed: u64, style: Style, policy: Policy) -> Outcome {
                 .map(|it| it.pos)
                 .filter(|&at| steps(at) <= policy.loot_range)
                 .min_by_key(|&at| steps(at));
-            let target = if let Some(at) = loot {
+            // An explorer also looks into each closet it hasn't seen inside.
+            let closet = (style == Style::Explore)
+                .then(|| {
+                    g.map
+                        .closets
+                        .iter()
+                        .map(|&(min, size)| min + size / 2)
+                        .filter(|&at| !g.map.explored[g.map.idx(at)] && steps(at) != i32::MAX)
+                        .min_by_key(|&at| steps(at))
+                })
+                .flatten();
+            let target = if let Some(at) = loot.or(closet) {
                 at
             } else if hunting {
                 g.actors[1..].iter().map(|a| a.pos).min_by_key(|&m| steps(m)).unwrap()
@@ -156,9 +174,10 @@ fn play(seed: u64, style: Style, policy: Policy) -> Outcome {
                     repath = 15;
                 }
                 let field = &target_field.as_ref().unwrap().1;
+                // Through shut doors too: walking into one opens it.
                 input.dir = DIRS8
                     .into_iter()
-                    .filter(|&d| g.map.can_step(p, d))
+                    .filter(|&d| g.map.can_path(p, d))
                     .min_by_key(|&d| field[g.map.idx(p + d)])
                     .unwrap_or(IVec2::ZERO);
             }
@@ -229,6 +248,21 @@ fn clearing_levels_pays_and_diving_falls_behind() {
     assert!(c - d >= 3, "diving (median {d}) should fall well behind clearing (median {c})");
     assert!(share(&clear, 8) >= 0.5, "at least half of clearers should get past the Warden to depth 8");
     assert!(share(&dive, 10) <= 0.25, "few divers should reach depth 10");
+}
+
+/// How a level is played sets how hard the run is: diving from the way in to
+/// the way down across the map is hard, looking into the side rooms and closets
+/// on the way is middling, and clearing every level is a little easier. None of
+/// them is easy: every style dies in the caverns at the latest.
+#[test]
+fn diving_is_hard_exploring_middling_and_clearing_a_little_easier() {
+    let ((all, _), (explore, _), (dive, _)) = (report(Style::ClearAll), report(Style::Explore), report(Style::Dive));
+    let mean = |depths: &[i32]| depths.iter().sum::<i32>() as f32 / depths.len() as f32;
+    let (a, e, d) = (mean(&all), mean(&explore), mean(&dive));
+    println!("mean depth: clear all {a:.1}, explore {e:.1}, dive {d:.1}");
+    assert!(e - d >= 2.5, "exploring (mean {e:.1}) should go well past diving (mean {d:.1})");
+    assert!(a - e >= 0.5, "clearing everything (mean {a:.1}) should go a little past exploring (mean {e:.1})");
+    assert!(median(&all) <= 14, "even clearing everything should be hard, but its median run reached {}", median(&all));
 }
 
 /// Random search over the bot's knobs, scored by mean clearing depth on seeds

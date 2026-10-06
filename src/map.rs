@@ -7,7 +7,8 @@
 //! the deeper they lie; see `Theme::for_depth`.
 
 use crate::rng::Rng;
-use macroquad::prelude::{IVec2, Rect, ivec2, vec2};
+use macroquad::prelude::{IVec2, Rect, Vec2, ivec2, vec2};
+use serde::{Deserialize, Serialize};
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, VecDeque};
 
@@ -28,7 +29,7 @@ pub const DIRS8: [IVec2; 8] = [
     IVec2::new(-1, -1),
 ];
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub enum Tile {
     Wall,
     Floor,
@@ -43,7 +44,7 @@ pub enum Tile {
     Tree,
     /// Wooden floorboards inside town buildings.
     Wood,
-    /// A shut door: it can be walked through but not seen through.
+    /// A shut door: it blocks sight, and has to be opened before anyone can pass.
     Door,
     /// A door standing open, as the shop's does.
     OpenDoor,
@@ -61,7 +62,12 @@ pub enum Tile {
 
 impl Tile {
     pub fn walkable(self) -> bool {
-        !matches!(self, Tile::Wall | Tile::Tree | Tile::Bell)
+        !matches!(self, Tile::Wall | Tile::Tree | Tile::Bell | Tile::Door)
+    }
+
+    /// Walkable, or a shut door that can be opened: what a route may pass through.
+    pub fn passable(self) -> bool {
+        self.walkable() || self == Tile::Door
     }
 
     pub fn opaque(self) -> bool {
@@ -72,7 +78,7 @@ impl Tile {
 /// Furnishings drawn over a tile, there only to set rooms apart: none of them
 /// is in the way. Floor decor lies on `Tile::Floor`; `Banner` and `Shelf` hang
 /// on the face of a wall above a room.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub enum Decor {
     None,
     /// A grave slab set into the floor.
@@ -91,7 +97,22 @@ pub enum Decor {
     Shelf,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+/// A door set in the wall of a dungeon room, where a corridor comes in. Whether
+/// it is shut or open is its tile (`Tile::Door` or `Tile::OpenDoor`); this is
+/// what the level remembers about it besides.
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
+pub struct Doorway {
+    pub pos: IVec2,
+    /// Opened by the lamplighter and not shut since. A patroller who sees it
+    /// standing open knows someone has been through. Doors that were already
+    /// open when the level was made raise no suspicion.
+    pub tampered: bool,
+    /// Seconds until the patroller who opened it shuts it behind them, or 0 if
+    /// nobody will.
+    pub closing: f32,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub enum Theme {
     Town,
     /// Depth 1: the abbey's cellars. Big pillared halls, still almost homely.
@@ -140,6 +161,7 @@ impl Theme {
     }
 }
 
+#[derive(Serialize, Deserialize)]
 pub struct Map {
     pub w: i32,
     pub h: i32,
@@ -178,6 +200,8 @@ pub struct Map {
     /// Monster closets, as (min corner, size): small dead-end chambers behind a
     /// one-tile mouth where a pack lies in wait (see `Game::populate`).
     pub closets: Vec<(IVec2, IVec2)>,
+    /// Worked-stone levels only: the doors hung in some rooms' doorways.
+    pub doors: Vec<Doorway>,
     pub decor: Vec<Decor>,
 }
 
@@ -209,6 +233,7 @@ impl Map {
             hall: None,
             rooms: Vec::new(),
             closets: Vec::new(),
+            doors: Vec::new(),
             decor: vec![Decor::None; n],
         }
     }
@@ -254,15 +279,42 @@ impl Map {
         self.in_bounds(p) && self.visible[self.idx(p)]
     }
 
-    /// Terrain-only movement check. Diagonal steps may not cut wall corners.
+    /// Terrain-only movement check. Diagonal steps may not cut wall corners,
+    /// and shut doors are in the way.
     pub fn can_step(&self, from: IVec2, d: IVec2) -> bool {
-        self.tile(from + d).walkable()
-            && (d.x == 0
-                || d.y == 0
-                || (self.tile(from + ivec2(d.x, 0)).walkable() && self.tile(from + ivec2(0, d.y)).walkable()))
+        self.steps(from, d, Tile::walkable)
     }
 
-    /// BFS step distance from `from` to every tile (`i32::MAX` if unreachable).
+    /// As `can_step`, but through shut doors too: whether a route may go this way.
+    pub fn can_path(&self, from: IVec2, d: IVec2) -> bool {
+        self.steps(from, d, Tile::passable)
+    }
+
+    fn steps(&self, from: IVec2, d: IVec2, open: fn(Tile) -> bool) -> bool {
+        open(self.tile(from + d))
+            && (d.x == 0
+                || d.y == 0
+                || (open(self.tile(from + ivec2(d.x, 0))) && open(self.tile(from + ivec2(0, d.y)))))
+    }
+
+    /// The door at `p`, if one hangs there.
+    pub fn doorway(&mut self, p: IVec2) -> Option<&mut Doorway> {
+        self.doors.iter_mut().find(|d| d.pos == p)
+    }
+
+    /// Whether the straight line from `a` to `b` is clear of anything that
+    /// blocks sight (the ends themselves aside).
+    pub fn clear_line(&self, a: IVec2, b: IVec2) -> bool {
+        let n = (b - a).abs().max_element();
+        (1..n).all(|k| {
+            let t = k as f32 / n as f32;
+            let p = (a.as_vec2() + (b - a).as_vec2() * t).round().as_ivec2();
+            !self.tile(p).opaque()
+        })
+    }
+
+    /// BFS step distance from `from` to every tile (`i32::MAX` if unreachable),
+    /// counting shut doors as passable.
     pub fn distances(&self, from: IVec2) -> Vec<i32> {
         let mut dist = vec![i32::MAX; self.tiles.len()];
         if !self.in_bounds(from) {
@@ -273,7 +325,7 @@ impl Map {
         while let Some(p) = queue.pop_front() {
             let d = dist[self.idx(p)];
             for dir in DIRS8 {
-                if !self.can_step(p, dir) {
+                if !self.can_path(p, dir) {
                     continue;
                 }
                 let i = self.idx(p + dir);
@@ -384,20 +436,31 @@ pub fn generate(depth: i32, rng: &mut Rng) -> Map {
         return town(rng);
     }
     let theme = Theme::for_depth(depth);
+    // Most levels are laid out across the map: the way in near one edge, the
+    // way down near the far one, so the straight route crosses the level and
+    // the side rooms hang off it. Now and then the two fall where they may.
+    let across = rng.chance(ACROSS_CHANCE).then(|| Vec2::from_angle(rng.f32() * std::f32::consts::TAU));
     let mut map = match theme {
-        Theme::Undercroft => undercroft(rng),
-        Theme::Crypt => crypt(rng),
-        Theme::Ossuary => ossuary(rng),
-        Theme::Caverns => caverns(rng, theme, &CAVERNS),
-        Theme::DrownedCaves => caverns(rng, theme, &DROWNED),
-        _ => caverns(rng, theme, &HOLLOWS),
+        Theme::Undercroft => undercroft(rng, across),
+        Theme::Crypt => crypt(rng, across),
+        Theme::Ossuary => ossuary(rng, across),
+        Theme::Caverns => caverns(rng, theme, &CAVERNS, across),
+        Theme::DrownedCaves => caverns(rng, theme, &DROWNED, across),
+        _ => caverns(rng, theme, &HOLLOWS, across),
     };
 
-    // Stairs go on the reachable tile farthest from the start, where a ladder
-    // climbs back up, and a rope to town hangs beside the ladder.
+    // A ladder climbs back up from the start, with a rope to town beside it.
+    // The stairs go on the reachable tile farthest from it, or across the map:
+    // the farthest of the tiles nearest the start's mirror image.
     let dist = map.distances(map.start);
-    let far = (0..dist.len())
-        .filter(|&i| dist[i] != i32::MAX && map.tiles[i] != Tile::Water)
+    let dry: Vec<usize> = (0..dist.len()).filter(|&i| dist[i] != i32::MAX && map.tiles[i] != Tile::Water).collect();
+    let mirror = ivec2(map.w - 1, map.h - 1) - map.start;
+    let gap = |i: usize| (map.pos(i) - mirror).as_vec2().length();
+    let nearest = dry.iter().map(|&i| gap(i)).fold(f32::MAX, f32::min);
+    let far = dry
+        .iter()
+        .copied()
+        .filter(|&i| across.is_none() || gap(i) <= nearest + ACROSS_SLACK)
         .max_by_key(|&i| dist[i])
         .map(|i| map.pos(i))
         .unwrap_or(map.start);
@@ -421,7 +484,21 @@ pub fn generate(depth: i32, rng: &mut Rng) -> Map {
     for v in map.variant.iter_mut() {
         *v = rng.range(0, 4) as u8;
     }
+    hang_doors(&mut map, rng);
     map
+}
+
+/// Share of levels laid out with the way down across the map from the way in.
+const ACROSS_CHANCE: f32 = 5.0 / 6.0;
+/// On such a level, the stairs lie within this many tiles of the nearest dry
+/// floor to the point opposite the start.
+const ACROSS_SLACK: f32 = 6.0;
+
+/// Each point with how far along `across` (see `generate`) it lies from the
+/// middle of the map; the way in goes where this is least.
+fn along(across: Vec2, points: impl Iterator<Item = IVec2>) -> impl Iterator<Item = (IVec2, f32)> {
+    let centre = vec2(MAP_W as f32, MAP_H as f32) / 2.0;
+    points.map(move |p| (p, (p.as_vec2() - centre).dot(across)))
 }
 
 /// A dry floor tile beside the ladder at `start` for the rope to town: two steps
@@ -621,8 +698,9 @@ struct Rooms {
 
 /// Rooms first, then corridors: each room is joined to the nearest room
 /// already linked, and a few extra links between near neighbours make loops.
-/// Returns the rooms as (min corner, size); the player starts in the first.
-fn rooms_and_corridors(rng: &mut Rng, theme: Theme, spec: &Rooms) -> (Map, Vec<(IVec2, IVec2)>) {
+/// Returns the rooms as (min corner, size); the player starts in the first,
+/// which on a level laid out `across` is the rearmost.
+fn rooms_and_corridors(rng: &mut Rng, theme: Theme, spec: &Rooms, across: Option<Vec2>) -> (Map, Vec<(IVec2, IVec2)>) {
     let mut m = Map::filled(theme);
     let mut rooms: Vec<(IVec2, IVec2)> = Vec::new(); // (min corner, size)
 
@@ -647,6 +725,12 @@ fn rooms_and_corridors(rng: &mut Rng, theme: Theme, spec: &Rooms) -> (Map, Vec<(
     }
 
     let centre = |r: (IVec2, IVec2)| r.0 + r.1 / 2;
+    if let Some(u) = across
+        && let Some((back, _)) =
+            along(u, rooms.iter().map(|&r| centre(r))).enumerate().min_by(|a, b| a.1.1.total_cmp(&b.1.1))
+    {
+        rooms.swap(0, back);
+    }
     let gap = |a: (IVec2, IVec2), b: (IVec2, IVec2)| (centre(a) - centre(b)).abs().element_sum();
     let mut linked = vec![0];
     let mut links: Vec<(usize, usize)> = Vec::new();
@@ -679,9 +763,9 @@ fn rooms_and_corridors(rng: &mut Rng, theme: Theme, spec: &Rooms) -> (Map, Vec<(
 }
 
 /// The abbey's cellars: a handful of broad halls held up by rows of pillars.
-fn undercroft(rng: &mut Rng) -> Map {
+fn undercroft(rng: &mut Rng, across: Option<Vec2>) -> Map {
     let spec = Rooms { max: 10, w: (8, 16), h: (6, 11), winding: false };
-    let (mut m, rooms) = rooms_and_corridors(rng, Theme::Undercroft, &spec);
+    let (mut m, rooms) = rooms_and_corridors(rng, Theme::Undercroft, &spec, across);
     for &(min, size) in &rooms {
         if size.x < 7 || size.y < 6 {
             continue;
@@ -705,9 +789,9 @@ fn undercroft(rng: &mut Rng) -> Map {
     m
 }
 
-fn crypt(rng: &mut Rng) -> Map {
+fn crypt(rng: &mut Rng, across: Option<Vec2>) -> Map {
     let spec = Rooms { max: 14, w: (5, 13), h: (4, 9), winding: false };
-    let (mut m, rooms) = rooms_and_corridors(rng, Theme::Crypt, &spec);
+    let (mut m, rooms) = rooms_and_corridors(rng, Theme::Crypt, &spec, across);
 
     for &(min, size) in rooms.iter().skip(1) {
         if rng.chance(0.25) {
@@ -732,9 +816,9 @@ fn crypt(rng: &mut Rng) -> Map {
 
 /// The deepest stonework: many cramped rooms, long crooked passages, and
 /// burial niches everywhere. Nothing grows and little water gets in.
-fn ossuary(rng: &mut Rng) -> Map {
+fn ossuary(rng: &mut Rng, across: Option<Vec2>) -> Map {
     let spec = Rooms { max: 22, w: (3, 8), h: (3, 6), winding: true };
-    let (mut m, rooms) = rooms_and_corridors(rng, Theme::Ossuary, &spec);
+    let (mut m, rooms) = rooms_and_corridors(rng, Theme::Ossuary, &spec, across);
     niches(&mut m, rng, &rooms, 0.6);
     m
 }
@@ -823,6 +907,61 @@ fn closet(m: &mut Map, rng: &mut Rng, dist: &[i32]) {
         m.set(mouth, Tile::Floor);
         m.closets.push((min, size));
         return;
+    }
+}
+
+/// Share of worked-stone rooms whose doorways get doors.
+const DOOR_ROOMS: f32 = 0.35;
+/// Share of doors left standing open when the level is made.
+const DOORS_OPEN: f32 = 0.25;
+
+/// Hangs doors in the doorways of some rooms. A room only gets them if every
+/// way in is a plain one-tile gap in its wall, so a room with doors can only be
+/// entered through them; one with a wider breach, or whose doorway would lead
+/// straight into a monster closet or the Warden's hall, is left open.
+fn hang_doors(m: &mut Map, rng: &mut Rng) {
+    for (min, size) in m.rooms.clone() {
+        if !rng.chance(DOOR_ROOMS) {
+            continue;
+        }
+        let max = min + size - 1;
+        let ring: Vec<IVec2> = (min.y - 1..=max.y + 1)
+            .flat_map(|y| (min.x - 1..=max.x + 1).map(move |x| ivec2(x, y)))
+            .filter(|&p| p.x < min.x || p.y < min.y || p.x > max.x || p.y > max.y)
+            .collect();
+        let hall = |p: IVec2| DIRS8.iter().chain(&[IVec2::ZERO]).any(|&d| m.in_hall(p + d));
+        if ring.iter().any(|&p| hall(p)) {
+            continue;
+        }
+        let mut doorways = Vec::new();
+        let fits = ring.iter().filter(|&&p| m.tile(p).walkable()).all(|&p| {
+            let out = ivec2(
+                if p.x < min.x { -1 } else { (p.x > max.x) as i32 },
+                if p.y < min.y { -1 } else { (p.y > max.y) as i32 },
+            );
+            if out.x != 0 && out.y != 0 {
+                return false; // Open at a corner: no wall for a door to hang in.
+            }
+            let side = ivec2(out.y, out.x).abs();
+            if m.tile(p + side) != Tile::Wall || m.tile(p - side) != Tile::Wall {
+                return false; // Wider than one tile.
+            }
+            if m.tile(p + out) == Tile::Wall {
+                return true; // A burial niche, not a way in.
+            }
+            let near_door = DIRS8.iter().any(|&d| matches!(m.tile(p + d), Tile::Door | Tile::OpenDoor));
+            doorways.push(p);
+            m.tile(p) == Tile::Floor && m.tile(p + out).walkable() && !m.in_closet(p + out) && !near_door
+        });
+        if !fits {
+            continue;
+        }
+        for pos in doorways {
+            m.set(pos, if rng.chance(DOORS_OPEN) { Tile::OpenDoor } else { Tile::Door });
+            let i = m.idx(pos);
+            m.decor[i] = Decor::None;
+            m.doors.push(Doorway { pos, tampered: false, closing: 0.0 });
+        }
     }
 }
 
@@ -1069,7 +1208,7 @@ const DROWNED: Caves = Caves { fill: 0.45, grass: ((1, 3), (20, 50)), water: ((8
 /// Wide open dark, with only a little pale growth.
 const HOLLOWS: Caves = Caves { fill: 0.41, grass: ((1, 3), (15, 40)), water: ((1, 3), (15, 40)) };
 
-fn caverns(rng: &mut Rng, theme: Theme, spec: &Caves) -> Map {
+fn caverns(rng: &mut Rng, theme: Theme, spec: &Caves, across: Option<Vec2>) -> Map {
     loop {
         let mut m = Map::filled(theme);
         for y in 1..m.h - 1 {
@@ -1103,9 +1242,17 @@ fn caverns(rng: &mut Rng, theme: Theme, spec: &Caves) -> Map {
             drunk_blob(&mut m, rng, Tile::Water, spec.water.1);
         }
         // Arrive against a mass of rock rather than out in the open, so the
-        // level sign has darkness to sit in (the open hollows have little).
+        // level sign has darkness to sit in (the open hollows have little). On
+        // a level laid out across, look only in the back fifth of the cave.
+        let mut floor: Vec<IVec2> =
+            (0..m.tiles.len()).filter(|&i| m.tiles[i] == Tile::Floor).map(|i| m.pos(i)).collect();
+        if let Some(u) = across {
+            let depth: Vec<(IVec2, f32)> = along(u, floor.iter().copied()).collect();
+            let (lo, hi) = depth.iter().fold((f32::MAX, f32::MIN), |(lo, hi), &(_, d)| (lo.min(d), hi.max(d)));
+            floor = depth.into_iter().filter(|&(_, d)| d <= lo + (hi - lo) / 5.0).map(|(p, _)| p).collect();
+        }
         m.start = (0..40)
-            .filter_map(|_| m.random_tile(rng, |t| t == Tile::Floor))
+            .map(|_| floor[rng.range(0, floor.len() as i32) as usize])
             .max_by_key(|&p| walls_around(&m.tiles, p.x, p.y, 6))
             .unwrap_or(ivec2(m.w / 2, m.h / 2));
         return m;
@@ -1204,6 +1351,26 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// Share of levels (over many seeds and every theme) whose stairs lie across the map.
+    #[test]
+    fn most_levels_put_the_stairs_across_the_map_from_the_ladder() {
+        let (mut across, mut total) = (0, 0);
+        for seed in 0..60 {
+            let mut rng = Rng::new(seed);
+            for depth in 1..=12 {
+                let m = generate(depth, &mut rng);
+                let centre = vec2(MAP_W as f32, MAP_H as f32) / 2.0;
+                let (a, b) = (m.start.as_vec2() - centre, m.exit.as_vec2() - centre);
+                let span = (m.exit - m.start).as_vec2().length() / centre.length() / 2.0;
+                total += 1;
+                across += (a.normalize_or_zero().dot(b.normalize_or_zero()) < -0.5 && span > 0.5) as i32;
+            }
+        }
+        let share = across as f32 / total as f32;
+        assert!(share > 0.75, "only {share:.2} of levels put the stairs across the map");
+        assert!(share < 0.97, "{share:.2} of levels put the stairs across the map: none keep the old placement");
     }
 
     #[test]
@@ -1305,9 +1472,57 @@ mod tests {
     }
 
     #[test]
-    fn doors_block_sight_unless_open() {
-        assert!(Tile::Door.opaque() && Tile::Door.walkable());
+    fn doors_block_sight_and_passage_unless_open() {
+        assert!(Tile::Door.opaque() && !Tile::Door.walkable() && Tile::Door.passable());
         assert!(!Tile::OpenDoor.opaque() && Tile::OpenDoor.walkable());
+    }
+
+    #[test]
+    fn some_crypt_rooms_have_doors_in_every_doorway() {
+        let (mut rooms, mut doored, mut open) = (0, 0, 0);
+        for seed in 0..40 {
+            for depth in 1..=12 {
+                let m = generate(depth, &mut Rng::new(seed * 100 + depth as u64));
+                if depth > LAST_CRYPT {
+                    assert!(m.doors.is_empty(), "seed {seed} depth {depth}: doors in the caves");
+                    continue;
+                }
+                for d in &m.doors {
+                    let p = d.pos;
+                    assert!(matches!(m.tile(p), Tile::Door | Tile::OpenDoor), "seed {seed} depth {depth}: {p}");
+                    open += (m.tile(p) == Tile::OpenDoor) as i32;
+                    // Set in a wall: rock to either side, open ground before and behind.
+                    let across = [ivec2(1, 0), ivec2(0, 1)]
+                        .into_iter()
+                        .find(|&s| m.tile(p + s) == Tile::Wall && m.tile(p - s) == Tile::Wall);
+                    let across =
+                        across.unwrap_or_else(|| panic!("seed {seed} depth {depth}: door at {p} not in a wall"));
+                    let through = ivec2(across.y, across.x);
+                    assert!(m.tile(p + through).walkable() && m.tile(p - through).walkable(), "door at {p}");
+                    assert!(!m.in_closet(p + through) && !m.in_closet(p - through), "door into a closet at {p}");
+                }
+                for &(min, size) in &m.rooms {
+                    rooms += 1;
+                    let inside = |p: IVec2| p.cmpge(min).all() && p.cmplt(min + size).all();
+                    let ring = (min.y - 1..=min.y + size.y)
+                        .flat_map(|y| (min.x - 1..=min.x + size.x).map(move |x| ivec2(x, y)))
+                        .filter(|&p| !inside(p));
+                    let (doors, others): (Vec<IVec2>, Vec<IVec2>) =
+                        ring.filter(|&p| m.tile(p).passable()).partition(|&p| m.doors.iter().any(|d| d.pos == p));
+                    if !doors.is_empty() {
+                        doored += 1;
+                        // Every other gap in the wall is a niche, leading nowhere.
+                        for p in others {
+                            let ways = DIRS8[..4].iter().filter(|&&d| m.tile(p + d).passable()).count();
+                            assert_eq!(ways, 1, "seed {seed} depth {depth}: a doored room left open at {p}");
+                        }
+                    }
+                }
+            }
+        }
+        let share = doored as f32 / rooms as f32;
+        assert!((0.15..=0.4).contains(&share), "{share:.2} of rooms have doors");
+        assert!(open > 0, "no door was ever left open");
     }
 
     #[test]
@@ -1398,17 +1613,23 @@ mod tests {
                         _ => assert_eq!(m.tiles[i], Tile::Floor, "seed {seed} depth {depth}: decor at {p}"),
                     }
                 }
-                let furnished = m
-                    .rooms
+                // Rooms the Warden's hall was cut through are left as they fell.
+                let kept: Vec<_> =
+                    m.rooms.iter().filter(|&&(min, size)| !m.in_hall(min) && !m.in_hall(min + size - 1)).collect();
+                let furnished = kept
                     .iter()
-                    .filter(|&&(min, size)| {
+                    .filter(|&&&(min, size)| {
                         (min.y - 1..min.y + size.y)
                             .flat_map(|y| (min.x..min.x + size.x).map(move |x| ivec2(x, y)))
                             .any(|p| m.decor(p) != Decor::None)
                     })
                     .count();
                 if depth <= LAST_CRYPT {
-                    assert!(furnished * 2 >= m.rooms.len(), "seed {seed} depth {depth}: {furnished} furnished rooms");
+                    assert!(
+                        furnished * 5 >= kept.len() * 2,
+                        "seed {seed} depth {depth}: {furnished} of {} rooms furnished",
+                        kept.len()
+                    );
                 } else {
                     assert!(m.rooms.is_empty());
                 }

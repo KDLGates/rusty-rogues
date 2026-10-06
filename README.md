@@ -13,7 +13,9 @@ A small real-time roguelike prototype built on [macroquad](https://macroquad.rs)
 - **Generated levels**: rooms-and-corridors crypts down to depth 5 (corridors join or cross
   rather than run side by side, and rooms are furnished by theme: grave slabs, shrines,
   cobwebs, skull shelves), then cellular-automata caves below. Now and then a pack lies in
-  wait in a monster closet. Each band of depths has its own layout and palette, getting darker and less
+  wait in a monster closet. Some crypt rooms are shut behind doors, which block the way and
+  the view until opened; about one monster in five is a patroller that walks the halls,
+  opens doors and shuts them behind it, and grows wary of any door you leave standing open. Each band of depths has its own layout and palette, getting darker and less
   welcoming on the way down: the pillared Undercroft (1), Crypt (2-3), Ossuary (4-5), Caverns
   (6), Drowned Caves (7) and Black Hollows (8+). Reaching the caverns opens Hollowmere's old
   well as a second way down, straight to them. Each level opens with a
@@ -39,6 +41,12 @@ A small real-time roguelike prototype built on [macroquad](https://macroquad.rs)
   charges a shock: the water lights up for a second, then the whole of a small lake (or the stretch
   of a big one around the eel) jolts anyone still wading in it. Get out of the lit water in time and
   the shock fizzles, leaving the eel open to a blow. Dry ground is never shocked.
+- **A calling for each run**: New Run opens a class screen with an overview of the class and
+  what it starts with. The lamplighter, a generalist, is the only one for now.
+- **Runs carry over**: the game opens on a title screen. Esc → Save & Quit (or just closing
+  the window) suspends the run, which also saves itself whenever you arrive somewhere new; next
+  time it waits beneath the title screen, ready to resume. Death ends it for good: the save is
+  deleted, and Esc brings up the title screen over the fallen run to start a new one.
 - Shadowcast field of view with torch lighting, monsters that notice and chase you, potions,
   gold, XP and levels, a minimap, and an Esc menu with help, controls and options.
 
@@ -58,15 +66,22 @@ cargo run --release
 | F11 | Toggle fullscreen |
 | F12 | Save a screenshot |
 | R | New run (after death) |
-| Esc | Menu: resume, how to play, controls, options, developer, new run, quit |
+| Esc | Menu: resume, how to play, controls, options, developer, save & quit (after death: the title screen) |
 
-Command-line flags: `--seed <n>` (reproducible run), `--depth <n>` (start n levels down),
+Command-line flags: `--seed <n>` (seeds a new run), `--save <file>` (keep the save there instead
+of the per-user data directory), `--depth <n>` (start n levels down),
 `--flat` (start with the tilt-shift lens off), `--export-tileset`, and for development,
 `--screenshot <file.png>` (render briefly, save a frame, exit), `--warden` (stand in the Warden's
 hall), `--fall <secs>` (lay the Warden to rest and hold the frame that many seconds into its fall;
 add `--take` to then pick up the clapper), `--closet` (stand in the mouth of the first monster closet below), `--lake` (stand by the first lake with an eel; add `--shock` to wade in and hold the eel half way through a charge), `--at <x>,<y>` (stand
-on that tile), `--belfry` (climb the bell tower), `--menu <main|help|controls|options|dev>`,
-`--talk <n>` and `--shop`.
+on that tile), `--belfry` (climb the bell tower), `--menu <title|resume|class|main|help|controls|options|dev>` (`title` as at launch, `resume` with the
+run suspended beneath it, `class` for the class screen), `--die` (end the run where it stands), `--talk <n>` and `--shop`.
+These scene flags, and `--screenshot`, start straight in a new run instead of at the title screen
+and leave any saved run alone.
+
+Saves go in `%APPDATA%\Rusty Rogues` on Windows, `~/Library/Application Support/Rusty Rogues` on
+macOS, and `$XDG_DATA_HOME/rusty-rogues` (usually `~/.local/share/rusty-rogues`) elsewhere. A save
+from an older, incompatible build is discarded with a note on the title screen.
 
 ## Assets
 
@@ -118,7 +133,9 @@ and update it when the canon changes.
 | `src/townsfolk.rs` | Townsfolk, progress-keyed dialogue topics, shop stock |
 | `src/lore.rs` | How to Play text, control legend, level signs |
 | `src/talk.rs` | Dialogue and shop windows |
-| `src/menu.rs` | Esc menu and view settings |
+| `src/menu.rs` | Title screen, Esc menu and view settings |
+| `src/class.rs` | Player classes as data (the lamplighter): overview, starting template and level-up growth |
+| `src/save.rs` | Saving and loading a run, and where the save lives |
 | `src/render.rs` | World and HUD drawing |
 | `src/post.rs` | Tilt-shift lens: blur, tilt, glow and colour applied to the drawn world |
 | `src/fov.rs` | Recursive shadowcasting |
