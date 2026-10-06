@@ -1,5 +1,6 @@
 mod audio;
 mod class;
+mod curio;
 mod fov;
 mod game;
 mod lore;
@@ -37,8 +38,10 @@ fn arg_value(flag: &str) -> Option<String> {
 
 /// Flags that set up a particular scene. They start straight in a new run rather
 /// than at the title screen with any saved run.
-const SCENE_FLAGS: [&str; 10] =
-    ["--depth", "--warden", "--fall", "--closet", "--at", "--belfry", "--talk", "--shop", "--menu", "--die"];
+const SCENE_FLAGS: [&str; 12] = [
+    "--depth", "--warden", "--fall", "--closet", "--at", "--belfry", "--talk", "--shop", "--menu", "--die", "--secret",
+    "--curios",
+];
 
 fn save_screenshot(path: &str) {
     let mut img = get_screen_data();
@@ -103,6 +106,14 @@ async fn main() {
     // `--closet`: stand in the mouth of the first monster closet below.
     if std::env::args().any(|a| a == "--closet") {
         game.peek_into_closet();
+    }
+    // `--secret [hits]`: stand before the first cracked wall below, struck that many times.
+    if std::env::args().any(|a| a == "--secret") {
+        game.peek_at_secret(arg_value("--secret").and_then(|s| s.parse().ok()).unwrap_or(0));
+    }
+    // `--curios`: carry a full pouch of curios, with another lying underfoot.
+    if std::env::args().any(|a| a == "--curios") {
+        game.show_curios();
     }
     // `--door`: stand in front of the first shut door below.
     if std::env::args().any(|a| a == "--door") {

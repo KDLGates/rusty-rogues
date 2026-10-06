@@ -13,7 +13,7 @@ A small real-time roguelike prototype built on [macroquad](https://macroquad.rs)
 - **Generated levels**: rooms-and-corridors crypts down to depth 5 (corridors join or cross
   rather than run side by side, and rooms are furnished by theme: grave slabs, shrines,
   cobwebs, skull shelves), then cellular-automata caves below. Now and then a pack lies in
-  wait in a monster closet. Some crypt rooms are shut behind doors, which block the way and
+  wait in a monster closet, and now and then a cracked wall hides a small cache: three blows break it open onto gold, or a curio. Some crypt rooms are shut behind doors, which block the way and
   the view until opened; about one monster in five is a patroller that walks the halls,
   opens doors and shuts them behind it, and grows wary of any door you leave standing open. Each band of depths has its own layout and palette, getting darker and less
   welcoming on the way down: the pillared Undercroft (1), Crypt (2-3), Ossuary (4-5), Caverns
@@ -42,7 +42,7 @@ A small real-time roguelike prototype built on [macroquad](https://macroquad.rs)
   time it waits beneath the title screen, ready to resume. Death ends it for good: the save is
   deleted, and Esc brings up the title screen over the fallen run to start a new one.
 - Shadowcast field of view with torch lighting, monsters that notice and chase you, potions,
-  gold, XP and levels, a minimap, and an Esc menu with help, controls and options.
+  gold, XP and levels, curios (rare trinkets from closets and cracked walls, three carried at a time), a minimap, and an Esc menu with help, controls and options.
 
 ## Run
 
@@ -54,6 +54,7 @@ cargo run --release
 | --- | --- |
 | WASD / arrows / numpad | Move; walk into a monster to attack, or into a person to talk |
 | Q | Drink a healing potion |
+| 1 / 2 / 3 | With a full pouch of curios, leave that one behind for the curio underfoot |
 | Space / Enter / E | Use stairs, ladder or rope |
 | + / - or mouse wheel | Zoom |
 | M / Tab | Toggle minimap |
@@ -67,7 +68,7 @@ of the per-user data directory), `--depth <n>` (start n levels down),
 `--flat` (start with the tilt-shift lens off), `--export-tileset`, and for development,
 `--screenshot <file.png>` (render briefly, save a frame, exit), `--warden` (stand in the Warden's
 hall), `--fall <secs>` (lay the Warden to rest and hold the frame that many seconds into its fall;
-add `--take` to then pick up the clapper), `--closet` (stand in the mouth of the first monster closet below), `--at <x>,<y>` (stand
+add `--take` to then pick up the clapper), `--closet` (stand in the mouth of the first monster closet below), `--secret [hits]` (stand before the first cracked wall below, struck that many times), `--curios` (carry a full pouch of curios, with another underfoot), `--at <x>,<y>` (stand
 on that tile), `--belfry` (climb the bell tower), `--menu <title|resume|class|main|help|controls|options|dev>` (`title` as at launch, `resume` with the
 run suspended beneath it, `class` for the class screen), `--die` (end the run where it stands), `--talk <n>` and `--shop`.
 These scene flags, and `--screenshot`, start straight in a new run instead of at the title screen
@@ -128,6 +129,7 @@ and update it when the canon changes.
 | `src/lore.rs` | How to Play text, control legend, level signs |
 | `src/talk.rs` | Dialogue and shop windows |
 | `src/menu.rs` | Title screen, Esc menu and view settings |
+| `src/curio.rs` | Curios as data: rare trinkets that each bend one rule, carried three at a time |
 | `src/class.rs` | Player classes as data (the lamplighter): overview, starting template and level-up growth |
 | `src/save.rs` | Saving and loading a run, and where the save lives |
 | `src/render.rs` | World and HUD drawing |

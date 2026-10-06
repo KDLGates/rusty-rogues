@@ -77,8 +77,17 @@ pub const RUBBLE: usize = 58;
 pub const MUSHROOMS: usize = 59;
 pub const BANNER: usize = 60;
 pub const SHELF: usize = 61;
+// Curios (see `curio::ALL`): the item on the ground and the icon in the HUD.
+pub const CHARM: usize = 62;
+pub const KEYS: usize = 63;
+pub const COLLAR: usize = 64;
+pub const FLEECE: usize = 65;
+pub const ASH: usize = 66;
+// Cracks drawn over a wall face (see `map::Secret`): a hairline, then once struck.
+pub const WALL_CRACK: usize = 67;
+pub const WALL_CRACKED: usize = 68;
 // Walk frames: two cells for each mover in `WALK`, in its order, from here on.
-const WALK_CELLS: usize = 62;
+const WALK_CELLS: usize = 69;
 const COUNT: usize = WALK_CELLS + 2 * WALK.len();
 
 pub const CUSTOM_PATH: &str = "assets/tileset.png";
@@ -283,7 +292,7 @@ const ART: [(usize, [&str; 8]); 0] = [];
 /// The 16x16 sprites, drawn in `hi_palette` with dark outlines. Creatures and
 /// people face right.
 #[rustfmt::skip]
-const HI: [(usize, [&str; 16]); 45] = [
+const HI: [(usize, [&str; 16]); 52] = [
     // Steps down into the dark.
     (STAIRS, [
         "dddddddddddddddd",
@@ -1133,6 +1142,139 @@ const HI: [(usize, [&str; 16]); 45] = [
         ".keekkeekekkeBk.",
         ".kkeeeBkkkeeBkk.",
         ".kkkkkkkkkkkkkk.",
+    ]),
+    // Rat-bone charm: a small bone hung on a cord.
+    (CHARM, [
+        "................",
+        "......kkkk......",
+        ".....kttttk.....",
+        "....kt....tk....",
+        "....kt....tk....",
+        ".....kt..tk.....",
+        "......kttk......",
+        "....kkkttkkk....",
+        "...keeekkeeek...",
+        "...keeeeeeeek...",
+        "....kkkeBkkk....",
+        ".....keeBek.....",
+        ".....keeBek.....",
+        "....kkkeBkkk....",
+        "...keeBeeeBeek..",
+        "...kkkkkkkkkkk..",
+    ]),
+    // The Warden's ring of keys, rust-eaten iron.
+    (KEYS, [
+        "................",
+        ".....kkkkkk.....",
+        "....kIIIIIIk....",
+        "...kIkkkkkkIk...",
+        "...kIk....kIk...",
+        "...kIk....kIk...",
+        "...kJIk..kIJk...",
+        "....kkIkkIkk....",
+        "..kkk.kIIk.kkk..",
+        ".kIIIk.kJk.kIIk.",
+        ".kIkIk.kIk.kIkk.",
+        ".kIIIk.kIk.kIIk.",
+        "..kkk..kIIk.kIk.",
+        ".......kIk..kIk.",
+        ".......kJIk.kJk.",
+        "........kkk..kk.",
+    ]),
+    // Clover's collar: a worn leather strap with a brass buckle and tag.
+    (COLLAR, [
+        "................",
+        "................",
+        "................",
+        "....kkkkkkkk....",
+        "..kkMMMMMMMMkk..",
+        ".kMMnnnnnnnnMMk.",
+        ".kMnkkkkkkkknMk.",
+        ".kMnk......knMk.",
+        ".kMnk......knMk.",
+        ".kMnkk.yy.kknMk.",
+        "..kMnkkkykknMk..",
+        "...kMMnkYkMMk...",
+        "....kkkkYYkk....",
+        ".........Yk.....",
+        "..........k.....",
+        "................",
+    ]),
+    // Pell's lucky fleece: a tuft of wool tied with red thread.
+    (FLEECE, [
+        "................",
+        "................",
+        "......kkkk......",
+        "....kkWwwWkk....",
+        "...kWwwwwwwWk...",
+        "..kWwwWwwwwwWk..",
+        "..kwwwwwwWwwwk..",
+        "..kWwWwrrwwwWk..",
+        "..kwwwwrRwwWwk..",
+        "..kWwwWwrwwwwk..",
+        "...kWwwwwwWwk...",
+        "...kWwWwwwwWk...",
+        "....kgWwwWgk....",
+        ".....kkgGkk.....",
+        ".......kk.......",
+        "................",
+    ]),
+    // Wick-ash: a little heap of ash around a burnt wick, one ember still glowing.
+    (ASH, [
+        "................",
+        "................",
+        "................",
+        ".........kk.....",
+        "........kxLk....",
+        ".......kkxxk....",
+        "........kNk.....",
+        "........kNk.....",
+        ".....kkkkNkkk...",
+        "....kgWggNgGGk..",
+        "...kgWWgGgGGGdk.",
+        "..kWWgGGgGGdGdk.",
+        "..kgGGdGgGdGddk.",
+        "...kddGdGddddk..",
+        "....kkkkkkkkk...",
+        "................",
+    ]),
+    // Cracks running through a wall face, over the brick.
+    (WALL_CRACK, [
+        "................",
+        "................",
+        "...........k....",
+        "..........kd....",
+        ".........kd.....",
+        "........kd......",
+        "........kk......",
+        ".......kd.......",
+        "......kdk.......",
+        "......kk........",
+        ".....kd.........",
+        "....kdk.........",
+        "....kk..........",
+        "................",
+        "................",
+        "................",
+    ]),
+    // The same wall once it has been struck: wider cracks, chips and fallen grit.
+    (WALL_CRACKED, [
+        "................",
+        "......k....k....",
+        "....k.kk..kk....",
+        "....kk.kkkdk.k..",
+        ".....kkkkkd.kk..",
+        "...k..kkdkkk....",
+        "...kkkkkdkk.....",
+        "....kddkkd.k....",
+        "..k.kkdkkk.kk...",
+        "..kkkkkdkk.kd...",
+        "...kdkkk.k.k....",
+        "..kkdkd.kkkk....",
+        "...kkkk..kdk....",
+        "....k..k..k.....",
+        "......G..g.G....",
+        ".....gGgG.gGg...",
     ]),
 ];
 

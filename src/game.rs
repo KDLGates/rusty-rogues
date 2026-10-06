@@ -4,6 +4,7 @@
 //! ticks down in real time, and acts (moves or attacks) whenever it reaches zero.
 
 use crate::class::{self, Class};
+use crate::curio::{self, CurioId};
 use crate::fov;
 use crate::lore;
 use crate::map::{self, DIRS8, Map, Theme, Tile};
@@ -69,6 +70,18 @@ const PATROL_PAUSE: (f32, f32) = (1.0, 3.0);
 const DOOR_SUSPICION: f32 = 8.0;
 /// The last crypt level, where the Warden stands over the stair down to the caverns.
 pub const WARDEN_DEPTH: i32 = map::LAST_CRYPT;
+
+/// Share of monster closets that hold a curio among their gold, and of cracked-wall
+/// caches that hold one instead of gold alone.
+const CLOSET_CURIO: f32 = 0.25;
+const CACHE_CURIO: f32 = 0.4;
+/// With the Warden's keys, how long a closet pack that sees the lamplighter takes
+/// to stir.
+const KEYS_WAKE: f32 = 3.0;
+/// With Clover's collar, how many tiles nearer than usual monsters notice you.
+const COLLAR_SHRINK: i32 = 2;
+/// With the rat-bone charm, how near the lamplighter a rat comes before it backs off.
+const CHARM_RANGE: i32 = 5;
 /// The Warden's chain: seconds it swings the chain overhead before casting it,
 /// how many tiles it reaches, and how long until it can cast again.
 pub const CHAIN_WINDUP: f32 = 0.4;
@@ -242,6 +255,10 @@ pub struct Actor {
     pub alert: bool,
     /// Lies in wait in a monster closet, not wandering, until roused.
     lurking: bool,
+    /// Seconds a lurking monster has had the lamplighter in sight while still
+    /// stirring (only with the Warden's keys, which slow the waking).
+    #[serde(default)]
+    rousing: f32,
     /// Walks a round of the level's halls instead of wandering, opening doors
     /// and shutting them behind it, and grows wary at doors left open.
     pub patrol: bool,
@@ -297,6 +314,7 @@ impl Actor {
             alive: true,
             alert: false,
             lurking: false,
+            rousing: 0.0,
             patrol: false,
             route: Vec::new(),
             lost: 0.0,
@@ -318,12 +336,13 @@ impl Actor {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub enum ItemKind {
     Potion,
     Gold(i32),
     /// The clapper of the abbey's great bell, dropped by the Warden.
     Clapper,
+    Curio(CurioId),
 }
 
 #[derive(Serialize, Deserialize)]
@@ -581,6 +600,8 @@ pub struct Input {
     pub quaff: bool,
     pub descend: bool,
     pub restart: bool,
+    /// Which carried curio (0 to 2) to leave behind for the one underfoot.
+    pub pick: Option<usize>,
 }
 
 impl Input {
@@ -605,6 +626,7 @@ impl Input {
             quaff: pressed(&[KeyCode::Q]),
             descend: pressed(&[KeyCode::Space, KeyCode::Enter, KeyCode::E]),
             restart: pressed(&[KeyCode::R]),
+            pick: [KeyCode::Key1, KeyCode::Key2, KeyCode::Key3].into_iter().position(is_key_pressed),
         }
     }
 }
@@ -705,6 +727,20 @@ pub struct Game {
     pub armor: u8,
     pub deepest: i32,
     pub town_visits: u32,
+    /// Curios carried, at most `curio::MAX_CARRIED` (see `curio.rs`).
+    #[serde(default)]
+    pub curios: Vec<CurioId>,
+    /// Every curio found or laid out on a level so far this run, so that none
+    /// turns up twice.
+    #[serde(default)]
+    curios_found: Vec<CurioId>,
+    /// Depths where Pell's lucky fleece has already spared the lamplighter.
+    #[serde(default)]
+    pub fleece_spent: Vec<i32>,
+    /// A curio underfoot that a full pouch can't take: `Input::pick` leaves one
+    /// of the carried curios behind and takes this one.
+    #[serde(skip)]
+    pub offer: Option<CurioId>,
     /// Story events reached: laying the Warden to rest, taking up the clapper it
     /// drops, then ringing the great bell with it.
     pub milestones: Vec<Milestone>,
@@ -786,6 +822,10 @@ impl Game {
             armor: class.start.armor,
             deepest: 0,
             town_visits: 0,
+            curios: Vec::new(),
+            curios_found: Vec::new(),
+            fleece_spent: Vec::new(),
+            offer: None,
             milestones: Vec::new(),
             bell_rung_at: None,
             level_up_at: None,
@@ -1183,6 +1223,30 @@ impl Game {
         }
     }
 
+    /// Goes down to the first crypt level with a cracked wall and stands before it,
+    /// after `hits` blows (for `--secret` screenshots).
+    pub fn peek_at_secret(&mut self, hits: u8) {
+        while self.map.secrets.is_empty() && self.depth < map::LAST_CRYPT {
+            self.descend();
+        }
+        let Some(s) = self.map.secrets.first_mut() else { return };
+        s.hits = hits;
+        let at = s.pos + ivec2(0, 2);
+        self.arrive(at);
+    }
+
+    /// Hands the lamplighter a full pouch, with one more curio lying underfoot for
+    /// a choice (for `--curios` screenshots).
+    pub fn show_curios(&mut self) {
+        let mut found = curio::ALL.iter().filter(|c| c.live).map(|c| c.id);
+        self.curios = found.by_ref().take(curio::MAX_CARRIED).collect();
+        self.curios_found = self.curios.clone();
+        if let Some(id) = found.next() {
+            let pos = self.actors[0].pos;
+            self.items.push(Item { kind: ItemKind::Curio(id), pos });
+        }
+    }
+
     /// Goes down to the first level with a monster closet and stands in its
     /// mouth, face to face with the pack (for `--closet` screenshots).
     pub fn peek_into_closet(&mut self) {
@@ -1322,6 +1386,97 @@ impl Game {
                 self.items.push(Item { kind: ItemKind::Gold(amount), pos });
             }
         }
+        self.stock_hideaways();
+    }
+
+    /// Curios among the gold in some monster closets, and the caches behind cracked
+    /// walls: gold, and now and then a curio besides. Rolled from a stream of their
+    /// own, so they leave the rest of what the level holds as it was.
+    fn stock_hideaways(&mut self) {
+        let mut rng = Rng::new(self.town_seed ^ (self.depth as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ 0xC0DE);
+        for (min, size) in self.map.closets.clone() {
+            if !rng.chance(CLOSET_CURIO) {
+                continue;
+            }
+            let inside = |p: IVec2| p.cmpge(min).all() && p.cmplt(min + size).all();
+            let gold = self.items.iter().find(|it| inside(it.pos)).map(|it| it.pos);
+            if let Some(id) = self.roll_curio(&mut rng) {
+                self.items.push(Item { kind: ItemKind::Curio(id), pos: gold.unwrap_or(min) });
+            }
+        }
+        for secret in self.map.secrets.clone() {
+            let curio = if rng.chance(CACHE_CURIO) { self.roll_curio(&mut rng) } else { None };
+            for (k, &pos) in secret.cache.iter().enumerate() {
+                let kind = match curio {
+                    Some(id) if k == 0 => ItemKind::Curio(id),
+                    _ => ItemKind::Gold(rng.range(8, 20) + self.depth * 5),
+                };
+                self.items.push(Item { kind, pos });
+            }
+        }
+    }
+
+    // -------------------------------------------------------------- curios
+
+    pub fn has_curio(&self, id: CurioId) -> bool {
+        self.curios.contains(&id)
+    }
+
+    /// Picks a curio that hasn't turned up yet this run, from those that can, and
+    /// counts it as found. None once the pool is dry. Curios are never sold, so
+    /// this is the only way one comes into the world: whatever hands them out
+    /// (closets, caches, bounties) draws from here, with a stream of its own.
+    pub fn roll_curio(&mut self, rng: &mut Rng) -> Option<CurioId> {
+        let pool: Vec<CurioId> =
+            curio::ALL.iter().filter(|c| c.live && !self.curios_found.contains(&c.id)).map(|c| c.id).collect();
+        if pool.is_empty() {
+            return None;
+        }
+        let id = pool[rng.range(0, pool.len() as i32) as usize];
+        self.curios_found.push(id);
+        Some(id)
+    }
+
+    /// Whether Pell's lucky fleece can still spare the lamplighter on this level.
+    pub fn fleece_ready(&self) -> bool {
+        self.has_curio(CurioId::PellsFleece) && !self.fleece_spent.contains(&self.depth)
+    }
+
+    /// Takes up a curio the pouch has room for.
+    fn take_curio(&mut self, id: CurioId) {
+        self.curios.push(id);
+        if !self.curios_found.contains(&id) {
+            self.curios_found.push(id);
+        }
+        let c = id.curio();
+        self.sound(Sfx::Curio);
+        self.float_text(self.actors[0].draw, c.name, VIOLET);
+        self.log(format!("You take {}: {}", c.name, c.blurb), VIOLET);
+    }
+
+    /// Works out whether a curio underfoot is waiting on a choice.
+    fn update_offer(&mut self) {
+        let pos = self.actors[0].pos;
+        self.offer = self.items.iter().find(|it| it.pos == pos).and_then(|it| match it.kind {
+            ItemKind::Curio(id) if self.curios.len() >= curio::MAX_CARRIED => Some(id),
+            _ => None,
+        });
+    }
+
+    /// Leaves carried curio `k` on the ground and takes the one underfoot in its
+    /// place; the one left behind can be swapped back while it's underfoot.
+    fn swap_curio(&mut self, k: usize) {
+        let pos = self.actors[0].pos;
+        let Some(i) = self.items.iter().position(|it| it.pos == pos && matches!(it.kind, ItemKind::Curio(_))) else {
+            return;
+        };
+        let (ItemKind::Curio(new), true) = (self.items[i].kind, k < self.curios.len()) else {
+            return;
+        };
+        let old = std::mem::replace(&mut self.curios[k], new);
+        self.items[i].kind = ItemKind::Curio(old);
+        self.sound(Sfx::Curio);
+        self.log(format!("You leave {} behind and take {}.", old.curio().name, new.curio().name), VIOLET);
     }
 
     /// A random reachable, unoccupied tile at least `min_dist` steps from the start.
@@ -1388,6 +1543,11 @@ impl Game {
                 self.finish_drink();
             }
             return;
+        }
+        self.update_offer();
+        if let (Some(k), Some(_)) = (input.pick, self.offer) {
+            self.swap_curio(k);
+            self.update_offer();
         }
         if input.quaff {
             self.quaff();
@@ -1458,7 +1618,13 @@ impl Game {
         let pos = self.actors[0].pos;
         let mut i = 0;
         while i < self.items.len() {
-            if self.items[i].pos != pos {
+            // A full pouch leaves the curio where it lies, to choose over (`offer`).
+            let full = self.curios.len() >= curio::MAX_CARRIED;
+            if self.items[i].pos != pos || (full && matches!(self.items[i].kind, ItemKind::Curio(_))) {
+                if let (true, ItemKind::Curio(id)) = (self.items[i].pos == pos, self.items[i].kind) {
+                    let c = id.curio();
+                    self.log(format!("You find {}: {} Your pouch is full.", c.name, c.blurb), VIOLET);
+                }
                 i += 1;
                 continue;
             }
@@ -1474,6 +1640,7 @@ impl Game {
                     self.float_text(pos.as_vec2(), format!("+{n}g"), GOLD);
                 }
                 ItemKind::Clapper => self.take_clapper(),
+                ItemKind::Curio(id) => self.take_curio(id),
             }
         }
         match self.map.tile(pos) {
@@ -1854,6 +2021,9 @@ impl Game {
     fn try_act(&mut self, i: usize, d: IVec2) -> bool {
         let from = self.actors[i].pos;
         let to = from + d;
+        if i == 0 && d.x * d.y == 0 && self.map.secret_at(to).is_some() {
+            return self.strike_wall(to, d);
+        }
         if self.map.tile(to) == Tile::Door && self.map.can_path(from, d) {
             return self.opens_doors(i) && self.open_door(i, to);
         }
@@ -1915,6 +2085,41 @@ impl Game {
                 true
             }
         }
+    }
+
+    /// The lamplighter strikes the cracked wall at `at`. It takes `map::SECRET_BLOWS`
+    /// blows to break; then it crumbles and the cache behind it lies open.
+    fn strike_wall(&mut self, at: IVec2, d: IVec2) -> bool {
+        let Some(k) = self.map.secrets.iter().position(|s| s.pos == at) else {
+            return false;
+        };
+        let delay = self.actors[0].kind.stats().attack_delay;
+        let p = &mut self.actors[0];
+        p.cooldown = delay;
+        p.bump = d.as_vec2() * 0.35;
+        p.flip = if d.x != 0 { d.x < 0 } else { p.flip };
+        self.stride = None;
+        self.sound(Sfx::Swing);
+        let grit = Color::from_rgba(150, 150, 160, 255);
+        self.map.secrets[k].hits += 1;
+        let hits = self.map.secrets[k].hits;
+        if hits < map::SECRET_BLOWS {
+            self.sound_at(Sfx::WallCrack, at);
+            self.burst(at.as_vec2(), grit, 6);
+            self.shake = self.shake.max(0.1);
+            let line = if hits == 1 { "Dust sifts from the crack." } else { "The wall groans. One more blow." };
+            self.log(line, LIGHTGRAY);
+        } else {
+            self.map.secrets.remove(k);
+            self.map.set(at, Tile::Floor);
+            let i = self.map.idx(at);
+            self.map.decor[i] = map::Decor::Rubble;
+            self.sound_at(Sfx::WallBreak, at);
+            self.burst(at.as_vec2(), grit, 22);
+            self.shake = self.shake.max(0.3);
+            self.log("The wall crumbles, and a hollow lies open behind it.", GOLD);
+        }
+        true
     }
 
     /// Whether actor `i` will open a shut door: the lamplighter, any monster on
@@ -2018,8 +2223,13 @@ impl Game {
             (false, false) => self.sound_at(Sfx::Hit, self.actors[t].pos),
         }
 
+        let spared = t == 0 && self.fleece_ready();
         let target = &mut self.actors[t];
         target.hp -= dmg;
+        let saved = spared && target.hp <= 0;
+        if saved {
+            target.hp = 1;
+        }
         target.flash = 0.15;
         target.alert = true;
         target.lost = 0.0;
@@ -2034,6 +2244,11 @@ impl Game {
         self.burst(at, kind.blood(), 6);
         if t == 0 {
             self.shake = 0.25;
+        }
+        if saved {
+            self.fleece_spent.push(self.depth);
+            self.float_text(at - vec2(0.0, 0.4), "Lucky!", VIOLET);
+            self.log("Pell's lucky fleece holds. You hang on at 1 HP.", VIOLET);
         }
         if hp <= 0 {
             self.kill(t);
@@ -2221,7 +2436,24 @@ impl Game {
             let stats = self.actors[i].kind.stats();
             let pos = self.actors[i].pos;
             let to_player = ppos - pos;
-            let sees = self.map.is_visible(pos) && to_player.abs().max_element() <= stats.sight;
+            let (roused, lurking) = (self.actors[i].alert, self.actors[i].lurking);
+            // Clover's collar: monsters only notice the lamplighter from nearer.
+            let reach = if roused || !self.has_curio(CurioId::CloversCollar) {
+                stats.sight
+            } else {
+                (stats.sight - COLLAR_SHRINK).max(1)
+            };
+            let mut sees = self.map.is_visible(pos) && to_player.abs().max_element() <= reach;
+            // The Warden's keys: a closet pack takes a while to stir at the sight of you.
+            if lurking && !roused && self.has_curio(CurioId::WardensKeys) {
+                let a = &mut self.actors[i];
+                if sees {
+                    a.rousing += dt;
+                    sees = a.rousing >= KEYS_WAKE;
+                } else {
+                    a.rousing = (a.rousing - dt).max(0.0);
+                }
+            }
 
             let a = &mut self.actors[i];
             a.cooldown -= dt;
@@ -2263,6 +2495,18 @@ impl Game {
                 self.actors[i].cleave -= dt;
                 if self.actors[i].cleave <= 0.0 {
                     self.sweep(i);
+                }
+                continue;
+            }
+            // The rat-bone charm: rats keep their distance, and fight only cornered.
+            if alert
+                && self.actors[i].kind == Kind::Rat
+                && to_player.abs().max_element() <= CHARM_RANGE
+                && self.has_curio(CurioId::RatBoneCharm)
+                && let Some(step) = self.flee_step(i)
+            {
+                if ready {
+                    self.try_act(i, step);
                 }
                 continue;
             }
@@ -2314,6 +2558,22 @@ impl Game {
                 self.actors[i].cooldown = stats.move_delay + 0.4 + self.rng.f32() * 1.6;
             }
         }
+    }
+
+    /// A step that takes actor `i` farther from the lamplighter: the open one that
+    /// gains the most ground, if any gains any.
+    fn flee_step(&self, i: usize) -> Option<IVec2> {
+        let (pos, ppos) = (self.actors[i].pos, self.actors[0].pos);
+        let away = |p: IVec2| (p - ppos).length_squared();
+        DIRS8
+            .into_iter()
+            .filter(|&d| {
+                self.map.can_step(pos, d)
+                    && self.occupant(pos + d).is_none()
+                    && self.npc_at(pos + d).is_none()
+                    && away(pos + d) > away(pos)
+            })
+            .max_by_key(|&d| away(pos + d))
     }
 
     /// A patroller looks for doors the lamplighter has left open within its
@@ -4148,5 +4408,283 @@ mod tests {
         let rate = drops as f32 / kills as f32;
         let expected = POTION_DROP * POTION_RATE;
         assert!((rate - expected).abs() < 0.015, "potion drop rate {rate}, expected {expected}");
+    }
+
+    /// A crypt level with a cracked wall, the lamplighter standing before it and
+    /// nothing else about.
+    fn secret_level() -> Game {
+        for seed in 0..200 {
+            let mut g = Game::new(seed);
+            for _ in 0..map::LAST_CRYPT {
+                g.descend();
+                if let Some(s) = g.map.secrets.first() {
+                    let at = s.pos + ivec2(0, 1);
+                    g.actors.truncate(1);
+                    put_player(&mut g, at);
+                    return g;
+                }
+            }
+        }
+        panic!("no cracked wall in 200 seeds");
+    }
+
+    #[test]
+    fn some_crypt_levels_hide_a_cracked_wall_over_a_sealed_cache() {
+        let (mut levels, mut with) = (0, 0);
+        for seed in 0..40 {
+            let mut g = Game::new(seed);
+            for depth in 1..=map::LAST_CRYPT + 3 {
+                g.descend();
+                levels += 1;
+                let m = &g.map;
+                assert!(depth <= map::LAST_CRYPT || m.secrets.is_empty(), "a cracked wall in the caves");
+                with += !m.secrets.is_empty() as i32;
+                let reach = m.distances(m.start);
+                for s in &m.secrets {
+                    assert_eq!(m.tile(s.pos), Tile::Wall);
+                    assert_eq!(m.tile(s.pos + ivec2(0, 1)), Tile::Floor, "no floor before the crack");
+                    assert!((1..=2).contains(&s.cache.len()) && s.hits == 0);
+                    for &c in &s.cache {
+                        assert_eq!(m.tile(c), Tile::Floor);
+                        assert_eq!(reach[m.idx(c)], i32::MAX, "the cache is open to the level");
+                        let held = g.items.iter().filter(|it| it.pos == c).count();
+                        assert_eq!(held, 1, "seed {seed}: {held} things in the cache at {c}");
+                        for d in DIRS8 {
+                            let n = c + d;
+                            assert!(
+                                n == s.pos || s.cache.contains(&n) || m.tile(n) == Tile::Wall,
+                                "seed {seed}: the cache opens on {n}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        let share = with as f32 / (levels as f32 * map::LAST_CRYPT as f32 / (map::LAST_CRYPT + 3) as f32);
+        assert!((0.2..=0.6).contains(&share), "{share:.2} of crypt levels have a cracked wall");
+    }
+
+    #[test]
+    fn three_blows_break_a_cracked_wall_and_open_the_cache() {
+        let mut g = secret_level();
+        let (at, from) = (g.map.secrets[0].pos, g.actors[0].pos);
+        let cache = g.map.secrets[0].cache.clone();
+        for blow in 1..=map::SECRET_BLOWS {
+            assert_eq!(g.map.tile(at), Tile::Wall, "gone before blow {blow}");
+            for _ in 0..(1.0 / DT) as usize {
+                g.update(DT, &push(ivec2(0, -1)));
+                let struck = g.map.secrets.first().map_or(map::SECRET_BLOWS, |s| s.hits);
+                if struck == blow {
+                    break;
+                }
+            }
+            let hits = g.map.secrets.first().map_or(map::SECRET_BLOWS, |s| s.hits);
+            assert_eq!(hits, blow);
+            assert_eq!(g.actors[0].pos, from, "the lamplighter walked into the wall");
+        }
+        assert_eq!(g.map.tile(at), Tile::Floor);
+        assert!(g.map.secrets.is_empty());
+        let reach = g.map.distances(from);
+        assert!(cache.iter().all(|&c| reach[g.map.idx(c)] != i32::MAX), "the cache is still sealed");
+        assert!(cache.iter().all(|&c| g.items.iter().any(|it| it.pos == c)));
+    }
+
+    #[test]
+    fn a_cracked_wall_only_gives_to_blows_straight_on() {
+        let mut g = secret_level();
+        let (at, from) = (g.map.secrets[0].pos, g.actors[0].pos);
+        // A step beside it, and a diagonal bump into it, leave it be.
+        for dir in [ivec2(1, -1), ivec2(-1, -1)] {
+            put_player(&mut g, from);
+            g.update(DT, &push(dir));
+        }
+        assert_eq!(g.map.secrets.iter().find(|s| s.pos == at).map(|s| s.hits), Some(0));
+    }
+
+    #[test]
+    fn closets_and_caches_hold_curios_never_twice_in_a_run() {
+        let (mut closets, mut caches) = (0, 0);
+        for seed in 0..60 {
+            let mut g = Game::new(seed);
+            let mut seen = Vec::new();
+            for _ in 0..10 {
+                g.descend();
+                for it in &g.items {
+                    let ItemKind::Curio(id) = it.kind else { continue };
+                    assert!(id.curio().live, "{} turned up before it can work", id.curio().name);
+                    assert!(!seen.contains(&id), "seed {seed}: {} twice", id.curio().name);
+                    seen.push(id);
+                    closets += g.map.in_closet(it.pos) as i32;
+                    caches += g.map.secrets.iter().any(|s| s.cache.contains(&it.pos)) as i32;
+                }
+            }
+        }
+        assert!(closets >= 5 && caches >= 5, "{closets} in closets and {caches} in caches over 60 runs");
+    }
+
+    #[test]
+    fn the_curio_pool_runs_dry_and_leaves_out_what_cannot_work_yet() {
+        let mut g = Game::new(1);
+        let mut rng = Rng::new(9);
+        let live = curio::ALL.iter().filter(|c| c.live).count();
+        let rolled: Vec<CurioId> = (0..live + 3).filter_map(|_| g.roll_curio(&mut rng)).collect();
+        assert_eq!(rolled.len(), live);
+        assert!(!rolled.contains(&CurioId::WickAsh), "Wick-ash needs the lamp flare");
+        assert!((0..live).all(|i| !rolled[i + 1..].contains(&rolled[i])));
+    }
+
+    /// The lamplighter on a clear tile with a curio `d` tiles over, the pouch holding `held`.
+    fn curio_ahead(held: &[CurioId], lying: CurioId) -> (Game, IVec2) {
+        let mut g = Game::new(3);
+        g.descend();
+        g.actors.truncate(1);
+        g.items.clear();
+        let p = g.actors[0].pos;
+        let d = DIRS8[..4].iter().copied().find(|&d| g.map.can_step(p, d)).expect("a way to step");
+        g.curios = held.to_vec();
+        g.items.push(Item { kind: ItemKind::Curio(lying), pos: p + d });
+        (g, d)
+    }
+
+    #[test]
+    fn a_curio_is_picked_up_while_there_is_room() {
+        let (mut g, d) = curio_ahead(&[CurioId::CloversCollar], CurioId::PellsFleece);
+        g.update(DT, &push(d));
+        assert_eq!(g.curios, [CurioId::CloversCollar, CurioId::PellsFleece]);
+        assert!(g.items.is_empty() && g.offer.is_none());
+    }
+
+    #[test]
+    fn a_full_pouch_offers_a_swap_and_walking_away_declines() {
+        let held = [CurioId::RatBoneCharm, CurioId::WardensKeys, CurioId::CloversCollar];
+        let (mut g, d) = curio_ahead(&held, CurioId::PellsFleece);
+        let start = g.actors[0].pos;
+        g.update(DT, &push(d));
+        g.update(DT, &Input::default());
+        assert_eq!(g.curios, held, "taken with no room");
+        assert_eq!(g.offer, Some(CurioId::PellsFleece));
+        // Leaving the second behind takes the fleece and lays the keys where it lay.
+        g.update(DT, &Input { pick: Some(1), ..Input::default() });
+        assert_eq!(g.curios, [CurioId::RatBoneCharm, CurioId::PellsFleece, CurioId::CloversCollar]);
+        assert_eq!(g.items.len(), 1);
+        assert_eq!(g.items[0].kind, ItemKind::Curio(CurioId::WardensKeys));
+        assert_eq!(g.offer, Some(CurioId::WardensKeys), "it can be swapped back while underfoot");
+        // A pick with nothing underfoot does nothing; stepping off ends the offer.
+        for _ in 0..60 {
+            let back = if g.actors[0].pos == start { Input::default() } else { push(-d) };
+            g.update(DT, &back);
+        }
+        assert_eq!(g.actors[0].pos, start);
+        assert!(g.offer.is_none());
+        g.update(DT, &Input { pick: Some(0), ..Input::default() });
+        assert_eq!(g.curios[0], CurioId::RatBoneCharm);
+    }
+
+    #[test]
+    fn the_rat_bone_charm_keeps_rats_at_a_distance() {
+        let nearest = |charm: bool| {
+            let mut g = duel(Kind::Rat, 4);
+            g.curios = if charm { vec![CurioId::RatBoneCharm] } else { Vec::new() };
+            g.actors[1].alert = true;
+            let mut near = i32::MAX;
+            for _ in 0..(2.0 / DT) as usize {
+                g.update(DT, &Input::default());
+                near = near.min((g.actors[1].pos - g.actors[0].pos).abs().max_element());
+            }
+            near
+        };
+        assert_eq!(nearest(false), 1, "a rat should close in");
+        assert!(nearest(true) >= 3, "a rat came within {} with the charm", nearest(true));
+    }
+
+    #[test]
+    fn a_cornered_rat_fights_on_despite_the_charm() {
+        let mut g = duel(Kind::Rat, 1);
+        g.curios = vec![CurioId::RatBoneCharm];
+        let p = g.actors[0].pos;
+        let d = DIRS8[..4].iter().copied().find(|&d| g.map.can_step(p, d)).expect("a way to step");
+        let rat = p + d;
+        g.actors[1].pos = rat;
+        // Wall the rat in on every side but the lamplighter's.
+        for d in DIRS8 {
+            if rat + d != p {
+                g.map.set(rat + d, Tile::Wall);
+            }
+        }
+        g.actors[1].alert = true;
+        let hp = g.actors[0].hp;
+        for _ in 0..(3.0 / DT) as usize {
+            g.update(DT, &Input::default());
+        }
+        assert!(g.actors[0].hp < hp, "a cornered rat should bite");
+    }
+
+    #[test]
+    fn clovers_collar_shortens_how_far_monsters_notice() {
+        let mut g = Game::new(11);
+        g.descend();
+        g.actors.truncate(1);
+        let (p, sight) = (g.actors[0].pos, Kind::Rat.stats().sight);
+        let spot = |g: &Game, d: i32| {
+            (0..g.map.tiles.len()).map(|i| g.map.pos(i)).find(|&q| {
+                g.map.visible[g.map.idx(q)] && g.map.tile(q) == Tile::Floor && (q - p).abs().max_element() == d
+            })
+        };
+        let (far, near) = (spot(&g, sight - 1).expect("a far tile"), spot(&g, sight - 2).expect("a near tile"));
+        let noticed = |collar: bool, at: IVec2| {
+            let mut g = Game::new(11);
+            g.descend();
+            g.actors.truncate(1);
+            g.curios = if collar { vec![CurioId::CloversCollar] } else { Vec::new() };
+            g.actors.push(Actor::new(Kind::Rat, at, 1));
+            g.update(DT, &Input::default());
+            g.actors[1].alert
+        };
+        assert!(noticed(false, far), "a rat should notice at the edge of its sight");
+        assert!(!noticed(true, far), "the collar should hide you there");
+        assert!(noticed(true, near), "but not from two tiles nearer");
+    }
+
+    #[test]
+    fn the_wardens_keys_slow_a_closet_pack_to_stir() {
+        let stirred = |keys: bool, secs: f32| {
+            let mut g = Game::new(7);
+            g.peek_into_closet();
+            g.curios = if keys { vec![CurioId::WardensKeys] } else { Vec::new() };
+            for _ in 0..(secs / DT) as usize {
+                g.update(DT, &Input::default());
+            }
+            g.actors.iter().skip(1).any(|a| a.alert)
+        };
+        assert!(stirred(false, 0.5), "a pack should wake at once without the keys");
+        assert!(!stirred(true, 2.0), "the keys should hold the pack still");
+        assert!(stirred(true, 4.0), "but not for ever");
+    }
+
+    #[test]
+    fn pells_fleece_spares_a_killing_blow_once_on_each_level() {
+        let mut g = duel(Kind::Goblin, 1);
+        g.curios = vec![CurioId::PellsFleece];
+        g.actors[0].hp = 1;
+        g.attack(1, 0);
+        assert!(!g.dead && g.actors[0].hp == 1, "the fleece should have held");
+        assert!(g.has_curio(CurioId::PellsFleece) && !g.fleece_ready());
+        g.attack(1, 0);
+        assert!(g.dead, "only once on a level");
+        // A fresh level, a fresh blow.
+        let mut g = duel(Kind::Goblin, 1);
+        g.curios = vec![CurioId::PellsFleece];
+        g.actors[0].hp = 1;
+        g.attack(1, 0);
+        g.descend();
+        assert!(g.fleece_ready());
+    }
+
+    #[test]
+    fn without_the_fleece_a_killing_blow_kills() {
+        let mut g = duel(Kind::Goblin, 1);
+        g.actors[0].hp = 1;
+        g.attack(1, 0);
+        assert!(g.dead);
     }
 }

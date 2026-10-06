@@ -44,9 +44,12 @@ pub enum Sfx {
     Bell,
     DoorOpen,
     DoorClose,
+    WallCrack,
+    WallBreak,
+    Curio,
 }
 
-pub const ALL_SFX: [Sfx; 34] = [
+pub const ALL_SFX: [Sfx; 37] = [
     Sfx::Step,
     Sfx::Splash,
     Sfx::Swing,
@@ -81,6 +84,9 @@ pub const ALL_SFX: [Sfx; 34] = [
     Sfx::Bell,
     Sfx::DoorOpen,
     Sfx::DoorClose,
+    Sfx::WallCrack,
+    Sfx::WallBreak,
+    Sfx::Curio,
 ];
 
 impl Sfx {
@@ -121,6 +127,9 @@ impl Sfx {
             Sfx::Bell => "bell",
             Sfx::DoorOpen => "door_open",
             Sfx::DoorClose => "door_close",
+            Sfx::WallCrack => "wall_crack",
+            Sfx::WallBreak => "wall_break",
+            Sfx::Curio => "curio",
         }
     }
 
@@ -130,7 +139,9 @@ impl Sfx {
             Sfx::Step | Sfx::MenuMove => 0.3,
             Sfx::Splash | Sfx::Talk | Sfx::MenuBack | Sfx::DoorClose => 0.4,
             Sfx::Swing | Sfx::Coin | Sfx::PotionPickup | Sfx::Alert | Sfx::MenuConfirm | Sfx::Denied => 0.5,
-            Sfx::DoorOpen => 0.5,
+            Sfx::DoorOpen | Sfx::Curio => 0.5,
+            Sfx::WallCrack => 0.7,
+            Sfx::WallBreak => 0.8,
             Sfx::Hit | Sfx::Deflect | Sfx::Drink | Sfx::Stairs | Sfx::Rope | Sfx::Purchase => 0.6,
             Sfx::RatDeath | Sfx::SlimeDeath | Sfx::GoblinDeath | Sfx::GloamwingDeath | Sfx::CragbackDeath => 0.6,
             // Bony clatter and sharp crits are spiky and level quieter, so they sit higher.
@@ -150,6 +161,9 @@ impl Sfx {
             Sfx::WardenDeath => Some(Sfx::SkeletonDeath),
             Sfx::Clapper => Some(Sfx::Coin),
             Sfx::WardenChain | Sfx::WardenCleave => Some(Sfx::Swing),
+            Sfx::WallCrack => Some(Sfx::Hit),
+            Sfx::WallBreak => Some(Sfx::CragbackDeath),
+            Sfx::Curio => Some(Sfx::Coin),
             _ => None,
         }
     }
