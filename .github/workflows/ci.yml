@@ -17,7 +17,7 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   # X11/GL and ALSA headers that miniquad and its audio link against on Linux.
-  LINUX_DEPS: libx11-dev libxi-dev libgl1-mesa-dev libasound2-dev
+  LINUX_DEPS: libx11-dev libxi-dev libgl1-mesa-dev libasound2-dev libudev-dev
 
 jobs:
   lint:

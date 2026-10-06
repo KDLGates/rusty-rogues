@@ -144,6 +144,8 @@ fn play(seed: u64, style: Style, policy: Policy) -> Outcome {
                 .iter()
                 // A full pack leaves potions where they lie.
                 .filter(|it| it.kind != ItemKind::Potion || g.potions < g.potion_cap())
+                // Torn pages are for the records, not the run: the bot has no use for them.
+                .filter(|it| it.kind != ItemKind::Page)
                 .map(|it| it.pos)
                 .filter(|&at| steps(at) <= policy.loot_range)
                 .min_by_key(|&at| steps(at));
