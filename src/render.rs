@@ -822,8 +822,38 @@ fn draw_items(g: &Game, tiles: &Tileset, v: &View) {
                 draw_clapper_gleam(g, s, phase, v);
                 ts::CLAPPER
             }
+            ItemKind::Page => {
+                draw_page(s, torch(light(g, it.pos.as_vec2())), phase, v);
+                continue;
+            }
         };
         tiles.draw(sprite, s.x, s.y, v.zoom, torch(light(g, it.pos.as_vec2())), false);
+    }
+}
+
+/// A torn page lying on the floor: a slanted scrap of parchment with a few lines
+/// of ink and a notched corner, and a faint warm gleam so it isn't missed.
+fn draw_page(s: Vec2, tint: Color, phase: f32, v: &View) {
+    let c = s + v.tpx * 0.5;
+    let pulse = 0.5 + 0.5 * (phase * 0.8).sin();
+    draw_circle(c.x, c.y, v.tpx * 0.42, Color::new(1.0, 0.85, 0.5, 0.05 + 0.03 * pulse));
+    let (w, h) = (v.tpx * 0.44, v.tpx * 0.56);
+    let tilt = -0.28;
+    let tinted = |r: f32, g: f32, b: f32| Color::new(r * tint.r, g * tint.g, b * tint.b, 1.0);
+    let sheet = |x: f32, y: f32, w: f32, h: f32, color: Color| {
+        let params = DrawRectangleParams { offset: vec2(0.5, 0.5), rotation: tilt, color };
+        draw_rectangle_ex(c.x + x, c.y + y, w, h, params);
+    };
+    sheet(v.zoom * 0.5, v.zoom * 0.5, w, h, Color::new(0.0, 0.0, 0.0, 0.3));
+    sheet(0.0, 0.0, w, h, tinted(0.86, 0.78, 0.58));
+    // Ink, in lines that run to a ragged end.
+    let ink = tinted(0.3, 0.22, 0.16);
+    let line = (v.zoom * 0.7).max(1.0);
+    for (i, frac) in [0.8, 0.6, 0.7, 0.4].iter().enumerate() {
+        let y = -h * 0.3 + i as f32 * h * 0.2;
+        // The lines sit on the sheet's slant, so shift them along it.
+        let (dx, dy) = (-w * 0.5 * (1.0 - frac) * tilt.cos(), -w * 0.5 * (1.0 - frac) * tilt.sin());
+        sheet(dx - y * tilt.sin(), dy + y * tilt.cos(), w * 0.7 * frac, line, ink);
     }
 }
 

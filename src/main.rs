@@ -6,6 +6,7 @@ mod lore;
 mod map;
 mod menu;
 mod post;
+mod records;
 mod render;
 mod rng;
 mod save;
@@ -37,8 +38,8 @@ fn arg_value(flag: &str) -> Option<String> {
 
 /// Flags that set up a particular scene. They start straight in a new run rather
 /// than at the title screen with any saved run.
-const SCENE_FLAGS: [&str; 10] =
-    ["--depth", "--warden", "--fall", "--closet", "--at", "--belfry", "--talk", "--shop", "--menu", "--die"];
+const SCENE_FLAGS: [&str; 11] =
+    ["--depth", "--warden", "--fall", "--closet", "--at", "--belfry", "--talk", "--shop", "--menu", "--die", "--page"];
 
 fn save_screenshot(path: &str) {
     let mut img = get_screen_data();
@@ -74,6 +75,15 @@ async fn main() {
         SCENE_FLAGS.iter().any(|f| std::env::args().any(|a| a == *f)) || (auto_shot.is_some() && save_path.is_none());
     let saves = save::SaveFile::new(save_path);
     let can_save = auto_shot.is_none();
+    // Edric's records live in a file of their own, kept across runs. Screenshots leave
+    // it alone: `--records-demo` shows some made-up ones instead.
+    game.records = if can_save {
+        records::Records::load()
+    } else if std::env::args().any(|a| a == "--records-demo") {
+        records::Records::demo()
+    } else {
+        records::Records::default()
+    };
     // `--depth <n>`: start n levels below town, handy for checking the generators.
     let depth: i32 = arg_value("--depth").and_then(|s| s.parse().ok()).unwrap_or(0);
     for _ in 0..depth {
@@ -104,6 +114,10 @@ async fn main() {
     if std::env::args().any(|a| a == "--closet") {
         game.peek_into_closet();
     }
+    // `--page`: stand near the first torn page lying in a shrine below.
+    if std::env::args().any(|a| a == "--page") {
+        game.peek_at_page();
+    }
     // `--door`: stand in front of the first shut door below.
     if std::env::args().any(|a| a == "--door") {
         game.peek_at_door();
@@ -133,10 +147,11 @@ async fn main() {
         game.die();
     }
     let mut menu = menu::Menu::new();
-    // `--menu <page>`: open the menu at a page (main, class, help, controls, options, dev), or
+    // `--menu <page>`: open the menu at a page (main, class, help, controls, options, records, pages, dev), or
     // the title screen: `title` as for a fresh run, `resume` over a suspended one.
     match arg_value("--menu").as_deref() {
         Some("resume") => menu.show_title(true),
+        Some("pages") => menu.show_records(1),
         Some(name) => menu.show(menu::Page::from_name(name).unwrap_or(menu::Page::Main)),
         None => {}
     }
@@ -146,7 +161,9 @@ async fn main() {
         // A normal launch opens on the title screen, over the saved run if there is one.
         match saves.load() {
             save::Load::Run(saved) => {
+                let records = std::mem::take(&mut game.records);
                 game = *saved;
+                game.records = records;
                 menu.show_title(true);
             }
             save::Load::Discarded(why) => {
@@ -234,6 +251,9 @@ async fn main() {
             saves.delete();
         }
         was_dead = game.dead;
+        if game.records.take_dirty() && can_save {
+            game.records.save();
+        }
         if std::mem::take(&mut game.checkpoint) && !fresh && !game.dead {
             let _ = save_run(&game);
         }

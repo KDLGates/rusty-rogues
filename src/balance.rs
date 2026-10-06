@@ -141,6 +141,8 @@ fn play(seed: u64, style: Style, policy: Policy) -> Outcome {
             let loot = g
                 .items
                 .iter()
+                // Torn pages are for the records, not the run: the bot has no use for them.
+                .filter(|it| it.kind != ItemKind::Page)
                 .map(|it| it.pos)
                 .filter(|&at| steps(at) <= policy.loot_range)
                 .min_by_key(|&at| steps(at));

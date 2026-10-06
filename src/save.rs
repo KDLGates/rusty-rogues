@@ -96,7 +96,7 @@ impl SaveFile {
 }
 
 /// Where per-user game data lives on this platform.
-fn data_dir() -> PathBuf {
+pub fn data_dir() -> PathBuf {
     let env = |key: &str| std::env::var_os(key).filter(|v| !v.is_empty()).map(PathBuf::from);
     let base = if cfg!(windows) {
         env("APPDATA")

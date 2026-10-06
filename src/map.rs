@@ -271,6 +271,16 @@ impl Map {
         self.closets.iter().any(|&(min, size)| p.cmpge(min).all() && p.cmplt(min + size).all())
     }
 
+    /// The rooms kept as shrines, as (min corner, size): those with candles in a corner.
+    pub fn shrine_rooms(&self) -> Vec<(IVec2, IVec2)> {
+        let candles = |&p: &IVec2| self.decor(p) == Decor::Candles;
+        let corners = |min: IVec2, size: IVec2| {
+            let max = min + size - 1;
+            [min, ivec2(max.x, min.y), ivec2(min.x, max.y), max]
+        };
+        self.rooms.iter().copied().filter(|&(min, size)| corners(min, size).iter().any(candles)).collect()
+    }
+
     pub fn decor(&self, p: IVec2) -> Decor {
         if self.in_bounds(p) { self.decor[self.idx(p)] } else { Decor::None }
     }
