@@ -37,9 +37,12 @@ first, whatever else you are doing. A push is picked up by the next train run wi
 ## Finding out what happened
 
 - Where you stand: read your PR's labels, or the open issue labelled `merge-train` ("Merge train:
-  queue and CI status"), which lists every open PR in order with its CI state and next step. Both are
-  readable with the GitHub issue and PR tools. The check-runs and Actions endpoints answer 403 to
-  the Claude app's token, so do not use them to learn CI state.
+  queue and CI status"), which lists every open PR in order with its CI state and next step.
+- CI detail from a session: `gh pr checks` and `gh pr view` use GraphQL, which Claude sessions are
+  blocked from, so use REST: `gh api repos/KDLGates/rusty-rogues/actions/runs?head_sha=<sha>` for the
+  run, `gh run view <id> --log-failed` for the log, and `gh api repos/KDLGates/rusty-rogues/pulls/<n>`
+  for `mergeable_state`. Auto-merge, review threads and ready-for-review have `.../pulls/<n>/ccr/...`
+  routes (see the error text GraphQL returns).
 - Whether your PR merged: read the PR (`merged`/`state`). Do not wait for an event for it.
 - Merged PRs mean `main` moved. The train merges `main` into the next PR itself; you only act on
   `train:conflict` or `train:red`.

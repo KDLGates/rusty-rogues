@@ -26,8 +26,7 @@ it keeps no state, so a trigger that never fires is caught by the next one.
 3. Every other PR is `train:queued`. If it has auto-merge on, the train switches it off and says so,
    because auto-merge lands a PR whenever its own checks pass, which is how #41 merged ahead of #38.
 4. Each run rewrites the labels, the run summary, and a tracking issue labelled `merge-train` that
-   lists every PR in order with its CI state. Sessions read that instead of the check-runs API,
-   which the Claude app's token cannot call.
+   lists every PR in order with its CI state, so sessions can see the queue in one place.
 
 "CI green" means the latest `ci.yml` run for the PR's head commit succeeded, and the head already
 contains `main`, so the commit that merges is the commit that was tested.
