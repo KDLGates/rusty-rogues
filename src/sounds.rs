@@ -164,7 +164,6 @@ impl Sfx {
         match self {
             Sfx::WardenDeath => Some(Sfx::SkeletonDeath),
             Sfx::Clapper => Some(Sfx::Coin),
-            Sfx::WardenChain | Sfx::WardenCleave => Some(Sfx::Swing),
             Sfx::Flare => Some(Sfx::LevelUp),
             _ => None,
         }
