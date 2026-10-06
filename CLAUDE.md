@@ -31,6 +31,9 @@ A real-time roguelike in Rust on macroquad. See README.md for features, controls
   ElevenLabs API (key in `ELEVENLABS_API_KEY`; never write the key to a file).
 - Adding a tileset cell means appending a constant and bumping `COUNT` in `tileset.rs`. Caches
   and custom sheets of the old size are then ignored and regenerated automatically.
+- Gear shows on the lamplighter: `tileset::geared` picks a pre-composed cell for each weapon and armour
+  tier (`WEAPON_ART` and `ARMOR_ART` are drawn over the sprite and its walk frames when the sheet is built).
+  A new shop tier needs a row in both, and a test fails until it has them.
 - Formatting follows `rustfmt.toml` (120 columns). Hand-laid tables use `#[rustfmt::skip]`.
 
 ## Seeing changes
@@ -38,7 +41,7 @@ A real-time roguelike in Rust on macroquad. See README.md for features, controls
 Run the game to render a frame and save it, then view the PNG:
 
 ```
-cargo run -- --seed 7 [--depth N | --warden | --fall SECS [--take] | --closet | --belfry | --at X,Y | --menu PAGE | --die | --talk N | --shop] --screenshot out.png
+cargo run -- --seed 7 [--depth N | --warden | --fall SECS [--take] | --closet | --belfry | --gear W,A | --drink | --at X,Y | --menu PAGE | --die | --talk N | --shop] --screenshot out.png
 ```
 
 `PAGE` is one of title, resume, class, main, help, controls, options or dev (`title` is the launch screen

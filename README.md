@@ -7,7 +7,7 @@ A small real-time roguelike prototype built on [macroquad](https://macroquad.rs)
 - **Real-time, grid-based**: every creature acts on its own cooldown; nothing waits for your turn.
 - **Hollowmere**: the starting town, with five townsfolk whose dialogue changes as you
   progress (they keep to their spots, so they're easy to find), passers-by and Pell's sheep
-  going about their business, and Mara's shop with tiered weapons and armor (15% off once the Warden falls). The ruined abbey's stair leads
+  going about their business, and Mara's shop with tiered weapons and armor (15% off once the Warden falls), which show on the lamplighter: a sword slung at the back and a jerkin, mail or plate over the cloak, in the walk cycle, while drinking and on the class screen. The ruined abbey's stair leads
   down. On every dungeon level a ladder climbs to the level above, and a rope beside it
   climbs straight back to town.
 - **Generated levels**: rooms-and-corridors crypts down to depth 5 (corridors join or cross
@@ -68,7 +68,7 @@ of the per-user data directory), `--depth <n>` (start n levels down),
 `--screenshot <file.png>` (render briefly, save a frame, exit), `--warden` (stand in the Warden's
 hall), `--fall <secs>` (lay the Warden to rest and hold the frame that many seconds into its fall;
 add `--take` to then pick up the clapper), `--closet` (stand in the mouth of the first monster closet below), `--at <x>,<y>` (stand
-on that tile), `--belfry` (climb the bell tower), `--menu <title|resume|class|main|help|controls|options|dev>` (`title` as at launch, `resume` with the
+on that tile), `--belfry` (climb the bell tower), `--gear <weapon>,<armor>` (wear those shop tiers, 0 to 3), `--drink` (hold a moment into drinking a potion), `--menu <title|resume|class|main|help|controls|options|dev>` (`title` as at launch, `resume` with the
 run suspended beneath it, `class` for the class screen), `--die` (end the run where it stands), `--talk <n>` and `--shop`.
 These scene flags, and `--screenshot`, start straight in a new run instead of at the title screen
 and leave any saved run alone.

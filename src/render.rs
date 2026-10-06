@@ -1053,7 +1053,12 @@ fn draw_actors(g: &Game, tiles: &Tileset, v: &View) {
         } else {
             stride_frame(a.stride, a.draw, a.pos)
         };
-        let sprite = pose(a.kind.stats().sprite, frame);
+        // The lamplighter shows the gear bought for it; everyone else is just posed.
+        let sprite = if i == 0 {
+            ts::geared(a.kind.stats().sprite, g.weapon, g.armor, frame)
+        } else {
+            pose(a.kind.stats().sprite, frame)
+        };
         draw_shadow(g, tiles, sprite, at, a.flip, i == 0, v);
         let tint = if a.flash > 0.0 {
             Color::new(1.0, 0.25, 0.25, 1.0)

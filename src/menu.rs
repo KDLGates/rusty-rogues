@@ -9,7 +9,7 @@ use crate::game::Game;
 use crate::lore;
 use crate::render::shadow_text;
 use crate::sounds::Sfx;
-use crate::tileset::Tileset;
+use crate::tileset::{self as ts, TILE, Tileset};
 use macroquad::prelude::*;
 
 const MIN_ZOOM: f32 = 2.0;
@@ -464,7 +464,18 @@ impl Menu {
         }
         // The class's figure beside its overview.
         let scale = 6.0;
-        tiles.draw(class.sprite, x + PAD + 4.0, top + size * 4.4, scale, WHITE, false);
+        let sprite = ts::geared(class.sprite, class.start.weapon, class.start.armor, None);
+        let (fx, fy) = (x + PAD + 4.0, top + size * 4.4);
+        tiles.draw(sprite, fx, fy, scale, WHITE, false);
+        // Below it, the figure as Mara's gear is bought, a tier at a time (if it has art for gear).
+        let ladder: Vec<usize> = (1..ts::GEAR_TIERS as u8).map(|t| ts::geared(class.sprite, t, t, None)).collect();
+        if ladder.iter().all(|&cell| cell != class.sprite) {
+            let below = fy + TILE * scale;
+            shadow_text("In Mara's gear", fx - 2.0, below + size * 1.1, size * 0.75, DIM_TEXT);
+            for (i, &cell) in ladder.iter().enumerate() {
+                tiles.draw(cell, fx - 2.0 + i as f32 * 36.0, below + size * 1.4, 4.0, WHITE, false);
+            }
+        }
 
         let rows = [("Begin".to_string(), None), ("Back".to_string(), None)];
         let clicked = self.list(x + PAD, top + content_h, inner, &rows);

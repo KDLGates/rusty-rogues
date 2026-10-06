@@ -125,6 +125,21 @@ async fn main() {
     if std::env::args().any(|a| a == "--shop") {
         game.open_talk(0, true);
     }
+    // `--gear <weapon>,<armor>`: wear those tiers from Mara's shop (0 is the starting kit).
+    if let Some((w, a)) = arg_value("--gear").as_deref().and_then(|s| s.split_once(','))
+        && let (Ok(w), Ok(a)) = (w.parse(), a.parse())
+    {
+        game.weapon = w;
+        game.armor = a;
+    }
+    // `--drink`: hold the player a moment into drinking a potion.
+    let drinking = std::env::args().any(|a| a == "--drink");
+    if drinking {
+        game.drink_for_screenshot();
+        for _ in 0..24 {
+            game.update(1.0 / 60.0, &game::Input::default());
+        }
+    }
     // `--flat`: start with the miniature lens off.
     let mut settings = menu::Settings { tilt_shift: !std::env::args().any(|a| a == "--flat"), ..Default::default() };
     let mut post = post::Post::new();
@@ -222,7 +237,7 @@ async fn main() {
                     menu.show(menu::Page::Main);
                 }
                 menu.sounds.push(sounds::Sfx::MenuConfirm);
-            } else if fall.is_none() {
+            } else if fall.is_none() && !drinking {
                 settings.hotkeys();
                 game.update(dt, &game::Input::read());
             }
