@@ -1,6 +1,6 @@
 //! What the player has learned and done across runs: the first-time hints they
-//! have already been shown, and the feats they have earned. It lives in its own
-//! small JSON file beside the save and survives death and new runs.
+//! have already been shown, and the feats they have earned. It is a section of
+//! the profile (`profile.rs`), so it survives death and new runs.
 //!
 //! The game never touches it: `Game` only reports `Event`s, and the main loop
 //! decides what is new to this player.
@@ -8,9 +8,6 @@
 use crate::lore;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
-use std::path::PathBuf;
-
-const FILE_NAME: &str = "notebook.json";
 
 /// A one-line tip, shown the first time its moment comes up and never again.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -83,7 +80,7 @@ pub enum Event {
     Feat(Feat),
 }
 
-#[derive(Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Notebook {
     #[serde(default)]
     hints: BTreeSet<String>,
@@ -121,40 +118,6 @@ impl Notebook {
     pub fn take_dirty(&mut self) -> bool {
         std::mem::take(&mut self.dirty)
     }
-
-    pub fn from_json(json: &str) -> Self {
-        serde_json::from_str(json).unwrap_or_default()
-    }
-
-    pub fn to_json(&self) -> String {
-        serde_json::to_string_pretty(self).expect("a notebook always serializes")
-    }
-}
-
-pub struct NotebookFile {
-    path: PathBuf,
-}
-
-impl NotebookFile {
-    /// The notebook at `path`, or in the per-user data directory if `None`.
-    pub fn new(path: Option<String>) -> Self {
-        Self { path: path.map(PathBuf::from).unwrap_or_else(|| crate::save::data_dir().join(FILE_NAME)) }
-    }
-
-    /// The notebook as written, or an empty one if there is none or it can't be read.
-    pub fn load(&self) -> Notebook {
-        std::fs::read_to_string(&self.path).map(|json| Notebook::from_json(&json)).unwrap_or_default()
-    }
-
-    /// Writes the notebook, replacing the earlier one only once the new one is complete.
-    pub fn write(&self, notebook: &Notebook) -> std::io::Result<()> {
-        if let Some(dir) = self.path.parent() {
-            std::fs::create_dir_all(dir)?;
-        }
-        let partial = self.path.with_extension("json.part");
-        std::fs::write(&partial, notebook.to_json())?;
-        std::fs::rename(&partial, &self.path)
-    }
 }
 
 #[cfg(test)]
@@ -181,17 +144,16 @@ mod tests {
 
     #[test]
     fn it_survives_a_round_trip_and_a_reading_it_cant_do() {
+        let from_json = |json: &str| serde_json::from_str::<Notebook>(json).unwrap_or_default();
         let mut n = Notebook::default();
         n.notice(Hint::Chain);
         n.earn(Feat::CleanDoorway);
-        let back = Notebook::from_json(&n.to_json());
+        let back = from_json(&serde_json::to_string(&n).unwrap());
         assert!(back.has(Feat::CleanDoorway));
         assert_eq!(back.hints_seen(), 1);
-        // Damaged or unfamiliar contents start a fresh notebook rather than failing.
-        assert_eq!(Notebook::from_json("not json").hints_seen(), 0);
-        assert!(!Notebook::from_json("{}").has(Feat::PlainCloth));
+        assert!(!from_json("{}").has(Feat::PlainCloth));
         // Keys from some later version are kept out of the way, not an error.
-        assert!(Notebook::from_json(r#"{"feats":["plain_cloth","from_the_future"]}"#).has(Feat::PlainCloth));
+        assert!(from_json(r#"{"feats":["plain_cloth","from_the_future"]}"#).has(Feat::PlainCloth));
     }
 
     #[test]
@@ -202,18 +164,6 @@ mod tests {
         assert!(n.take_dirty());
         n.notice(Hint::Door);
         assert!(!n.take_dirty(), "nothing new, nothing to write");
-    }
-
-    #[test]
-    fn it_is_written_and_read_back() {
-        let dir = std::env::temp_dir().join(format!("rusty-rogues-notebook-{}", std::process::id()));
-        let file = NotebookFile::new(Some(dir.join("notebook.json").to_string_lossy().into_owned()));
-        assert_eq!(file.load().hints_seen(), 0, "nothing written yet");
-        let mut n = Notebook::default();
-        n.earn(Feat::PlainCloth);
-        file.write(&n).unwrap();
-        assert!(file.load().has(Feat::PlainCloth));
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

@@ -153,7 +153,11 @@ then (or a lucky heavy one) drives it back a pace. The Warden alone gives no gro
   drops. Edric asks for it to be brought to the tower; Wren thinks it's better than shiny.
 - **The bell rung**: the lamplighter hangs the clapper and rings the great bell in the
   tower. It is the run's ending beat: the whole town hears it and everyone reacts, but the
-  Underkeep is still below and the run goes on.
+  Underkeep is still below and the run goes on. Once the bell has rung, the lamplighter may
+  swear **vows** before a descent: self-imposed hardships in the abbey's monastic manner
+  (*Dry Flask*: no potions from Mara; *Waking Chain*: the Warden roused the moment the
+  lamplighter reaches its floor). A vow is a choice, never a reward, and each is recorded
+  against the run it was sworn for.
 
 ## Tone and style
 

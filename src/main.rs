@@ -8,6 +8,7 @@ mod map;
 mod menu;
 mod notebook;
 mod post;
+mod profile;
 mod render;
 mod rng;
 mod save;
@@ -16,6 +17,7 @@ mod sounds;
 mod talk;
 mod tileset;
 mod townsfolk;
+mod vow;
 mod voxel;
 
 use macroquad::prelude::*;
@@ -75,15 +77,16 @@ async fn main() {
     let scene =
         SCENE_FLAGS.iter().any(|f| std::env::args().any(|a| a == *f)) || (auto_shot.is_some() && save_path.is_none());
     let saves = save::SaveFile::new(save_path);
-    // `--notebook <path>`: keep the hints seen and feats earned there. Screenshots read it
-    // if named and never write it.
-    let notebook_file = notebook::NotebookFile::new(arg_value("--notebook"));
-    let mut notebook = if auto_shot.is_some() && arg_value("--notebook").is_none() {
-        notebook::Notebook::default()
-    } else {
-        notebook_file.load()
-    };
     let can_save = auto_shot.is_none();
+    // `--profile <path>`: keep the profile (run history, records) there instead of beside the
+    // save. Screenshots read it but never write it.
+    let profile_file = profile::ProfileFile::new(arg_value("--profile"));
+    let mut profile = profile_file.load();
+    let save_profile = |profile: &profile::Profile| {
+        if can_save && let Err(e) = profile_file.write(profile) {
+            eprintln!("Couldn't save the profile: {e}");
+        }
+    };
     // `--depth <n>`: start n levels below town, handy for checking the generators.
     let depth: i32 = arg_value("--depth").and_then(|s| s.parse().ok()).unwrap_or(0);
     for _ in 0..depth {
@@ -143,10 +146,12 @@ async fn main() {
         game.die();
     }
     let mut menu = menu::Menu::new();
+    menu.vows = profile.vows.clone();
     // `--menu <page>`: open the menu at a page (main, class, journal, feats, help, controls, options, dev), or
     // the title screen: `title` as for a fresh run, `resume` over a suspended one.
     match arg_value("--menu").as_deref() {
         Some("resume") => menu.show_title(true),
+        Some("daily") => menu.show_daily(),
         Some(name) => menu.show(menu::Page::from_name(name).unwrap_or(menu::Page::Main)),
         None => {}
     }
@@ -190,13 +195,26 @@ async fn main() {
         if menu.open {
             // The game is paused while the menu is up.
             render::draw(&game, &tiles, &settings, &mut post, menu.on_title());
-            match menu.frame(&game, &tiles, &mut settings, &notebook, tiles.describe(), &audio.describe()) {
+            match menu.frame(&game, &profile, &tiles, &mut settings, tiles.describe(), &audio.describe()) {
                 menu::Action::Resume => {}
-                menu::Action::NewRun(chosen) => {
-                    // An unplayed run is kept if it's already as the class chosen.
+                action @ (menu::Action::NewRun(_) | menu::Action::NewDaily(_)) => {
+                    let (chosen, daily) = match action {
+                        menu::Action::NewDaily(chosen) => (chosen, Some(profile::today())),
+                        menu::Action::NewRun(chosen) => (chosen, None),
+                        _ => unreachable!(),
+                    };
                     let class = &class::ALL[chosen];
-                    if !fresh || game.class().id != class.id {
-                        game.restart_as(class);
+                    // Vows are open once the bell has rung; the ones sworn are remembered.
+                    let vows = if profile.bell_rung { menu.vows.clone() } else { Vec::new() };
+                    // A run walked away from is recorded as given up.
+                    if !fresh && !game.dead && game.deepest > 0 {
+                        profile.record_run(game.run_record(profile::today()));
+                    }
+                    profile.vows = vows.clone();
+                    save_profile(&profile);
+                    // An unplayed run is kept if it's already as the class chosen.
+                    if !fresh || game.class().id != class.id || daily.is_some() || !vows.is_empty() {
+                        game.restart_with(class, game::Setup { daily, vows });
                     }
                     fresh = false;
                     if can_save {
@@ -214,6 +232,10 @@ async fn main() {
                 }
                 menu::Action::RegenerateAssets => {
                     tiles = tileset::Tileset::regenerate();
+                    if !fresh && !game.dead && game.deepest > 0 {
+                        profile.record_run(game.run_record(profile::today()));
+                        save_profile(&profile);
+                    }
                     game.restart();
                 }
                 menu::Action::Quit => break,
@@ -243,29 +265,34 @@ async fn main() {
         for event in std::mem::take(&mut game.events) {
             match event {
                 notebook::Event::Hint(hint) => {
-                    if let Some(text) = notebook.notice(hint) {
+                    if let Some(text) = profile.notebook.notice(hint) {
                         game.show_hint(text);
                     }
                 }
                 notebook::Event::Feat(feat) => {
-                    if notebook.earn(feat) {
+                    if profile.notebook.earn(feat) {
                         game.show_feat(feat);
                     }
                 }
             }
         }
-        if notebook.take_dirty()
-            && can_save
-            && let Err(e) = notebook_file.write(&notebook)
-        {
-            eprintln!("Couldn't save the notebook: {e}");
+        if profile.notebook.take_dirty() {
+            save_profile(&profile);
         }
 
         // Death ends the run for good; arriving somewhere new saves it.
         if game.dead && !was_dead && can_save {
             saves.delete();
         }
+        if game.dead && !was_dead && !fresh {
+            profile.record_run(game.run_record(profile::today()));
+            save_profile(&profile);
+        }
         was_dead = game.dead;
+        // Ringing the great bell opens the vows, for this run and every one after.
+        if game.has(townsfolk::Milestone::BellRung) && profile.note_bell() {
+            save_profile(&profile);
+        }
         if std::mem::take(&mut game.checkpoint) && !fresh && !game.dead {
             let _ = save_run(&game);
         }
