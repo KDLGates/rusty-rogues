@@ -26,6 +26,9 @@ pub enum Sfx {
     WardenDeath,
     WardenChain,
     WardenCleave,
+    EelCharge,
+    EelShock,
+    EelDeath,
     Alert,
     Coin,
     PotionPickup,
@@ -46,7 +49,7 @@ pub enum Sfx {
     DoorClose,
 }
 
-pub const ALL_SFX: [Sfx; 34] = [
+pub const ALL_SFX: [Sfx; 37] = [
     Sfx::Step,
     Sfx::Splash,
     Sfx::Swing,
@@ -63,6 +66,9 @@ pub const ALL_SFX: [Sfx; 34] = [
     Sfx::WardenDeath,
     Sfx::WardenChain,
     Sfx::WardenCleave,
+    Sfx::EelCharge,
+    Sfx::EelShock,
+    Sfx::EelDeath,
     Sfx::Alert,
     Sfx::Coin,
     Sfx::PotionPickup,
@@ -103,6 +109,9 @@ impl Sfx {
             Sfx::WardenDeath => "death_warden",
             Sfx::WardenChain => "warden_chain",
             Sfx::WardenCleave => "warden_cleave",
+            Sfx::EelCharge => "eel_charge",
+            Sfx::EelShock => "eel_shock",
+            Sfx::EelDeath => "death_eel",
             Sfx::Alert => "alert",
             Sfx::Coin => "coin",
             Sfx::PotionPickup => "potion_pickup",
@@ -133,9 +142,12 @@ impl Sfx {
             Sfx::DoorOpen => 0.5,
             Sfx::Hit | Sfx::Deflect | Sfx::Drink | Sfx::Stairs | Sfx::Rope | Sfx::Purchase => 0.6,
             Sfx::RatDeath | Sfx::SlimeDeath | Sfx::GoblinDeath | Sfx::GloamwingDeath | Sfx::CragbackDeath => 0.6,
+            Sfx::EelDeath => 0.6,
             // Bony clatter and sharp crits are spiky and level quieter, so they sit higher.
             Sfx::SkeletonDeath | Sfx::WardenDeath => 0.9,
             Sfx::Clapper | Sfx::WardenChain | Sfx::WardenCleave => 0.7,
+            Sfx::EelCharge => 0.6,
+            Sfx::EelShock => 0.9,
             Sfx::Hurt | Sfx::LevelUp => 0.75,
             Sfx::Crit => 1.0,
             Sfx::PlayerDeath => 0.9,
