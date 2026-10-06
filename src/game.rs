@@ -39,6 +39,20 @@ pub const LEVEL_UP_GLOW: f32 = 1.4;
 const KNOCKBACK_STAGGER: f32 = 0.25;
 /// How fast a knocked-back actor slides to its new tile, in tiles per second.
 const KNOCKBACK_SPEED: f32 = 14.0;
+/// Knocked into a wall, or into another monster, a monster loses this much longer
+/// than the shove alone would cost it.
+const SLAM_STAGGER: f32 = 0.4;
+/// Knocked into a wall, a monster also takes this much damage, whatever its hide.
+const SLAM_DAMAGE: i32 = 2;
+/// Seconds a monster knocked into water is slowed, on top of the wading itself.
+const WATER_SLOW_TIME: f32 = 2.0;
+/// The lamp flare: seconds before it can be raised again, how long it staggers
+/// everything it drives back, the beat it costs the lamplighter, and how long its
+/// burst of light shows.
+pub const FLARE_COOLDOWN: f32 = 14.0;
+const FLARE_STAGGER: f32 = 0.9;
+const FLARE_RECOVERY: f32 = 0.3;
+pub const FLARE_GLOW: f32 = 0.45;
 /// Seconds it takes to drink a potion, during which the player can do nothing
 /// else. The potion heals as the last of it goes down.
 pub const DRINK_TIME: f32 = 1.0;
@@ -261,6 +275,10 @@ pub struct Actor {
     /// Time left in which a hit knocks this monster back: the opening after
     /// its blow whiffs.
     exposed: f32,
+    /// Seconds left of being slowed by a shove into water: steps take as long as
+    /// wading does, wherever they lead.
+    #[serde(default)]
+    pub slowed: f32,
     /// Remaining wind-up of a cast chain, which lashes along `chain_path` when it
     /// runs out. Stepping off the path dodges it.
     pub chain: f32,
@@ -306,6 +324,7 @@ impl Actor {
             windup: 0.0,
             windup_dir: IVec2::ZERO,
             exposed: 0.0,
+            slowed: 0.0,
             chain: 0.0,
             chain_path: Vec::new(),
             chain_ready: 1.5,
@@ -579,6 +598,8 @@ impl Sign {
 pub struct Input {
     pub dir: IVec2,
     pub quaff: bool,
+    /// Raise the lamp flare (see `Game::flare`).
+    pub flare: bool,
     pub descend: bool,
     pub restart: bool,
 }
@@ -603,6 +624,7 @@ impl Input {
         Self {
             dir,
             quaff: pressed(&[KeyCode::Q]),
+            flare: pressed(&[KeyCode::F]),
             descend: pressed(&[KeyCode::Space, KeyCode::Enter, KeyCode::E]),
             restart: pressed(&[KeyCode::R]),
         }
@@ -663,6 +685,12 @@ pub struct Game {
     pub potions: i32,
     /// Seconds left of drinking a potion; the player is helpless until it runs out.
     pub drinking: f32,
+    /// Seconds until the lamp flare can be raised again.
+    #[serde(default)]
+    pub flare_ready: f32,
+    /// Seconds left of the flare's burst of light, for the renderer.
+    #[serde(skip)]
+    pub flare_glow: f32,
     pub kills: i32,
     pub dead: bool,
     pub time: f32,
@@ -765,6 +793,8 @@ impl Game {
             gold: class.start.gold,
             potions: class.start.potions,
             drinking: 0.0,
+            flare_ready: 0.0,
+            flare_glow: 0.0,
             kills: 0,
             dead: false,
             time: 0.0,
@@ -1086,6 +1116,7 @@ impl Game {
             a.cleave = 0.0;
             a.cleave_arc.clear();
             a.exposed = 0.0;
+            a.slowed = 0.0;
             a.cooldown = a.cooldown.max(0.5);
         }
     }
@@ -1198,6 +1229,33 @@ impl Game {
             player.draw = p.as_vec2();
             self.camera = p.as_vec2();
             self.refresh_view();
+        }
+    }
+
+    /// Surrounds the lamplighter with monsters about to strike and raises the
+    /// flare, then lets the burst play on a moment, going down first if in town
+    /// (for `--flare` screenshots).
+    pub fn stage_flare(&mut self) {
+        if self.depth == 0 {
+            self.descend();
+        }
+        self.actors.truncate(1);
+        let p = self.actors[0].pos;
+        let kinds = [Kind::Goblin, Kind::Rat, Kind::Skeleton, Kind::Goblin, Kind::Rat];
+        let spots = DIRS8.into_iter().filter(|&d| self.map.can_step(p, d) && self.occupant(p + d).is_none());
+        for (d, kind) in spots.zip(kinds).collect::<Vec<_>>() {
+            let mut a = Actor::new(kind, p + d, self.depth);
+            a.alert = true;
+            a.cooldown = 0.0;
+            a.windup = kind.stats().windup * 0.6;
+            a.windup_dir = -d;
+            self.actors.push(a);
+        }
+        self.camera = p.as_vec2();
+        self.refresh_view();
+        self.update(1.0 / 60.0, &Input { flare: true, ..Default::default() });
+        for _ in 0..8 {
+            self.update(1.0 / 60.0, &Input::default());
         }
     }
 
@@ -1372,6 +1430,7 @@ impl Game {
         let p = &mut self.actors[0];
         p.cooldown = (p.cooldown - dt).max(0.0);
         let (pos, ready) = (p.pos, p.cooldown <= 0.0);
+        self.flare_ready = (self.flare_ready - dt).max(0.0);
         if let Some((sfx, pace)) = self.stride {
             self.footfall -= dt;
             // A footfall due partway through a step (a diagonal one) lands here;
@@ -1388,6 +1447,9 @@ impl Game {
                 self.finish_drink();
             }
             return;
+        }
+        if input.flare {
+            self.flare();
         }
         if input.quaff {
             self.quaff();
@@ -1422,6 +1484,65 @@ impl Game {
         if self.actors[0].cooldown <= 0.0 {
             self.stride = None;
         }
+    }
+
+    /// How much of the flare's wait is left, from 1 just after it is raised down
+    /// to 0 when it is ready again.
+    pub fn flare_cooldown(&self) -> f32 {
+        (self.flare_ready / FLARE_COOLDOWN).clamp(0.0, 1.0)
+    }
+
+    /// Raises the lamp in a burst of light. Everything next to the lamplighter is
+    /// driven back a tile and staggered, and loses any blow it was winding up.
+    /// The Warden gives no ground, and its chain cast is dazzled away but its
+    /// cleave comes down regardless. Returns how many foes it drove back.
+    fn flare(&mut self) -> usize {
+        if self.depth == 0 {
+            self.log("There is nothing here to drive off.", GRAY);
+            return 0;
+        }
+        if self.flare_ready > 0.0 {
+            self.sound(Sfx::Denied);
+            self.log(format!("The lamp is still guttering ({:.0}s).", self.flare_ready.ceil()), GRAY);
+            return 0;
+        }
+        self.flare_ready = FLARE_COOLDOWN;
+        self.flare_glow = FLARE_GLOW;
+        let p = &mut self.actors[0];
+        p.cooldown = p.cooldown.max(FLARE_RECOVERY);
+        let (ppos, at) = (p.pos, p.draw);
+        self.stride = None;
+        self.sound(Sfx::Flare);
+        self.shake = self.shake.max(0.2);
+        self.burst(at, GOLD, 14);
+        let mut driven = 0;
+        for i in 1..self.actors.len() {
+            if !self.actors[i].alive {
+                continue;
+            }
+            let (pos, kind) = (self.actors[i].pos, self.actors[i].kind);
+            let range = (pos - ppos).abs().max_element();
+            let a = &mut self.actors[i];
+            if range <= 1 {
+                // Dazzled: whatever it was winding up is gone (all but a cleave).
+                a.windup = 0.0;
+                a.chain = 0.0;
+                a.chain_path.clear();
+                a.exposed = 0.0;
+                a.alert = true;
+                a.lost = 0.0;
+                a.cooldown = a.cooldown.max(FLARE_STAGGER);
+                self.knock_back(i, (pos - ppos).signum(), FLARE_STAGGER);
+                driven += 1;
+            } else if kind.casts_chain() && a.chain > 0.0 && range <= CHAIN_REACH && self.map.clear_line(ppos, pos) {
+                a.chain = 0.0;
+                a.chain_path.clear();
+                a.cooldown = a.cooldown.max(FLARE_STAGGER);
+                let at = a.draw;
+                self.float_text(at - vec2(0.0, 0.3), "dazzled", YELLOW);
+            }
+        }
+        driven
     }
 
     /// Starts drinking a potion. It heals once it's down, `DRINK_TIME` later.
@@ -1900,7 +2021,8 @@ impl Game {
             }
             Some(_) => false,
             None => {
-                let slow = if self.map.tile(to) == Tile::Water { WATER_SLOWDOWN } else { 1.0 };
+                let wading = self.map.tile(to) == Tile::Water;
+                let slow = if wading || self.actors[i].slowed > 0.0 { WATER_SLOWDOWN } else { 1.0 };
                 // Diagonal steps cover sqrt(2) tiles, so they take that much longer:
                 // moving diagonally is never faster than moving straight.
                 let length = d.as_vec2().length();
@@ -1909,7 +2031,7 @@ impl Game {
                 self.actors[i].cooldown = delay;
                 self.actors[i].step_speed = length / delay;
                 if i == 0 {
-                    self.step_sound(if slow > 1.0 { Sfx::Splash } else { Sfx::Step }, stats.move_delay * slow);
+                    self.step_sound(if wading { Sfx::Splash } else { Sfx::Step }, stats.move_delay * slow);
                     self.on_player_moved();
                 }
                 true
@@ -2039,27 +2161,75 @@ impl Game {
             self.kill(t);
         } else if a == 0 && (crit || self.actors[t].exposed > 0.0) {
             // Crits, and punishing a whiffed blow, drive the monster back.
-            self.knock_back(t, (self.actors[t].pos - self.actors[a].pos).signum());
+            self.knock_back(t, (self.actors[t].pos - self.actors[a].pos).signum(), KNOCKBACK_STAGGER);
         }
     }
 
-    /// Shoves actor `t` one tile along `d` if there's room, breaking its wind-up
-    /// and costing it a beat.
-    fn knock_back(&mut self, t: usize, d: IVec2) {
+    /// Shoves monster `t` one tile along `d`, breaking its wind-up and costing it
+    /// `stagger` seconds. The shove has consequences where it lands:
+    /// - into a wall, it takes `SLAM_DAMAGE` and loses `SLAM_STAGGER` longer;
+    /// - into another monster, both are staggered that much longer;
+    /// - into water, it is slowed for `WATER_SLOW_TIME` (see `on_knocked_to` for
+    ///   this and anything else underfoot).
+    ///
+    /// The Warden gives no ground.
+    fn knock_back(&mut self, t: usize, d: IVec2, stagger: f32) {
         let (from, to) = (self.actors[t].pos, self.actors[t].pos + d);
-        if self.actors[t].kind.holds_ground()
-            || !self.map.can_step(from, d)
-            || self.occupant(to).is_some()
-            || self.npc_at(to).is_some()
-        {
+        if self.actors[t].kind.holds_ground() {
             return;
         }
+        let walled = !self.map.can_step(from, d);
+        let blocker = self.occupant(to);
+        let folk = self.npc_at(to).is_some();
+        let slammed = stagger + SLAM_STAGGER;
         let a = &mut self.actors[t];
-        a.pos = to;
-        a.step_speed = KNOCKBACK_SPEED;
         a.windup = 0.0;
-        a.cooldown = a.cooldown.max(KNOCKBACK_STAGGER);
         a.exposed = 0.0;
+        if walled || blocker.is_some() || folk {
+            a.cooldown = a.cooldown.max(if folk { stagger } else { slammed });
+        } else {
+            a.pos = to;
+            a.step_speed = KNOCKBACK_SPEED;
+            a.cooldown = a.cooldown.max(stagger);
+        }
+        if walled {
+            self.slam(t);
+        } else if let Some(j) = blocker.filter(|&j| j != 0) {
+            let other = &mut self.actors[j];
+            other.windup = 0.0;
+            other.exposed = 0.0;
+            other.cooldown = other.cooldown.max(slammed);
+            self.sound_at(Sfx::Hit, to);
+        } else if blocker.is_none() && !folk {
+            self.on_knocked_to(t, to);
+        }
+    }
+
+    /// Monster `t` is thrown against a wall: it takes `SLAM_DAMAGE`.
+    fn slam(&mut self, t: usize) {
+        let target = &mut self.actors[t];
+        target.hp -= SLAM_DAMAGE;
+        target.flash = 0.15;
+        let (at, hp, pos) = (target.draw, target.hp, target.pos);
+        self.float_text(at, SLAM_DAMAGE.to_string(), ORANGE);
+        self.sound_at(Sfx::Hit, pos);
+        self.burst(at, self.actors[t].kind.blood(), 4);
+        if hp <= 0 {
+            self.kill(t);
+        }
+    }
+
+    /// Monster `t` has been thrown onto the tile `at` (which it now stands on).
+    /// Water slows it; anything else a tile can do to whoever lands there, such as
+    /// the Hollows' embers, goes here.
+    fn on_knocked_to(&mut self, t: usize, at: IVec2) {
+        if self.map.tile(at) == Tile::Water {
+            let a = &mut self.actors[t];
+            a.slowed = WATER_SLOW_TIME;
+            let draw = a.draw;
+            self.sound_at(Sfx::Splash, at);
+            self.burst(draw, Color::from_rgba(120, 170, 230, 255), 6);
+        }
     }
 
     fn kill(&mut self, t: usize) {
@@ -2672,7 +2842,9 @@ impl Game {
             a.bump *= (1.0 - dt * 14.0).max(0.0);
             a.flash = (a.flash - dt).max(0.0);
             a.exposed = (a.exposed - dt).max(0.0);
+            a.slowed = (a.slowed - dt).max(0.0);
         }
+        self.flare_glow = (self.flare_glow - dt).max(0.0);
 
         self.glide_folk(dt);
 
@@ -3357,6 +3529,8 @@ mod tests {
         g.actors[1].hp = 1000;
         g.actors[0].atk = (5, 5);
         for _ in 0..20 {
+            // With room behind it, so a crit's shove doesn't slam it into a wall.
+            line_up(&mut g);
             let before = g.actors[1].hp;
             g.sounds.clear();
             g.attack(0, 1);
@@ -3365,6 +3539,7 @@ mod tests {
             assert!(g.sounds.iter().any(|&(s, _)| s == if dealt == 3 { Sfx::Deflect } else { Sfx::Crit }));
         }
         g.actors[0].atk = (1, 1);
+        line_up(&mut g);
         g.attack(0, 1);
         assert!(g.actors[1].hp < 1000 - 3, "even a feeble blow does 1 damage");
     }
@@ -4083,6 +4258,7 @@ mod tests {
                     input.dir = if rng.chance(0.33) { IVec2::ZERO } else { ivec2(rng.range(-1, 2), rng.range(-1, 2)) };
                 }
                 input.quaff = frame % 240 == 0;
+                input.flare = frame % 200 == 7;
                 // Take stairs down whenever standing on them; climb the ladder or rope now and then.
                 input.descend = frame % 60 == 0 && !matches!(g.map.tile(g.player().pos), Tile::StairsUp | Tile::Rope);
                 if frame % 1250 == 1249 && g.depth > 0 && !g.dead {
@@ -4148,5 +4324,266 @@ mod tests {
         let rate = drops as f32 / kills as f32;
         let expected = POTION_DROP * POTION_RATE;
         assert!((rate - expected).abs() < 0.015, "potion drop rate {rate}, expected {expected}");
+    }
+
+    /// A level with only the player, standing at the middle of a straight corridor
+    /// of floor running east to west (three tiles each way, walled beyond), so
+    /// what a shove does is known. Returns the game and the corridor's middle.
+    fn corridor() -> (Game, IVec2) {
+        let mut g = Game::new(11);
+        g.descend();
+        g.actors.truncate(1);
+        g.items.clear();
+        let c = g.actors[0].pos;
+        for y in -3..=3 {
+            for x in -5..=5 {
+                let floor = y == 0 && (-3..=3).contains(&x);
+                g.map.set(c + ivec2(x, y), if floor { Tile::Floor } else { Tile::Wall });
+            }
+        }
+        g.refresh_view();
+        (g, c)
+    }
+
+    /// Adds a roused monster of `kind` at `at`, and returns its index.
+    fn add(g: &mut Game, kind: Kind, at: IVec2) -> usize {
+        let mut a = Actor::new(kind, at, 1);
+        a.alert = true;
+        a.cooldown = 0.3;
+        g.actors.push(a);
+        g.actors.len() - 1
+    }
+
+    fn raise_flare(g: &mut Game) {
+        g.update(DT, &Input { flare: true, ..Default::default() });
+    }
+
+    #[test]
+    fn the_flare_drives_back_and_staggers_everything_adjacent() {
+        let (mut g, c) = corridor();
+        let (east, west) = (add(&mut g, Kind::Goblin, c + ivec2(1, 0)), add(&mut g, Kind::Rat, c + ivec2(-1, 0)));
+        g.actors[east].windup = 0.25;
+        g.actors[east].windup_dir = ivec2(-1, 0);
+        g.actors[west].windup = 0.1;
+        raise_flare(&mut g);
+        assert_eq!(g.actors[east].pos, c + ivec2(2, 0), "driven back a tile");
+        assert_eq!(g.actors[west].pos, c + ivec2(-2, 0));
+        for i in [east, west] {
+            let a = &g.actors[i];
+            assert_eq!(a.windup, 0.0, "the wind-up is broken");
+            assert!(a.cooldown >= FLARE_STAGGER - 2.0 * DT, "and it is staggered: {}", a.cooldown);
+        }
+        assert_eq!(g.actors[0].hp, g.actors[0].max_hp, "nothing struck the lamplighter");
+        assert!(g.sounds.iter().any(|&(s, _)| s == Sfx::Flare));
+        assert!(g.flare_glow > 0.0, "the burst of light shows");
+        assert!(g.actors[0].cooldown > 0.0, "raising the lamp costs a beat");
+    }
+
+    #[test]
+    fn the_flare_leaves_what_is_out_of_reach_alone() {
+        let (mut g, c) = corridor();
+        let far = add(&mut g, Kind::Goblin, c + ivec2(3, 0));
+        raise_flare(&mut g);
+        assert_eq!(g.actors[far].pos, c + ivec2(3, 0));
+        assert!(g.actors[far].cooldown < 0.5, "not staggered");
+        assert!(g.flare_ready > 0.0, "though the flare is spent");
+    }
+
+    #[test]
+    fn the_flare_takes_a_long_while_to_recover() {
+        let (mut g, c) = corridor();
+        let rat = add(&mut g, Kind::Rat, c + ivec2(1, 0));
+        g.actors[rat].hp = 1000;
+        raise_flare(&mut g);
+        assert!(g.flare_ready > FLARE_COOLDOWN - 0.1);
+        assert!((FLARE_COOLDOWN - 15.0).abs() <= 3.0, "12 to 15 seconds");
+        // Pressing again too soon does nothing but complain.
+        g.actors[rat].pos = c + ivec2(1, 0);
+        g.sounds.clear();
+        raise_flare(&mut g);
+        assert_eq!(g.actors[rat].pos, c + ivec2(1, 0), "the rat is not shoved again");
+        assert!(!g.sounds.iter().any(|&(s, _)| s == Sfx::Flare));
+        // The ring drains as the lamp recovers, then it can be raised once more.
+        let mut last = g.flare_cooldown();
+        assert!(last > 0.9);
+        for _ in 0..(FLARE_COOLDOWN / DT) as usize + 2 {
+            g.actors[rat].cooldown = 100.0;
+            g.update(DT, &Input::default());
+            assert!(g.flare_cooldown() <= last);
+            last = g.flare_cooldown();
+        }
+        assert_eq!(g.flare_cooldown(), 0.0);
+        g.actors[rat].pos = c + ivec2(1, 0);
+        raise_flare(&mut g);
+        assert_eq!(g.actors[rat].pos, c + ivec2(2, 0));
+    }
+
+    #[test]
+    fn the_flare_does_nothing_in_town() {
+        let mut g = Game::new(3);
+        raise_flare(&mut g);
+        assert_eq!(g.flare_ready, 0.0, "no cooldown spent where there is nothing to drive off");
+        assert!(!g.sounds.iter().any(|&(s, _)| s == Sfx::Flare));
+    }
+
+    #[test]
+    fn the_flare_cannot_be_raised_while_drinking() {
+        let (mut g, c) = corridor();
+        let rat = add(&mut g, Kind::Rat, c + ivec2(1, 0));
+        g.actors[0].hp = 1;
+        g.potions = 1;
+        g.update(DT, &Input { quaff: true, ..Default::default() });
+        assert!(g.drinking > 0.0);
+        g.actors[rat].pos = c + ivec2(1, 0);
+        raise_flare(&mut g);
+        assert_eq!(g.flare_ready, 0.0, "helpless while drinking");
+    }
+
+    #[test]
+    fn a_monster_shoved_into_a_wall_takes_damage_and_reels_longer() {
+        let (mut g, c) = corridor();
+        let (plain, slammed) =
+            (add(&mut g, Kind::Goblin, c + ivec2(-1, 0)), add(&mut g, Kind::Goblin, c + ivec2(3, 0)));
+        g.actors[0].pos = c + ivec2(2, 0);
+        let (hp, open_hp) = (g.actors[slammed].hp, g.actors[plain].hp);
+        raise_flare(&mut g);
+        assert_eq!(g.actors[slammed].pos, c + ivec2(3, 0), "nowhere to go");
+        assert_eq!(g.actors[slammed].hp, hp - SLAM_DAMAGE, "slammed into the wall");
+        assert!(g.actors[slammed].cooldown >= FLARE_STAGGER + SLAM_STAGGER - 2.0 * DT, "and reels longer");
+        assert_eq!(g.actors[plain].hp, open_hp, "one with room to fly is unhurt");
+    }
+
+    #[test]
+    fn a_slam_can_kill() {
+        let (mut g, c) = corridor();
+        let rat = add(&mut g, Kind::Rat, c + ivec2(3, 0));
+        g.actors[rat].hp = SLAM_DAMAGE;
+        g.knock_back(rat, ivec2(1, 0), KNOCKBACK_STAGGER);
+        assert!(!g.actors[rat].alive);
+        assert_eq!(g.kills, 1);
+    }
+
+    #[test]
+    fn every_shove_has_consequences_not_just_the_flare() {
+        // A crit (or a punished whiff) that drives a monster into the wall slams it too.
+        let (mut g, c) = corridor();
+        let rat = add(&mut g, Kind::Rat, c + ivec2(3, 0));
+        g.actors[0].pos = c + ivec2(2, 0);
+        g.actors[rat].hp = 1000;
+        g.actors[rat].exposed = 10.0;
+        let hp = g.actors[rat].hp;
+        g.attack(0, rat);
+        let dealt = hp - g.actors[rat].hp;
+        assert!(dealt > SLAM_DAMAGE, "the blow and the slam both land: {dealt}");
+        assert!(g.actors[rat].cooldown >= KNOCKBACK_STAGGER + SLAM_STAGGER - DT);
+    }
+
+    #[test]
+    fn a_monster_shoved_into_another_staggers_them_both() {
+        let (mut g, c) = corridor();
+        let (front, back) = (add(&mut g, Kind::Goblin, c + ivec2(1, 0)), add(&mut g, Kind::Skeleton, c + ivec2(2, 0)));
+        g.actors[back].windup = 0.3;
+        let hps = (g.actors[front].hp, g.actors[back].hp);
+        raise_flare(&mut g);
+        assert_eq!(g.actors[front].pos, c + ivec2(1, 0), "it can't move through the other");
+        assert_eq!(g.actors[back].pos, c + ivec2(2, 0));
+        assert_eq!(g.actors[back].windup, 0.0, "the one behind loses its wind-up");
+        for i in [front, back] {
+            assert!(g.actors[i].cooldown >= FLARE_STAGGER + SLAM_STAGGER - 2.0 * DT, "{i} reels");
+        }
+        assert_eq!((g.actors[front].hp, g.actors[back].hp), hps, "neither is hurt");
+    }
+
+    #[test]
+    fn a_monster_shoved_into_water_is_slowed_for_two_seconds() {
+        let (mut g, c) = corridor();
+        g.map.set(c + ivec2(2, 0), Tile::Water);
+        let rat = add(&mut g, Kind::Rat, c + ivec2(1, 0));
+        g.actors[rat].hp = 1000;
+        raise_flare(&mut g);
+        assert_eq!(g.actors[rat].pos, c + ivec2(2, 0));
+        assert!((g.actors[rat].slowed - WATER_SLOW_TIME).abs() < 3.0 * DT);
+        // Its next step, onto dry floor, drags as if it were wading.
+        assert!(g.try_act(rat, ivec2(1, 0)));
+        let walk = Kind::Rat.stats().move_delay;
+        assert!((g.actors[rat].cooldown - walk * WATER_SLOWDOWN).abs() < 1e-4, "{}", g.actors[rat].cooldown);
+        // Two seconds on, it has shaken it off.
+        g.actors[rat].cooldown = 100.0;
+        for _ in 0..(WATER_SLOW_TIME / DT) as usize + 5 {
+            g.update(DT, &Input::default());
+        }
+        assert_eq!(g.actors[rat].slowed, 0.0);
+        g.actors[rat].pos = c + ivec2(-1, 0);
+        assert!(g.try_act(rat, ivec2(-1, 0)));
+        assert!((g.actors[rat].cooldown - walk).abs() < 1e-4);
+    }
+
+    #[test]
+    fn the_warden_gives_no_ground_to_the_flare_and_its_cleave_still_falls() {
+        let (mut g, c) = corridor();
+        let w = add(&mut g, Kind::Warden, c + ivec2(1, 0));
+        g.actors[w].windup = 0.3;
+        g.actors[w].cleave = 0.3;
+        g.actors[w].cleave_arc = vec![c];
+        g.actors[w].cooldown = 5.0;
+        let hp = g.actors[w].hp;
+        raise_flare(&mut g);
+        let warden = &g.actors[w];
+        assert_eq!(warden.pos, c + ivec2(1, 0), "the Warden is not moved");
+        assert_eq!(warden.hp, hp, "nor slammed");
+        assert_eq!(warden.windup, 0.0, "its ordinary blow is broken");
+        assert!(warden.cleave > 0.0, "but the cleave is not");
+        // The cleave comes down on the lamplighter all the same.
+        let before = g.actors[0].hp;
+        for _ in 0..(0.3 / DT) as usize + 2 {
+            g.update(DT, &Input::default());
+        }
+        assert!(g.actors[0].hp < before, "the cleave lands");
+    }
+
+    #[test]
+    fn the_flare_dazzles_the_wardens_chain_cast_away() {
+        let (mut g, c) = corridor();
+        let w = add(&mut g, Kind::Warden, c + ivec2(3, 0));
+        let path = g.chain_path(c + ivec2(3, 0), c);
+        assert!(path.contains(&c));
+        g.actors[w].chain = CHAIN_WINDUP;
+        g.actors[w].chain_path = path;
+        g.actors[w].cooldown = 0.0;
+        let hp = g.actors[0].hp;
+        raise_flare(&mut g);
+        assert_eq!(g.actors[w].chain, 0.0, "the cast is cancelled");
+        assert!(g.actors[w].chain_path.is_empty());
+        assert_eq!(g.actors[w].pos, c + ivec2(3, 0));
+        assert!(g.actors[w].cooldown >= FLARE_STAGGER - 2.0 * DT, "and the Warden is thrown off its stride");
+        for _ in 0..(CHAIN_WINDUP / DT) as usize + 2 {
+            g.update(DT, &Input::default());
+        }
+        assert_eq!(g.actors[0].hp, hp, "no chain came");
+        assert_eq!(g.actors[0].pos, c, "and you were not dragged");
+    }
+
+    #[test]
+    fn a_save_from_before_the_flare_still_loads_with_it_ready() {
+        fn strip(v: &mut serde_json::Value) {
+            match v {
+                serde_json::Value::Object(m) => {
+                    m.remove("flare_ready");
+                    m.remove("slowed");
+                    m.values_mut().for_each(strip);
+                }
+                serde_json::Value::Array(a) => a.iter_mut().for_each(strip),
+                _ => {}
+            }
+        }
+        let (mut g, c) = corridor();
+        add(&mut g, Kind::Rat, c + ivec2(1, 0));
+        g.flare_ready = 5.0;
+        let mut json: serde_json::Value = serde_json::from_str(&crate::save::to_json(&g)).unwrap();
+        assert!(json.to_string().contains("flare_ready"), "the cooldown is saved");
+        strip(&mut json);
+        let g = crate::save::from_json(&json.to_string()).expect("an older save loads");
+        assert_eq!(g.flare_ready, 0.0);
+        assert_eq!(g.actors[1].slowed, 0.0);
     }
 }

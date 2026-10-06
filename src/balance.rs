@@ -42,10 +42,12 @@ struct Policy {
     disengage_below: f32,
     /// When two or more monsters are in reach, step to where fewer can reach.
     back_off: bool,
+    /// Raise the lamp flare when crowded, or when hurt enough to want a potion with a foe at hand.
+    flare: bool,
 }
 
 const TUNED: Policy =
-    Policy { quaff_below: 0.57, clear_share: 0.75, loot_range: 7, disengage_below: 0.48, back_off: false };
+    Policy { quaff_below: 0.57, clear_share: 0.75, loot_range: 7, disengage_below: 0.48, back_off: false, flare: true };
 
 impl Policy {
     fn for_style(self, style: Style) -> Self {
@@ -97,6 +99,9 @@ fn play(seed: u64, style: Style, policy: Policy) -> Outcome {
         let p = g.actors[0].pos;
         let mut input = Input::default();
         let health = g.actors[0].hp as f32 / g.actors[0].max_hp as f32;
+        let (pressed, hurt) = (in_reach(&g, p), health < policy.quaff_below);
+        input.flare =
+            policy.flare && (pressed >= 2 || (hurt && pressed >= 1)) && g.flare_ready <= 0.0 && g.drinking <= 0.0;
         input.quaff = health < policy.quaff_below && g.potions > 0 && g.actors[0].cooldown <= 0.0 && g.drinking <= 0.0;
 
         let remaining = g.actors.len() - 1;
@@ -282,6 +287,7 @@ fn tune_bot() {
             loot_range: rng.range(0, 25),
             disengage_below: rng.f32() * 0.6,
             back_off: rng.chance(0.5),
+            flare: true,
         };
         let s = score(candidate);
         if s > best.0 {

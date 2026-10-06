@@ -30,6 +30,12 @@ A small real-time roguelike prototype built on [macroquad](https://macroquad.rs)
   a table. Candles, bones, grave slabs, rubble and mushrooms are small voxel models that stand
   up off the floor and show a side as you walk past, while the figures stay flat sprites.
   Turn the lens off in Esc → Options → Tilt-shift.
+- **Lamp flare and knockback**: press F to raise the lamp in a burst of light that throws
+  everything next to you back a step, staggers it and breaks any blow it was winding up (14 s
+  to recover, shown as a ring on the HUD). Every shove, from the flare or a crit or a punished
+  whiff, has consequences where it lands: a wall costs the monster 2 damage and a longer
+  stagger, another monster is staggered along with it, and water slows it for 2 s. The Warden
+  gives no ground, and the flare dazzles its chain cast away but not its cleave.
 - **The Warden**: a boss standing over the stair at depth 5, the last of the crypts. It casts its
   chain to drag you in from afar and, up close, heaves it back to cleave the three tiles in front
   of it; step out of the reddened tiles to dodge either. Lay it to rest to go deeper and recover
@@ -54,6 +60,7 @@ cargo run --release
 | --- | --- |
 | WASD / arrows / numpad | Move; walk into a monster to attack, or into a person to talk |
 | Q | Drink a healing potion |
+| F | Lamp flare: knocks back and staggers everything adjacent (14 s wait) |
 | Space / Enter / E | Use stairs, ladder or rope |
 | + / - or mouse wheel | Zoom |
 | M / Tab | Toggle minimap |
@@ -67,7 +74,7 @@ of the per-user data directory), `--depth <n>` (start n levels down),
 `--flat` (start with the tilt-shift lens off), `--export-tileset`, and for development,
 `--screenshot <file.png>` (render briefly, save a frame, exit), `--warden` (stand in the Warden's
 hall), `--fall <secs>` (lay the Warden to rest and hold the frame that many seconds into its fall;
-add `--take` to then pick up the clapper), `--closet` (stand in the mouth of the first monster closet below), `--at <x>,<y>` (stand
+add `--take` to then pick up the clapper), `--closet` (stand in the mouth of the first monster closet below), `--flare` (surround yourself and raise the lamp flare), `--at <x>,<y>` (stand
 on that tile), `--belfry` (climb the bell tower), `--menu <title|resume|class|main|help|controls|options|dev>` (`title` as at launch, `resume` with the
 run suspended beneath it, `class` for the class screen), `--die` (end the run where it stands), `--talk <n>` and `--shop`.
 These scene flags, and `--screenshot`, start straight in a new run instead of at the title screen
