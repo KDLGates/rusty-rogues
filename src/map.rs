@@ -6,6 +6,7 @@
 //! its own theme, and the themes get more cramped, flooded or open, and darker,
 //! the deeper they lie; see `Theme::for_depth`.
 
+use crate::restore::{Fund, Restoration};
 use crate::rng::Rng;
 use macroquad::prelude::{IVec2, Rect, Vec2, ivec2, vec2};
 use serde::{Deserialize, Serialize};
@@ -117,6 +118,16 @@ pub enum Decor {
     Ooze,
     Stalagmite,
     Boulder,
+    /// An iron lantern on a post by the north road in town: cold until relit.
+    Lantern {
+        lit: bool,
+    },
+    /// The old well's winch in town: cracked and rotted until mended.
+    Winch {
+        mended: bool,
+    },
+    /// New timber steps at the foot of the bell tower.
+    Steps,
     // Town furniture. Unlike the decor above, all of it stands in the way
     // (see `Decor::blocks`), and it stands on wooden boards or abbey flagstones.
     Table,
@@ -162,6 +173,9 @@ impl Decor {
                 | Decor::Ooze
                 | Decor::Stalagmite
                 | Decor::Boulder
+                | Decor::Lantern { .. }
+                | Decor::Winch { .. }
+                | Decor::Steps
         )
     }
 }
@@ -776,6 +790,54 @@ fn town(rng: &mut Rng) -> Map {
     m
 }
 
+/// Lantern posts either side of the north road, by row.
+const LANTERN_ROWS: [i32; 4] = [12, 16, 25, 29];
+/// Banners hang on the abbey's north wall at these columns once rehung, wherever the wall
+/// still stands (the stretch within two tiles of the middle never crumbles).
+const BANNER_COLUMNS: [i32; 5] = [23, 25, 27, 29, 31];
+
+/// Where the lanterns stand along the north road (the tile of each post).
+pub fn lantern_posts() -> impl Iterator<Item = IVec2> {
+    LANTERN_ROWS.into_iter().flat_map(|y| [ivec2(26, y), ivec2(29, y)])
+}
+
+/// Dresses the town for what Hollowmere has been given. Safe to run again as more is
+/// given, and on a town already dressed: each fixture is set outright from `fund`.
+/// Everything is decor, so nothing here is in anyone's way.
+pub fn restore_town(m: &mut Map, fund: &Fund) {
+    if m.theme != Theme::Town {
+        return;
+    }
+    // Fixtures go on `on` tiles that hold nothing that stands in the way.
+    let set = |m: &mut Map, p: IVec2, d: Decor, on: &[Tile]| {
+        if on.contains(&m.tile(p)) && !m.decor(p).blocks() {
+            let i = m.idx(p);
+            m.decor[i] = d;
+        }
+    };
+    let lit = fund.restored(Restoration::Lanterns);
+    for p in lantern_posts() {
+        set(m, p, Decor::Lantern { lit }, &[Tile::Grass]);
+    }
+    let mended = fund.restored(Restoration::Winch);
+    set(m, m.well + ivec2(1, -1), Decor::Winch { mended }, &[Tile::Grass]);
+    let hung = fund.restored(Restoration::Banners);
+    for x in BANNER_COLUMNS {
+        let p = ivec2(x, 2);
+        // Only on the face of a wall that still has the nave behind it.
+        if m.tile(p + ivec2(0, 1)) == Tile::Floor {
+            set(m, p, if hung { Decor::Banner } else { Decor::None }, &[Tile::Wall]);
+        }
+    }
+    // The foot of the tower is choked with fallen planks until the stair is mended.
+    let foot = TOWER[0] + ivec2(1, 1);
+    let steps = fund.restored(Restoration::Stair);
+    for p in [foot + ivec2(0, 1), foot + ivec2(0, 2), foot + ivec2(2, 2)] {
+        set(m, p, if steps { Decor::None } else { Decor::Rubble }, &[Tile::Floor]);
+    }
+    set(m, foot, if steps { Decor::Steps } else { Decor::None }, &[Tile::Floor]);
+}
+
 /// Lays `d` on each of `spots` that is bare floor or boards.
 fn lay(m: &mut Map, d: Decor, spots: &[(i32, i32)]) {
     for &(x, y) in spots {
@@ -835,7 +897,8 @@ fn furnish_town(m: &mut Map, rng: &mut Rng) {
     lay(m, Barrel, &[(16, 7)]);
     lay(m, Candles, &[(16, 4)]);
 
-    // The abbey: an altar under banners at the north end, candles still lit
+    // The abbey: an altar at the north end (its banners are Hollowmere's to rehang, see
+    // `restore_town`), candles still lit
     // here and there, and pews either side of the nave, some of them broken
     // and fallen to rubble.
     lay(m, Altar, &[(28, 3)]);
@@ -843,13 +906,6 @@ fn furnish_town(m: &mut Map, rng: &mut Rng) {
     for y in [6, 8] {
         for x in [24, 25, 26, 29, 30, 31] {
             lay(m, if rng.chance(0.2) { Rubble } else { Pew }, &[(x, y)]);
-        }
-    }
-    for x in [26, 28, 30] {
-        let p = ivec2(x, 2);
-        if m.tile(p) == Tile::Wall && m.tile(p + ivec2(0, 1)) == Tile::Floor {
-            let i = m.idx(p);
-            m.decor[i] = Banner;
         }
     }
     for _ in 0..4 {

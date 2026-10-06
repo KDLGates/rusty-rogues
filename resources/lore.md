@@ -25,8 +25,9 @@ that is not yet decided, so don't write about other callings as canon. The class
 
 - **Hollowmere**: a small, dwindling village in a forest clearing. It has a cobbled
   north road to the abbey, a cross street, a few houses, a well, and a pond. It is lit
-  by lanterns and windows. Townsfolk speak of it fondly but know it is fading. The houses
-  keep their doors shut. Only two doors stand open: Mara's shop, Hollowmere Provisions, with
+  by windows and the few lanterns still burning: the iron lanterns along the north road have
+  stood cold since the bells stopped. Townsfolk speak of it fondly but know it is fading. The
+  houses keep their doors shut. Only two doors stand open: Mara's shop, Hollowmere Provisions, with
   a sign painted with a potion hanging beside its door, and the tavern, The Hollow Mere, with
   a sign painted with a foaming mug. Pell's sheep graze the meadow by the road in, well away
   from the abbey.
@@ -35,8 +36,9 @@ that is not yet decided, so don't write about other callings as canon. The class
   has a hearth in one corner, two tables with stools, and a long bar across the back, with
   kegs and bottles behind it and a gap where Bram stands. The homes have beds, a hearth, a
   table and stools, and a rug by the door. The bell tower's ground floor holds a few stores.
-  In the abbey's nave stand an altar under banners, candles still lit, and rows of pews,
-  some of them broken and fallen to rubble.
+  In the abbey's nave stand an altar, candles still lit, and rows of pews, some of them
+  broken and fallen to rubble. The banners that hung along its north wall came down in that
+  winter and are Hollowmere's to rehang (see Restoring Hollowmere).
 - **The abbey**: a roofless ruin north of town with crumbling walls and four standing
   pillars in the nave. Its stair down into the Underkeep is the only known entrance, until
   the lamplighter reaches the caverns.
@@ -91,7 +93,7 @@ that is not yet decided, so don't write about other callings as canon. The class
 | Name | Role | Voice and notes |
 | --- | --- | --- |
 | Mara | Provisioner, runs Hollowmere Provisions | Brisk, practical, warm under a mercantile shell; jokes about prices. Sells potions and tiered weapons and armor. |
-| Brother Edric | Last monk of the abbey | Grave, formal, kind. The lore-keeper: speaks of bells, wardens, records. Keeps a book of what the lamplighter learns below (see Edric's records). |
+| Brother Edric | Last monk of the abbey | Grave, formal, kind. The lore-keeper: speaks of bells, wardens, records. Keeps a book of what the lamplighter learns below (see Edric's records) and the fund for restoring Hollowmere. |
 | Captain Hask | Retired watch captain | Gruff and fatherly; gives tactical advice in soldier's idiom. |
 | Pell | Farmer | Rambling and comic, but notices real omens (green lights, the well humming, iron-tasting water). Lost a sheep named Clover. |
 | Wren | Village child | Eager and fearless. Wants "something shiny"; believes rats hoard gold. |
@@ -152,7 +154,8 @@ then (or a lucky heavy one) drives it back a pace. The Warden alone gives no gro
 
 ## Items and economy
 
-- **Gold** is found below and spent in town. The lamplighter starts with 35.
+- **Gold** is found below and spent in town, on Mara's wares or given to Brother Edric for
+  Hollowmere's restoration (below). The lamplighter starts with 35.
 - **The bell clapper** is carried, not sold or used. It is the one item that matters to the
   story.
 - **Healing potions** restore 40% of health.
@@ -161,6 +164,25 @@ then (or a lucky heavy one) drives it back a pace. The Warden alone gives no gro
   Plate (blocks 3), made to the grave-wardens' old pattern. The starting kit is a
   "lamp-hook" and "work clothes". Further tiers should continue the material ladder and fit
   the setting.
+
+## Restoring Hollowmere
+
+Four pieces of the village fell to ruin when the bells stopped. Brother Edric keeps the
+fund the lamplighter's gold goes into, and anyone in the village will say what they make of
+the work once a piece is done:
+
+| Piece | What it looks like | Cost |
+| --- | --- | --- |
+| The north-road lanterns | Eight iron lanterns stand cold along the road to the abbey; relit, they burn and pool light on the grass. | 60 |
+| The well's winch | A snapped frame and a frayed rope; mended, a frame, crank and bucket. | 100 |
+| The abbey's banners | The nave's north wall is bare; rehung, red banners hang along it. | 160 |
+| The bell tower's stair | Fallen planks and rubble choke the tower's foot; cleared, new timber steps stand by the ladder. | 220 |
+
+Gold is given a little at a time and what is given is kept: it outlives the lamplighter,
+so a death never undoes the work. Restoring Hollowmere is variety, never power: each piece
+opens a new find (a curio or a bounty) for later runs and gives the villagers new things
+to say, and nothing in it makes the lamplighter stronger. The bell tower's ladder to the
+belfry works throughout, so the great bell can always be rung.
 
 ## Edric's records
 
