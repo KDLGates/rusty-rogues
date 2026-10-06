@@ -70,7 +70,7 @@ pub const ALL: [Info; COUNT] = [
         name: "Rehang the abbey's banners",
         blurb: "The nave's banners came down in the dark winter. Brother Edric would see them up again.",
         done: "The banners hang in the abbey's nave once more, red against the stone.",
-        cost: 150,
+        cost: 160,
         unlocks: Pool::Curio,
     },
     Info {

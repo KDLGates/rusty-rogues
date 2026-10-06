@@ -429,7 +429,9 @@ fn winch(mended: bool) -> Model {
         m.cuboid(vec3(12.0, 11.0, 0.0), vec3(14.0, 14.0, 10.0), timber);
         // A cap across the posts' tops, the roller beneath it, and the rope wound on it.
         m.cuboid(vec3(2.0, 11.0, 10.0), vec3(14.0, 14.0, 11.0), timber);
-        m.capsule(vec3(3.0, 12.5, 8.0), vec3(13.0, 12.5, 8.0), 1.4, |p| grain(settle(rgb(176, 130, 78), p.z, 9.0), p, 0.12));
+        m.capsule(vec3(3.0, 12.5, 8.0), vec3(13.0, 12.5, 8.0), 1.4, |p| {
+            grain(settle(rgb(176, 130, 78), p.z, 9.0), p, 0.12)
+        });
         m.capsule(vec3(6.0, 12.5, 8.0), vec3(10.0, 12.5, 8.0), 1.9, |p| grain(rope, p, 0.14));
         // The crank, out past the right-hand post.
         m.capsule(vec3(13.0, 12.5, 8.0), vec3(15.0, 12.5, 8.0), 0.6, |p| grain(iron, p, 0.1));
@@ -443,10 +445,14 @@ fn winch(mended: bool) -> Model {
         m.cuboid(vec3(12.0, 11.0, 0.0), vec3(14.0, 14.0, 3.0), timber);
         m.cuboid(vec3(12.0, 12.0, 3.0), vec3(13.0, 13.0, 5.0), timber);
         // The roller lies aslant on the ground, with a coil of rope.
-        m.capsule(vec3(5.0, 14.5, 1.2), vec3(11.0, 11.5, 1.2), 1.3, |p| grain(settle(rgb(150, 108, 66), p.z, 4.0), p, 0.14));
+        m.capsule(vec3(5.0, 14.5, 1.2), vec3(11.0, 11.5, 1.2), 1.3, |p| {
+            grain(settle(rgb(150, 108, 66), p.z, 4.0), p, 0.14)
+        });
         m.cylinder(vec2(8.0, 13.0), 2.2, 0.0, 1.0, |p| grain(rope, p, 0.16));
         // The bucket on its side, a frayed end of rope trailing from the roller.
-        m.capsule(vec3(3.5, 14.0, 1.4), vec3(5.5, 14.0, 1.4), 1.6, |p| grain(settle(rgb(120, 86, 52), p.z, 5.0), p, 0.12));
+        m.capsule(vec3(3.5, 14.0, 1.4), vec3(5.5, 14.0, 1.4), 1.6, |p| {
+            grain(settle(rgb(120, 86, 52), p.z, 5.0), p, 0.12)
+        });
         m.cuboid(vec3(3.0, 11.0, 9.0), vec3(5.0, 12.0, 10.0), |p| grain(rope, p, 0.14));
         m.cuboid(vec3(3.0, 11.0, 6.0), vec3(4.0, 12.0, 9.0), |p| grain(rope, p, 0.14));
     }

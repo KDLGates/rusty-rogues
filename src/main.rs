@@ -40,9 +40,9 @@ fn arg_value(flag: &str) -> Option<String> {
 
 /// Flags that set up a particular scene. They start straight in a new run rather
 /// than at the title screen with any saved run.
-const SCENE_FLAGS: [&str; 12] = [
-    "--depth", "--warden", "--fall", "--closet", "--lake", "--shock", "--at", "--belfry", "--talk", "--shop", "--menu",
-    "--die",
+const SCENE_FLAGS: [&str; 13] = [
+    "--depth", "--warden", "--fall", "--closet", "--lake", "--shock", "--at", "--belfry", "--talk", "--shop", "--fund",
+    "--menu", "--die",
 ];
 
 fn save_screenshot(path: &str) {
@@ -93,9 +93,13 @@ async fn main() {
     for _ in 0..depth {
         game.descend();
     }
+    // What Hollowmere has been given lives in the profile, not the run.
+    game.set_fund(profile.fund.clone());
     // `--restored <names|all>`: Hollowmere restored as far as the named pieces (lanterns,
-    // winch, banners, stair), in this run only; nothing is written to the profile.
-    if let Some(names) = arg_value("--restored") {
+    // winch, banners, stair), for a screenshot.
+    if auto_shot.is_some()
+        && let Some(names) = arg_value("--restored")
+    {
         game.set_fund(restore::Fund::from_names(&names));
     }
     // `--warden`: stand in the Warden's hall, a few paces from the Warden.
@@ -151,6 +155,10 @@ async fn main() {
     if std::env::args().any(|a| a == "--shop") {
         game.open_talk(0, true);
     }
+    // `--fund`: open the window for giving to Hollowmere's restoration.
+    if std::env::args().any(|a| a == "--fund") {
+        game.open_fund();
+    }
     // `--flat`: start with the miniature lens off.
     let mut settings = menu::Settings { tilt_shift: !std::env::args().any(|a| a == "--flat"), ..Default::default() };
     let mut post = post::Post::new();
@@ -175,6 +183,7 @@ async fn main() {
         match saves.load() {
             save::Load::Run(saved) => {
                 game = *saved;
+                game.set_fund(profile.fund.clone());
                 menu.show_title(true);
             }
             save::Load::Discarded(why) => {
@@ -283,6 +292,11 @@ async fn main() {
             save_profile(&profile);
         }
         was_dead = game.dead;
+        // What was given to Hollowmere stays given, so it goes to the profile at once.
+        if std::mem::take(&mut game.fund_changed) {
+            profile.fund = game.fund.clone();
+            save_profile(&profile);
+        }
         // Ringing the great bell opens the vows, for this run and every one after.
         if game.has(townsfolk::Milestone::BellRung) && profile.note_bell() {
             save_profile(&profile);

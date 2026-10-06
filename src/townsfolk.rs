@@ -371,8 +371,8 @@ pub const ALL: [Townsperson; 5] = [
         wander: 1,
         keeps_fund: false,
         remarks: [
-            "Lanterns lit all along the road! The sheep think it's morning. Clover would have loved it. She loved anything that glowed, silly creature.",
-            "The well's got a proper winch again, and it only hums a little when you turn it. Is that normal? I don't think that's normal. Lovely rope, though.",
+            "Lanterns lit all along the road! The sheep think it's morning. Clover would have loved them, silly creature, she loved anything that glowed.",
+            "The well's got a proper winch again, and it only hums a little when you turn it. Is that normal? I don't think that's normal, but it's a lovely rope.",
             "Red cloth flapping in the abbey, right where red cloth should be. I took it for a fox in a coat, at first. This is better, I suppose.",
             "They tell me you fixed the tower stair! I keep the lambs well away from it. Steps are a mystery to a sheep and a danger to everyone else.",
         ],
@@ -434,9 +434,9 @@ pub const ALL: [Townsperson; 5] = [
         wander: 1,
         keeps_fund: false,
         remarks: [
-            "The road glows now, like a path of little orange stars! I counted the lanterns. Eight. Twice.",
+            "The road glows now, like a path of little orange stars! I counted the lanterns twice. Eight.",
             "I dropped a pebble down the well after they fixed the winch, and it took ages to land. Do you think the rats keep their gold down there?",
-            "The banners are so red! Better than shiny. Nearly. I touched one when nobody was looking, and it was soft.",
+            "The banners are so red! Nearly better than shiny. I touched one when nobody was looking, and it was soft.",
             "Captain Hask says I can't climb the tower. So I looked at the new steps for a really long time. They're good steps.",
         ],
         topics: &[
@@ -648,6 +648,19 @@ mod tests {
             assert!(matches!(person.topics[0].when, When::FirstVisit), "{}", person.name);
             assert!(person.topics.iter().any(|t| matches!(t.when, When::Returning)), "{}", person.name);
             assert!(person.topics.iter().any(|t| matches!(t.when, When::Deepest(_))), "{}", person.name);
+        }
+    }
+
+    #[test]
+    fn everyone_remarks_on_each_restoration_in_a_line_or_three() {
+        for person in &ALL {
+            for (info, remark) in restore::ALL.iter().zip(person.remarks) {
+                let sentences = remark.matches(['.', '!', '?']).count();
+                assert!((1..=3).contains(&sentences), "{} on {}: {sentences} sentences", person.name, info.id);
+                assert!(remark.ends_with(['.', '!', '?']), "{} on {} doesn't end", person.name, info.id);
+            }
+            let unique: std::collections::HashSet<_> = person.remarks.iter().collect();
+            assert_eq!(unique.len(), restore::COUNT, "{} repeats a remark", person.name);
         }
     }
 

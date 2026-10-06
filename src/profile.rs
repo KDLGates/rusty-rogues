@@ -18,6 +18,7 @@
 //! Like the rest of the game's logic this is headless: the main loop owns the file
 //! and passes the profile to the menus.
 
+use crate::restore::Fund;
 use crate::vow::Vow;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -42,11 +43,20 @@ pub struct Profile {
     pub vows: Vec<Vow>,
     /// Runs that have ended, oldest first.
     pub history: Vec<RunRecord>,
+    /// What Hollowmere has been given towards its restoration (see `restore.rs`).
+    pub fund: Fund,
 }
 
 impl Default for Profile {
     fn default() -> Self {
-        Self { version: VERSION, best_depth: 0, bell_rung: false, vows: Vec::new(), history: Vec::new() }
+        Self {
+            version: VERSION,
+            best_depth: 0,
+            bell_rung: false,
+            vows: Vec::new(),
+            history: Vec::new(),
+            fund: Fund::default(),
+        }
     }
 }
 
@@ -314,6 +324,18 @@ mod tests {
         assert_eq!((p.version, p.best_depth, p.history.len()), (VERSION, 0, 0));
         let p = from_json(r#"{"best_depth": 4, "history": [{"depth": 4}], "someday": {"a": 1}}"#).expect("reads");
         assert_eq!((p.best_depth, p.history.len(), p.history[0].depth), (4, 1, 4));
+    }
+
+    #[test]
+    fn what_hollowmere_was_given_is_kept_and_old_profiles_have_none() {
+        use crate::restore::Restoration;
+        let mut p = Profile::default();
+        p.fund.give(Restoration::Winch, 40);
+        p.fund.give(Restoration::Lanterns, Restoration::Lanterns.cost());
+        let back = from_json(&to_json(&p)).expect("reads back");
+        assert_eq!(back.fund, p.fund);
+        assert!(back.fund.restored(Restoration::Lanterns) && !back.fund.restored(Restoration::Winch));
+        assert_eq!(from_json(r#"{"best_depth": 2}"#).expect("reads").fund.restored_count(), 0);
     }
 
     #[test]

@@ -2,9 +2,9 @@
 //! handles input and draws. The game is paused while either is open.
 
 use crate::game::{Game, Stock, WARES, Ware};
-use crate::restore;
 use crate::menu::{BODY_TEXT, DIM_TEXT, GOLD_TEXT, Keys, PAD, centered, footer, panel, wrap};
 use crate::render::shadow_text;
+use crate::restore;
 use crate::sounds::Sfx;
 use crate::tileset::Tileset;
 use crate::townsfolk::{self, Slot};

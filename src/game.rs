@@ -7,8 +7,8 @@ use crate::class::{self, Class};
 use crate::fov;
 use crate::lore;
 use crate::map::{self, DIRS8, Map, Theme, Tile};
-use crate::restore::{self, Fund, Restoration};
 use crate::profile::{self, RunRecord};
+use crate::restore::{self, Fund, Restoration};
 use crate::rng::Rng;
 use crate::sounds::{Ambience, Sfx};
 use crate::tileset as ts;
@@ -578,16 +578,16 @@ impl Talk {
         if extra.is_empty() {
             return choices;
         }
-        // Slot them in before the farewell, or after everything if there isn't one.
-        let at = match choices.last() {
-            Some(last) if last.goto == Goto::End => choices.len() - 1,
-            Some(_) => choices.len(),
-            None => {
-                choices.push(&townsfolk::BYE);
-                0
+        // Slot them in before the farewell; where there isn't one, they come last, then a farewell.
+        match choices.iter().rposition(|c| c.goto == Goto::End) {
+            Some(at) => {
+                choices.splice(at..at, extra);
             }
-        };
-        choices.splice(at..at, extra);
+            None => {
+                choices.extend(extra);
+                choices.push(&townsfolk::BYE);
+            }
+        }
         choices
     }
 }
@@ -2040,6 +2040,16 @@ impl Game {
         }
     }
 
+    /// Opens the window for giving to Hollowmere's restoration, by way of whoever keeps
+    /// the fund. For the `--fund` dev flag.
+    pub fn open_fund(&mut self) {
+        let Some(keeper) = townsfolk::ALL.iter().position(|p| p.keeps_fund) else { return };
+        self.open_talk(keeper, false);
+        if let Some(at) = self.talk.as_ref().and_then(|t| t.choices().iter().position(|c| c.goto == Goto::Fund)) {
+            self.talk_choose(at);
+        }
+    }
+
     fn talk_to(&mut self, n: usize) {
         let who = self.npcs[n].who;
         let person = &townsfolk::ALL[who];
@@ -2085,8 +2095,11 @@ impl Game {
             }
             Goto::Remark => {
                 // Any restoration they haven't just spoken of.
-                let done: Vec<Restoration> =
-                    restore::ALL.iter().map(|i| i.which).filter(|&r| self.fund.restored(r) && talk.remark != Some(r)).collect();
+                let done: Vec<Restoration> = restore::ALL
+                    .iter()
+                    .map(|i| i.which)
+                    .filter(|&r| self.fund.restored(r) && talk.remark != Some(r))
+                    .collect();
                 if !done.is_empty() {
                     talk.remark = Some(done[self.folk_rng.range(0, done.len() as i32) as usize]);
                     talk.selected = 0;
@@ -5060,5 +5073,192 @@ mod tests {
         assert_eq!(profile::clock(run.time), "12:34");
         assert!(!run.died, "a run still going is recorded as given up");
         assert_eq!(run.cause(), "Abandoned in Hollowmere");
+    }
+
+    /// Decor in the town of a kind `f` accepts, anywhere.
+    fn town_decor(g: &Game, f: impl Fn(map::Decor) -> bool) -> usize {
+        g.map.decor.iter().filter(|&&d| f(d)).count()
+    }
+
+    #[test]
+    fn the_town_stands_in_ruin_until_it_is_given_to() {
+        use map::Decor;
+        let mut g = Game::new(5);
+        let posts = map::lantern_posts().count();
+        assert_eq!(town_decor(&g, |d| d == Decor::Lantern { lit: false }), posts, "every lantern stands cold");
+        assert_eq!(town_decor(&g, |d| d == Decor::Winch { mended: false }), 1);
+        assert_eq!(town_decor(&g, |d| d == Decor::Rubble), 3, "planks choke the tower's foot");
+        assert_eq!(town_decor(&g, |d| matches!(d, Decor::Banner | Decor::Steps)), 0);
+
+        g.set_fund(Fund::complete());
+        assert_eq!(town_decor(&g, |d| d == Decor::Lantern { lit: true }), posts);
+        assert_eq!(town_decor(&g, |d| d == Decor::Winch { mended: true }), 1);
+        assert_eq!(town_decor(&g, |d| d == Decor::Banner), 4, "the abbey's banners hang again");
+        assert_eq!((town_decor(&g, |d| d == Decor::Steps), town_decor(&g, |d| d == Decor::Rubble)), (1, 0));
+        assert_eq!(town_decor(&g, |d| matches!(d, Decor::Lantern { lit: false } | Decor::Winch { mended: false })), 0);
+        assert_invariants(&g);
+
+        // Each piece changes only its own part of the town.
+        g.set_fund(Fund::from_names("winch"));
+        assert_eq!(town_decor(&g, |d| d == Decor::Winch { mended: true }), 1);
+        assert_eq!(town_decor(&g, |d| d == Decor::Lantern { lit: false }), posts);
+        assert_eq!(town_decor(&g, |d| d == Decor::Banner), 0);
+        assert_eq!(town_decor(&g, |d| d == Decor::Rubble), 3);
+    }
+
+    #[test]
+    fn the_restored_town_is_as_open_as_the_ruined_one() {
+        // The fixtures are decor: nothing is blocked, and everyone can still be reached.
+        let mut counts = Vec::new();
+        for fund in [Fund::default(), Fund::complete()] {
+            let mut g = Game::new(5);
+            g.set_fund(fund);
+            let reach = g.map.distances(g.map.start);
+            counts.push(reach.iter().filter(|&&d| d != i32::MAX).count());
+            for n in &g.npcs {
+                assert!(reach[g.map.idx(n.pos)] != i32::MAX, "{} can't be reached", n.person().name);
+            }
+        }
+        assert_eq!(counts[0], counts[1], "restoring changed what can be walked to");
+    }
+
+    #[test]
+    fn gold_given_goes_into_the_fund_and_finishes_the_work_at_its_cost() {
+        let mut g = Game::new(5);
+        g.gold = 100;
+        let lanterns = Restoration::Lanterns;
+        assert!(!g.restored(lanterns) && !g.fund_changed);
+        assert!(g.donate(lanterns).is_ok());
+        assert_eq!((g.gold, g.fund.given(lanterns)), (100 - restore::STEP, restore::STEP));
+        assert!(g.fund_changed, "the profile is told");
+        assert!(!g.restored(lanterns));
+        assert_eq!(town_decor(&g, |d| d == map::Decor::Lantern { lit: true }), 0, "not lit till paid for");
+        while !g.restored(lanterns) {
+            assert!(g.donate(lanterns).is_ok());
+        }
+        assert_eq!(g.gold, 100 - lanterns.cost());
+        assert_eq!(town_decor(&g, |d| d == map::Decor::Lantern { lit: true }), map::lantern_posts().count());
+        assert!(g.donate(lanterns).is_err(), "nothing more to give to finished work");
+        assert_eq!(g.gold, 100 - lanterns.cost(), "and nothing taken");
+    }
+
+    #[test]
+    fn a_gift_is_what_the_purse_holds_and_never_more_than_the_work_needs() {
+        let mut g = Game::new(5);
+        g.gold = 7;
+        assert!(g.donate(Restoration::Winch).is_ok());
+        assert_eq!((g.gold, g.fund.given(Restoration::Winch)), (0, 7), "a short purse gives what it has");
+        assert!(g.donate(Restoration::Winch).is_err(), "an empty one gives nothing");
+        // The last gift is only what's left of the cost.
+        g.fund = Fund::default();
+        g.fund.give(Restoration::Winch, Restoration::Winch.cost() - 5);
+        g.gold = 50;
+        assert!(g.donate(Restoration::Winch).is_ok());
+        assert_eq!(g.gold, 45);
+        assert!(g.restored(Restoration::Winch));
+    }
+
+    #[test]
+    fn what_the_town_is_given_outlives_the_run_but_not_through_the_save() {
+        let mut g = Game::new(5);
+        g.gold = 500;
+        for r in [Restoration::Lanterns, Restoration::Banners] {
+            while !g.restored(r) {
+                g.donate(r).unwrap();
+            }
+        }
+        // A new run, by death or by choice, finds the town as it was left.
+        g.restart_with(class::DEFAULT, Setup::default());
+        assert!(g.restored(Restoration::Lanterns) && g.restored(Restoration::Banners));
+        assert!(!g.restored(Restoration::Winch));
+        assert_eq!(g.gold, class::DEFAULT.start.gold, "the gold itself does not carry over");
+        assert_eq!(town_decor(&g, |d| d == map::Decor::Lantern { lit: true }), map::lantern_posts().count());
+        // Back in town from below, it is still dressed.
+        g.descend();
+        g.climb_rope();
+        // At least the pair on the stretch of wall that never crumbles.
+        let banners = town_decor(&g, |d| d == map::Decor::Banner);
+        assert!((2..=4).contains(&banners), "{banners} banners");
+
+        // The fund belongs to the profile: a saved run carries none of it, and is dressed from
+        // whatever the profile holds when it is loaded.
+        let json = crate::save::to_json(&g);
+        let mut loaded = crate::save::from_json(&json).expect("loads");
+        assert_eq!(loaded.fund.restored_count(), 0);
+        loaded.set_fund(g.fund.clone());
+        assert_eq!(town_decor(&loaded, |d| d == map::Decor::Banner), banners);
+    }
+
+    #[test]
+    fn the_fund_dresses_the_town_below_the_belfry_too() {
+        let mut g = Game::new(5);
+        g.climb_tower();
+        g.set_fund(Fund::complete());
+        g.leave_belfry();
+        assert_eq!(town_decor(&g, |d| d == map::Decor::Banner), 4);
+    }
+
+    #[test]
+    fn edric_takes_gifts_and_everyone_has_a_word_once_something_is_mended() {
+        let edric = townsfolk::ALL.iter().position(|p| p.keeps_fund).expect("someone keeps the fund");
+        assert_eq!(townsfolk::ALL.iter().filter(|p| p.keeps_fund).count(), 1);
+        assert_eq!(townsfolk::ALL[edric].name, "Brother Edric");
+
+        let mut g = Game::new(5);
+        for who in 0..townsfolk::ALL.len() {
+            g.open_talk(who, false);
+            let choices = g.talk.as_ref().unwrap().choices();
+            assert_eq!(choices.iter().any(|c| c.goto == Goto::Fund), who == edric, "who {who}");
+            assert!(choices.iter().all(|c| c.goto != Goto::Remark), "nothing to remark on yet");
+            g.end_talk();
+        }
+
+        // Pick the fund, give, and find the window works while talking.
+        g.open_talk(edric, false);
+        let at = g.talk.as_ref().unwrap().choices().iter().position(|c| c.goto == Goto::Fund).unwrap();
+        g.talk_choose(at);
+        assert!(g.talk.as_ref().unwrap().funding);
+        g.gold = 100;
+        g.donate(Restoration::Lanterns).unwrap();
+        g.end_talk();
+
+        // Once anything is finished, everyone can be asked how the town looks, and the farewell stays last.
+        g.fund.give(Restoration::Winch, Restoration::Winch.cost());
+        for who in 0..townsfolk::ALL.len() {
+            g.open_talk(who, false);
+            let choices = g.talk.as_ref().unwrap().choices();
+            let at = choices.iter().position(|c| c.goto == Goto::Remark).expect("something to remark on");
+            assert_eq!(choices.last().map(|c| c.goto), Some(Goto::End), "who {who}");
+            g.talk_choose(at);
+            let talk = g.talk.as_ref().unwrap();
+            assert_eq!(talk.remark, Some(Restoration::Winch), "only what is done is remarked on");
+            assert_eq!(talk.text(0), townsfolk::ALL[who].remarks[Restoration::Winch as usize]);
+            assert_eq!(talk.choices().len(), 1, "one thing mended, one thing to say; then the farewell");
+            g.end_talk();
+        }
+    }
+
+    #[test]
+    fn asking_again_gives_a_different_remark() {
+        let mut g = Game::new(5);
+        g.set_fund(Fund::from_names("winch,stair,banners"));
+        g.open_talk(0, false);
+        let ask = |g: &mut Game| {
+            let at = g.talk.as_ref().unwrap().choices().iter().position(|c| c.goto == Goto::Remark).unwrap();
+            g.talk_choose(at);
+            g.talk.as_ref().unwrap().remark.unwrap()
+        };
+        let mut last = ask(&mut g);
+        let mut heard = vec![last];
+        for _ in 0..30 {
+            let next = ask(&mut g);
+            assert_ne!(next, last, "the same remark twice running");
+            assert!(g.restored(next), "remarked on something not done");
+            if !heard.contains(&next) {
+                heard.push(next);
+            }
+            last = next;
+        }
+        assert_eq!(heard.len(), 3, "never heard all three: {heard:?}");
     }
 }
