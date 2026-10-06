@@ -35,12 +35,26 @@ A small real-time roguelike prototype built on [macroquad](https://macroquad.rs)
   of it; step out of the reddened tiles to dodge either. Lay it to rest to go deeper and recover
   the clapper of the abbey's silent bell, then climb the town's bell tower and ring the great
   bell in its belfry, high over the village, for the run's ending beat.
+- **Electric eels**: nearly every lake in the caverns (depths 6-8) hides one, and about one lake
+  in five deeper down. It patrols unseen under the water, stalks you along the shore and bursts out
+  when you wade in or come close. It bites anyone at the water's edge, and every few seconds
+  charges a shock: the water lights up for a second, then the whole of a small lake (or the stretch
+  of a big one around the eel) jolts anyone still wading in it. Get out of the lit water in time and
+  the shock fizzles, leaving the eel open to a blow. Dry ground is never shocked.
 - **A calling for each run**: New Run opens a class screen with an overview of the class and
   what it starts with. The lamplighter, a generalist, is the only one for now.
 - **Runs carry over**: the game opens on a title screen. Esc → Save & Quit (or just closing
   the window) suspends the run, which also saves itself whenever you arrive somewhere new; next
   time it waits beneath the title screen, ready to resume. Death ends it for good: the save is
   deleted, and Esc brings up the title screen over the fallen run to start a new one.
+- **Daily descent and run history**: the title screen's Daily Descent seeds the run from the
+  date (UTC), so everyone who plays that day gets the same dungeon, with results kept on your
+  machine only. Run History lists past runs with their depth, level, time and how they ended
+  ("Slain by a rat on depth 12"), plus the best depth. Both live in a small profile file beside
+  the save, which death doesn't delete; what carries over is records and variety, never power.
+- **Vows**: once the great bell has been rung, the class screen offers vows, optional handicaps
+  sworn before a run: *Dry Flask* (Mara's shop sells no potions) and *Waking Chain* (the Warden
+  is roused the moment you reach its floor). A run's history line shows the vows it was played under.
 - Shadowcast field of view with torch lighting, monsters that notice and chase you, potions,
   gold, XP and levels, a minimap, and an Esc menu with help, controls and options.
 
@@ -63,19 +77,22 @@ cargo run --release
 | Esc | Menu: resume, how to play, controls, options, developer, save & quit (after death: the title screen) |
 
 Command-line flags: `--seed <n>` (seeds a new run), `--save <file>` (keep the save there instead
-of the per-user data directory), `--depth <n>` (start n levels down),
+of the per-user data directory), `--profile <file>` (likewise for the profile; screenshots only read it), `--depth <n>` (start n levels down),
 `--flat` (start with the tilt-shift lens off), `--export-tileset`, and for development,
 `--screenshot <file.png>` (render briefly, save a frame, exit), `--warden` (stand in the Warden's
 hall), `--fall <secs>` (lay the Warden to rest and hold the frame that many seconds into its fall;
-add `--take` to then pick up the clapper), `--closet` (stand in the mouth of the first monster closet below), `--at <x>,<y>` (stand
-on that tile), `--belfry` (climb the bell tower), `--menu <title|resume|class|main|help|controls|options|dev>` (`title` as at launch, `resume` with the
-run suspended beneath it, `class` for the class screen), `--die` (end the run where it stands), `--talk <n>` and `--shop`.
+add `--take` to then pick up the clapper), `--closet` (stand in the mouth of the first monster closet below), `--lake` (stand by the first lake with an eel; add `--shock` to wade in and hold the eel half way through a charge), `--at <x>,<y>` (stand
+on that tile), `--belfry` (climb the bell tower), `--menu <title|resume|class|daily|vows|history|main|help|controls|options|dev>` (`title` as at launch, `resume` with the
+run suspended beneath it, `class` for the class screen, `daily` for its daily-descent version; `vows` shows once the
+profile has rung the bell), `--die` (end the run where it stands), `--talk <n>` and `--shop`.
 These scene flags, and `--screenshot`, start straight in a new run instead of at the title screen
 and leave any saved run alone.
 
 Saves go in `%APPDATA%\Rusty Rogues` on Windows, `~/Library/Application Support/Rusty Rogues` on
 macOS, and `$XDG_DATA_HOME/rusty-rogues` (usually `~/.local/share/rusty-rogues`) elsewhere. A save
-from an older, incompatible build is discarded with a note on the title screen.
+from an older, incompatible build is discarded with a note on the title screen. The profile
+(`profile.json`) sits beside the save; one this build can't read is set aside as
+`profile.json.unreadable` rather than deleted.
 
 ## Assets
 
@@ -130,6 +147,8 @@ and update it when the canon changes.
 | `src/menu.rs` | Title screen, Esc menu and view settings |
 | `src/class.rs` | Player classes as data (the lamplighter): overview, starting template and level-up growth |
 | `src/save.rs` | Saving and loading a run, and where the save lives |
+| `src/profile.rs` | The profile kept across runs (history, best depth, vows unlocked), the daily seed and date helpers |
+| `src/vow.rs` | Vows as data: the handicaps offered once the bell has been rung |
 | `src/render.rs` | World and HUD drawing |
 | `src/post.rs` | Tilt-shift lens: blur, tilt, glow and colour applied to the drawn world |
 | `src/fov.rs` | Recursive shadowcasting |

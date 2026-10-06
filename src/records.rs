@@ -3,17 +3,14 @@
 //! opens it, ten show its numbers, a hundred add a further line), and torn pages
 //! of the wardens' records found at shrines are copied into the book.
 //!
-//! The text is in `lore.rs`; this holds the tallies, the file they live in, and
-//! the rules for what they unlock. Like the rest of the game logic it is headless:
+//! The text is in `lore.rs`; this holds the tallies and the rules for what they
+//! unlock. They are kept in the profile (see `profile.rs`). Like the rest of the game logic it is headless:
 //! `Game` updates it, and `menu.rs` draws it.
 
 use crate::game::Kind;
 use crate::lore::{self, BESTIARY, BeastEntry, TORN_PAGES, TornPage};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Path, PathBuf};
-
-const FILE_NAME: &str = "records.json";
 
 /// The creatures in the bestiary, in `lore::BESTIARY`'s order.
 const KINDS: [Kind; 7] =
@@ -41,8 +38,9 @@ pub enum Unlocked {
 }
 
 /// The lamplighter's tallies over every run. A new field needs `#[serde(default)]`
-/// (the struct has it), so an older file still loads.
-#[derive(Default, Clone, Serialize, Deserialize)]
+/// (the struct has it), so an older profile still loads. A run works on a copy of
+/// these (`Game::records`); the main loop writes it back to the profile as it changes.
+#[derive(Default, Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Records {
     /// Creatures slain, by `kind_id`.
@@ -100,51 +98,6 @@ impl Records {
     pub fn take_dirty(&mut self) -> bool {
         std::mem::take(&mut self.dirty)
     }
-
-    /// The records on disk, or empty ones if there are none. A file that can't be
-    /// read is set aside rather than overwritten, so nothing is lost.
-    pub fn load() -> Self {
-        Self::load_from(&path())
-    }
-
-    pub fn load_from(path: &Path) -> Self {
-        let Ok(json) = std::fs::read_to_string(path) else { return Self::default() };
-        serde_json::from_str(&json).unwrap_or_else(|e| {
-            eprintln!("Setting aside unreadable records {}: {e}", path.display());
-            let _ = std::fs::rename(path, path.with_extension("json.bad"));
-            Self::default()
-        })
-    }
-
-    pub fn save(&self) {
-        if let Err(e) = self.write_to(&path()) {
-            eprintln!("Couldn't save Edric's records: {e}");
-        }
-    }
-
-    /// Writes the file, replacing the old one only once the new one is complete.
-    pub fn write_to(&self, path: &Path) -> std::io::Result<()> {
-        if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir)?;
-        }
-        let partial = path.with_extension("json.part");
-        std::fs::write(&partial, serde_json::to_string_pretty(self).expect("records always serialize"))?;
-        std::fs::rename(&partial, path)
-    }
-
-    /// Some records to look at, for `--records-demo` screenshots.
-    pub fn demo() -> Self {
-        let kills = [("rat", 120), ("slime", 14), ("goblin", 3), ("skeleton", 1)];
-        Self {
-            kills: kills.iter().map(|&(id, n)| (id.to_string(), n)).collect(),
-            pages: ["cellar-candles", "sealing-a-niche", "third-shelf"].iter().map(|s| s.to_string()).collect(),
-            dirty: false,
-        }
-    }
-}
-
-fn path() -> PathBuf {
-    crate::save::data_dir().join(FILE_NAME)
 }
 
 /// What Edric writes down of a creature's numbers: label and value pairs, from its stats.
@@ -240,24 +193,17 @@ mod tests {
     }
 
     #[test]
-    fn records_survive_the_file_and_old_files_still_load() {
-        let dir = std::env::temp_dir().join(format!("rusty-rogues-records-{}", std::process::id()));
-        let file = dir.join(FILE_NAME);
-        let mut r = Records::default();
-        r.note_kill("slime");
-        r.add_page("lower-store");
-        r.write_to(&file).unwrap();
-        let back = Records::load_from(&file);
-        assert_eq!((back.kills_of("slime"), back.has_page("lower-store")), (1, true));
-        // A file from before pages existed has only kills.
-        std::fs::write(&file, r#"{"kills":{"rat":4}}"#).unwrap();
-        let old = Records::load_from(&file);
-        assert_eq!((old.kills_of("rat"), old.pages.len()), (4, 0));
-        // A damaged file is set aside, not overwritten.
-        std::fs::write(&file, "not json").unwrap();
-        assert_eq!(Records::load_from(&file).kills.len(), 0);
-        assert!(file.with_extension("json.bad").exists());
-        let _ = std::fs::remove_dir_all(&dir);
+    fn records_survive_the_profile_and_old_profiles_still_load() {
+        let mut profile = crate::profile::Profile::default();
+        profile.records.note_kill("slime");
+        profile.records.add_page("lower-store");
+        let back = crate::profile::from_json(&crate::profile::to_json(&profile)).expect("loads");
+        assert_eq!((back.records.kills_of("slime"), back.records.has_page("lower-store")), (1, true));
+        // A profile from before the records existed has none, and one from before pages has no pages.
+        let old = crate::profile::from_json(r#"{"best_depth":4}"#).expect("loads");
+        assert_eq!((old.best_depth, old.records.kills.len(), old.records.pages.len()), (4, 0, 0));
+        let older = crate::profile::from_json(r#"{"records":{"kills":{"rat":4}}}"#).expect("loads");
+        assert_eq!((older.records.kills_of("rat"), older.records.pages.len()), (4, 0));
     }
 
     #[test]

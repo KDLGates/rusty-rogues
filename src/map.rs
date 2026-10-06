@@ -348,6 +348,46 @@ impl Map {
         dist
     }
 
+    /// Every tile of the body of water that includes `from`: connected water,
+    /// diagonals included. Empty if `from` isn't water.
+    pub fn water_body(&self, from: IVec2) -> Vec<IVec2> {
+        if self.tile(from) != Tile::Water {
+            return Vec::new();
+        }
+        let mut seen = vec![false; self.tiles.len()];
+        seen[self.idx(from)] = true;
+        let mut body = vec![from];
+        let mut next = 0;
+        while next < body.len() {
+            let p = body[next];
+            next += 1;
+            for d in DIRS8 {
+                let n = p + d;
+                if self.tile(n) == Tile::Water && !seen[self.idx(n)] {
+                    seen[self.idx(n)] = true;
+                    body.push(n);
+                }
+            }
+        }
+        body
+    }
+
+    /// Every separate body of water on the level.
+    pub fn water_bodies(&self) -> Vec<Vec<IVec2>> {
+        let mut taken = vec![false; self.tiles.len()];
+        let mut bodies = Vec::new();
+        for i in 0..self.tiles.len() {
+            if self.tiles[i] == Tile::Water && !taken[i] {
+                let body = self.water_body(self.pos(i));
+                for p in &body {
+                    taken[self.idx(*p)] = true;
+                }
+                bodies.push(body);
+            }
+        }
+        bodies
+    }
+
     /// Top-left corner of the `size` block nearest `near` that is best suited
     /// to hold world-anchored text: ideally rock the player can never see, so
     /// the text floats over empty darkness. `view` and `keep_out` are in tiles
