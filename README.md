@@ -55,6 +55,11 @@ A small real-time roguelike prototype built on [macroquad](https://macroquad.rs)
 - **Vows**: once the great bell has been rung, the class screen offers vows, optional handicaps
   sworn before a run: *Dry Flask* (Mara's shop sells no potions) and *Waking Chain* (the Warden
   is roused the moment you reach its floor). A run's history line shows the vows it was played under.
+- **Edric's records**: a bestiary in Brother Edric's voice, kept across runs in the profile and
+  reached from the title screen or Esc menu. A creature's first kill adds its entry, ten kills
+  write down its numbers, and a hundred add a further line (the wardens' own note where they
+  knew the creature, Edric's margin where they didn't). Torn pages of the wardens' records lie in
+  the middle of some shrines on the crypt levels and are copied into the records once found.
 - Shadowcast field of view with torch lighting, monsters that notice and chase you, potions,
   gold, XP and levels, a minimap, and an Esc menu with help, controls and options.
 
@@ -81,8 +86,8 @@ of the per-user data directory), `--profile <file>` (likewise for the profile; s
 `--flat` (start with the tilt-shift lens off), `--export-tileset`, and for development,
 `--screenshot <file.png>` (render briefly, save a frame, exit), `--warden` (stand in the Warden's
 hall), `--fall <secs>` (lay the Warden to rest and hold the frame that many seconds into its fall;
-add `--take` to then pick up the clapper), `--closet` (stand in the mouth of the first monster closet below), `--lake` (stand by the first lake with an eel; add `--shock` to wade in and hold the eel half way through a charge), `--at <x>,<y>` (stand
-on that tile), `--belfry` (climb the bell tower), `--menu <title|resume|class|daily|vows|history|main|help|controls|options|dev>` (`title` as at launch, `resume` with the
+add `--take` to then pick up the clapper), `--closet` (stand in the mouth of the first monster closet below), `--page` (stand near the first torn page lying in a shrine), `--lake` (stand by the first lake with an eel; add `--shock` to wade in and hold the eel half way through a charge), `--at <x>,<y>` (stand
+on that tile), `--belfry` (climb the bell tower), `--menu <title|resume|class|daily|vows|history|main|records|pages|help|controls|options|dev>` (`title` as at launch, `resume` with the
 run suspended beneath it, `class` for the class screen, `daily` for its daily-descent version; `vows` shows once the
 profile has rung the bell), `--die` (end the run where it stands), `--talk <n>` and `--shop`.
 These scene flags, and `--screenshot`, start straight in a new run instead of at the title screen
@@ -142,12 +147,13 @@ and update it when the canon changes.
 | `src/game.rs` | Game state, real-time simulation, combat, monster AI, town, shop logic |
 | `src/map.rs` | Tiles, the town layout, and the two dungeon generators |
 | `src/townsfolk.rs` | Townsfolk, progress-keyed dialogue topics, shop stock |
-| `src/lore.rs` | How to Play text, control legend, level signs |
+| `src/lore.rs` | How to Play text, control legend, level signs, Edric's bestiary entries and the torn pages |
 | `src/talk.rs` | Dialogue and shop windows |
 | `src/menu.rs` | Title screen, Esc menu and view settings |
 | `src/class.rs` | Player classes as data (the lamplighter): overview, starting template and level-up growth |
 | `src/save.rs` | Saving and loading a run, and where the save lives |
 | `src/profile.rs` | The profile kept across runs (history, best depth, vows unlocked), the daily seed and date helpers |
+| `src/records.rs` | Edric's records: kill tallies, torn pages found, and what each kill unlocks in the bestiary |
 | `src/vow.rs` | Vows as data: the handicaps offered once the bell has been rung |
 | `src/render.rs` | World and HUD drawing |
 | `src/post.rs` | Tilt-shift lens: blur, tilt, glow and colour applied to the drawn world |
