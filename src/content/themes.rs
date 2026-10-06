@@ -6,7 +6,8 @@
 //!
 //! Which themes make up the dungeon, and at what depths, is `BANDS`.
 
-use super::props::{BARE, CHARNEL, Decor, Dressing, RUNNER, SHRINE, TOMB, WEBBED};
+use super::haunts::Haunt;
+use super::props::{BARE, BONES, Decor, Dressing, RUNNER, SHRINE, WEBBED};
 use crate::lore;
 use crate::sounds::Ambience;
 use crate::voxel::Prop;
@@ -185,14 +186,39 @@ pub struct CavesSpec {
 /// How a level is furnished once it is laid out. Purely for show.
 pub enum Furnish {
     Nothing,
-    /// Each room gets one of these dressings, picked by weight.
-    Rooms(&'static [(&'static Dressing, i32)]),
+    /// Each room gets one of these styles, picked by weight. A room kept as the
+    /// dead's haunt has graves with chance `graves`, and heaps of bones otherwise.
+    Rooms {
+        styles: &'static [(Style, i32)],
+        graves: f32,
+    },
     /// Floor with at least `min_walls` walls around it may hold the first prop
-    /// whose chance comes up.
+    /// whose chance comes up; and some patches of it are kept as creatures' lairs.
     Ground {
         min_walls: usize,
         scatter: &'static [(Decor, f32)],
+        lairs: Option<Lairs>,
     },
+}
+
+/// How one room is furnished.
+#[derive(Clone, Copy)]
+pub enum Style {
+    /// Set out as a recipe says.
+    Dress(&'static Dressing),
+    /// Kept as some creature's home.
+    Haunt(Haunt),
+}
+
+/// Patches of open ground kept as lairs, each a square `2 * reach + 1` tiles across,
+/// well apart and at least `far` steps from the way in.
+pub struct Lairs {
+    /// How many to try for, as a half-open range.
+    pub count: (i32, i32),
+    pub far: i32,
+    pub reach: i32,
+    /// Whose, by weight.
+    pub kinds: &'static [(Haunt, i32)],
 }
 
 /// What a level's sign says: a fixed text for every level of the theme, else the
@@ -245,8 +271,8 @@ const fn rgb(r: u8, g: u8, b: u8) -> Color {
     Color::from_rgba(r, g, b, 255)
 }
 
-/// Bones, and now and then a skull, lie where they fell.
-const BONES: &[Prop] = &[Prop::Skull, Prop::Bone, Prop::BoneSlant];
+/// Three to five lairs, a square nine tiles across each, a dozen steps from the way in.
+const LAIRS: Lairs = Lairs { count: (3, 6), far: 12, reach: 4, kinds: &[] };
 
 const CAVERNS: CavesSpec = CavesSpec { fill: 0.45, grass: ((4, 8), (30, 90)), water: ((2, 5), (20, 70)) };
 /// Half the floor under black water.
@@ -281,7 +307,17 @@ pub static THEMES: [ThemeDef; 7] = [
             pillars: Some(Pillars { inset: 2, step: 3, min_room: (7, 6) }),
             moss: Some(0.15), flood: None, niches: None, doors: DOORS,
         }),
-        furnish: Furnish::Rooms(&[(&RUNNER, 4), (&SHRINE, 2), (&WEBBED, 2), (&BARE, 3)]),
+        furnish: Furnish::Rooms {
+            styles: &[
+                (Style::Dress(&RUNNER), 4),
+                (Style::Dress(&SHRINE), 2),
+                (Style::Dress(&WEBBED), 2),
+                (Style::Dress(&BARE), 2),
+                (Style::Haunt(Haunt::Rats), 2),
+                (Style::Haunt(Haunt::Slimes), 1),
+            ],
+            graves: 0.85,
+        },
         palette: Palette {
             background: rgb(14, 11, 10), ambient: 0.32, torch: [1.0, 0.9, 0.72],
             remembered: Color::new(0.22, 0.19, 0.2, 1.0), edge: rgb(158, 134, 106),
@@ -301,7 +337,18 @@ pub static THEMES: [ThemeDef; 7] = [
             max: 14, w: (5, 13), h: (4, 9), winding: false,
             pillars: None, moss: Some(0.25), flood: Some(0.2), niches: Some(0.35), doors: DOORS,
         }),
-        furnish: Furnish::Rooms(&[(&TOMB, 4), (&SHRINE, 2), (&WEBBED, 3), (&BARE, 2)]),
+        furnish: Furnish::Rooms {
+            styles: &[
+                (Style::Haunt(Haunt::Dead), 4),
+                (Style::Dress(&SHRINE), 2),
+                (Style::Dress(&WEBBED), 2),
+                (Style::Dress(&BARE), 2),
+                (Style::Haunt(Haunt::Goblins), 2),
+                (Style::Haunt(Haunt::Rats), 1),
+                (Style::Haunt(Haunt::Slimes), 1),
+            ],
+            graves: 0.85,
+        },
         palette: Palette {
             background: rgb(10, 9, 14), ambient: 0.25, torch: [1.0, 0.92, 0.8],
             remembered: Color::new(0.16, 0.17, 0.26, 1.0), edge: rgb(118, 108, 130),
@@ -321,7 +368,19 @@ pub static THEMES: [ThemeDef; 7] = [
             max: 22, w: (3, 8), h: (3, 6), winding: true,
             pillars: None, moss: None, flood: None, niches: Some(0.6), doors: DOORS,
         }),
-        furnish: Furnish::Rooms(&[(&CHARNEL, 4), (&SHRINE, 1), (&WEBBED, 3), (&BARE, 2)]),
+        furnish: Furnish::Rooms {
+            styles: &[
+                (Style::Haunt(Haunt::Dead), 5),
+                (Style::Dress(&SHRINE), 1),
+                (Style::Dress(&WEBBED), 2),
+                (Style::Dress(&BARE), 1),
+                (Style::Haunt(Haunt::Goblins), 2),
+                (Style::Haunt(Haunt::Rats), 1),
+                (Style::Haunt(Haunt::Slimes), 1),
+            ],
+            // Bones are heaped here more often than graves are dug.
+            graves: 0.25,
+        },
         palette: Palette {
             background: rgb(5, 8, 7), ambient: 0.19, torch: [0.95, 0.92, 0.84],
             remembered: Color::new(0.11, 0.15, 0.13, 1.0), edge: rgb(122, 138, 122),
@@ -338,7 +397,20 @@ pub static THEMES: [ThemeDef; 7] = [
         id: "caverns",
         name: "Caverns",
         layout: Layout::Caves(CAVERNS),
-        furnish: Furnish::Ground { min_walls: 3, scatter: &[(Decor::Mushrooms, 0.05), (Decor::Rubble, 0.025)] },
+        furnish: Furnish::Ground {
+            min_walls: 3,
+            scatter: &[(Decor::Mushrooms, 0.05), (Decor::Rubble, 0.025)],
+            lairs: Some(Lairs {
+                kinds: &[
+                    (Haunt::Bats, 3),
+                    (Haunt::Slimes, 2),
+                    (Haunt::Rats, 2),
+                    (Haunt::Goblins, 2),
+                    (Haunt::Dead, 1),
+                ],
+                ..LAIRS
+            }),
+        },
         palette: Palette {
             background: rgb(10, 9, 12), ambient: 0.16, torch: [1.0, 0.92, 0.8],
             remembered: Color::new(0.18, 0.16, 0.22, 1.0), edge: rgb(128, 102, 82),
@@ -355,7 +427,20 @@ pub static THEMES: [ThemeDef; 7] = [
         id: "drowned_caves",
         name: "Drowned Caves",
         layout: Layout::Caves(DROWNED),
-        furnish: Furnish::Ground { min_walls: 3, scatter: &[(Decor::Mushrooms, 0.02), (Decor::Rubble, 0.025)] },
+        furnish: Furnish::Ground {
+            min_walls: 3,
+            scatter: &[(Decor::Mushrooms, 0.02), (Decor::Rubble, 0.025)],
+            lairs: Some(Lairs {
+                kinds: &[
+                    (Haunt::Bats, 2),
+                    (Haunt::Slimes, 3),
+                    (Haunt::Rats, 1),
+                    (Haunt::Goblins, 1),
+                    (Haunt::Dead, 1),
+                ],
+                ..LAIRS
+            }),
+        },
         palette: Palette {
             background: rgb(4, 9, 12), ambient: 0.12, torch: [0.95, 0.92, 0.82],
             remembered: Color::new(0.09, 0.15, 0.19, 1.0), edge: rgb(82, 112, 118),
@@ -374,7 +459,20 @@ pub static THEMES: [ThemeDef; 7] = [
         name: "Black Hollows",
         layout: Layout::Caves(HOLLOWS),
         // No mushrooms grow here, but the entry stays at zero so the dice fall as they always have.
-        furnish: Furnish::Ground { min_walls: 3, scatter: &[(Decor::Mushrooms, 0.0), (Decor::Rubble, 0.025)] },
+        furnish: Furnish::Ground {
+            min_walls: 3,
+            scatter: &[(Decor::Mushrooms, 0.0), (Decor::Rubble, 0.025)],
+            lairs: Some(Lairs {
+                kinds: &[
+                    (Haunt::Crawlers, 3),
+                    (Haunt::Bats, 2),
+                    (Haunt::Goblins, 1),
+                    (Haunt::Slimes, 1),
+                    (Haunt::Dead, 1),
+                ],
+                ..LAIRS
+            }),
+        },
         palette: Palette {
             background: rgb(6, 2, 3), ambient: 0.07, torch: [1.0, 0.82, 0.64],
             remembered: Color::new(0.13, 0.06, 0.07, 1.0), edge: rgb(116, 58, 48),

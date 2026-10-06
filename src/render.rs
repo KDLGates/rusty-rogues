@@ -158,7 +158,30 @@ fn light(g: &Game, p: Vec2) -> f32 {
     let radius = g.light_radius() as f32 + 0.5 + flicker;
     let d = (p - g.player().draw).length();
     let ambient = palette(g.map.theme).ambient;
-    ambient + (1.0 - ambient) * (1.0 - (d / radius).powi(2)).clamp(0.0, 1.0)
+    let torch = ambient + (1.0 - ambient) * (1.0 - (d / radius).powi(2)).clamp(0.0, 1.0);
+    torch.max(lantern_light(g, p, ambient))
+}
+
+/// How far a relit lantern's light reaches, in tiles.
+const LANTERN_REACH: f32 = 5.5;
+
+/// Light from the town's lamps once their restoration is paid for (the lanterns along
+/// the north road): the town brightens in pools around each post, as bright as the torch
+/// is close by.
+fn lantern_light(g: &Game, p: Vec2, ambient: f32) -> f32 {
+    if g.depth != 0 || g.in_belfry() {
+        return 0.0;
+    }
+    let flicker = (g.time * 6.1).sin() * 0.03;
+    TOWN.fixtures
+        .iter()
+        .filter(|f| f.done.def().halo && g.restored(f.by))
+        .flat_map(|f| f.at)
+        .map(|post| {
+            let d = (p - (post.as_vec2() + vec2(0.5, 0.5))).length();
+            ambient + (1.0 - ambient + flicker) * (1.0 - (d / LANTERN_REACH).powi(2)).clamp(0.0, 1.0)
+        })
+        .fold(0.0, f32::max)
 }
 
 /// Torchlight of strength `l`, in the current theme's torch colour.
@@ -466,43 +489,52 @@ fn nudge(h: u32, bits: u32) -> f32 {
 }
 
 /// A prop as placed on its tile: which, how far it is nudged off centre (in
-/// tiles), whether it is mirrored and whether it glows.
+/// tiles), whether it is mirrored and whether it glows or haloes.
 struct Placed {
     prop: Prop,
     offset: Vec2,
     flip: bool,
     glows: bool,
+    /// Throws a halo and a pool of light about it.
+    halo: bool,
 }
 
 /// What stands on the floor at `p`: the ladder up and the rope to town, a room's
 /// furnishings (see `Map::decor`), otherwise whatever the theme litters its bare
 /// floors with.
 fn prop_at(g: &Game, p: IVec2) -> Option<Placed> {
-    let hanging = |prop| Some(Placed { prop, offset: Vec2::ZERO, flip: false, glows: false });
+    let hanging = |prop| Some(Placed { prop, offset: Vec2::ZERO, flip: false, glows: false, halo: false });
+    let def = g.map.decor(p).def();
     match g.map.tile(p) {
         Tile::StairsUp | Tile::TowerLadder => return hanging(Prop::Ladder),
         Tile::Rope => return hanging(Prop::Rope),
         Tile::Floor | Tile::Wood => {}
+        // The town's restorations stand on grass as readily as on flagstones.
+        _ if def.anywhere => {}
         _ => return None,
     }
     let h = hash(p, 0x0DD5);
     let loose = vec2(nudge(h, 8), nudge(h, 11)) / voxel::SIDE as f32;
     let flip = (h >> 6).is_multiple_of(2);
-    let def = g.map.decor(p).def();
     match def.form {
         Form::Standing { model, loose: is_loose, mirror } => Some(Placed {
             prop: model,
             offset: if is_loose { loose } else { Vec2::ZERO },
             flip: mirror && flip,
             glows: def.glows,
+            halo: def.halo,
         }),
+        Form::Strewn { models } => {
+            let prop = models[(h >> 4) as usize % models.len()];
+            Some(Placed { prop, offset: loose, flip, glows: def.glows, halo: def.halo })
+        }
         Form::Nothing => {
             let litter = g.map.theme.def().litter.as_ref()?;
             if !h.is_multiple_of(litter.odds) {
                 return None;
             }
             let prop = litter.props[(h >> 4) as usize % litter.props.len()];
-            Some(Placed { prop, offset: loose, flip, glows: false })
+            Some(Placed { prop, offset: loose, flip, glows: false, halo: false })
         }
         Form::Flat { .. } | Form::Hanging { .. } => None,
     }
@@ -549,6 +581,19 @@ fn draw_prop(g: &Game, tiles: &Tileset, p: IVec2, placed: &Placed, v: &View, pal
     tiles.props.draw(placed.prop, s, px, lean, tint, placed.flip);
     for f in tiles.props.flames(placed.prop, px, lean, placed.flip) {
         draw_flame(g, s + f, px, hash(p, f.x.to_bits()), g.map.is_visible(p));
+        if placed.halo {
+            // A halo round the lamp, which the lens lets bloom.
+            let flicker = 0.85 + 0.15 * (g.time * 8.0 + (hash(p, 0x1A4E) % 29) as f32).sin();
+            let c = s + f - vec2(0.0, px);
+            draw_circle(c.x, c.y, px * 5.0 * flicker, Color::new(1.0, 0.8, 0.4, 0.13));
+            draw_circle(c.x, c.y, px * 2.8 * flicker, Color::new(1.0, 0.85, 0.5, 0.16));
+            // And a pool on the ground below, squashed to lie in the tilted plane.
+            let foot = s + vec2(0.5, 0.9) * v.tpx;
+            for k in 1..=9 {
+                let r = k as f32 * 0.3 * flicker;
+                draw_ellipse(foot.x, foot.y, v.tpx * r, v.tpx * r * 0.6, 0.0, Color::new(1.0, 0.72, 0.3, 0.022));
+            }
+        }
     }
 }
 

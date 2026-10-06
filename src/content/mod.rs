@@ -11,6 +11,7 @@
 //! | `monsters` | `MonsterDef`: stats, spawning, movement, abilities, looks, for every creature |
 //! | `themes` | `ThemeDef`: layout, furnishing, palette, ambience, signs; `BANDS` says which depths use which |
 //! | `props` | `PropDef`: how each furnishing is drawn; `Dressing`: recipes for furnishing a room |
+//! | `haunts` | `HauntDef`: how an area is furnished as some creature's home, so its look hints at who lives there |
 //! | `quest` | `Quest`: the boss and its hall, the relic it drops, the ending, and the `Milestone`s |
 //! | `town` | `Town`: Hollowmere's buildings, lanes, well, pond, and where townsfolk keep to |
 //!
@@ -30,6 +31,7 @@
 // saves and generators, and handles for the creatures that only tests name.
 #![allow(dead_code)]
 
+pub mod haunts;
 pub mod monsters;
 pub mod props;
 pub mod quest;
@@ -38,15 +40,18 @@ pub mod town;
 
 #[cfg(test)]
 mod tests {
+    use super::haunts::{HAUNTS, Haunt};
     use super::monsters::{Kind, MONSTERS};
-    use super::props::{DRESSINGS, Decor, Form, PROPS, Part};
+    use super::props::{DRESSINGS, Decor, Form, PROPS};
     use super::quest::{Milestone, QUEST};
-    use super::themes::{BANDS, Furnish, Layout, THEMES, Theme};
+    use super::themes::{BANDS, Furnish, Layout, Style, THEMES, Theme};
     use super::town::{Furnishing, TOWN};
     use crate::map::LAST_CRYPT;
+    use crate::restore;
     use crate::tileset::COUNT;
     use crate::townsfolk;
     use crate::voxel::Prop;
+    use macroquad::prelude::IVec2;
 
     fn all_distinct(what: &str, ids: impl IntoIterator<Item = &'static str>) {
         let mut seen = Vec::new();
@@ -119,6 +124,23 @@ mod tests {
             (Decor::Rack, "rack"),
             (Decor::Pew, "pew"),
             (Decor::Altar, "altar"),
+            (Decor::Headstone, "headstone"),
+            (Decor::BonePile, "bone_pile"),
+            (Decor::Bones, "bones"),
+            (Decor::Chest, "chest"),
+            (Decor::Coins, "coins"),
+            (Decor::Goblets, "goblets"),
+            (Decor::Sack, "sack"),
+            (Decor::Nest, "nest"),
+            (Decor::Urn, "urn"),
+            (Decor::Ooze, "ooze"),
+            (Decor::Stalagmite, "stalagmite"),
+            (Decor::Boulder, "boulder"),
+            (Decor::LanternCold, "lantern_cold"),
+            (Decor::LanternLit, "lantern_lit"),
+            (Decor::WinchBroken, "winch_broken"),
+            (Decor::WinchMended, "winch_mended"),
+            (Decor::Steps, "steps"),
         ];
         assert_eq!(decor.len(), PROPS.len());
         for (d, id) in decor {
@@ -150,6 +172,9 @@ mod tests {
             match p.form {
                 Form::Nothing => {}
                 Form::Standing { model, .. } => assert!(Prop::ALL.contains(&model), "{} has no model", p.id),
+                Form::Strewn { models } => {
+                    assert!(!models.is_empty() && models.iter().all(|m| Prop::ALL.contains(m)), "{}", p.id)
+                }
                 Form::Flat { sprite, .. } | Form::Hanging { sprite } => assert!(sprite < COUNT, "{}", p.id),
             }
         }
@@ -207,7 +232,8 @@ mod tests {
     fn themes_are_complete() {
         for t in &THEMES {
             match (&t.layout, &t.furnish) {
-                (Layout::Rooms(_), Furnish::Rooms(styles)) => {
+                (Layout::Rooms(_), Furnish::Rooms { styles, graves }) => {
+                    assert!((0.0..=1.0).contains(graves), "{}", t.id);
                     assert!(styles.iter().all(|s| s.1 > 0) && !styles.is_empty(), "{}", t.id);
                 }
                 (Layout::Caves(_), Furnish::Ground { scatter, .. }) => {
@@ -223,15 +249,54 @@ mod tests {
 
     #[test]
     fn dressings_use_props_that_suit_them() {
-        for d in DRESSINGS {
-            for part in d.parts {
-                let (decor, hangs) = match *part {
-                    Part::Runner(x) | Part::Grid { decor: x, .. } | Part::At { decor: x, .. } => (x, false),
-                    Part::Scatter { decor: x, .. } => (x, false),
-                    Part::Hang { decor: x, .. } => (x, true),
-                };
-                assert_eq!(decor.def().form.on_wall(), hangs, "{}: {} is in the wrong place", d.id, decor.id());
+        let parts = DRESSINGS.iter().flat_map(|d| d.parts.iter().map(move |p| (d.id, p)));
+        let haunted = HAUNTS
+            .iter()
+            .flat_map(|h| [h.graves, h.in_room, h.in_lair, h.always].into_iter().flatten().map(move |p| (h.id, p)));
+        for (id, part) in parts.chain(haunted) {
+            for decor in part.decors() {
+                assert_eq!(decor.def().form.on_wall(), part.hangs(), "{id}: {} is in the wrong place", decor.id());
+                assert!(decor != Decor::None, "{id} lays nothing");
             }
+        }
+    }
+
+    #[test]
+    fn every_haunt_has_a_keeper_and_a_look() {
+        for haunt in Haunt::all() {
+            assert_eq!(Haunt::from_id(haunt.id()), Some(haunt));
+            let keepers = MONSTERS.iter().filter(|m| m.haunt == Some(haunt)).count();
+            assert_eq!(keepers, 1, "{} needs exactly one keeper", haunt.id());
+            assert_eq!(Kind::keeper(haunt).haunt(), Some(haunt));
+            assert!(haunt.def().marks().next().is_some(), "{} gives nothing away", haunt.id());
+        }
+        let all = [
+            (Haunt::Rats, "rats"),
+            (Haunt::Slimes, "slimes"),
+            (Haunt::Goblins, "goblins"),
+            (Haunt::Dead, "dead"),
+            (Haunt::Bats, "bats"),
+            (Haunt::Crawlers, "crawlers"),
+        ];
+        assert_eq!(all.len(), HAUNTS.len());
+        for (haunt, id) in all {
+            assert_eq!(haunt.id(), id);
+        }
+        assert_eq!(serde_json::to_string(&Haunt::Dead).unwrap(), "\"dead\"");
+        // What the themes furnish with haunts exists: every one is dressed somewhere.
+        let mut used = Vec::new();
+        for t in &THEMES {
+            match &t.furnish {
+                Furnish::Rooms { styles, .. } => used.extend(styles.iter().filter_map(|&(s, _)| match s {
+                    Style::Haunt(h) => Some(h),
+                    Style::Dress(_) => None,
+                })),
+                Furnish::Ground { lairs: Some(l), .. } => used.extend(l.kinds.iter().map(|k| k.0)),
+                _ => {}
+            }
+        }
+        for haunt in Haunt::all() {
+            assert!(used.contains(&haunt), "no theme furnishes {} anywhere", haunt.id());
         }
     }
 
@@ -256,6 +321,16 @@ mod tests {
                 assert!(sprite < COUNT, "a sign needs a sprite");
                 assert!(at.cmpge(house.min).all() && at.cmple(house.max).all(), "a sign hangs on its own house");
             }
+        }
+        // Every restoration changes something in the town, and each fixture stands on the map.
+        for fixture in TOWN.fixtures {
+            assert!(!fixture.at.is_empty() && fixture.undone != fixture.done);
+            for &p in fixture.at {
+                assert!(p.cmpgt(IVec2::ZERO).all() && p.cmplt(TOWN.size).all(), "{p} is off the map");
+            }
+        }
+        for info in &restore::ALL {
+            assert!(TOWN.fixtures.iter().any(|f| f.by == info.which), "{} changes nothing", info.name);
         }
         // The furniture stands on boards or flagstones inside walls.
         for step in TOWN.furnishings {

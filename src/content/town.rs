@@ -5,6 +5,7 @@
 
 use super::props::Decor;
 use crate::map::Tile;
+use crate::restore::Restoration;
 use crate::tileset as ts;
 use macroquad::prelude::{IVec2, ivec2};
 
@@ -56,6 +57,23 @@ pub struct Town {
     pub pasture: IVec2,
     /// The furniture, laid in order (the seed's dice are rolled in this order too).
     pub furnishings: &'static [Furnishing],
+    /// The pieces of the town that what Hollowmere has been given mends.
+    pub fixtures: &'static [Fixture],
+}
+
+/// A piece of the town that a restoration changes: each place is set to `undone` until
+/// the work is paid for and to `done` after. Every fixture is decor, so none is in anyone's
+/// way, and it is set outright whenever the town is dressed, so doing it again is harmless.
+pub struct Fixture {
+    pub by: Restoration,
+    pub undone: Decor,
+    pub done: Decor,
+    /// What the tile must be for the fixture to go there.
+    pub on: Tile,
+    /// For a hung fixture: what must lie just below the place, so it faces into a room (the
+    /// stretch of wall that has crumbled away has nothing to hang from).
+    pub facing: Option<Tile>,
+    pub at: &'static [IVec2],
 }
 
 /// One step in furnishing the town. Anything laid on a tile that isn't bare floor
@@ -196,8 +214,8 @@ pub static TOWN: Town = Town {
         Furnishing::Lay(Decor::Crate, &[(14, 7)]),
         Furnishing::Lay(Decor::Barrel, &[(16, 7)]),
         Furnishing::Lay(Decor::Candles, &[(16, 4)]),
-        // The abbey: an altar under banners at the north end, candles still lit
-        // here and there, and pews either side of the nave, some of them broken
+        // The abbey: an altar at the north end (its banners are Hollowmere's to rehang, see
+        // `fixtures`), candles still lit here and there, and pews either side of the nave, some of them broken
         // and fallen to rubble.
         Furnishing::Lay(Decor::Altar, &[(28, 3)]),
         Furnishing::Lay(Decor::Candles, &[(27, 3), (29, 3), (21, 4), (34, 4), (23, 8), (32, 8)]),
@@ -220,8 +238,63 @@ pub static TOWN: Town = Town {
                 (31, 8),
             ],
         },
-        Furnishing::Hang(Decor::Banner, &[26, 28, 30], 2),
         Furnishing::Scatter { decor: Decor::Rubble, count: 4, x: (20, 36), y: (3, 10) },
+    ],
+    fixtures: &[
+        // Lantern posts either side of the north road.
+        Fixture {
+            by: Restoration::Lanterns,
+            undone: Decor::LanternCold,
+            done: Decor::LanternLit,
+            on: Tile::Grass,
+            facing: None,
+            at: &[
+                ivec2(26, 12),
+                ivec2(29, 12),
+                ivec2(26, 16),
+                ivec2(29, 16),
+                ivec2(26, 25),
+                ivec2(29, 25),
+                ivec2(26, 29),
+                ivec2(29, 29),
+            ],
+        },
+        // The well's winch, northeast of the well.
+        Fixture {
+            by: Restoration::Winch,
+            undone: Decor::WinchBroken,
+            done: Decor::WinchMended,
+            on: Tile::Grass,
+            facing: None,
+            at: &[ivec2(32, 22)],
+        },
+        // Banners on the abbey's north wall, wherever the wall still stands (the stretch within
+        // two tiles of the middle never crumbles).
+        Fixture {
+            by: Restoration::Banners,
+            undone: Decor::None,
+            done: Decor::Banner,
+            on: Tile::Wall,
+            facing: Some(Tile::Floor),
+            at: &[ivec2(23, 2), ivec2(25, 2), ivec2(27, 2), ivec2(29, 2), ivec2(31, 2)],
+        },
+        // The foot of the bell tower is choked with fallen planks until the stair is mended.
+        Fixture {
+            by: Restoration::Stair,
+            undone: Decor::Rubble,
+            done: Decor::None,
+            on: Tile::Floor,
+            facing: None,
+            at: &[ivec2(14, 5), ivec2(14, 6), ivec2(16, 6)],
+        },
+        Fixture {
+            by: Restoration::Stair,
+            undone: Decor::None,
+            done: Decor::Steps,
+            on: Tile::Floor,
+            facing: None,
+            at: &[ivec2(14, 4)],
+        },
     ],
 };
 

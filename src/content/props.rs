@@ -52,6 +52,38 @@ impl Decor {
     pub const Pew: Decor = Decor(18);
     /// The abbey's altar.
     pub const Altar: Decor = Decor(19);
+    // The clutter of the creatures' haunts (see `haunts`).
+    /// An upright headstone.
+    pub const Headstone: Decor = Decor(20);
+    /// A heap of bones and skulls.
+    pub const BonePile: Decor = Decor(21);
+    /// A stray bone or skull.
+    pub const Bones: Decor = Decor(22);
+    /// A goblin's iron-bound chest.
+    pub const Chest: Decor = Decor(23);
+    /// A heap of coin.
+    pub const Coins: Decor = Decor(24);
+    /// Gilt cups, one standing, one tipped over.
+    pub const Goblets: Decor = Decor(25);
+    /// A burst grain sack.
+    pub const Sack: Decor = Decor(26);
+    /// A rats' nest of straw and rags.
+    pub const Nest: Decor = Decor(27);
+    /// A cracked clay urn, ichor dribbling down it.
+    pub const Urn: Decor = Decor(28);
+    /// A puddle of slime.
+    pub const Ooze: Decor = Decor(29);
+    pub const Stalagmite: Decor = Decor(30);
+    pub const Boulder: Decor = Decor(31);
+    // The fixtures Hollowmere's restoration changes (see `town`).
+    /// An iron lantern on a post by the north road: cold until relit.
+    pub const LanternCold: Decor = Decor(32);
+    pub const LanternLit: Decor = Decor(33);
+    /// The old well's winch: cracked and rotted until mended.
+    pub const WinchBroken: Decor = Decor(34);
+    pub const WinchMended: Decor = Decor(35);
+    /// New timber steps at the foot of the bell tower.
+    pub const Steps: Decor = Decor(36);
 }
 
 impl fmt::Debug for Decor {
@@ -105,6 +137,9 @@ pub enum Form {
     /// A voxel model standing on the floor. `loose` props sit a pixel or so off
     /// centre, and `mirror` ones are flipped at random, so no two look the same.
     Standing { model: Prop, loose: bool, mirror: bool },
+    /// Loose pieces: one of `models`, picked by the tile, lying a pixel or so off
+    /// centre and flipped at random.
+    Strewn { models: &'static [Prop] },
     /// A sprite lying flat on the floor. `under_shade` ones lie beneath the
     /// shadows the walls cast, as a rug does.
     Flat { sprite: usize, mirrored: bool, under_shade: bool },
@@ -129,10 +164,14 @@ pub struct PropDef {
     pub hum: Option<Ambience>,
     /// Stands in the way: nobody can walk onto its tile.
     pub blocks: bool,
+    /// Stands on any open ground, grass and all, rather than only on floor and boards.
+    pub anywhere: bool,
+    /// Throws a halo and a pool of light about it, as a lit lantern does.
+    pub halo: bool,
 }
 
 const fn prop(id: &'static str, form: Form) -> PropDef {
-    PropDef { id, form, glows: false, hum: None, blocks: false }
+    PropDef { id, form, glows: false, hum: None, blocks: false, anywhere: false, halo: false }
 }
 
 /// Furniture: a model that stands in the way, flipped at random like the rest (`loose` ones sit a pixel or so off centre).
@@ -140,7 +179,25 @@ const fn furniture(id: &'static str, model: Prop, loose: bool) -> PropDef {
     PropDef { blocks: true, ..prop(id, Form::Standing { model, loose, mirror: true }) }
 }
 
-pub static PROPS: [PropDef; 20] = [
+/// A loose piece of the clutter in a creature's haunt: off centre, flipped at random.
+const fn clutter(id: &'static str, model: Prop) -> PropDef {
+    prop(id, Form::Standing { model, loose: true, mirror: true })
+}
+
+/// A standing piece that is never flipped, such as a headstone or a chest.
+const fn fixed(id: &'static str, model: Prop) -> PropDef {
+    prop(id, Form::Standing { model, loose: false, mirror: false })
+}
+
+/// A fixture of the town's restoration: it stands on grass as readily as on flagstones.
+const fn fixture(id: &'static str, model: Prop) -> PropDef {
+    PropDef { anywhere: true, ..fixed(id, model) }
+}
+
+/// Bones, and now and then a skull, lie where they fell.
+pub const BONES: &[Prop] = &[Prop::Skull, Prop::Bone, Prop::BoneSlant];
+
+pub static PROPS: [PropDef; 37] = [
     prop("none", Form::Nothing),
     prop("slab", Form::Standing { model: Prop::Slab, loose: false, mirror: false }),
     PropDef {
@@ -165,6 +222,23 @@ pub static PROPS: [PropDef; 20] = [
     furniture("rack", Prop::Rack, false),
     furniture("pew", Prop::Pew, false),
     furniture("altar", Prop::Altar, false),
+    fixed("headstone", Prop::Headstone),
+    clutter("bone_pile", Prop::BonePile),
+    prop("bones", Form::Strewn { models: BONES }),
+    fixed("chest", Prop::Chest),
+    clutter("coins", Prop::Coins),
+    clutter("goblets", Prop::Goblets),
+    clutter("sack", Prop::Sack),
+    clutter("nest", Prop::Nest),
+    clutter("urn", Prop::Urn),
+    clutter("ooze", Prop::Ooze),
+    clutter("stalagmite", Prop::Stalagmite),
+    clutter("boulder", Prop::Boulder),
+    fixture("lantern_cold", Prop::LanternCold),
+    PropDef { glows: true, halo: true, ..fixture("lantern_lit", Prop::LanternLit) },
+    fixture("winch_broken", Prop::WinchBroken),
+    fixture("winch_mended", Prop::WinchMended),
+    fixture("steps", Prop::Steps),
 ];
 
 /// Where in a room a prop goes.
@@ -174,6 +248,8 @@ pub enum Corner {
     TopRight,
     BottomLeft,
     BottomRight,
+    /// Against the top wall, halfway along it.
+    TopMiddle,
 }
 
 /// Where along a room's top wall hanging props go.
@@ -186,15 +262,28 @@ pub enum Along {
     Alternate,
 }
 
-/// One step in dressing a room.
+/// One step in furnishing an area: a room, or a lair or closet cut out of open ground.
+/// Steps only ever lay props on bare floor (or, for the hung ones, on a wall that looks onto
+/// one), so they never overwrite each other.
 #[derive(Clone, Copy, Debug)]
 pub enum Part {
     /// A row down the middle of the room, wall to wall.
     Runner(Decor),
+    /// A column down the middle of the room, in rooms at least `min_room` across (width, height).
+    Column {
+        decor: Decor,
+        min_room: (i32, i32),
+    },
     /// One prop every `step` tiles each way across the floor, inside the walls.
     Grid {
         decor: Decor,
         step: usize,
+    },
+    /// Rows of graves, every other tile: `carved` where the dice of the place fall that way
+    /// (two in five), `plain` elsewhere.
+    Graves {
+        plain: Decor,
+        carved: Decor,
     },
     At {
         decor: Decor,
@@ -211,6 +300,37 @@ pub enum Part {
         decor: Decor,
         count: (i32, i32),
     },
+    /// `base` of them, plus one for every `per` tiles of the area (0: none), at most `cap`
+    /// (0: no limit), on bare floor at random; if `by_wall`, only where a wall is beside it.
+    Strew {
+        decor: Decor,
+        base: i32,
+        per: i32,
+        cap: i32,
+        by_wall: bool,
+    },
+}
+
+impl Part {
+    /// The props this step lays.
+    pub fn decors(self) -> impl Iterator<Item = Decor> {
+        let (first, second) = match self {
+            Part::Runner(decor)
+            | Part::Column { decor, .. }
+            | Part::Grid { decor, .. }
+            | Part::At { decor, .. }
+            | Part::Hang { decor, .. }
+            | Part::Scatter { decor, .. }
+            | Part::Strew { decor, .. } => (decor, None),
+            Part::Graves { plain, carved } => (plain, Some(carved)),
+        };
+        std::iter::once(first).chain(second)
+    }
+
+    /// Whether this step hangs its props on a wall.
+    pub fn hangs(self) -> bool {
+        matches!(self, Part::Hang { .. })
+    }
 }
 
 /// A recipe for furnishing a room.
@@ -223,8 +343,6 @@ pub struct Dressing {
 pub static BARE: Dressing = Dressing { id: "bare", parts: &[] };
 /// A runner down the hall (the undercroft's cellars).
 pub static RUNNER: Dressing = Dressing { id: "runner", parts: &[Part::Runner(Decor::Rug)] };
-/// Rows of grave slabs.
-pub static TOMB: Dressing = Dressing { id: "tomb", parts: &[Part::Grid { decor: Decor::Slab, step: 2 }] };
 /// Candles in the corners under banners.
 pub static SHRINE: Dressing = Dressing {
     id: "shrine",
@@ -246,8 +364,5 @@ pub static WEBBED: Dressing = Dressing {
         Part::Scatter { decor: Decor::Rubble, count: (2, 5) },
     ],
 };
-/// Shelves of skulls along the wall.
-pub static CHARNEL: Dressing =
-    Dressing { id: "charnel", parts: &[Part::Hang { decor: Decor::Shelf, along: Along::Alternate, min_width: 0 }] };
 
-pub static DRESSINGS: [&Dressing; 6] = [&BARE, &RUNNER, &TOMB, &SHRINE, &WEBBED, &CHARNEL];
+pub static DRESSINGS: [&Dressing; 4] = [&BARE, &RUNNER, &SHRINE, &WEBBED];

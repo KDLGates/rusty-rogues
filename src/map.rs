@@ -6,10 +6,12 @@
 //! caverns made by cellular automata. How each theme is laid out and furnished is
 //! data in `content::themes`; the generators here carry it out.
 
-use crate::content::props::{Along, Corner, Dressing, Part};
+use crate::content::haunts::HauntDef;
+use crate::content::props::{Along, Corner, Part};
 use crate::content::quest::{Hall, QUEST};
-use crate::content::themes::{CavesSpec, Doors, Furnish, Layout, RoomsSpec};
+use crate::content::themes::{CavesSpec, Doors, Furnish, Lairs, Layout, RoomsSpec, Style};
 use crate::content::town::{BELFRY, Building, Furnishing, TOWN};
+use crate::restore::Fund;
 use crate::rng::Rng;
 use crate::townsfolk;
 use macroquad::prelude::{IVec2, Rect, Vec2, ivec2, vec2};
@@ -80,6 +82,7 @@ impl Tile {
     }
 }
 
+pub use crate::content::haunts::Haunt;
 pub use crate::content::props::Decor;
 pub use crate::content::themes::Theme;
 
@@ -141,6 +144,11 @@ pub struct Map {
     /// Worked-stone levels only: the doors hung in some rooms' doorways.
     pub doors: Vec<Doorway>,
     pub decor: Vec<Decor>,
+    /// Areas furnished as a creature's haunt, as (min corner, size, whose):
+    /// themed rooms in the crypts, lairs in the caves, and dressed closets.
+    /// Saves from before haunts existed load with none.
+    #[serde(default)]
+    pub haunts: Vec<(IVec2, IVec2, Haunt)>,
 }
 
 impl Map {
@@ -173,6 +181,7 @@ impl Map {
             closets: Vec::new(),
             doors: Vec::new(),
             decor: vec![Decor::None; n],
+            haunts: Vec::new(),
         }
     }
 
@@ -207,6 +216,11 @@ impl Map {
     /// Whether `p` lies in a monster closet.
     pub fn in_closet(&self, p: IVec2) -> bool {
         self.closets.iter().any(|&(min, size)| p.cmpge(min).all() && p.cmplt(min + size).all())
+    }
+
+    /// Whose haunt `p` lies in, if anyone's.
+    pub fn haunt(&self, p: IVec2) -> Option<Haunt> {
+        self.haunts.iter().find(|&&(min, size, _)| p.cmpge(min).all() && p.cmplt(min + size).all()).map(|h| h.2)
     }
 
     /// The rooms kept as shrines, as (min corner, size): those with candles in a corner.
@@ -593,6 +607,26 @@ pub fn belfry() -> Map {
     m
 }
 
+/// Dresses the town for what Hollowmere has been given. Safe to run again as more is
+/// given, and on a town already dressed: each fixture is set outright from `fund`.
+/// Everything is decor, so nothing here is in anyone's way.
+pub fn restore_town(m: &mut Map, fund: &Fund) {
+    if m.theme != Theme::Town {
+        return;
+    }
+    for fixture in TOWN.fixtures {
+        let decor = if fund.restored(fixture.by) { fixture.done } else { fixture.undone };
+        for &p in fixture.at {
+            let faces = fixture.facing.is_none_or(|below| m.tile(p + ivec2(0, 1)) == below);
+            // Only on `on` tiles that hold nothing that stands in the way.
+            if faces && m.tile(p) == fixture.on && !m.decor(p).blocks() {
+                let i = m.idx(p);
+                m.decor[i] = decor;
+            }
+        }
+    }
+}
+
 /// Lays `d` on each of `spots` that is bare floor or boards.
 fn lay(m: &mut Map, d: Decor, spots: &[(i32, i32)]) {
     for &(x, y) in spots {
@@ -908,12 +942,27 @@ fn hang_doors(m: &mut Map, rng: &mut Rng, doors: &Doors) {
     }
 }
 
-/// Dresses the level by its theme's recipe so rooms read apart, and scatters a
-/// little growth and fallen rock through the caves. Purely for show.
+/// Picks one of `options` by weight; the weights needn't sum to anything.
+fn weighted<T: Copy>(rng: &mut Rng, options: &[(T, i32)]) -> T {
+    let total: i32 = options.iter().map(|o| o.1).sum();
+    let mut roll = rng.range(0, total);
+    options
+        .iter()
+        .find(|o| {
+            roll -= o.1;
+            roll < 0
+        })
+        .unwrap_or(&options[0])
+        .0
+}
+
+/// Dresses the level by its theme's recipe so rooms read apart, some of them as the
+/// haunts of what lives down here, and scatters a little growth and fallen rock
+/// through the caves, with a few lairs among it. Purely for show.
 fn furnish(m: &mut Map, rng: &mut Rng) {
     match m.theme.def().furnish {
         Furnish::Nothing => {}
-        Furnish::Ground { min_walls, scatter } => {
+        Furnish::Ground { min_walls, scatter, ref lairs } => {
             for i in 0..m.tiles.len() {
                 let p = m.pos(i);
                 let walls = DIRS8.iter().filter(|&&d| m.tile(p + d) == Tile::Wall).count();
@@ -924,32 +973,95 @@ fn furnish(m: &mut Map, rng: &mut Rng) {
                     m.decor[i] = decor;
                 }
             }
+            if let Some(lairs) = lairs {
+                lay_lairs(m, rng, lairs);
+            }
         }
-        Furnish::Rooms(styles) => {
-            let total: i32 = styles.iter().map(|s| s.1).sum();
+        Furnish::Rooms { styles, .. } => {
             for (min, size) in m.rooms.clone() {
-                let mut roll = rng.range(0, total);
-                let style = styles.iter().find(|s| {
-                    roll -= s.1;
-                    roll < 0
-                });
-                if let Some(&(dressing, _)) = style {
-                    dress(m, rng, dressing, min, size);
+                match weighted(rng, styles) {
+                    Style::Dress(dressing) => lay_parts(m, rng, dressing.parts, min, size),
+                    // A room the boss's hall swallowed may have nowhere left to dress.
+                    Style::Haunt(haunt) => {
+                        if dress_haunt(m, rng, min, size, haunt) {
+                            m.haunts.push((min, size, haunt));
+                        }
+                    }
                 }
             }
         }
     }
 }
 
-/// Furnishes the room at `min` with `size` after `dressing`.
-fn dress(m: &mut Map, rng: &mut Rng, dressing: &Dressing, min: IVec2, size: IVec2) {
+/// Marks out a few lairs in open ground, well apart and away from the arrival
+/// point, and furnishes each as some creature's haunt.
+fn lay_lairs(m: &mut Map, rng: &mut Rng, lairs: &Lairs) {
+    let dist = m.distances(m.start);
+    let reach = IVec2::splat(lairs.reach);
+    let mut centres: Vec<IVec2> = Vec::new();
+    for _ in 0..rng.range(lairs.count.0, lairs.count.1) {
+        let spot = (0..60).find_map(|_| {
+            let p = m.random_tile(rng, |t| t == Tile::Floor)?;
+            let far = dist[m.idx(p)] != i32::MAX && dist[m.idx(p)] >= lairs.far;
+            let apart = centres.iter().all(|c| (*c - p).abs().max_element() > lairs.reach * 2);
+            (far && apart && !m.in_hall(p) && !m.in_closet(p)).then_some(p)
+        });
+        let Some(c) = spot else { break };
+        centres.push(c);
+        let min = (c - reach).max(IVec2::ONE);
+        let size = (c + reach + 1).min(ivec2(m.w - 1, m.h - 1)) - min;
+        let haunt = weighted(rng, lairs.kinds);
+        if dress_haunt(m, rng, min, size, haunt) {
+            m.haunts.push((min, size, haunt));
+        }
+    }
+}
+
+/// Furnishes the area `min..min + size` as `haunt`'s. A room is laid out along
+/// its walls; a lair or closet is strewn. Only bare floor is furnished. Returns
+/// whether anything was placed.
+pub fn dress_haunt(m: &mut Map, rng: &mut Rng, min: IVec2, size: IVec2, haunt: Haunt) -> bool {
+    let furnished = |m: &Map| {
+        (min.y - 1..min.y + size.y)
+            .flat_map(|y| (min.x..min.x + size.x).map(move |x| ivec2(x, y)))
+            .filter(|&p| m.decor(p) != Decor::None)
+            .count()
+    };
+    let before = furnished(m);
+    let room = m.rooms.contains(&(min, size));
+    // The dice are rolled for every haunt in a room, whatever it is, so that levels made
+    // before haunts differed keep their shape.
+    let graves = match m.theme.def().furnish {
+        Furnish::Rooms { graves, .. } => room && rng.chance(graves),
+        _ => false,
+    };
+    let HauntDef { graves: grave_parts, in_room, in_lair, always, .. } = *haunt.def();
+    if graves && !grave_parts.is_empty() {
+        lay_parts(m, rng, grave_parts, min, size);
+    } else {
+        lay_parts(m, rng, if room { in_room } else { in_lair }, min, size);
+        lay_parts(m, rng, always, min, size);
+    }
+    furnished(m) > before
+}
+
+/// Furnishes the area `min..min + size` with `parts`.
+fn lay_parts(m: &mut Map, rng: &mut Rng, parts: &[Part], min: IVec2, size: IVec2) {
     let max = min + size - 1;
     let mid = min + size / 2;
-    for part in dressing.parts {
+    let area = size.x * size.y;
+    for part in parts {
         match *part {
             Part::Runner(decor) => {
                 for x in min.x + 1..max.x {
                     put(m, ivec2(x, mid.y), decor);
+                }
+            }
+            Part::Column { decor, min_room } => {
+                if size.x >= min_room.0 && size.y >= min_room.1 {
+                    for y in min.y + 1..max.y {
+                        put(m, ivec2(mid.x, y), decor);
+                    }
                 }
             }
             Part::Grid { decor, step } => {
@@ -959,12 +1071,20 @@ fn dress(m: &mut Map, rng: &mut Rng, dressing: &Dressing, min: IVec2, size: IVec
                     }
                 }
             }
+            Part::Graves { plain, carved } => {
+                for y in (min.y + 1..max.y).step_by(2) {
+                    for x in (min.x + 1..max.x).step_by(2) {
+                        put(m, ivec2(x, y), if (x * 7 + y * 3) % 5 < 2 { carved } else { plain });
+                    }
+                }
+            }
             Part::At { decor, corner } => {
                 let at = match corner {
                     Corner::TopLeft => min,
                     Corner::TopRight => ivec2(max.x, min.y),
                     Corner::BottomLeft => ivec2(min.x, max.y),
                     Corner::BottomRight => max,
+                    Corner::TopMiddle => ivec2(mid.x, min.y),
                 };
                 put(m, at, decor);
             }
@@ -991,6 +1111,30 @@ fn dress(m: &mut Map, rng: &mut Rng, dressing: &Dressing, min: IVec2, size: IVec
                     put(m, min + ivec2(rng.range(0, size.x), rng.range(0, size.y)), decor);
                 }
             }
+            Part::Strew { decor, base, per, cap, by_wall } => {
+                let mut n = base + if per > 0 { area / per } else { 0 };
+                if cap > 0 {
+                    n = n.min(cap);
+                }
+                strew(m, rng, min, size, decor, n, by_wall);
+            }
+        }
+    }
+}
+
+/// Lays up to `n` of `d` on bare floor at random in the area `min..min + size`,
+/// if `by_wall` only where a wall is beside it.
+fn strew(m: &mut Map, rng: &mut Rng, min: IVec2, size: IVec2, d: Decor, n: i32, by_wall: bool) {
+    let mut left = n;
+    for _ in 0..n * 12 {
+        if left <= 0 {
+            return;
+        }
+        let p = min + ivec2(rng.range(0, size.x), rng.range(0, size.y));
+        let walled = DIRS8[..4].iter().any(|&dir| m.tile(p + dir) == Tile::Wall);
+        if m.decor(p) == Decor::None && m.tile(p) == Tile::Floor && (walled || !by_wall) && !m.in_hall(p) {
+            put(m, p, d);
+            left -= 1;
         }
     }
 }
@@ -1554,6 +1698,66 @@ mod tests {
         }
         let share = with as f32 / levels as f32;
         assert!((0.15..=0.5).contains(&share), "{share:.2} of levels have a closet");
+    }
+
+    /// Every haunt is dressed in its own furnishings, haunts turn up on most
+    /// levels and at every depth, and no two kinds of haunt overlap.
+    #[test]
+    fn haunts_are_furnished_to_match() {
+        let mut seen = std::collections::HashSet::new();
+        let (mut levels, mut bare) = (0, 0);
+        for seed in 0..30 {
+            for depth in 1..=10 {
+                let m = generate(depth, &mut Rng::new(seed));
+                levels += 1;
+                bare += m.haunts.is_empty() as i32;
+                for (k, &(min, size, haunt)) in m.haunts.iter().enumerate() {
+                    seen.insert(haunt);
+                    let (lo, hi) = (min - ivec2(0, 1), min + size);
+                    let own = (lo.y..hi.y)
+                        .flat_map(|y| (lo.x..hi.x).map(move |x| ivec2(x, y)))
+                        .filter(|&p| haunt.def().marks().any(|d| d == m.decor(p)))
+                        .count();
+                    assert!(own > 0, "seed {seed} depth {depth}: bare {haunt:?} haunt at {min}");
+                    for &(omin, osize, _) in &m.haunts[k + 1..] {
+                        let apart = omin.x >= min.x + size.x
+                            || min.x >= omin.x + osize.x
+                            || omin.y >= min.y + size.y
+                            || min.y >= omin.y + osize.y;
+                        assert!(apart, "seed {seed} depth {depth}: haunts at {min} and {omin} overlap");
+                    }
+                }
+            }
+        }
+        assert!(bare * 10 < levels, "{bare} of {levels} levels have no haunt");
+        assert_eq!(seen.len(), Haunt::all().count(), "every kind of haunt turns up somewhere: {seen:?}");
+    }
+
+    /// Haunts lean on their depths: the crypts' rooms are mostly the dead's,
+    /// but not all of them, and caves hold bat roosts and crawler dens.
+    #[test]
+    fn haunt_kinds_follow_the_depths_loosely() {
+        let count = |depths: std::ops::RangeInclusive<i32>| {
+            let mut tally = std::collections::HashMap::new();
+            for seed in 0..40 {
+                for depth in depths.clone() {
+                    for &(_, _, h) in &generate(depth, &mut Rng::new(seed)).haunts {
+                        *tally.entry(h).or_insert(0) += 1;
+                    }
+                }
+            }
+            tally
+        };
+        let crypts = count(2..=4);
+        let total: i32 = crypts.values().sum();
+        let dead = crypts.get(&Haunt::Dead).copied().unwrap_or(0);
+        assert!(dead * 3 > total && dead * 10 < total * 8, "the dead hold {dead} of {total} crypt haunts");
+        assert!(crypts.len() >= 4, "crypt haunts are mixed: {crypts:?}");
+        assert!(!crypts.contains_key(&Haunt::Bats) && !crypts.contains_key(&Haunt::Crawlers));
+        let deep = count(8..=10);
+        assert!(
+            deep.get(&Haunt::Crawlers).copied().unwrap_or(0) > 0 && deep.get(&Haunt::Bats).copied().unwrap_or(0) > 0
+        );
     }
 
     #[test]

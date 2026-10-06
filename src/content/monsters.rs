@@ -4,6 +4,7 @@
 //! rather than comparing against a particular creature, so a new creature is a
 //! new row in `MONSTERS` (plus a sprite and, for a new death cry, a sound).
 
+use super::haunts::Haunt;
 use crate::lore;
 use crate::sounds::Sfx;
 use crate::tileset as ts;
@@ -62,6 +63,16 @@ impl Kind {
     /// Every creature that can appear at random on `depth`, in table order.
     pub fn spawnable(depth: i32) -> impl Iterator<Item = Kind> {
         (0..MONSTERS.len() as u8).map(Kind).filter(move |k| k.stats().spawn.is_some_and(|s| s.min_depth <= depth))
+    }
+
+    /// The kind of haunt it keeps, if any.
+    pub fn haunt(self) -> Option<Haunt> {
+        self.stats().haunt
+    }
+
+    /// Who keeps a haunt of this kind.
+    pub fn keeper(haunt: Haunt) -> Kind {
+        (0..MONSTERS.len() as u8).map(Kind).find(|k| k.haunt() == Some(haunt)).expect("every haunt has a keeper")
     }
 
     /// How a death at its hands is told: "a rat", "an eel", "the Warden" (a boss is named).
@@ -280,6 +291,8 @@ pub struct MonsterDef {
     pub spawn: Option<Spawn>,
     /// Where it is set in the water instead.
     pub lair: Option<Lair>,
+    /// The kind of haunt it keeps (see `haunts`), where the dungeon is furnished as its home.
+    pub haunt: Option<Haunt>,
     pub blood: Color,
     pub death: Sfx,
     pub motion: Motion,
@@ -317,6 +330,7 @@ pub static MONSTERS: [MonsterDef; 9] = [
         xp: 0,
         spawn: None,
         lair: None,
+        haunt: None,
         blood: red(),
         death: Sfx::RatDeath,
         motion: Motion::Walk,
@@ -337,6 +351,7 @@ pub static MONSTERS: [MonsterDef; 9] = [
         xp: 1,
         spawn: Some(Spawn { min_depth: 1, weight: 4 }),
         lair: None,
+        haunt: Some(Haunt::Rats),
         blood: red(),
         death: Sfx::RatDeath,
         motion: Motion::Walk,
@@ -357,6 +372,7 @@ pub static MONSTERS: [MonsterDef; 9] = [
         xp: 2,
         spawn: Some(Spawn { min_depth: 1, weight: 3 }),
         lair: None,
+        haunt: Some(Haunt::Slimes),
         blood: Color::from_rgba(100, 200, 90, 255),
         death: Sfx::SlimeDeath,
         motion: Motion::Walk,
@@ -377,6 +393,7 @@ pub static MONSTERS: [MonsterDef; 9] = [
         xp: 3,
         spawn: Some(Spawn { min_depth: 2, weight: 3 }),
         lair: None,
+        haunt: Some(Haunt::Goblins),
         blood: red(),
         death: Sfx::GoblinDeath,
         motion: Motion::Walk,
@@ -397,6 +414,7 @@ pub static MONSTERS: [MonsterDef; 9] = [
         xp: 5,
         spawn: Some(Spawn { min_depth: 3, weight: 3 }),
         lair: None,
+        haunt: Some(Haunt::Dead),
         blood: Color::from_rgba(230, 230, 220, 255),
         death: Sfx::SkeletonDeath,
         motion: Motion::Walk,
@@ -417,6 +435,7 @@ pub static MONSTERS: [MonsterDef; 9] = [
         xp: 6,
         spawn: Some(Spawn { min_depth: 6, weight: 3 }),
         lair: None,
+        haunt: Some(Haunt::Bats),
         blood: red(),
         death: Sfx::GloamwingDeath,
         motion: Motion::Wingbeat,
@@ -437,6 +456,7 @@ pub static MONSTERS: [MonsterDef; 9] = [
         xp: 10,
         spawn: Some(Spawn { min_depth: 8, weight: 2 }),
         lair: None,
+        haunt: Some(Haunt::Crawlers),
         blood: Color::from_rgba(120, 112, 96, 255),
         death: Sfx::CragbackDeath,
         motion: Motion::Walk,
@@ -466,6 +486,7 @@ pub static MONSTERS: [MonsterDef; 9] = [
             seldom: 0.2,
             away: 6,
         }),
+        haunt: None,
         blood: Color::from_rgba(90, 170, 190, 255),
         death: Sfx::EelDeath,
         motion: Motion::Walk,
@@ -501,6 +522,7 @@ pub static MONSTERS: [MonsterDef; 9] = [
         xp: 40,
         spawn: None,
         lair: None,
+        haunt: None,
         blood: Color::from_rgba(230, 230, 220, 255),
         death: Sfx::WardenDeath,
         motion: Motion::Walk,
