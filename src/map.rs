@@ -95,6 +95,41 @@ pub enum Decor {
     Banner,
     /// A shelf of skulls cut into the wall.
     Shelf,
+    // Town furniture. Unlike the decor above, all of it stands in the way
+    // (see `Decor::blocks`), and it stands on wooden boards or abbey flagstones.
+    Table,
+    Stool,
+    Bed,
+    Barrel,
+    Crate,
+    /// A stone hearth with a fire laid in it.
+    Hearth,
+    /// A bar or shop counter, a few set side by side.
+    Counter,
+    /// A shop's shelves of bottles and jars.
+    Rack,
+    /// A bench in the abbey's nave.
+    Pew,
+    /// The abbey's altar.
+    Altar,
+}
+
+impl Decor {
+    /// Whether this is furniture that stops anyone walking onto its tile.
+    pub fn blocks(self) -> bool {
+        !matches!(
+            self,
+            Decor::None
+                | Decor::Slab
+                | Decor::Candles
+                | Decor::Cobweb { .. }
+                | Decor::Rubble
+                | Decor::Rug
+                | Decor::Mushrooms
+                | Decor::Banner
+                | Decor::Shelf
+        )
+    }
 }
 
 /// A door set in the wall of a dungeon room, where a corridor comes in. Whether
@@ -185,6 +220,8 @@ pub struct Map {
     pub tower: IVec2,
     /// Town only: the wall the shop's sign hangs from, beside its door.
     pub shop_sign: IVec2,
+    /// Town only: the wall the tavern's sign hangs from, beside its door.
+    pub tavern_sign: IVec2,
     /// Town only: spots in the street that passers-by walk between.
     pub errands: Vec<IVec2>,
     /// Town only: the middle of the meadow where Pell's sheep graze.
@@ -227,6 +264,7 @@ impl Map {
             bell: IVec2::ZERO,
             tower: IVec2::ZERO,
             shop_sign: IVec2::ZERO,
+            tavern_sign: IVec2::ZERO,
             errands: Vec::new(),
             pasture: IVec2::ZERO,
             well: IVec2::ZERO,
@@ -271,6 +309,16 @@ impl Map {
         self.closets.iter().any(|&(min, size)| p.cmpge(min).all() && p.cmplt(min + size).all())
     }
 
+    /// The rooms kept as shrines, as (min corner, size): those with candles in a corner.
+    pub fn shrine_rooms(&self) -> Vec<(IVec2, IVec2)> {
+        let candles = |&p: &IVec2| self.decor(p) == Decor::Candles;
+        let corners = |min: IVec2, size: IVec2| {
+            let max = min + size - 1;
+            [min, ivec2(max.x, min.y), ivec2(min.x, max.y), max]
+        };
+        self.rooms.iter().copied().filter(|&(min, size)| corners(min, size).iter().any(candles)).collect()
+    }
+
     pub fn decor(&self, p: IVec2) -> Decor {
         if self.in_bounds(p) { self.decor[self.idx(p)] } else { Decor::None }
     }
@@ -285,16 +333,21 @@ impl Map {
         self.steps(from, d, Tile::walkable)
     }
 
+    /// Whether `p` can be walked onto: walkable ground with no furniture on it.
+    pub fn open(&self, p: IVec2) -> bool {
+        self.tile(p).walkable() && !self.decor(p).blocks()
+    }
+
     /// As `can_step`, but through shut doors too: whether a route may go this way.
     pub fn can_path(&self, from: IVec2, d: IVec2) -> bool {
         self.steps(from, d, Tile::passable)
     }
 
-    fn steps(&self, from: IVec2, d: IVec2, open: fn(Tile) -> bool) -> bool {
-        open(self.tile(from + d))
-            && (d.x == 0
-                || d.y == 0
-                || (open(self.tile(from + ivec2(d.x, 0))) && open(self.tile(from + ivec2(0, d.y)))))
+    /// Whether a step from `from` by `d` lands on ground that `through` accepts,
+    /// with no furniture on it, and (if diagonal) cuts no corner.
+    fn steps(&self, from: IVec2, d: IVec2, through: fn(Tile) -> bool) -> bool {
+        let open = |p: IVec2| through(self.tile(p)) && !self.decor(p).blocks();
+        open(from + d) && (d.x == 0 || d.y == 0 || (open(from + ivec2(d.x, 0)) && open(from + ivec2(0, d.y))))
     }
 
     /// The door at `p`, if one hangs there.
@@ -581,7 +634,10 @@ fn town(rng: &mut Rng) -> Map {
     m.set(ivec2(11, 18), Tile::OpenDoor);
     m.shop_sign = ivec2(12, 18);
     building(&mut m, ivec2(39, 12), ivec2(47, 18), Tile::Wood, Some(ivec2(43, 18)));
+    // The Hollow Mere, the tavern, stands open like the shop and hangs a sign of its own.
     building(&mut m, ivec2(39, 23), ivec2(47, 29), Tile::Wood, Some(ivec2(43, 23)));
+    m.set(ivec2(43, 23), Tile::OpenDoor);
+    m.tavern_sign = ivec2(44, 23);
     building(&mut m, ivec2(6, 24), ivec2(14, 30), Tile::Wood, Some(ivec2(10, 24)));
 
     // The well and the pond. The well is plain water until a rope is found in it.
@@ -615,6 +671,7 @@ fn town(rng: &mut Rng) -> Map {
         ivec2(30, 30), // Captain Hask, on the road in.
         ivec2(44, 20), // Pell, on the street.
         ivec2(24, 26), // Wren, by the pond.
+        ivec2(43, 27), // Bram, in the gap of the bar in the tavern.
     ];
     // Passers-by go between the house doors, the shop, the well, the pond and
     // the abbey road; Pell's sheep graze the meadow by the road in, well away from the abbey.
@@ -637,11 +694,13 @@ fn town(rng: &mut Rng) -> Map {
         }
     }
 
+    furnish_town(&mut m, rng);
+
     // Fill any pockets the ragged forest edge sealed off.
     let dist = m.distances(m.start);
-    for (tile, &d) in m.tiles.iter_mut().zip(&dist) {
-        if tile.walkable() && d == i32::MAX {
-            *tile = Tile::Tree;
+    for (i, &d) in dist.iter().enumerate() {
+        if d == i32::MAX && m.open(m.pos(i)) {
+            m.tiles[i] = Tile::Tree;
         }
     }
 
@@ -651,6 +710,87 @@ fn town(rng: &mut Rng) -> Map {
         *v = rng.range(0, 4) as u8;
     }
     m
+}
+
+/// Lays `d` on each of `spots` that is bare floor or boards.
+fn lay(m: &mut Map, d: Decor, spots: &[(i32, i32)]) {
+    for &(x, y) in spots {
+        let p = ivec2(x, y);
+        if matches!(m.tile(p), Tile::Floor | Tile::Wood) && m.decor(p) == Decor::None {
+            let i = m.idx(p);
+            m.decor[i] = d;
+        }
+    }
+}
+
+/// Furnishes the town's buildings. Everything stands clear of the way in, and
+/// each bar or counter has a gap where the keeper stands, so nobody is out of
+/// reach: no tile is ever left walled in by furniture (see the connectivity test).
+fn furnish_town(m: &mut Map, rng: &mut Rng) {
+    use Decor::*;
+
+    // Hollowmere Provisions: shelves of bottles and jars along the back wall,
+    // Mara in the gap of her counter, and stock stacked by the doorway.
+    lay(m, Rack, &[(7, 14), (8, 14), (9, 14), (10, 14), (12, 14), (13, 14), (14, 14), (15, 14)]);
+    lay(m, Counter, &[(8, 15), (9, 15), (10, 15), (12, 15), (13, 15), (14, 15)]);
+    lay(m, Barrel, &[(7, 15), (15, 15), (7, 17)]);
+    lay(m, Crate, &[(15, 16), (15, 17), (14, 17)]);
+    lay(m, Rug, &[(11, 16), (11, 17)]);
+    lay(m, Candles, &[(9, 17)]);
+
+    // The Hollow Mere: a hearth in the corner, two tables with stools, and the
+    // bar across the back with kegs and bottles behind it.
+    lay(m, Hearth, &[(40, 24)]);
+    lay(m, Barrel, &[(46, 24), (40, 28), (41, 28), (45, 28), (46, 28)]);
+    lay(m, Table, &[(41, 25), (45, 25)]);
+    lay(m, Stool, &[(40, 25), (42, 25), (41, 24), (44, 25), (46, 25), (45, 24)]);
+    lay(m, Counter, &[(40, 27), (41, 27), (42, 27), (44, 27), (45, 27), (46, 27)]);
+    lay(m, Rack, &[(42, 28), (44, 28)]);
+    lay(m, Rug, &[(43, 24), (43, 25), (43, 26)]);
+
+    // Homes: a hearth, beds, a table and stools, and the household's stores.
+    lay(m, Hearth, &[(46, 13)]);
+    lay(m, Bed, &[(40, 13), (41, 13)]);
+    lay(m, Table, &[(45, 16)]);
+    lay(m, Stool, &[(44, 16), (46, 16), (45, 17)]);
+    lay(m, Barrel, &[(40, 17)]);
+    lay(m, Crate, &[(41, 17)]);
+    lay(m, Rug, &[(43, 15), (43, 16), (43, 17)]);
+
+    lay(m, Hearth, &[(13, 25)]);
+    lay(m, Bed, &[(7, 25), (7, 26)]);
+    lay(m, Table, &[(12, 28)]);
+    lay(m, Stool, &[(11, 28), (13, 28), (12, 27)]);
+    lay(m, Crate, &[(7, 29)]);
+    lay(m, Barrel, &[(8, 29)]);
+    lay(m, Rug, &[(10, 26), (10, 27), (10, 28)]);
+    lay(m, Candles, &[(9, 25)]);
+
+    // The bell tower's ground floor: a few stores and a candle by the ladder.
+    lay(m, Crate, &[(14, 7)]);
+    lay(m, Barrel, &[(16, 7)]);
+    lay(m, Candles, &[(16, 4)]);
+
+    // The abbey: an altar under banners at the north end, candles still lit
+    // here and there, and pews either side of the nave, some of them broken
+    // and fallen to rubble.
+    lay(m, Altar, &[(28, 3)]);
+    lay(m, Candles, &[(27, 3), (29, 3), (21, 4), (34, 4), (23, 8), (32, 8)]);
+    for y in [6, 8] {
+        for x in [24, 25, 26, 29, 30, 31] {
+            lay(m, if rng.chance(0.2) { Rubble } else { Pew }, &[(x, y)]);
+        }
+    }
+    for x in [26, 28, 30] {
+        let p = ivec2(x, 2);
+        if m.tile(p) == Tile::Wall && m.tile(p + ivec2(0, 1)) == Tile::Floor {
+            let i = m.idx(p);
+            m.decor[i] = Banner;
+        }
+    }
+    for _ in 0..4 {
+        lay(m, Rubble, &[(rng.range(20, 36), rng.range(3, 10))]);
+    }
 }
 
 /// The bell tower's walls in town, corner to corner. The belfry sits on top.
@@ -1457,8 +1597,38 @@ mod tests {
                 assert_ne!(dist[m.idx(p)], i32::MAX, "seed {seed}: townsperson at {p} unreachable");
             }
             for (i, t) in m.tiles.iter().enumerate() {
-                assert!(!t.walkable() || dist[i] != i32::MAX, "seed {seed}: pocket at {:?}", m.pos(i));
+                let walled_in = t.walkable() && !m.decor[i].blocks() && dist[i] == i32::MAX;
+                assert!(!walled_in, "seed {seed}: pocket at {:?}", m.pos(i));
             }
+        }
+    }
+
+    #[test]
+    fn town_buildings_are_furnished_and_everyone_in_them_can_be_reached() {
+        let furnished = |m: &Map, min: IVec2, max: IVec2| {
+            let (xs, ys) = (min.x..=max.x, min.y..=max.y);
+            ys.flat_map(|y| xs.clone().map(move |x| ivec2(x, y))).filter(|&p| m.decor(p).blocks()).count()
+        };
+        for seed in 0..10 {
+            let m = generate(0, &mut Rng::new(seed));
+            // The shop, the tavern, the two homes and the abbey nave all hold furniture.
+            for (min, max) in [(7, 14, 15, 17), (40, 24, 46, 28), (40, 13, 46, 17), (7, 25, 13, 29), (20, 3, 35, 9)]
+                .map(|(x0, y0, x1, y1)| (ivec2(x0, y0), ivec2(x1, y1)))
+            {
+                assert!(furnished(&m, min, max) >= 4, "seed {seed}: bare room at {min}");
+            }
+            assert_eq!(m.tile(ivec2(43, 23)), Tile::OpenDoor, "seed {seed}: the tavern door is shut");
+            assert_eq!(m.tile(m.tavern_sign), Tile::Wall, "seed {seed}: the tavern sign hangs in the air");
+            // Furniture stops anyone walking onto it, but never a keeper's own tile.
+            let dist = m.distances(m.start);
+            for &p in &m.npc_spots {
+                assert_eq!(m.decor(p), Decor::None, "seed {seed}: furniture on {p}");
+                let reachable = [ivec2(0, -1), ivec2(1, 0), ivec2(0, 1), ivec2(-1, 0)]
+                    .iter()
+                    .any(|&d| dist[m.idx(p + d)] != i32::MAX && !m.npc_spots.contains(&(p + d)));
+                assert!(reachable, "seed {seed}: nobody can walk up to the person at {p}");
+            }
+            assert!(!m.can_step(ivec2(42, 26), ivec2(0, 1)), "seed {seed}: walked through the bar");
         }
     }
 

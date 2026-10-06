@@ -26,9 +26,17 @@ that is not yet decided, so don't write about other callings as canon. The class
 - **Hollowmere**: a small, dwindling village in a forest clearing. It has a cobbled
   north road to the abbey, a cross street, a few houses, a well, and a pond. It is lit
   by lanterns and windows. Townsfolk speak of it fondly but know it is fading. The houses
-  keep their doors shut; only Mara's shop, Hollowmere Provisions, stands open, with a sign
-  painted with a potion hanging beside its door. Pell's sheep graze the meadow by the road
-  in, well away from the abbey.
+  keep their doors shut. Only two doors stand open: Mara's shop, Hollowmere Provisions, with
+  a sign painted with a potion hanging beside its door, and the tavern, The Hollow Mere, with
+  a sign painted with a foaming mug. Pell's sheep graze the meadow by the road in, well away
+  from the abbey.
+- **Interiors**: every building is furnished plainly, in oak and pine. The shop has shelves of
+  bottles and jars along its back wall and a counter with a gap where Mara stands. The tavern
+  has a hearth in one corner, two tables with stools, and a long bar across the back, with
+  kegs and bottles behind it and a gap where Bram stands. The homes have beds, a hearth, a
+  table and stools, and a rug by the door. The bell tower's ground floor holds a few stores.
+  In the abbey's nave stand an altar under banners, candles still lit, and rows of pews,
+  some of them broken and fallen to rubble.
 - **The abbey**: a roofless ruin north of town with crumbling walls and four standing
   pillars in the nave. Its stair down into the Underkeep is the only known entrance, until
   the lamplighter reaches the caverns.
@@ -83,14 +91,15 @@ that is not yet decided, so don't write about other callings as canon. The class
 | Name | Role | Voice and notes |
 | --- | --- | --- |
 | Mara | Provisioner, runs Hollowmere Provisions | Brisk, practical, warm under a mercantile shell; jokes about prices. Sells potions and tiered weapons and armor. |
-| Brother Edric | Last monk of the abbey | Grave, formal, kind. The lore-keeper: speaks of bells, wardens, records. |
+| Brother Edric | Last monk of the abbey | Grave, formal, kind. The lore-keeper: speaks of bells, wardens, records. Keeps a book of what the lamplighter learns below (see Edric's records). |
 | Captain Hask | Retired watch captain | Gruff and fatherly; gives tactical advice in soldier's idiom. Posts one bounty at a time for the next trip below (clear a closet, or go down and back without a potion) and pays in gold on the lamplighter's return. |
 | Pell | Farmer | Rambling and comic, but notices real omens (green lights, the well humming, iron-tasting water). Lost a sheep named Clover. |
 | Wren | Village child | Eager and fearless. Wants "something shiny"; believes rats hoard gold. |
+| Bram | Keeper of The Hollow Mere | Genial and unhurried; a good listener who hears every rumour in the village and keeps his own counsel. Stays behind his bar. Humour is dry and warm. |
 
-Besides these five, a few unnamed villagers go about their errands: a woodcutter and a
+Besides these six, a few unnamed villagers go about their errands: a woodcutter and a
 washerwoman walk the streets, and pass a remark when the lamplighter gets in their way. They
-have no conversations of their own. The five above keep to their usual spots, so they can
+have no conversations of their own. The six above keep to their usual spots, so they can
 always be found.
 
 Dialogue changes with progress: **first visit** (welcome), **returning** (after going
@@ -146,6 +155,24 @@ then (or a lucky heavy one) drives it back a pace. The Warden alone gives no gro
   "lamp-hook" and "work clothes". Further tiers should continue the material ladder and fit
   the setting.
 
+## Edric's records
+
+Edric keeps a book of what the lamplighter learns below, in his own hand and kept from run to
+run (the **records**, on the menu). It has two parts:
+
+- **The bestiary**: a creature's first slaying earns it an entry in Edric's voice; ten kills
+  add its numbers; a hundred add a further line. For creatures the wardens knew (rat, slime,
+  skeleton) the line is from "the wardens' notes", written in their record-keeping voice. For
+  creatures from below the stonework (goblin, gloamwing, cragback) the wardens left nothing,
+  since their records end where the stonework does, so the line is Edric's own, in the margin.
+  The Warden has an entry only for being laid to rest.
+- **Torn pages**: scraps of the wardens' records, one to two sentences each, found lying in
+  the middle of some shrines on the crypt levels (depths 1 to 5) and copied into the book.
+  They are everyday record-keeping (candles, oil, keys, the dusk count, sealing a niche) and
+  speak of the order's work at its best, while the bells still rang. A page may only lean on an
+  Open thread (the door, the green lights, the humming well, the ropes, what burns below) once
+  the lore's owner has approved it; none does yet.
+
 ## Story milestones
 
 - **The Warden laid to rest**: the guardian of whatever the order sealed away, met at
@@ -154,7 +181,11 @@ then (or a lucky heavy one) drives it back a pace. The Warden alone gives no gro
   drops. Edric asks for it to be brought to the tower; Wren thinks it's better than shiny.
 - **The bell rung**: the lamplighter hangs the clapper and rings the great bell in the
   tower. It is the run's ending beat: the whole town hears it and everyone reacts, but the
-  Underkeep is still below and the run goes on.
+  Underkeep is still below and the run goes on. Once the bell has rung, the lamplighter may
+  swear **vows** before a descent: self-imposed hardships in the abbey's monastic manner
+  (*Dry Flask*: no potions from Mara; *Waking Chain*: the Warden roused the moment the
+  lamplighter reaches its floor). A vow is a choice, never a reward, and each is recorded
+  against the run it was sworn for.
 
 ## Tone and style
 
