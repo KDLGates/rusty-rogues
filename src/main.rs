@@ -133,6 +133,10 @@ async fn main() {
     if std::env::args().any(|a| a == "--closet") {
         game.peek_into_closet();
     }
+    // `--haunt <n>`: stand in the middle of the nth creature's haunt on this level.
+    if let Some(n) = arg_value("--haunt").and_then(|s| s.parse().ok()) {
+        game.visit_haunt(n);
+    }
     // `--page`: stand near the first torn page lying in a shrine below.
     if std::env::args().any(|a| a == "--page") {
         game.peek_at_page();

@@ -604,6 +604,18 @@ fn prop_at(g: &Game, p: IVec2) -> Option<Placed> {
         Decor::Slab => return Some(Placed { prop: Prop::Slab, offset: Vec2::ZERO, flip: false }),
         Decor::Rubble => (Prop::Rubble, loose),
         Decor::Mushrooms => (Prop::Mushrooms, loose),
+        Decor::Headstone => return Some(Placed { prop: Prop::Headstone, offset: Vec2::ZERO, flip: false }),
+        Decor::BonePile => (Prop::BonePile, loose),
+        Decor::Bones => (loose_bone(h), loose),
+        Decor::Chest => return Some(Placed { prop: Prop::Chest, offset: Vec2::ZERO, flip: false }),
+        Decor::Coins => (Prop::Coins, loose),
+        Decor::Goblets => (Prop::Goblets, loose),
+        Decor::Sack => (Prop::Sack, loose),
+        Decor::Nest => (Prop::Nest, loose),
+        Decor::Urn => (Prop::Urn, loose),
+        Decor::Ooze => (Prop::Ooze, loose),
+        Decor::Stalagmite => (Prop::Stalagmite, loose),
+        Decor::Boulder => (Prop::Boulder, loose),
         Decor::Table => (Prop::Table, Vec2::ZERO),
         Decor::Stool => (Prop::Stool, loose),
         Decor::Bed => (Prop::Bed, Vec2::ZERO),
@@ -623,12 +635,7 @@ fn prop_at(g: &Game, p: IVec2) -> Option<Placed> {
             if !h.is_multiple_of(odds) {
                 return None;
             }
-            let bone = match (h >> 4) % 3 {
-                0 => Prop::Skull,
-                1 => Prop::Bone,
-                _ => Prop::BoneSlant,
-            };
-            (bone, loose)
+            (loose_bone(h), loose)
         }
         Decor::Rug
         | Decor::Cobweb { .. }
@@ -639,6 +646,15 @@ fn prop_at(g: &Game, p: IVec2) -> Option<Placed> {
         | Decor::Steps => return None,
     };
     Some(Placed { prop, offset, flip })
+}
+
+/// A stray skull or bone, picked by the tile's hash.
+fn loose_bone(h: u32) -> Prop {
+    match (h >> 4) % 3 {
+        0 => Prop::Skull,
+        1 => Prop::Bone,
+        _ => Prop::BoneSlant,
+    }
 }
 
 /// How a prop at `p` is lit. Candlelight shows even beyond the torch,
