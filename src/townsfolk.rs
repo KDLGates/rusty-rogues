@@ -9,11 +9,12 @@
 //! `{deepest}` in any line is replaced with the deepest level reached.
 
 use crate::tileset as ts;
+use serde::{Deserialize, Serialize};
 
 /// Story events. Laying the Warden to rest (at `game::WARDEN_DEPTH`) drops the
 /// bell clapper; picking it up is the second milestone, and ringing the great
 /// bell with it in the town's bell tower is the third.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub enum Milestone {
     /// Recovered the clapper of the abbey's silent bell.
     BellClapperFound,
