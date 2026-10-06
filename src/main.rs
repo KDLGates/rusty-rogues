@@ -2,11 +2,15 @@ mod audio;
 mod class;
 mod fov;
 mod game;
+mod gamepad;
+mod journal;
 mod lore;
 mod map;
 mod menu;
+mod notebook;
 mod post;
 mod profile;
+mod records;
 mod render;
 mod restore;
 mod rng;
@@ -40,9 +44,9 @@ fn arg_value(flag: &str) -> Option<String> {
 
 /// Flags that set up a particular scene. They start straight in a new run rather
 /// than at the title screen with any saved run.
-const SCENE_FLAGS: [&str; 13] = [
+const SCENE_FLAGS: [&str; 14] = [
     "--depth", "--warden", "--fall", "--closet", "--lake", "--shock", "--at", "--belfry", "--talk", "--shop", "--fund",
-    "--menu", "--die",
+    "--menu", "--die", "--page",
 ];
 
 fn save_screenshot(path: &str) {
@@ -88,6 +92,8 @@ async fn main() {
             eprintln!("Couldn't save the profile: {e}");
         }
     };
+    // Edric's records live in the profile; the run works on a copy of them.
+    game.records = profile.records.clone();
     // `--depth <n>`: start n levels below town, handy for checking the generators.
     let depth: i32 = arg_value("--depth").and_then(|s| s.parse().ok()).unwrap_or(0);
     for _ in 0..depth {
@@ -126,6 +132,10 @@ async fn main() {
     // `--closet`: stand in the mouth of the first monster closet below.
     if std::env::args().any(|a| a == "--closet") {
         game.peek_into_closet();
+    }
+    // `--page`: stand near the first torn page lying in a shrine below.
+    if std::env::args().any(|a| a == "--page") {
+        game.peek_at_page();
     }
     // `--door`: stand in front of the first shut door below.
     if std::env::args().any(|a| a == "--door") {
@@ -168,11 +178,13 @@ async fn main() {
     }
     let mut menu = menu::Menu::new();
     menu.vows = profile.vows.clone();
-    // `--menu <page>`: open the menu at a page (main, class, help, controls, options, dev), or
+    // `--menu <page>`: open the menu at a page (main, class, journal, feats, records, pages, help, controls, options,
+    // dev), or
     // the title screen: `title` as for a fresh run, `resume` over a suspended one.
     match arg_value("--menu").as_deref() {
         Some("resume") => menu.show_title(true),
         Some("daily") => menu.show_daily(),
+        Some("pages") => menu.show_records(1),
         Some(name) => menu.show(menu::Page::from_name(name).unwrap_or(menu::Page::Main)),
         None => {}
     }
@@ -182,7 +194,9 @@ async fn main() {
         // A normal launch opens on the title screen, over the saved run if there is one.
         match saves.load() {
             save::Load::Run(saved) => {
+                let records = std::mem::take(&mut game.records);
                 game = *saved;
+                game.records = records;
                 game.set_fund(profile.fund.clone());
                 menu.show_title(true);
             }
@@ -214,6 +228,9 @@ async fn main() {
     loop {
         // Clamp so a hitch (e.g. window drag) doesn't fast-forward the simulation.
         let dt = get_frame_time().min(0.05);
+        if auto_shot.is_none() {
+            gamepad::poll(get_frame_time());
+        }
         if menu.open {
             // The game is paused while the menu is up.
             render::draw(&game, &tiles, &settings, &mut post, menu.on_title());
@@ -268,7 +285,7 @@ async fn main() {
             render::draw(&game, &tiles, &settings, &mut post, false);
             talk::frame(&mut game, &tiles);
         } else {
-            if is_key_pressed(KeyCode::Escape) {
+            if is_key_pressed(KeyCode::Escape) || gamepad::pressed(gamepad::Button::Menu) {
                 // After death, Esc brings up the title screen over the ended run.
                 if game.dead {
                     menu.show_title(false);
@@ -283,6 +300,25 @@ async fn main() {
             render::draw(&game, &tiles, &settings, &mut post, false);
         }
 
+        // Hints and feats the run came to, weighed against what this player has seen and done.
+        for event in std::mem::take(&mut game.events) {
+            match event {
+                notebook::Event::Hint(hint) => {
+                    if let Some(text) = profile.notebook.notice(hint) {
+                        game.show_hint(text);
+                    }
+                }
+                notebook::Event::Feat(feat) => {
+                    if profile.notebook.earn(feat) {
+                        game.show_feat(feat);
+                    }
+                }
+            }
+        }
+        if profile.notebook.take_dirty() {
+            save_profile(&profile);
+        }
+
         // Death ends the run for good; arriving somewhere new saves it.
         if game.dead && !was_dead && can_save {
             saves.delete();
@@ -295,6 +331,11 @@ async fn main() {
         // What was given to Hollowmere stays given, so it goes to the profile at once.
         if std::mem::take(&mut game.fund_changed) {
             profile.fund = game.fund.clone();
+            save_profile(&profile);
+        }
+        // Edric's records are kept in the profile; the run works on a copy, written back as it changes.
+        if game.records.take_dirty() {
+            profile.records = game.records.clone();
             save_profile(&profile);
         }
         // Ringing the great bell opens the vows, for this run and every one after.

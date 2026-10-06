@@ -93,7 +93,7 @@ that is not yet decided, so don't write about other callings as canon. The class
 | Name | Role | Voice and notes |
 | --- | --- | --- |
 | Mara | Provisioner, runs Hollowmere Provisions | Brisk, practical, warm under a mercantile shell; jokes about prices. Sells potions and tiered weapons and armor. |
-| Brother Edric | Last monk of the abbey | Grave, formal, kind. The lore-keeper: speaks of bells, wardens, records. Keeps the fund for restoring Hollowmere. |
+| Brother Edric | Last monk of the abbey | Grave, formal, kind. The lore-keeper: speaks of bells, wardens, records. Keeps a book of what the lamplighter learns below (see Edric's records) and the fund for restoring Hollowmere. |
 | Captain Hask | Retired watch captain | Gruff and fatherly; gives tactical advice in soldier's idiom. |
 | Pell | Farmer | Rambling and comic, but notices real omens (green lights, the well humming, iron-tasting water). Lost a sheep named Clover. |
 | Wren | Village child | Eager and fearless. Wants "something shiny"; believes rats hoard gold. |
@@ -176,6 +176,24 @@ so a death never undoes the work. Restoring Hollowmere is variety, never power: 
 opens a new find (a curio or a bounty) for later runs and gives the villagers new things
 to say, and nothing in it makes the lamplighter stronger. The bell tower's ladder to the
 belfry works throughout, so the great bell can always be rung.
+
+## Edric's records
+
+Edric keeps a book of what the lamplighter learns below, in his own hand and kept from run to
+run (the **records**, on the menu). It has two parts:
+
+- **The bestiary**: a creature's first slaying earns it an entry in Edric's voice; ten kills
+  add its numbers; a hundred add a further line. For creatures the wardens knew (rat, slime,
+  skeleton) the line is from "the wardens' notes", written in their record-keeping voice. For
+  creatures from below the stonework (goblin, gloamwing, cragback) the wardens left nothing,
+  since their records end where the stonework does, so the line is Edric's own, in the margin.
+  The Warden has an entry only for being laid to rest.
+- **Torn pages**: scraps of the wardens' records, one to two sentences each, found lying in
+  the middle of some shrines on the crypt levels (depths 1 to 5) and copied into the book.
+  They are everyday record-keeping (candles, oil, keys, the dusk count, sealing a niche) and
+  speak of the order's work at its best, while the bells still rang. A page may only lean on an
+  Open thread (the door, the green lights, the humming well, the ropes, what burns below) once
+  the lore's owner has approved it; none does yet.
 
 ## Story milestones
 

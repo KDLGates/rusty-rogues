@@ -2,6 +2,7 @@
 //! handles input and draws. The game is paused while either is open.
 
 use crate::game::{Game, Stock, WARES, Ware};
+use crate::gamepad;
 use crate::menu::{BODY_TEXT, DIM_TEXT, GOLD_TEXT, Keys, PAD, centered, footer, panel, wrap};
 use crate::render::shadow_text;
 use crate::restore;
@@ -117,7 +118,13 @@ fn conversation(g: &mut Game, tiles: &Tileset) {
         let color = if active { GOLD_TEXT } else { BODY_TEXT };
         shadow_text(&format!("{}. {label}", i + 1), rect.x + 14.0, rect.y + row_h * 0.5 + 7.0, 22.0, color);
     }
-    footer(x, y, w, h, "W/S: select   Enter or 1-9: reply   Esc: leave");
+    footer(
+        x,
+        y,
+        w,
+        h,
+        gamepad::hint("W/S: select   Enter or 1-9: reply   Esc: leave", "D-pad: select   A: reply   B: leave"),
+    );
 
     if let Some(talk) = &mut g.talk
         && talk.selected != selected
@@ -225,7 +232,13 @@ fn shop(g: &mut Game, tiles: &Tileset) {
         let color = if *ok { Color::new(0.55, 0.85, 0.55, 1.0) } else { Color::new(0.9, 0.45, 0.4, 1.0) };
         centered(notice, x, w, rows_y + WARES.len() as f32 * row_h + 30.0, 20.0, color);
     }
-    footer(x, y, w, h, "W/S: select   Enter, E or click: buy   Esc or Q: leave");
+    footer(
+        x,
+        y,
+        w,
+        h,
+        gamepad::hint("W/S: select   Enter, E or click: buy   Esc or Q: leave", "D-pad: select   A: buy   B: leave"),
+    );
 
     if let Some(i) = chosen {
         let result = g.buy(WARES[i]);
