@@ -371,6 +371,9 @@ fn draw_terrain(g: &Game, tiles: &Tileset, v: &View, pal: &Palette) {
                 draw_town_sign(map, p, s, v.zoom, tint, tiles);
             }
             let face = matches!(base, ts::WALL_FACE_BRICK | ts::WALL_FACE_ROCK);
+            if face && wall_rises(map, p) {
+                draw_wall_rise(tiles, base, s, v, cast(tint, pal.wall));
+            }
             match map.decor[i] {
                 Decor::Banner if face => tiles.draw(ts::BANNER, s.x, s.y, v.zoom, tint, false),
                 Decor::Shelf if face => tiles.draw(ts::SHELF, s.x, s.y, v.zoom, tint, false),
@@ -501,6 +504,33 @@ fn draw_trees(g: &Game, tiles: &Tileset, v: &View, pal: &Palette) {
         let tint = if map.visible[i] { torch_in(pal, light(g, p.as_vec2())) } else { pal.remembered };
         let s = v.at(p.as_vec2());
         tiles.draw(ts::TREE, s.x, s.y, v.zoom, tint, false);
+    }
+}
+
+/// How much taller than a tile a wall face stands, in sheet pixels.
+const WALL_RISE: u32 = 8;
+
+/// Whether the face of the wall at `p` stands a half tile taller: only where the
+/// wall behind it is more wall, so the face never covers floor that someone may
+/// be standing on.
+fn wall_rises(map: &Map, p: IVec2) -> bool {
+    map.tile(p - ivec2(0, 1)) == Tile::Wall
+}
+
+/// Walls stand a tile and a half tall: the face carries on up over the lower
+/// half of the wall top behind it.
+fn draw_wall_rise(tiles: &Tileset, face: usize, s: Vec2, v: &View, tint: Color) {
+    if face == ts::WALL_FACE_BRICK {
+        // Brick courses repeat every eight rows, so the face's lower half
+        // carries on from its top.
+        tiles.draw_strip(face, s, v.zoom, tint, ts::SIZE - WALL_RISE, WALL_RISE);
+    } else {
+        // Rock has a lit lip along its top and a dark footing: cap the middle of
+        // the face with the lip.
+        let lip = 2;
+        let body = WALL_RISE - lip;
+        tiles.draw_strip(face, s, v.zoom, tint, 4, body);
+        tiles.draw_strip(face, s - vec2(0.0, body as f32 * v.zoom * TILE / ts::SIZE as f32), v.zoom, tint, 0, lip);
     }
 }
 
@@ -1754,6 +1784,31 @@ mod tests {
         g.map.explored[below] = true;
         let face = tile_sprite(&g, &g.map, wall);
         assert!(face == ts::WALL_FACE_BRICK || face == ts::WALL_FACE_ROCK, "no face over seen ground");
+    }
+
+    /// Faces stand taller only over more wall: a thin wall keeps its face to a
+    /// tile, since the half tile above it would cover floor.
+    #[test]
+    fn only_thick_walls_rise() {
+        let (mut thick, mut thin) = (0, 0);
+        for seed in 1..6 {
+            let mut g = Game::new(seed);
+            g.descend();
+            let map = &g.map;
+            for p in (0..map.tiles.len()).map(|i| map.pos(i)) {
+                if map.tile(p) != Tile::Wall || !map.tile(p + ivec2(0, 1)).walkable() {
+                    continue;
+                }
+                let above = map.tile(p - ivec2(0, 1));
+                assert_eq!(wall_rises(map, p), above == Tile::Wall, "a face over {above:?}");
+                if above == Tile::Wall {
+                    thick += 1;
+                } else if above.walkable() {
+                    thin += 1;
+                }
+            }
+        }
+        assert!(thick > 0 && thin > 0, "levels have both thick walls ({thick}) and thin ones ({thin})");
     }
 
     /// A candle hides the feet of someone standing on the tile behind it, but
