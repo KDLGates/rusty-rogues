@@ -1,5 +1,6 @@
 //! Drawing: world (terrain, items, actors, effects) and the HUD.
 
+use crate::bounty::Stage;
 use crate::game::{
     CHAIN_WINDUP, CLEAVE_WINDUP, FALL_DROP, FALL_END, FALL_TOPPLE, Fall, Game, ItemKind, Kind, Npc, SHOCK_WINDUP,
     SIGN_BODY, SIGN_BODY_LINE, SIGN_TITLE, SIGN_TITLE_LINE, TEXT_LIFE, Walker, stride_frame,
@@ -9,6 +10,7 @@ use crate::lore;
 use crate::map::{self, Decor, Map, Theme, Tile};
 use crate::menu::{self, Settings};
 use crate::post::{self, Lens, Post};
+use crate::restore::Restoration;
 use crate::tileset::{self as ts, TILE, Tileset};
 use crate::townsfolk::{Milestone, Slot};
 use crate::voxel::{self, Prop};
@@ -238,7 +240,26 @@ fn light(g: &Game, p: Vec2) -> f32 {
     let radius = g.light_radius() as f32 + 0.5 + flicker;
     let d = (p - g.player().draw).length();
     let ambient = palette(g.map.theme).ambient;
-    ambient + (1.0 - ambient) * (1.0 - (d / radius).powi(2)).clamp(0.0, 1.0)
+    let torch = ambient + (1.0 - ambient) * (1.0 - (d / radius).powi(2)).clamp(0.0, 1.0);
+    torch.max(lantern_light(g, p, ambient))
+}
+
+/// How far a relit lantern's light reaches, in tiles.
+const LANTERN_REACH: f32 = 5.5;
+
+/// Light from the lanterns along the north road, once relit: the town brightens
+/// in pools around each post, as bright as the torch is close by.
+fn lantern_light(g: &Game, p: Vec2, ambient: f32) -> f32 {
+    if g.depth != 0 || g.in_belfry() || !g.restored(Restoration::Lanterns) {
+        return 0.0;
+    }
+    let flicker = (g.time * 6.1).sin() * 0.03;
+    map::lantern_posts()
+        .map(|post| {
+            let d = (p - (post.as_vec2() + vec2(0.5, 0.5))).length();
+            ambient + (1.0 - ambient + flicker) * (1.0 - (d / LANTERN_REACH).powi(2)).clamp(0.0, 1.0)
+        })
+        .fold(0.0, f32::max)
 }
 
 /// Torchlight of strength `l`, in the current theme's torch colour.
@@ -589,6 +610,16 @@ struct Placed {
 /// room's furnishings (see `map::Decor`), otherwise scattered bones in the
 /// crypts, heaped in the ossuary.
 fn prop_at(g: &Game, p: IVec2) -> Option<Placed> {
+    // The town's restorations stand on grass as readily as on flagstones.
+    let fixture = match g.map.decor(p) {
+        Decor::Lantern { lit } => Some(if lit { Prop::LanternLit } else { Prop::LanternCold }),
+        Decor::Winch { mended } => Some(if mended { Prop::WinchMended } else { Prop::WinchBroken }),
+        Decor::Steps => Some(Prop::Steps),
+        _ => None,
+    };
+    if let Some(prop) = fixture {
+        return Some(Placed { prop, offset: Vec2::ZERO, flip: false });
+    }
     let hanging = |prop| Some(Placed { prop, offset: Vec2::ZERO, flip: false });
     match g.map.tile(p) {
         Tile::StairsUp | Tile::TowerLadder => return hanging(Prop::Ladder),
@@ -604,6 +635,18 @@ fn prop_at(g: &Game, p: IVec2) -> Option<Placed> {
         Decor::Slab => return Some(Placed { prop: Prop::Slab, offset: Vec2::ZERO, flip: false }),
         Decor::Rubble => (Prop::Rubble, loose),
         Decor::Mushrooms => (Prop::Mushrooms, loose),
+        Decor::Headstone => return Some(Placed { prop: Prop::Headstone, offset: Vec2::ZERO, flip: false }),
+        Decor::BonePile => (Prop::BonePile, loose),
+        Decor::Bones => (loose_bone(h), loose),
+        Decor::Chest => return Some(Placed { prop: Prop::Chest, offset: Vec2::ZERO, flip: false }),
+        Decor::Coins => (Prop::Coins, loose),
+        Decor::Goblets => (Prop::Goblets, loose),
+        Decor::Sack => (Prop::Sack, loose),
+        Decor::Nest => (Prop::Nest, loose),
+        Decor::Urn => (Prop::Urn, loose),
+        Decor::Ooze => (Prop::Ooze, loose),
+        Decor::Stalagmite => (Prop::Stalagmite, loose),
+        Decor::Boulder => (Prop::Boulder, loose),
         Decor::Table => (Prop::Table, Vec2::ZERO),
         Decor::Stool => (Prop::Stool, loose),
         Decor::Bed => (Prop::Bed, Vec2::ZERO),
@@ -623,23 +666,33 @@ fn prop_at(g: &Game, p: IVec2) -> Option<Placed> {
             if !h.is_multiple_of(odds) {
                 return None;
             }
-            let bone = match (h >> 4) % 3 {
-                0 => Prop::Skull,
-                1 => Prop::Bone,
-                _ => Prop::BoneSlant,
-            };
-            (bone, loose)
+            (loose_bone(h), loose)
         }
-        Decor::Rug | Decor::Cobweb { .. } | Decor::Banner | Decor::Shelf => return None,
+        Decor::Rug
+        | Decor::Cobweb { .. }
+        | Decor::Banner
+        | Decor::Shelf
+        | Decor::Lantern { .. }
+        | Decor::Winch { .. }
+        | Decor::Steps => return None,
     };
     Some(Placed { prop, offset, flip })
+}
+
+/// A stray skull or bone, picked by the tile's hash.
+fn loose_bone(h: u32) -> Prop {
+    match (h >> 4) % 3 {
+        0 => Prop::Skull,
+        1 => Prop::Bone,
+        _ => Prop::BoneSlant,
+    }
 }
 
 /// How a prop at `p` is lit. Candlelight shows even beyond the torch,
 /// flickering a little.
 fn prop_tint(g: &Game, p: IVec2, prop: Prop, pal: &Palette) -> Color {
     let tint = tile_tint(g, p, pal);
-    if !matches!(prop, Prop::Candles | Prop::Hearth) {
+    if !matches!(prop, Prop::Candles | Prop::Hearth | Prop::LanternLit) {
         return tint;
     }
     let f = 0.85 + 0.15 * (g.time * 9.0 + (hash(p, 0x0DD5) % 31) as f32).sin();
@@ -676,6 +729,19 @@ fn draw_prop(g: &Game, tiles: &Tileset, p: IVec2, placed: &Placed, v: &View, pal
     tiles.props.draw(placed.prop, s, px, lean, tint, placed.flip);
     for f in tiles.props.flames(placed.prop, px, lean, placed.flip) {
         draw_flame(g, s + f, px, hash(p, f.x.to_bits()), g.map.is_visible(p));
+        if placed.prop == Prop::LanternLit {
+            // A halo round the lamp, which the lens lets bloom.
+            let flicker = 0.85 + 0.15 * (g.time * 8.0 + (hash(p, 0x1A4E) % 29) as f32).sin();
+            let c = s + f - vec2(0.0, px);
+            draw_circle(c.x, c.y, px * 5.0 * flicker, Color::new(1.0, 0.8, 0.4, 0.13));
+            draw_circle(c.x, c.y, px * 2.8 * flicker, Color::new(1.0, 0.85, 0.5, 0.16));
+            // And a pool on the ground below, squashed to lie in the tilted plane.
+            let foot = s + vec2(0.5, 0.9) * v.tpx;
+            for k in 1..=9 {
+                let r = k as f32 * 0.3 * flicker;
+                draw_ellipse(foot.x, foot.y, v.tpx * r, v.tpx * r * 0.6, 0.0, Color::new(1.0, 0.72, 0.3, 0.022));
+            }
+        }
     }
 }
 
@@ -1147,7 +1213,12 @@ fn draw_actors(g: &Game, tiles: &Tileset, v: &View) {
         } else {
             stride_frame(a.stride, a.draw, a.pos)
         };
-        let sprite = pose(a.kind.stats().sprite, frame);
+        // The lamplighter shows the gear bought for it; everyone else is just posed.
+        let sprite = if i == 0 {
+            ts::geared(a.kind.stats().sprite, g.weapon, g.armor, frame)
+        } else {
+            pose(a.kind.stats().sprite, frame)
+        };
         if a.kind != Kind::Eel {
             draw_shadow(g, tiles, sprite, at, a.flip, i == 0, v);
         }
@@ -1407,13 +1478,15 @@ fn draw_hud(g: &Game, tiles: &Tileset, titled: bool) {
     let p = g.player();
     // While the clapper is carried, the panel grows a line to say so.
     let carrying = g.carrying_clapper();
-    let panel_h = if carrying { 164.0 } else { 132.0 };
-    draw_rectangle(12.0, 12.0, 280.0, panel_h, Color::new(0.0, 0.0, 0.0, 0.6));
+    // Likewise a bounty under way, from Captain Hask.
+    let bounty = g.bounty.filter(|b| b.stage != Stage::Offered);
+    let panel_h = 132.0 + if carrying { 32.0 } else { 0.0 } + if bounty.is_some() { 28.0 } else { 0.0 };
+    draw_rectangle(12.0, 12.0, 296.0, panel_h, Color::new(0.0, 0.0, 0.0, 0.6));
     // The panel glows gold for a moment after a level-up.
     let glow = g.level_up_glow();
     if glow > 0.0 {
-        draw_rectangle(12.0, 12.0, 280.0, panel_h, Color::new(1.0, 0.8, 0.3, glow * 0.12));
-        draw_rectangle_lines(12.0, 12.0, 280.0, panel_h, 2.0, Color::new(1.0, 0.85, 0.4, glow));
+        draw_rectangle(12.0, 12.0, 296.0, panel_h, Color::new(1.0, 0.8, 0.3, glow * 0.12));
+        draw_rectangle_lines(12.0, 12.0, 296.0, panel_h, 2.0, Color::new(1.0, 0.85, 0.4, glow));
     }
     if carrying {
         let y = 80.0 + 3.0 * 24.0;
@@ -1421,6 +1494,15 @@ fn draw_hud(g: &Game, tiles: &Tileset, titled: bool) {
         draw_circle(38.0, y - 7.0, 15.0, Color::new(1.0, 0.8, 0.35, 0.14 + 0.1 * pulse));
         tiles.draw(ts::CLAPPER, 24.0, y - 21.0, 28.0 / TILE, WHITE, false);
         shadow_text(lore::CLAPPER_CARRIED, 56.0, y, 22.0, GOLD);
+    }
+
+    if let Some(b) = bounty {
+        let y = 80.0 + 3.0 * 24.0 + if carrying { 32.0 } else { 0.0 };
+        let (line, color) = match b.stage {
+            Stage::Done => ("Bounty done: see Hask".to_string(), GOLD),
+            _ => (format!("Bounty: {}", b.task.brief()), SKYBLUE),
+        };
+        shadow_text(&line, 24.0, y, 18.0, color);
     }
 
     let hp_frac = p.hp.max(0) as f32 / p.max_hp as f32;
@@ -1441,7 +1523,7 @@ fn draw_hud(g: &Game, tiles: &Tileset, titled: bool) {
     let bonus = g.gear_bonus(Slot::Weapon);
     let lines = [
         place,
-        format!("Lv {}   Gold {}   Potions {}", g.level, g.gold, g.potions),
+        format!("Lv {}  Gold {}  Potions {}/{}", g.level, g.gold, g.potions, g.potion_cap()),
         format!("Atk {}-{}   Def {}", p.atk.0 + bonus, p.atk.1 + bonus, g.gear_bonus(Slot::Armor)),
     ];
     for (k, line) in lines.iter().enumerate() {
