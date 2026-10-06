@@ -5,6 +5,7 @@
 
 use crate::class::{self, Class};
 use crate::fov;
+use crate::gamepad::{self, Button};
 use crate::lore;
 use crate::map::{self, DIRS8, Map, Theme, Tile};
 use crate::notebook::{self, Event, Feat, Hint};
@@ -691,11 +692,14 @@ impl Input {
         if down(&[KeyCode::D, KeyCode::Right, KeyCode::Kp6, KeyCode::Kp9, KeyCode::Kp3]) {
             dir.x += 1;
         }
+        if dir == IVec2::ZERO {
+            dir = gamepad::dir();
+        }
         Self {
             dir,
-            quaff: pressed(&[KeyCode::Q]),
-            descend: pressed(&[KeyCode::Space, KeyCode::Enter, KeyCode::E]),
-            restart: pressed(&[KeyCode::R]),
+            quaff: pressed(&[KeyCode::Q]) || gamepad::pressed(Button::Quaff),
+            descend: pressed(&[KeyCode::Space, KeyCode::Enter, KeyCode::E]) || gamepad::pressed(Button::Confirm),
+            restart: pressed(&[KeyCode::R]) || gamepad::pressed(Button::Confirm),
         }
     }
 }

@@ -53,6 +53,19 @@ pub const CONTROLS: &[(&str, &str)] = &[
     ("F12", "Save a screenshot"),
     ("R", "New run (after death)"),
     ("Esc", "Menu, and Save & Quit"),
+    ("Gamepad", "Plug one in to see its buttons here"),
+];
+
+/// The same legend for a gamepad, named by position as on an Xbox pad.
+pub const PAD_CONTROLS: &[(&str, &str)] = &[
+    ("Left stick / D-pad", "Move (diagonals too), attack, talk"),
+    ("A", "Use stairs, ladder or rope; choose"),
+    ("X", "Drink a healing potion"),
+    ("B", "Back, in menus and talk"),
+    ("LB / RB", "Zoom out / in"),
+    ("Back / Select", "Toggle minimap"),
+    ("Start", "Menu, and Save & Quit"),
+    ("A (after death)", "New run"),
 ];
 
 const TIPS: &[[&str; 2]] = &[

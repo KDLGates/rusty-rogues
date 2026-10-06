@@ -4,6 +4,7 @@ use crate::game::{
     CHAIN_WINDUP, CLEAVE_WINDUP, FALL_DROP, FALL_END, FALL_TOPPLE, Fall, Game, ItemKind, Kind, Npc, SHOCK_WINDUP,
     SIGN_BODY, SIGN_BODY_LINE, SIGN_TITLE, SIGN_TITLE_LINE, TEXT_LIFE, Walker, stride_frame,
 };
+use crate::gamepad;
 use crate::lore;
 use crate::map::{self, Decor, Map, Theme, Tile};
 use crate::menu::{self, Settings};
@@ -1443,9 +1444,15 @@ fn draw_hud(g: &Game, tiles: &Tileset, titled: bool) {
         return;
     }
     let help = if g.depth == 0 {
-        "WASD/Arrows: move   Walk into people: talk   Space: use stairs   Esc: menu & help"
+        gamepad::hint(
+            "WASD/Arrows: move   Walk into people: talk   Space: use stairs   Esc: menu & help",
+            "Stick: move   Walk into people: talk   A: use stairs   Start: menu & help",
+        )
     } else {
-        "WASD/Arrows: move & attack   Q: potion   Space: stairs / climb   Esc: menu & help"
+        gamepad::hint(
+            "WASD/Arrows: move & attack   Q: potion   Space: stairs / climb   Esc: menu & help",
+            "Stick: move & attack   X: potion   A: stairs / climb   Start: menu & help",
+        )
     };
     let dim = measure_text(help, None, 16, 1.0);
     draw_text(help, screen_width() - dim.width - 12.0, h - 10.0, 16.0, Color::new(1.0, 1.0, 1.0, 0.4));

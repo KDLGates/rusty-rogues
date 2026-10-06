@@ -90,6 +90,20 @@ cargo run --release
 | R | New run (after death) |
 | Esc | Menu: resume, journal, how to play, controls, options, developer, save & quit (after death: the title screen) |
 
+A gamepad works too, for play and every menu (buttons are named by position, as on an Xbox pad):
+
+| Button | Action |
+| --- | --- |
+| Left stick / D-pad | Move (eight ways), attack, talk; select and change values in menus |
+| A | Use stairs, ladder or rope; choose; new run (after death) |
+| B | Back, in menus and conversations |
+| X | Drink a healing potion |
+| LB / RB | Zoom out / in |
+| Back / Select | Toggle minimap |
+| Start | Menu (and back out of it) |
+
+Y is held for the lamp flare. On Linux, building needs the udev headers (`libudev-dev`) for the gamepad library.
+
 Command-line flags: `--seed <n>` (seeds a new run), `--save <file>` (keep the save there instead
 of the per-user data directory), `--profile <file>` (likewise for the profile; screenshots only read it), `--depth <n>` (start n levels down),
 `--flat` (start with the tilt-shift lens off), `--export-tileset`, and for development,
@@ -158,6 +172,7 @@ and update it when the canon changes.
 | `src/townsfolk.rs` | Townsfolk, progress-keyed dialogue topics, shop stock |
 | `src/lore.rs` | How to Play text, control legend, level signs, Edric's bestiary entries and the torn pages |
 | `src/talk.rs` | Dialogue and shop windows |
+| `src/gamepad.rs` | Gamepad input through gilrs: sticks, D-pad and buttons, merged into `Input` and the menu keys |
 | `src/menu.rs` | Title screen, Esc menu and view settings |
 | `src/class.rs` | Player classes as data (the lamplighter): overview, starting template and level-up growth |
 | `src/save.rs` | Saving and loading a run, and where the save lives |

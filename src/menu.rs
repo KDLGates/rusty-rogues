@@ -6,6 +6,7 @@
 
 use crate::class::{self, Class};
 use crate::game::Game;
+use crate::gamepad::{self, Button};
 use crate::journal;
 use crate::lore;
 use crate::notebook;
@@ -62,13 +63,13 @@ impl Settings {
     pub fn hotkeys(&mut self) {
         let pressed = |keys: &[KeyCode]| keys.iter().any(|&k| is_key_pressed(k));
         let wheel = mouse_wheel().1;
-        if pressed(&[KeyCode::Equal, KeyCode::KpAdd]) || wheel > 0.0 {
+        if pressed(&[KeyCode::Equal, KeyCode::KpAdd]) || wheel > 0.0 || gamepad::pressed(Button::ZoomIn) {
             self.zoom_by(1.0);
         }
-        if pressed(&[KeyCode::Minus, KeyCode::KpSubtract]) || wheel < 0.0 {
+        if pressed(&[KeyCode::Minus, KeyCode::KpSubtract]) || wheel < 0.0 || gamepad::pressed(Button::ZoomOut) {
             self.zoom_by(-1.0);
         }
-        if pressed(&[KeyCode::M, KeyCode::Tab]) {
+        if pressed(&[KeyCode::M, KeyCode::Tab]) || gamepad::pressed(Button::Map) {
             self.minimap = !self.minimap;
         }
         if pressed(&[KeyCode::F11]) {
@@ -217,13 +218,17 @@ pub(crate) struct Keys {
 impl Keys {
     pub fn read() -> Self {
         let p = |keys: &[KeyCode]| keys.iter().any(|&k| is_key_pressed(k));
+        let nav = gamepad::nav();
         Self {
-            up: p(&[KeyCode::Up, KeyCode::W, KeyCode::Kp8]),
-            down: p(&[KeyCode::Down, KeyCode::S, KeyCode::Kp2]),
-            left: p(&[KeyCode::Left, KeyCode::A, KeyCode::Kp4]),
-            right: p(&[KeyCode::Right, KeyCode::D, KeyCode::Kp6]),
-            confirm: p(&[KeyCode::Enter, KeyCode::KpEnter, KeyCode::Space, KeyCode::E]),
-            back: p(&[KeyCode::Escape, KeyCode::Backspace]),
+            up: p(&[KeyCode::Up, KeyCode::W, KeyCode::Kp8]) || nav.y < 0,
+            down: p(&[KeyCode::Down, KeyCode::S, KeyCode::Kp2]) || nav.y > 0,
+            left: p(&[KeyCode::Left, KeyCode::A, KeyCode::Kp4]) || nav.x < 0,
+            right: p(&[KeyCode::Right, KeyCode::D, KeyCode::Kp6]) || nav.x > 0,
+            confirm: p(&[KeyCode::Enter, KeyCode::KpEnter, KeyCode::Space, KeyCode::E])
+                || gamepad::pressed(Button::Confirm),
+            back: p(&[KeyCode::Escape, KeyCode::Backspace])
+                || gamepad::pressed(Button::Back)
+                || gamepad::pressed(Button::Menu),
         }
     }
 }
@@ -455,7 +460,16 @@ impl Menu {
 
         let rows: Vec<(String, Option<String>)> = entries.iter().map(|e| (e.label().to_string(), None)).collect();
         let clicked = self.list(x + PAD, y + 116.0, pw - 2.0 * PAD, &rows);
-        footer(x, y, pw, ph, "W/S or arrows: select   Enter: choose   Esc: resume");
+        footer(
+            x,
+            y,
+            pw,
+            ph,
+            gamepad::hint(
+                "W/S or arrows: select   Enter: choose   Esc: resume",
+                "D-pad: select   A: choose   B: resume",
+            ),
+        );
 
         match clicked.or(keys.confirm.then_some(self.selected)) {
             Some(i) => self.choose(entries[i]),
@@ -520,12 +534,16 @@ impl Menu {
         if let Some(notice) = &self.notice {
             centered(notice, 0.0, w, list_y + entries.len() as f32 * ROW_H + 28.0, 18.0, GOLD_TEXT);
         }
-        let hint = if self.resumable {
-            "W/S or arrows: select   Enter: choose   Esc: resume"
-        } else if game.dead {
-            "W/S or arrows: select   Enter: choose   Esc: back"
-        } else {
-            "W/S or arrows: select   Enter: choose"
+        let hint = match (self.resumable, game.dead) {
+            (true, _) => gamepad::hint(
+                "W/S or arrows: select   Enter: choose   Esc: resume",
+                "D-pad: select   A: choose   B: resume",
+            ),
+            (_, true) => gamepad::hint(
+                "W/S or arrows: select   Enter: choose   Esc: back",
+                "D-pad: select   A: choose   B: back",
+            ),
+            _ => gamepad::hint("W/S or arrows: select   Enter: choose", "D-pad: select   A: choose"),
         };
         centered(hint, 0.0, w, h - 18.0, 16.0, DIM_TEXT);
 
@@ -598,9 +616,12 @@ impl Menu {
         rows.push(("Back".to_string(), None));
         let clicked = self.list(x + PAD, top + content_h + note_h, inner, &rows);
         let hint = if count > 1 {
-            "A/D: class   W/S: select   Enter: choose   Esc: back"
+            gamepad::hint(
+                "A/D: class   W/S: select   Enter: choose   Esc: back",
+                "D-pad: select or change class   A: choose   B: back",
+            )
         } else {
-            "W/S: select   Enter: choose   Esc: back"
+            gamepad::hint("W/S: select   Enter: choose   Esc: back", "D-pad: select   A: choose   B: back")
         };
         footer(x, y, pw, ph, hint);
         match clicked.or(keys.confirm.then_some(self.selected)) {
@@ -774,7 +795,16 @@ impl Menu {
         let (x, y) = panel(pw, ph);
         page_title("OPTIONS", x, y, pw);
         let clicked = self.list(x + PAD, y + HEADER_H, pw - 2.0 * PAD, &rows);
-        footer(x, y, pw, ph, "W/S: select   A/D or Enter: change   Esc: back");
+        footer(
+            x,
+            y,
+            pw,
+            ph,
+            gamepad::hint(
+                "W/S: select   A/D or Enter: change   Esc: back",
+                "D-pad: select or change   A: change   B: back",
+            ),
+        );
 
         let activated = clicked.or(keys.confirm.then_some(self.selected));
         let step = keys.right as i32 - keys.left as i32;
@@ -911,7 +941,13 @@ impl Menu {
             ("Back".to_string(), None),
         ];
         let clicked = self.list(x + PAD, y + HEADER_H + text_h, pw - 2.0 * PAD, &rows);
-        footer(x, y, pw, ph, "W/S: select   Enter: choose   Esc: back");
+        footer(
+            x,
+            y,
+            pw,
+            ph,
+            gamepad::hint("W/S: select   Enter: choose   Esc: back", "D-pad: select   A: choose   B: back"),
+        );
         match clicked.or(keys.confirm.then_some(self.selected)) {
             Some(0) => {
                 self.open = false;
@@ -1026,12 +1062,13 @@ impl Menu {
     fn controls_page(&mut self, keys: &Keys) -> Action {
         let pw = (screen_width() - 32.0).min(640.0);
         let line = 30.0;
-        let content_h = lore::CONTROLS.len() as f32 * line + 8.0;
+        let controls = if gamepad::active() { lore::PAD_CONTROLS } else { lore::CONTROLS };
+        let content_h = controls.len() as f32 * line + 8.0;
         let ph = HEADER_H + content_h + ROW_H + FOOTER_H;
         let (x, y) = panel(pw, ph);
         page_title("CONTROLS", x, y, pw);
         let split = x + PAD + (pw - 2.0 * PAD) * 0.42;
-        for (i, (keys_text, action)) in lore::CONTROLS.iter().enumerate() {
+        for (i, (keys_text, action)) in controls.iter().enumerate() {
             let row_y = y + HEADER_H + i as f32 * line + 20.0;
             shadow_text(keys_text, x + PAD, row_y, 20.0, GOLD_TEXT);
             shadow_text(action, split, row_y, 20.0, BODY_TEXT);
@@ -1045,7 +1082,7 @@ impl Menu {
         let rows = [("Back".to_string(), None)];
         let clicked = self.list(x + PAD, row_y, pw - 2.0 * PAD, &rows);
         let panel_y = row_y + ROW_H + FOOTER_H - ph;
-        footer(x, panel_y, pw, ph, "Enter or Esc: back");
+        footer(x, panel_y, pw, ph, gamepad::hint("Enter or Esc: back", "A or B: back"));
         if clicked.is_some() || keys.confirm || keys.back {
             self.back_to_main();
         }
