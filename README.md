@@ -41,6 +41,16 @@ A small real-time roguelike prototype built on [macroquad](https://macroquad.rs)
   the window) suspends the run, which also saves itself whenever you arrive somewhere new; next
   time it waits beneath the title screen, ready to resume. Death ends it for good: the save is
   deleted, and Esc brings up the title screen over the fallen run to start a new one.
+- **Braziers**: two to four cold braziers stand against the walls of each level's rooms or nooks,
+  mostly off the straight way to the stair. Stand beside one and press Space to kneel and light it;
+  a blow breaks the kneel. Lit braziers stay lit, glow on the minimap and light their room, and
+  skeletons in their light take one more damage from every blow. Light every one on a level and the
+  stair down shows on the map and you recover a little health.
+- **Light you can see**: shrine candles, lit braziers, pale mushrooms and the Hollows' ember cracks
+  cast coloured pools of their own, and as health runs low the lamp gutters and cools towards blue.
+- **Ember cracks**: in the Black Hollows, some cracks in the floor glow dully, brighten and blink as a
+  warning, then flare and burn whoever stands on them, you and the monsters alike. The flares keep a
+  rhythm you can learn; monsters will not step onto a crack about to flare.
 - Shadowcast field of view with torch lighting, monsters that notice and chase you, potions,
   gold, XP and levels, a minimap, and an Esc menu with help, controls and options.
 
@@ -54,7 +64,7 @@ cargo run --release
 | --- | --- |
 | WASD / arrows / numpad | Move; walk into a monster to attack, or into a person to talk |
 | Q | Drink a healing potion |
-| Space / Enter / E | Use stairs, ladder or rope |
+| Space / Enter / E | Use stairs, ladder or rope; kneel to light a brazier beside you |
 | + / - or mouse wheel | Zoom |
 | M / Tab | Toggle minimap |
 | F11 | Toggle fullscreen |
@@ -67,7 +77,7 @@ of the per-user data directory), `--depth <n>` (start n levels down),
 `--flat` (start with the tilt-shift lens off), `--export-tileset`, and for development,
 `--screenshot <file.png>` (render briefly, save a frame, exit), `--warden` (stand in the Warden's
 hall), `--fall <secs>` (lay the Warden to rest and hold the frame that many seconds into its fall;
-add `--take` to then pick up the clapper), `--closet` (stand in the mouth of the first monster closet below), `--at <x>,<y>` (stand
+add `--take` to then pick up the clapper), `--closet` (stand in the mouth of the first monster closet below), `--brazier [lit]` (stand beside the first brazier; `lit` lights them all, `--far` stands a few tiles off), `--embers` (stand by an ember crack in the Black Hollows), `--at <x>,<y>` (stand
 on that tile), `--belfry` (climb the bell tower), `--menu <title|resume|class|main|help|controls|options|dev>` (`title` as at launch, `resume` with the
 run suspended beneath it, `class` for the class screen), `--die` (end the run where it stands), `--talk <n>` and `--shop`.
 These scene flags, and `--screenshot`, start straight in a new run instead of at the title screen

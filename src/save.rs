@@ -156,11 +156,16 @@ mod tests {
 
     #[test]
     fn doors_and_patrols_survive_a_save() {
-        let mut g = Game::new(5);
-        for _ in 0..3 {
-            g.descend();
-        }
-        assert!(!g.map.doors.is_empty() && g.actors.iter().any(|a| a.patrol), "nothing to keep");
+        let mut g = (5..60)
+            .map(|seed| {
+                let mut g = Game::new(seed);
+                for _ in 0..3 {
+                    g.descend();
+                }
+                g
+            })
+            .find(|g| !g.map.doors.is_empty() && g.actors.iter().any(|a| a.patrol))
+            .expect("a level with doors and a patroller to keep");
         // Mid-patrol, with a door opened by the player and another about to be shut.
         for _ in 0..600 {
             g.update(1.0 / 60.0, &Input::default());

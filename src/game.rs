@@ -25,6 +25,8 @@ const WATER_SLOWDOWN: f32 = 1.8;
 const XP_PER_LEVEL: i32 = 16;
 /// Sparks in the ring that bursts from the player on a level-up.
 const LEVEL_UP_SPARKS: usize = 16;
+/// Sparks that leap from a brazier as it catches.
+const BRAZIER_SPARKS: usize = 14;
 /// Townsfolk hold still while the player is within this many tiles.
 const TALK_RANGE: i32 = 4;
 /// Tiles away at which a nearby ambience layer (water, candles) fades to nothing.
@@ -54,6 +56,17 @@ const POTION_DROP: f32 = 0.12;
 /// A slain monster drops gold on a roll from `POTION_DROP` up to this.
 const GOLD_DROP: f32 = 0.5;
 /// Seconds anyone spends heaving a shut door open before they can move on.
+/// Seconds the lamplighter kneels to light a brazier. A blow breaks it.
+pub const KNEEL_TIME: f32 = 1.0;
+/// Share of full health that lighting a level's last brazier restores.
+const BRAZIER_HEAL: (i32, i32) = (1, 5);
+/// Damage a skeleton takes on top of any blow while it stands in brazier light.
+const BRAZIER_BONUS: i32 = 1;
+/// What an ember crack flaring under someone does, plus one more for every two
+/// depths below the Black Hollows' first.
+const EMBER_DAMAGE: i32 = 6;
+/// An ember crack's flare is heard within this many tiles.
+const EMBER_HEARD: i32 = 7;
 pub const DOOR_TIME: f32 = 0.45;
 /// Seconds after a patroller opens a door until it pulls it shut behind it.
 const DOOR_CLOSE_DELAY: f32 = 2.4;
@@ -663,6 +676,9 @@ pub struct Game {
     pub potions: i32,
     /// Seconds left of drinking a potion; the player is helpless until it runs out.
     pub drinking: f32,
+    /// Kneeling to light the brazier at `.0`, with seconds left. A blow breaks it.
+    #[serde(skip)]
+    kneeling: Option<(IVec2, f32)>,
     pub kills: i32,
     pub dead: bool,
     pub time: f32,
@@ -765,6 +781,7 @@ impl Game {
             gold: class.start.gold,
             potions: class.start.potions,
             drinking: 0.0,
+            kneeling: None,
             kills: 0,
             dead: false,
             time: 0.0,
@@ -838,6 +855,7 @@ impl Game {
             self.update_player(dt, input);
             self.refresh_view();
             self.update_monsters(dt);
+            self.update_embers(dt);
             self.update_doors(dt);
             self.update_npcs(dt);
             self.update_walkers(dt);
@@ -947,7 +965,10 @@ impl Game {
         let hall = if self.warden_alive() { self.nearness(|p| self.map.in_hall(p)) } else { 0.0 };
         let layers = [
             (Ambience::Water, water * self.nearness(|p| self.map.tile(p) == Tile::Water)),
-            (Ambience::Candles, self.nearness(|p| self.map.decor(p) == map::Decor::Candles)),
+            (
+                Ambience::Candles,
+                self.nearness(|p| self.map.decor(p) == map::Decor::Candles || self.map.tile(p) == Tile::BrazierLit),
+            ),
             (Ambience::WardenHall, hall),
         ];
         std::iter::once((bed, 1.0)).chain(layers.into_iter().filter(|&(_, gain)| gain > 0.0)).collect()
@@ -1233,6 +1254,66 @@ impl Game {
         self.refresh_view();
     }
 
+    /// Goes down to the first level with braziers and stands beside the first
+    /// of them, having lit every one if `lit` (for `--brazier` screenshots).
+    pub fn peek_at_brazier(&mut self, lit: bool, far: bool) {
+        while self.map.braziers.is_empty() && self.depth < 12 {
+            self.descend();
+        }
+        if lit {
+            for b in self.map.braziers.clone() {
+                self.map.set(b, Tile::BrazierLit);
+            }
+        }
+        let Some(&b) = self.map.braziers.first() else { return };
+        if far {
+            // Five or so tiles off, in its sight, to see the pool of light it casts.
+            let spot = (0..self.map.tiles.len()).map(|i| self.map.pos(i)).find(|&p| {
+                let d = (p - b).abs().max_element();
+                (5..=6).contains(&d) && self.map.tile(p) == Tile::Floor && self.map.clear_line(b, p)
+            });
+            if let Some(p) = spot {
+                let player = &mut self.actors[0];
+                player.pos = p;
+                player.draw = p.as_vec2();
+                self.camera = p.as_vec2();
+                self.refresh_view();
+                return;
+            }
+        }
+        self.stand_beside(b);
+    }
+
+    /// Goes down to the Black Hollows and stands beside the nearest ember crack
+    /// to the way in (for `--embers` screenshots).
+    pub fn peek_at_embers(&mut self) {
+        while self.depth < map::HOLLOWS_DEPTH {
+            self.descend();
+        }
+        let start = self.map.start;
+        let near = (0..self.map.tiles.len())
+            .map(|i| self.map.pos(i))
+            .filter(|&p| self.map.decor(p) == map::Decor::Embers)
+            .min_by_key(|&p| (p - start).length_squared());
+        if let Some(p) = near {
+            self.stand_beside(p);
+        }
+    }
+
+    /// Puts the player on the open tile nearest `p` that is not `p` itself.
+    fn stand_beside(&mut self, p: IVec2) {
+        let spot = DIRS8.into_iter().map(|d| p + d).find(|&q| {
+            self.map.tile(q).walkable() && self.map.decor(q) != map::Decor::Embers && self.occupant(q).is_none()
+        });
+        if let Some(q) = spot {
+            let player = &mut self.actors[0];
+            player.pos = q;
+            player.draw = q.as_vec2();
+            self.camera = q.as_vec2();
+            self.refresh_view();
+        }
+    }
+
     pub fn warden_alive(&self) -> bool {
         self.actors.iter().any(|a| a.alive && a.kind == Kind::Warden)
     }
@@ -1389,6 +1470,20 @@ impl Game {
             }
             return;
         }
+        if let Some((at, left)) = self.kneeling {
+            // Walking away abandons it; otherwise the lamplighter is tied up until it's done.
+            if input.dir != IVec2::ZERO {
+                self.kneeling = None;
+            } else {
+                if left > dt {
+                    self.kneeling = Some((at, left - dt));
+                } else {
+                    self.kneeling = None;
+                    self.light_brazier(at);
+                }
+                return;
+            }
+        }
         if input.quaff {
             self.quaff();
         }
@@ -1405,7 +1500,14 @@ impl Game {
                 Tile::TowerLadder => self.climb_tower(),
                 Tile::Hatch => self.leave_belfry(),
                 Tile::Well => return self.descend_well(),
-                _ => self.log("There are no stairs here.", GRAY),
+                _ => match self.map.cold_brazier_near(pos) {
+                    Some(at) if ready => {
+                        self.kneeling = Some((at, KNEEL_TIME));
+                        self.stride = None;
+                    }
+                    Some(_) => {}
+                    None => self.log("There are no stairs here.", GRAY),
+                },
             }
         }
 
@@ -1454,8 +1556,66 @@ impl Game {
         (self.drinking > 0.0 && !self.dead).then(|| 1.0 - self.drinking / DRINK_TIME)
     }
 
+    /// How far through kneeling to light a brazier the player is, from 0 to 1, or None if not kneeling.
+    pub fn kneel_progress(&self) -> Option<f32> {
+        self.kneeling.filter(|_| !self.dead).map(|(_, left)| 1.0 - left / KNEEL_TIME)
+    }
+
+    /// The brazier the player is kneeling at, while they are.
+    pub fn kneeling_at(&self) -> Option<IVec2> {
+        self.kneeling.map(|(at, _)| at)
+    }
+
+    /// A blow breaks the lamplighter's kneel, and the brazier stays cold.
+    fn break_kneel(&mut self) {
+        if self.kneeling.take().is_some() {
+            self.log("The blow breaks your kneel. The brazier stays cold.", ORANGE);
+        }
+    }
+
+    /// The kneel is done: the brazier at `at` takes the lamp's flame and stays lit.
+    /// Lighting the last of a level's braziers shows the stair down on the map
+    /// and steadies the lamplighter with a little health.
+    fn light_brazier(&mut self, at: IVec2) {
+        self.map.set(at, Tile::BrazierLit);
+        self.sound(Sfx::BrazierLight);
+        let draw = at.as_vec2();
+        for k in 0..BRAZIER_SPARKS {
+            let angle = k as f32 / BRAZIER_SPARKS as f32 * std::f32::consts::TAU;
+            let vel = vec2(angle.cos(), angle.sin() * 0.5) * 2.0 - vec2(0.0, 2.2);
+            self.particles.push(Particle { pos: draw + vec2(0.5, 0.4), vel, color: ORANGE, life: 0.7 });
+        }
+        let (lit, all) = self.map.braziers_lit();
+        if lit < all {
+            self.log(format!("The brazier catches. {lit} of {all} lit on this level."), ORANGE);
+            return;
+        }
+        // The last one: a reward for the whole round.
+        let exit = self.map.exit;
+        for d in DIRS8.into_iter().chain([IVec2::ZERO]) {
+            let q = exit + d;
+            if self.map.in_bounds(q) {
+                let i = self.map.idx(q);
+                self.map.explored[i] = true;
+            }
+        }
+        let p = &self.actors[0];
+        let heal = (p.max_hp * BRAZIER_HEAL.0 / BRAZIER_HEAL.1).max(4).min(p.max_hp - p.hp);
+        self.actors[0].hp += heal;
+        let me = self.actors[0].draw;
+        if heal > 0 {
+            self.float_text(me, format!("+{heal}"), GREEN);
+        }
+        self.log(
+            format!("The last brazier catches. Every flame here burns, and the way down shows itself (+{heal} HP)."),
+            GOLD,
+        );
+        self.shake = self.shake.max(0.1);
+    }
+
     fn on_player_moved(&mut self) {
         let pos = self.actors[0].pos;
+        self.scorch_if_flaring(0);
         let mut i = 0;
         while i < self.items.len() {
             if self.items[i].pos != pos {
@@ -1887,6 +2047,11 @@ impl Game {
                 self.log(line, LIGHTGRAY);
             }
         }
+        // Nothing but the lamplighter steps onto a crack that is about to flare, or flaring.
+        if i != 0 && self.map.decor(to) == map::Decor::Embers && map::ember_phase(to, self.time) != map::Ember::Dormant
+        {
+            return false;
+        }
         let stats = self.actors[i].kind.stats();
         match self.occupant(to) {
             // Only the player and monsters fight each other; monsters don't infight.
@@ -1911,6 +2076,8 @@ impl Game {
                 if i == 0 {
                     self.step_sound(if slow > 1.0 { Sfx::Splash } else { Sfx::Step }, stats.move_delay * slow);
                     self.on_player_moved();
+                } else {
+                    self.scorch_if_flaring(i);
                 }
                 true
             }
@@ -2006,6 +2173,10 @@ impl Game {
         dmg = dmg * num / den;
         let block = if t == 0 { self.gear_bonus(Slot::Armor) } else { self.actors[t].kind.shell() };
         dmg = (dmg - block).max(1);
+        // The dead burn the worse for a brazier's light.
+        if self.actors[t].kind == Kind::Skeleton && self.map.brazier_light(self.actors[t].pos) {
+            dmg += BRAZIER_BONUS;
+        }
         let dir = (self.actors[t].pos - self.actors[a].pos).as_vec2();
         self.actors[a].bump = dir * 0.35;
         if a == 0 {
@@ -2034,6 +2205,7 @@ impl Game {
         self.burst(at, kind.blood(), 6);
         if t == 0 {
             self.shake = 0.25;
+            self.break_kneel();
         }
         if hp <= 0 {
             self.kill(t);
@@ -2060,6 +2232,79 @@ impl Game {
         a.windup = 0.0;
         a.cooldown = a.cooldown.max(KNOCKBACK_STAGGER);
         a.exposed = 0.0;
+        self.scorch_if_flaring(t);
+    }
+
+    /// Burns actor `i` if it stands on an ember crack that is flaring just now.
+    /// Called wherever an actor is put on a new tile, shoves and drags included.
+    fn scorch_if_flaring(&mut self, i: usize) {
+        let pos = self.actors[i].pos;
+        if self.map.decor(pos) == map::Decor::Embers && map::ember_phase(pos, self.time) == map::Ember::Flaring {
+            self.scorch(i);
+        }
+    }
+
+    /// The cracks flare: everyone standing on one as it does is burned. Which
+    /// cracks do, and when, is a matter of the clock alone (see `map::ember_phase`).
+    fn update_embers(&mut self, dt: f32) {
+        if self.map.theme != Theme::BlackHollows {
+            return;
+        }
+        let (from, to) = (self.time - dt, self.time);
+        let me = self.actors[0].pos;
+        let mut heard = false;
+        for i in 0..self.actors.len() {
+            let pos = self.actors[i].pos;
+            if self.actors[i].alive
+                && !self.dead
+                && self.map.decor(pos) == map::Decor::Embers
+                && map::ember_flared(pos, from, to)
+            {
+                self.scorch(i);
+            }
+        }
+        // A flare near enough to hear, flaring or not under anyone.
+        let reach = EMBER_HEARD;
+        'near: for dy in -reach..=reach {
+            for dx in -reach..=reach {
+                let p = me + ivec2(dx, dy);
+                if self.map.decor(p) == map::Decor::Embers && map::ember_flared(p, from, to) {
+                    heard = true;
+                    break 'near;
+                }
+            }
+        }
+        if heard {
+            self.sounds.push((Sfx::EmberFlare, 1.0));
+        }
+    }
+
+    /// An ember crack flares under actor `i`: a burn that fire's own way ignores
+    /// armour, breaks a wind-up and costs a beat.
+    fn scorch(&mut self, i: usize) {
+        let dmg = EMBER_DAMAGE + (self.depth - 8).max(0) / 2;
+        let a = &mut self.actors[i];
+        a.hp -= dmg;
+        a.flash = 0.15;
+        a.windup = 0.0;
+        a.cooldown = a.cooldown.max(KNOCKBACK_STAGGER);
+        let (at, hp, kind) = (a.draw, a.hp, a.kind);
+        self.float_text(at, dmg.to_string(), ORANGE);
+        self.burst(at, Color::from_rgba(255, 140, 40, 255), 8);
+        if i == 0 {
+            self.sound(Sfx::Hurt);
+            self.shake = self.shake.max(0.2);
+            self.break_kneel();
+            self.log(format!("The cracks flare under you. {dmg} damage."), ORANGE);
+        } else {
+            self.sound_at(Sfx::EmberFlare, self.actors[i].pos);
+        }
+        if hp <= 0 {
+            if i != 0 {
+                self.log(format!("A {} burns up in the cracks.", kind.stats().name), LIGHTGRAY);
+            }
+            self.kill(i);
+        }
     }
 
     fn kill(&mut self, t: usize) {
@@ -3097,6 +3342,227 @@ mod tests {
             a.alive = false;
         }
         assert_eq!(gain(&g, WardenHall), 0.0, "and falls quiet once the Warden is laid to rest");
+    }
+
+    /// A game on the first level with the player standing beside its first
+    /// brazier and no monsters about.
+    fn by_a_brazier(seed: u64) -> (Game, IVec2) {
+        let mut g = Game::new(seed);
+        g.peek_at_brazier(false, false);
+        g.actors.truncate(1);
+        let b = g.map.braziers[0];
+        assert_eq!(g.map.cold_brazier_near(g.actors[0].pos), Some(b), "the player stands beside it");
+        (g, b)
+    }
+
+    const USE: Input = Input { dir: IVec2::ZERO, quaff: false, descend: true, restart: false };
+
+    fn run(g: &mut Game, secs: f32) {
+        for _ in 0..(secs / DT).round() as i32 {
+            g.update(DT, &Input::default());
+        }
+    }
+
+    #[test]
+    fn kneeling_for_a_second_lights_a_brazier_that_stays_lit() {
+        let (mut g, b) = by_a_brazier(5);
+        let n = g.map.braziers.len();
+        g.update(DT, &USE);
+        assert!(g.kneel_progress().is_some(), "pressing Use begins the kneel");
+        assert_eq!(g.map.tile(b), Tile::Brazier, "not yet");
+        run(&mut g, KNEEL_TIME * 0.5);
+        assert!(g.kneel_progress().is_some_and(|t| (0.3..0.8).contains(&t)));
+        assert_eq!(g.map.tile(b), Tile::Brazier);
+        run(&mut g, KNEEL_TIME * 0.6);
+        assert_eq!(g.map.tile(b), Tile::BrazierLit);
+        assert!(g.kneel_progress().is_none());
+        assert!(g.sounds.iter().any(|&(s, _)| s == Sfx::BrazierLight));
+        assert_eq!(g.map.braziers_lit(), (1, n));
+        // Walking into a brazier doesn't move you, lit or cold.
+        let at = g.actors[0].pos;
+        let toward = (b - at).signum();
+        run(&mut g, 0.5);
+        g.update(DT, &Input { dir: toward, ..Default::default() });
+        assert_eq!(g.actors[0].pos, at);
+        assert_invariants(&g);
+    }
+
+    #[test]
+    fn a_blow_breaks_the_kneel_and_walking_off_abandons_it() {
+        let (mut g, b) = by_a_brazier(5);
+        g.update(DT, &USE);
+        run(&mut g, 0.3);
+        assert!(g.kneel_progress().is_some());
+        // A monster's blow lands: the kneel breaks and the brazier stays cold.
+        let me = g.actors[0].pos;
+        let free = DIRS8.into_iter().map(|d| me + d).find(|&p| g.map.tile(p).walkable()).unwrap();
+        g.actors.push(Actor::new(Kind::Rat, free, 1));
+        g.attack(1, 0);
+        assert!(g.kneel_progress().is_none(), "the hit broke the kneel");
+        run(&mut g, KNEEL_TIME * 2.0);
+        assert_eq!(g.map.tile(b), Tile::Brazier);
+        assert!(g.messages.iter().any(|m| m.text.contains("breaks your kneel")));
+        // Walking away mid-kneel abandons it too.
+        g.actors.truncate(1);
+        g.actors[0].cooldown = 0.0;
+        g.update(DT, &USE);
+        assert!(g.kneel_progress().is_some());
+        let away = DIRS8.into_iter().find(|&d| g.map.can_step(me, d) && me + d != b).unwrap();
+        g.update(DT, &Input { dir: away, ..Default::default() });
+        assert!(g.kneel_progress().is_none());
+        run(&mut g, KNEEL_TIME * 2.0);
+        assert_eq!(g.map.tile(b), Tile::Brazier);
+    }
+
+    #[test]
+    fn lit_braziers_are_kept_with_the_level_and_the_save() {
+        let (mut g, b) = by_a_brazier(8);
+        g.update(DT, &USE);
+        run(&mut g, KNEEL_TIME + 0.2);
+        assert_eq!(g.map.tile(b), Tile::BrazierLit);
+        let depth = g.depth;
+        g.climb_rope();
+        g.enter_level(depth, Arrival::Ladder);
+        assert_eq!(g.map.tile(b), Tile::BrazierLit, "still lit on the way back");
+        let loaded = crate::save::from_json(&crate::save::to_json(&g)).expect("loads");
+        assert_eq!(loaded.map.tile(b), Tile::BrazierLit, "and after a save");
+        assert_eq!(loaded.map.braziers, g.map.braziers);
+    }
+
+    #[test]
+    fn the_last_brazier_shows_the_stair_and_heals() {
+        let (mut g, _) = by_a_brazier(5);
+        let (exit, hp) = (g.map.exit, 10);
+        // Forget the stair, so that lighting the last brazier has something to show.
+        for d in DIRS8.into_iter().chain([IVec2::ZERO]) {
+            let i = g.map.idx(exit + d);
+            g.map.explored[i] = false;
+        }
+        g.actors[0].hp = hp;
+        let all = g.map.braziers.clone();
+        for &b in &all[1..] {
+            g.map.set(b, Tile::BrazierLit);
+        }
+        assert!(!g.map.explored[g.map.idx(exit)]);
+        g.update(DT, &USE);
+        run(&mut g, KNEEL_TIME + 0.2);
+        assert_eq!(g.map.braziers_lit(), (all.len(), all.len()));
+        assert!(g.map.explored[g.map.idx(exit)], "the way down shows itself");
+        let heal = g.actors[0].hp - hp;
+        assert!(heal >= 4 && heal <= g.actors[0].max_hp / 4, "a small heal, not a potion's: {heal}");
+        // Lighting an earlier one gave nothing of the kind.
+        let (mut g, _) = by_a_brazier(5);
+        g.actors[0].hp = hp;
+        g.update(DT, &USE);
+        run(&mut g, KNEEL_TIME + 0.2);
+        assert_eq!(g.actors[0].hp, hp);
+    }
+
+    #[test]
+    fn skeletons_in_brazier_light_take_one_more_from_every_blow() {
+        let (mut g, b) = by_a_brazier(5);
+        let me = g.actors[0].pos;
+        // A spot beside the player, in the brazier's sight and reach.
+        let spot = DIRS8.into_iter().map(|d| me + d).find(|&p| g.map.tile(p).walkable() && p != b).unwrap();
+        let damage = |g: &mut Game, kind: Kind| {
+            let mut dealt = Vec::new();
+            for _ in 0..40 {
+                g.actors.truncate(1);
+                g.actors.push(Actor::new(kind, spot, 1));
+                g.actors[1].hp = 1000;
+                g.actors[0].atk = (4, 4);
+                g.attack(0, 1);
+                dealt.push(1000 - g.actors[1].hp);
+            }
+            dealt
+        };
+        let cold = damage(&mut g, Kind::Skeleton);
+        g.map.set(b, Tile::BrazierLit);
+        assert!(g.map.brazier_light(spot));
+        let lit = damage(&mut g, Kind::Skeleton);
+        assert!(cold.iter().all(|&d| d == 4 || d == 8), "a cold skeleton takes plain damage: {cold:?}");
+        assert!(lit.iter().all(|&d| d == 5 || d == 9), "+1 a blow in the light: {lit:?}");
+        // Nothing else in the light takes the bonus.
+        let rats = damage(&mut g, Kind::Rat);
+        assert!(rats.iter().all(|&d| d == 4 || d == 8), "a rat takes plain damage: {rats:?}");
+    }
+
+    /// The Black Hollows with the player beside an ember crack and nobody else about.
+    fn by_a_crack() -> (Game, IVec2) {
+        let mut g = Game::new(9);
+        g.peek_at_embers();
+        g.actors.truncate(1);
+        let crack = (0..g.map.tiles.len())
+            .map(|i| g.map.pos(i))
+            .filter(|&p| g.map.decor(p) == map::Decor::Embers)
+            .min_by_key(|&p| (p - g.actors[0].pos).length_squared())
+            .expect("a crack");
+        (g, crack)
+    }
+
+    /// Seconds from now until the crack at `p` is `phase`.
+    fn until(g: &Game, p: IVec2, phase: impl Fn(map::Ember) -> bool) -> f32 {
+        (0..2000).map(|k| k as f32 * 0.01).find(|&dt| phase(map::ember_phase(p, g.time + dt))).expect("it comes round")
+    }
+
+    #[test]
+    fn ember_cracks_burn_whoever_stands_on_them_as_they_flare() {
+        let (mut g, crack) = by_a_crack();
+        let hp = g.actors[0].hp;
+        // Standing off the crack, nothing happens, flare after flare.
+        run(&mut g, map::EMBER_PERIOD * 2.0);
+        assert_eq!(g.actors[0].hp, hp);
+        // A rat stands on it through a whole cycle and burns once.
+        let me = g.actors[0].pos;
+        let rat_at = crack;
+        g.actors.push(Actor::new(Kind::Rat, rat_at, 8));
+        g.actors[1].hp = 100;
+        g.actors[1].cooldown = 1000.0;
+        g.sounds.clear();
+        run(&mut g, map::EMBER_PERIOD + 0.1);
+        let burn = EMBER_DAMAGE + (g.depth - 8).max(0) / 2;
+        assert_eq!(100 - g.actors[1].hp, burn, "one burn a flare");
+        assert!(g.actors[1].alive);
+        // The player standing on one is burned too, and a kneel is broken by it.
+        g.actors.truncate(1);
+        let player = &mut g.actors[0];
+        player.pos = crack;
+        player.draw = crack.as_vec2();
+        g.kneeling = Some((g.map.braziers.first().copied().unwrap_or(me), 5.0));
+        run(&mut g, map::EMBER_PERIOD + 0.1);
+        assert_eq!(hp - g.actors[0].hp, burn);
+        assert!(g.kneeling.is_none());
+        assert!(g.sounds.iter().any(|&(s, _)| s == Sfx::EmberFlare), "the flare is heard");
+    }
+
+    #[test]
+    fn stepping_onto_a_flaring_crack_burns_and_monsters_wait_out_the_warning() {
+        let (mut g, crack) = by_a_crack();
+        let hp = g.actors[0].hp;
+        let wait = until(&g, crack, |e| e == map::Ember::Flaring);
+        g.time += wait + 0.05;
+        // A monster won't step onto a crack that is flaring...
+        let from =
+            DIRS8.into_iter().map(|d| crack + d).find(|&p| g.map.tile(p).walkable() && p != g.actors[0].pos).unwrap();
+        g.actors.push(Actor::new(Kind::Rat, from, 8));
+        let dir = crack - from;
+        if dir.abs().max_element() == 1 && g.map.can_step(from, dir) {
+            assert!(!g.try_act(1, dir), "a rat steps onto a flaring crack");
+            assert_eq!(g.actors[1].pos, from);
+        }
+        // ...but the player may, and a knockback or a drag lands them there just the same.
+        g.actors.truncate(1);
+        let player = &mut g.actors[0];
+        player.pos = crack;
+        g.on_player_moved();
+        assert!(g.actors[0].hp < hp, "stepping onto a flaring crack burns");
+        // Dormant cracks are safe underfoot.
+        let (mut g, crack) = by_a_crack();
+        let hp = g.actors[0].hp;
+        g.time += until(&g, crack, |e| e == map::Ember::Dormant) + 0.01;
+        g.actors[0].pos = crack;
+        g.on_player_moved();
+        assert_eq!(g.actors[0].hp, hp);
     }
 
     #[test]

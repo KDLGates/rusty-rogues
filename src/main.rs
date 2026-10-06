@@ -37,8 +37,20 @@ fn arg_value(flag: &str) -> Option<String> {
 
 /// Flags that set up a particular scene. They start straight in a new run rather
 /// than at the title screen with any saved run.
-const SCENE_FLAGS: [&str; 10] =
-    ["--depth", "--warden", "--fall", "--closet", "--at", "--belfry", "--talk", "--shop", "--menu", "--die"];
+const SCENE_FLAGS: [&str; 12] = [
+    "--depth",
+    "--warden",
+    "--fall",
+    "--closet",
+    "--at",
+    "--belfry",
+    "--talk",
+    "--shop",
+    "--menu",
+    "--die",
+    "--brazier",
+    "--embers",
+];
 
 fn save_screenshot(path: &str) {
     let mut img = get_screen_data();
@@ -103,6 +115,15 @@ async fn main() {
     // `--closet`: stand in the mouth of the first monster closet below.
     if std::env::args().any(|a| a == "--closet") {
         game.peek_into_closet();
+    }
+    // `--brazier [lit] [--far]`: stand beside the first brazier below (or `--far`, in its sight a few
+    // tiles off), cold or with every one on the level lit.
+    if std::env::args().any(|a| a == "--brazier") {
+        game.peek_at_brazier(arg_value("--brazier").as_deref() == Some("lit"), std::env::args().any(|a| a == "--far"));
+    }
+    // `--embers`: stand beside the Black Hollows' nearest ember crack.
+    if std::env::args().any(|a| a == "--embers") {
+        game.peek_at_embers();
     }
     // `--door`: stand in front of the first shut door below.
     if std::env::args().any(|a| a == "--door") {

@@ -102,6 +102,7 @@ Every prompt below already ends with the right exclusions, so paste it as is.
 | `death_warden` | 2.5 s |  | A huge robed figure collapsing in a stone crypt: a long, hollow, rattling exhale, then heavy cloth, old bones and iron crumpling onto flagstones, and a deep settling silence. Dark and weighty. No words, no bells, no music. |
 | `warden_chain` | 1.5 s |  | A heavy rusted iron chain being whirled overhead in a stone crypt: a rising whoosh with loose links rattling and grinding, ending in a sharp metallic snap as it is cast out. No ringing, no bells, no voice, no music. |
 | `warden_cleave` | 1 s |  | A huge figure heaving a heavy rusted iron chain back and sweeping it low and wide through the air in a stone crypt: a short grinding rattle of links drawn back, then one deep, heavy whoosh. No impact, no ringing, no bells, no voice, no music. |
+| `ember_flare` | 1 s |  | A sudden hiss and low whump as hot embers flare up out of a crack in dark rock, a short spit of sparks fading into a soft crackle. No voice, no music. |
 | `player_death` | 3 s |  | A somber, low descending drone with a faint last exhaled breath, fading into silence. Dark and final. No bells, no melody, no words. |
 
 ## Items and progress
@@ -112,6 +113,7 @@ Every prompt below already ends with the right exclusions, so paste it as is.
 | `potion_pickup` | 0.5 s |  | A small glass vial clinking softly against another as it's tucked into a pouch. No music. |
 | `clapper` | 1 s |  | A heavy iron object lifted from a stone floor with effort: a dull, low scrape and clank, no resonance. No ringing, no bells, no chimes, no music. |
 | `drink` | 1.5 s |  | Pulling the cork from a small glass bottle, one quick gulp, then a soft relieved exhale. Gender-neutral, no words, no music. |
+| `brazier_light` | 1.5 s |  | A cold iron brazier catching light: a quick scrape of flint, then a soft rising whoosh as oiled coals take flame and settle into a low steady crackle. No voice, no bells, no music. |
 | `level_up` | 1.5 s |  | A warm, rising shimmer like a lantern flame flaring brighter, uplifting and soft. No bells, no chimes, no melody. |
 
 ## Travel
@@ -141,7 +143,7 @@ Every prompt below already ends with the right exclusions, so paste it as is.
 | `bell` | 6 s |  | One single toll of a huge, very old bronze abbey bell, heard from just below the tower: a deep, slightly dull strike that swells and hangs in the cold evening air, then fades slowly with a long, warm hum. One strike only, no melody, no voices, no music. |
 A sound with no files yet plays a stand-in from `Sfx::stand_in` in `src/sounds.rs`
 (currently `death_skeleton` for `death_warden`, `coin` for `clapper`, `swing` for
-`warden_chain` and `warden_cleave`, and `denied` for `door_open` and `door_close`); remove the stand-in
+`warden_chain`, `warden_cleave`, `brazier_light` and `ember_flare`, and `denied` for `door_open` and `door_close`); remove the stand-in
 once the real files are in.
 
 The game trims trailing silence, so short sounds like `ui_move` can be generated at

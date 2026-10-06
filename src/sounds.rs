@@ -44,9 +44,11 @@ pub enum Sfx {
     Bell,
     DoorOpen,
     DoorClose,
+    BrazierLight,
+    EmberFlare,
 }
 
-pub const ALL_SFX: [Sfx; 34] = [
+pub const ALL_SFX: [Sfx; 36] = [
     Sfx::Step,
     Sfx::Splash,
     Sfx::Swing,
@@ -81,6 +83,8 @@ pub const ALL_SFX: [Sfx; 34] = [
     Sfx::Bell,
     Sfx::DoorOpen,
     Sfx::DoorClose,
+    Sfx::BrazierLight,
+    Sfx::EmberFlare,
 ];
 
 impl Sfx {
@@ -121,6 +125,8 @@ impl Sfx {
             Sfx::Bell => "bell",
             Sfx::DoorOpen => "door_open",
             Sfx::DoorClose => "door_close",
+            Sfx::BrazierLight => "brazier_light",
+            Sfx::EmberFlare => "ember_flare",
         }
     }
 
@@ -131,6 +137,8 @@ impl Sfx {
             Sfx::Splash | Sfx::Talk | Sfx::MenuBack | Sfx::DoorClose => 0.4,
             Sfx::Swing | Sfx::Coin | Sfx::PotionPickup | Sfx::Alert | Sfx::MenuConfirm | Sfx::Denied => 0.5,
             Sfx::DoorOpen => 0.5,
+            Sfx::EmberFlare => 0.4,
+            Sfx::BrazierLight => 0.7,
             Sfx::Hit | Sfx::Deflect | Sfx::Drink | Sfx::Stairs | Sfx::Rope | Sfx::Purchase => 0.6,
             Sfx::RatDeath | Sfx::SlimeDeath | Sfx::GoblinDeath | Sfx::GloamwingDeath | Sfx::CragbackDeath => 0.6,
             // Bony clatter and sharp crits are spiky and level quieter, so they sit higher.
@@ -149,7 +157,7 @@ impl Sfx {
         match self {
             Sfx::WardenDeath => Some(Sfx::SkeletonDeath),
             Sfx::Clapper => Some(Sfx::Coin),
-            Sfx::WardenChain | Sfx::WardenCleave => Some(Sfx::Swing),
+            Sfx::WardenChain | Sfx::WardenCleave | Sfx::BrazierLight | Sfx::EmberFlare => Some(Sfx::Swing),
             _ => None,
         }
     }

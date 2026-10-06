@@ -32,6 +32,12 @@ pub const TUTORIAL: &[&str] = &[
      or fight, so find an opening first. Shallow water slows anyone who wades through it. \
      Kills earn experience; every level-up restores your health and makes you stronger. \
      The crypts give way to caverns as you descend, and the monsters grow tougher on every floor.",
+    "Cold braziers stand against the walls of side rooms, off the straight way to the stairs. \
+     Stand beside one and press Space to kneel and light it: it takes a second, and a blow \
+     breaks it. A lit brazier stays lit, and skeletons in its light take extra damage from \
+     every blow. Light every brazier on a level and the stair down shows on your map, and \
+     you recover a little health. In the Black Hollows, cracks in the floor glow, blink and \
+     then flare, burning anyone standing on them: watch them, and step clear.",
 ];
 
 /// Shown at the end of How to Play. ElevenLabs' free plan requires this attribution.
@@ -43,7 +49,7 @@ pub const CONTROLS: &[(&str, &str)] = &[
     ("Walk into a monster", "Attack"),
     ("Walk into a person", "Talk"),
     ("Q", "Drink a healing potion"),
-    ("Space / Enter / E", "Use stairs, ladder or rope"),
+    ("Space / Enter / E", "Use stairs, ladder or rope; kneel to light a brazier"),
     ("+ / -  or  mouse wheel", "Zoom"),
     ("M / Tab", "Toggle minimap"),
     ("F11", "Toggle fullscreen"),
@@ -59,6 +65,9 @@ const TIPS: &[[&str; 2]] = &[
     ["Levelling up fully", "restores your health."],
     ["Break line of sight and", "pursuers soon lose your trail."],
     ["Patrols grow wary of any", "door you leave standing open."],
+    ["Light a level's braziers to", "reveal its stair and heal a little."],
+    ["Skeletons burn worse in", "the light of a lit brazier."],
+    ["Cracks that blink in the Hollows", "flare next: step off them."],
     ["The deeper you go,", "the tougher they get."],
 ];
 

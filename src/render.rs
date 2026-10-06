@@ -21,6 +21,10 @@ struct View {
     /// The lens's ground tilt, for things drawn over the lens that must line up
     /// with the tilted world; the world itself is drawn flat and tilted after.
     tilt: f32,
+    /// Light from sources other than the lamp, tile by tile.
+    glow: Glow,
+    /// How far the lamp has cooled towards blue, from 0 to 1 (see `trouble`).
+    cool: f32,
 }
 
 impl View {
@@ -41,6 +45,117 @@ const TILT: f32 = 0.22;
 /// height, per screen height it stands from the middle: a touch of perspective,
 /// so props show the side facing the middle and turn as the player walks past.
 const LEAN: f32 = 0.3;
+
+/// Light from the dungeon itself: shrine candles, lit braziers, ember cracks
+/// and pale fungus each cast a small coloured pool into the dark, beyond the
+/// lamp's own. `of` works out how much of each colour falls on every tile, which
+/// is added to the lamp's light wherever that tile is drawn.
+struct Glow {
+    w: i32,
+    light: Vec<[f32; 3]>,
+}
+
+/// One pool of light: where it comes from, its colour, how far it reaches (in
+/// tiles) and how bright it is at its heart.
+struct Source {
+    at: IVec2,
+    colour: [f32; 3],
+    reach: f32,
+    power: f32,
+}
+
+const CANDLE_GLOW: [f32; 3] = [1.0, 0.7, 0.34];
+const BRAZIER_GLOW: [f32; 3] = [1.0, 0.58, 0.24];
+const EMBER_GLOW: [f32; 3] = [1.0, 0.24, 0.08];
+const FUNGUS_GLOW: [f32; 3] = [0.5, 0.95, 0.78];
+const HOLLOW_FUNGUS_GLOW: [f32; 3] = [0.62, 0.55, 0.95];
+
+impl Glow {
+    fn none() -> Self {
+        Self { w: 0, light: Vec::new() }
+    }
+
+    /// The light the dungeon's own sources throw on the explored tiles of the
+    /// level, each pool stopping at walls.
+    fn of(g: &Game) -> Self {
+        let map = &g.map;
+        if g.depth == 0 || g.in_belfry() {
+            return Self::none();
+        }
+        let mut sources = Vec::new();
+        for i in 0..map.tiles.len() {
+            if !map.explored[i] {
+                continue;
+            }
+            let at = map.pos(i);
+            let h = hash(at, 0x0DD5);
+            let flicker = 0.88 + 0.12 * (g.time * 9.0 + (h % 31) as f32).sin();
+            let (colour, reach, power) = match (map.tiles[i], map.decor[i]) {
+                (Tile::BrazierLit, _) => (BRAZIER_GLOW, 6.0, 1.3 * flicker),
+                (Tile::Floor, Decor::Candles) => (CANDLE_GLOW, 3.6, 0.7 * flicker),
+                (Tile::Floor, Decor::Mushrooms) => (FUNGUS_GLOW, 2.6, 0.38),
+                (Tile::Floor, Decor::Embers) => {
+                    let power = match map::ember_phase(at, g.time) {
+                        map::Ember::Dormant => 0.22,
+                        map::Ember::Warning(k) => 0.3 + 0.3 * k,
+                        map::Ember::Flaring => 1.0,
+                    };
+                    (EMBER_GLOW, 2.8, power)
+                }
+                (Tile::Grass, _) if map.theme == Theme::BlackHollows && h.is_multiple_of(4) => {
+                    (HOLLOW_FUNGUS_GLOW, 2.2, 0.28)
+                }
+                _ => continue,
+            };
+            sources.push(Source { at, colour, reach, power });
+        }
+        let mut light = vec![[0.0; 3]; map.tiles.len()];
+        for s in &sources {
+            let r = s.reach.ceil() as i32;
+            for dy in -r..=r {
+                for dx in -r..=r {
+                    let q = s.at + ivec2(dx, dy);
+                    let d = ivec2(dx, dy).as_vec2().length();
+                    if d > s.reach || !map.in_bounds(q) || !map.explored[map.idx(q)] || !map.clear_line(s.at, q) {
+                        continue;
+                    }
+                    let k = s.power * (1.0 - d / s.reach).powf(1.5);
+                    let cell = &mut light[map.idx(q)];
+                    for (c, m) in cell.iter_mut().zip(s.colour) {
+                        *c += k * m;
+                    }
+                }
+            }
+        }
+        Self { w: map.w, light }
+    }
+
+    /// The light thrown on tile `p`.
+    fn at(&self, p: IVec2) -> [f32; 3] {
+        if p.x < 0 || p.y < 0 || p.x >= self.w {
+            return [0.0; 3];
+        }
+        self.light.get((p.y * self.w + p.x) as usize).copied().unwrap_or([0.0; 3])
+    }
+}
+
+/// `c` with `light` added, as bright as a tint can be.
+fn lit_by(c: Color, light: [f32; 3]) -> Color {
+    Color::new((c.r + light[0]).min(1.0), (c.g + light[1]).min(1.0), (c.b + light[2]).min(1.0), c.a)
+}
+
+/// How much trouble the lamp is in, from 0 at half health or better to 1 near
+/// death: it gutters and cools towards blue. Cosmetic: nothing else follows it.
+fn trouble(g: &Game) -> f32 {
+    let p = g.player();
+    if g.dead { 1.0 } else { (1.0 - 2.0 * p.hp as f32 / p.max_hp as f32).clamp(0.0, 1.0) }
+}
+
+/// A torch colour cooled by `trouble`: amber towards a pale, cold blue.
+fn cooled(torch: [f32; 3], trouble: f32) -> [f32; 3] {
+    let cold = [0.62, 0.8, 1.0];
+    std::array::from_fn(|i| torch[i] + (cold[i] - torch[i]) * trouble * 0.85)
+}
 
 /// How a theme looks: the colour cast of its materials, how dark it is beyond
 /// the torch, and what hangs in the air. The deeper themes are darker, colder
@@ -137,7 +252,13 @@ fn material(t: Tile) -> fn(&Palette) -> [f32; 3] {
         Tile::Wall => |p| p.wall,
         Tile::Grass | Tile::Tree | Tile::Well => |p| p.moss,
         Tile::Water => |p| p.water,
-        Tile::Floor | Tile::Stairs | Tile::StairsUp | Tile::Rope | Tile::TowerLadder => |p| p.floor,
+        Tile::Floor
+        | Tile::Stairs
+        | Tile::StairsUp
+        | Tile::Rope
+        | Tile::TowerLadder
+        | Tile::Brazier
+        | Tile::BrazierLit => |p| p.floor,
         Tile::Wood | Tile::Door | Tile::OpenDoor | Tile::BellRope | Tile::Bell | Tile::Hatch => |_| PLAIN,
     }
 }
@@ -166,7 +287,10 @@ pub fn draw(g: &Game, tiles: &Tileset, settings: &Settings, post: &mut Post, tit
         Vec2::ZERO
     };
     let origin = (screen * 0.5 - (g.camera + 0.5) * tpx + shake).round();
-    let view = View { origin, tpx, zoom: settings.zoom, tilt: 0.0 };
+    let cool = trouble(g);
+    let pal = Palette { torch: cooled(pal.torch, cool), ..pal };
+    let glow = Glow::of(g);
+    let view = View { origin, tpx, zoom: settings.zoom, tilt: 0.0, glow, cool };
 
     // From the belfry, the town far below goes down first, onto its own layer.
     let below = g.town_below();
@@ -185,6 +309,7 @@ pub fn draw(g: &Game, tiles: &Tileset, settings: &Settings, post: &mut Post, tit
     }
 
     draw_terrain(g, tiles, &view, &pal);
+    draw_pools(g, &view);
     draw_props(g, tiles, &view, &pal);
     draw_trees(g, tiles, &view, &pal);
     draw_items(g, tiles, &view);
@@ -231,7 +356,10 @@ pub fn draw(g: &Game, tiles: &Tileset, settings: &Settings, post: &mut Post, tit
 /// Torch light falloff around the player, with a little flicker. Town is lit
 /// by lanterns and windows, so it never gets as dark.
 fn light(g: &Game, p: Vec2) -> f32 {
-    let flicker = (g.time * 7.3).sin() * 0.12 + (g.time * 12.7).sin() * 0.08;
+    // As the lamp fails it gutters: the same flicker, wilder.
+    let gutter = 1.0 + trouble(g) * 3.0;
+    let flicker = ((g.time * 7.3).sin() * 0.12 + (g.time * 12.7).sin() * 0.08) * gutter
+        + trouble(g) * (g.time * 23.0).sin() * (g.time * 3.1).sin().max(0.0) * 0.5;
     let radius = g.light_radius() as f32 + 0.5 + flicker;
     let d = (p - g.player().draw).length();
     let ambient = palette(g.map.theme).ambient;
@@ -243,9 +371,13 @@ fn torch_in(pal: &Palette, l: f32) -> Color {
     Color::new(l * pal.torch[0], l * pal.torch[1], l * pal.torch[2], 1.0)
 }
 
-/// Torchlight on creatures and items: always the torch's own warm colour.
-fn torch(l: f32) -> Color {
-    Color::new(l, l * 0.92, l * 0.8, 1.0)
+impl View {
+    /// Torchlight on creatures and items: always the torch's own warm colour
+    /// (cooled when the lamp is failing), with any glow falling on the tile at `at`.
+    fn torch(&self, l: f32, at: Vec2) -> Color {
+        let [r, g, b] = cooled([1.0, 0.92, 0.8], self.cool);
+        lit_by(Color::new(l * r, l * g, l * b, 1.0), self.glow.at(at.round().as_ivec2()))
+    }
 }
 
 /// The sprite for a tile of `map`, plus an optional overlay drawn on top of it.
@@ -297,8 +429,8 @@ fn tile_sprite(g: &Game, map: &Map, p: IVec2) -> usize {
                 (true, true) => ts::WALL_FACE_ROCK,
             }
         }
-        Tile::Floor if cave => ts::FLOOR_DIRT + v,
-        Tile::Floor => ts::FLOOR_STONE + v,
+        Tile::Floor | Tile::Brazier | Tile::BrazierLit if cave => ts::FLOOR_DIRT + v,
+        Tile::Floor | Tile::Brazier | Tile::BrazierLit => ts::FLOOR_STONE + v,
         Tile::Grass => ts::GRASS + v % 2,
         Tile::Water => ts::WATER + ((g.time * 2.0) as usize + v) % 2,
         Tile::Stairs => ts::STAIRS,
@@ -322,15 +454,21 @@ fn tiles_in_view(g: &Game, v: &View) -> impl Iterator<Item = IVec2> {
 }
 
 /// How a tile is lit: by the torch while in sight, else as remembered.
-fn tile_tint(g: &Game, p: IVec2, pal: &Palette) -> Color {
-    if g.map.is_visible(p) { torch_in(pal, light(g, p.as_vec2())) } else { pal.remembered }
+fn tile_tint(g: &Game, p: IVec2, pal: &Palette, v: &View) -> Color {
+    let glow = v.glow.at(p);
+    if g.map.is_visible(p) {
+        lit_by(torch_in(pal, light(g, p.as_vec2())), glow)
+    } else {
+        // A pool of light out of sight still shows, dimmer, on what is remembered.
+        lit_by(pal.remembered, glow.map(|c| c * 0.5))
+    }
 }
 
 fn draw_terrain(g: &Game, tiles: &Tileset, v: &View, pal: &Palette) {
     let map = &g.map;
     for p in tiles_in_view(g, v) {
         let i = map.idx(p);
-        let tint = tile_tint(g, p, pal);
+        let tint = tile_tint(g, p, pal, v);
         let s = v.at(p.as_vec2());
         let (base, overlay) = tile_sprites(g, map, p);
         tiles.draw(base, s.x, s.y, v.zoom, cast(tint, material(map.tiles[i])(pal)), false);
@@ -364,6 +502,29 @@ fn draw_terrain(g: &Game, tiles: &Tileset, v: &View, pal: &Palette) {
     }
 }
 
+/// Washes each pool of light's colour over the ground it falls on. Tinting
+/// alone can only keep a dark floor from darkening; this is what lets a pool
+/// read as coloured light.
+fn draw_pools(g: &Game, v: &View) {
+    for p in tiles_in_view(g, v) {
+        let light = v.glow.at(p);
+        let strength = light[0].max(light[1]).max(light[2]);
+        if strength < 0.04 {
+            continue;
+        }
+        let seen = if g.map.is_visible(p) { 1.0 } else { 0.5 };
+        let alpha = (strength * 0.34).min(0.4) * seen;
+        let s = v.at(p.as_vec2());
+        draw_rectangle(
+            s.x,
+            s.y,
+            v.tpx,
+            v.tpx,
+            Color::new(light[0] / strength, light[1] / strength, light[2] / strength, alpha),
+        );
+    }
+}
+
 /// How much smaller the town looks from up in the belfry. It is that much
 /// farther away, so it also slides by that much slower as the player walks.
 const BELOW: f32 = 0.5;
@@ -382,7 +543,7 @@ fn draw_town_below(g: &Game, town: &Map, npcs: &[Npc], walkers: &[Walker], tiles
     let tpx = above.tpx * BELOW;
     // Line the tower up under the belfry's middle, then scale out from there.
     let hub = above.origin + belfry * above.tpx;
-    let v = View { origin: hub - tower * tpx, tpx, zoom: above.zoom * BELOW, tilt: 0.0 };
+    let v = View { origin: hub - tower * tpx, tpx, zoom: above.zoom * BELOW, tilt: 0.0, glow: Glow::none(), cool: 0.0 };
     let moon = Color::new(0.68, 0.72, 0.86, 1.0);
 
     let pad = vec2(screen_width(), screen_height()) * post::MARGIN;
@@ -461,8 +622,7 @@ fn draw_trees(g: &Game, tiles: &Tileset, v: &View, pal: &Palette) {
         draw_shadow(g, tiles, ts::TREE, p.as_vec2(), false, false, v);
     }
     for &p in &trees {
-        let i = map.idx(p);
-        let tint = if map.visible[i] { torch_in(pal, light(g, p.as_vec2())) } else { pal.remembered };
+        let tint = tile_tint(g, p, pal, v);
         let s = v.at(p.as_vec2());
         tiles.draw(ts::TREE, s.x, s.y, v.zoom, tint, false);
     }
@@ -517,12 +677,61 @@ fn draw_decor(g: &Game, p: IVec2, s: Vec2, v: &View, tiles: &Tileset, tint: Colo
         tiles.draw(ts::COBWEB, s.x, s.y, v.zoom, tint, right);
         return;
     }
+    if g.map.decor(p) == Decor::Embers {
+        draw_ember(g, p, s, v, tiles, visible);
+        return;
+    }
     if g.map.decor(p) == Decor::None && g.map.theme == Theme::BlackHollows && h.is_multiple_of(11) {
-        // The cracks light themselves, pulsing slowly.
-        let pulse = 0.55 + 0.45 * (g.time * 1.3 + (h % 97) as f32).sin();
+        // Idle cracks light themselves, pulsing slowly: duller than the ember
+        // cracks, which flare and burn.
+        let pulse = 0.4 * (0.55 + 0.45 * (g.time * 1.3 + (h % 97) as f32).sin());
         let a = if visible { pulse } else { pulse * 0.4 };
         let (x, y) = (s.x + nudge(h, 8) * v.zoom * 0.5, s.y + nudge(h, 11) * v.zoom * 0.5);
         tiles.draw(ts::CRACK, x, y, v.zoom, Color::new(1.0, 1.0, 1.0, a), (h >> 6).is_multiple_of(2));
+    }
+}
+
+/// An ember crack: dully aglow between flares, brightening and blinking an
+/// orange frame round its tile as the warning, then flaring white-hot with
+/// flames, the whole tile alight, while it burns whoever stands on it.
+fn draw_ember(g: &Game, p: IVec2, s: Vec2, v: &View, tiles: &Tileset, visible: bool) {
+    let h = hash(p, 0x0DD5);
+    let seen = if visible { 1.0 } else { 0.45 };
+    let (x, y) = (s.x + nudge(h, 8) * v.zoom * 0.5, s.y + nudge(h, 11) * v.zoom * 0.5);
+    let flip = (h >> 6).is_multiple_of(2);
+    let inset = v.tpx * 0.06;
+    let tile = |c: Color| draw_rectangle(s.x + inset, s.y + inset, v.tpx - inset * 2.0, v.tpx - inset * 2.0, c);
+    match map::ember_phase(p, g.time) {
+        map::Ember::Dormant => {
+            let pulse = 0.55 + 0.45 * (g.time * 1.3 + (h % 97) as f32).sin();
+            tiles.draw(ts::CRACK, x, y, v.zoom, Color::new(1.0, 1.0, 1.0, 0.45 * seen + 0.2 * pulse * seen), flip);
+        }
+        map::Ember::Warning(k) => {
+            // Blinks faster as the flare nears.
+            let on = (g.time * (7.0 + 14.0 * k)).sin() > -0.2;
+            tile(Color::new(1.0, 0.4, 0.1, (0.1 + 0.3 * k) * seen));
+            tiles.draw(ts::CRACK, x, y, v.zoom, Color::new(1.0, 1.0, 1.0, (0.7 + 0.3 * k) * seen), flip);
+            if on {
+                let t = (v.zoom * 1.2).max(2.0);
+                draw_rectangle_lines(
+                    s.x + inset,
+                    s.y + inset,
+                    v.tpx - inset * 2.0,
+                    v.tpx - inset * 2.0,
+                    t,
+                    Color::new(1.0, 0.55, 0.15, (0.5 + 0.4 * k) * seen),
+                );
+            }
+        }
+        map::Ember::Flaring => {
+            tile(Color::new(1.0, 0.3, 0.05, 0.55 * seen));
+            tiles.draw(ts::CRACK, x, y, v.zoom, Color::new(1.0, 1.0, 1.0, seen), flip);
+            // Tongues of flame licking up out of the crack.
+            let px = v.tpx / voxel::SIDE as f32;
+            for (k, dx) in [4.0, 8.0, 11.5].into_iter().enumerate() {
+                draw_flame(g, vec2(s.x + dx * px, s.y + v.tpx * 0.85), px, h.wrapping_add(k as u32 * 7), visible, 1.5);
+            }
+        }
     }
 }
 
@@ -543,8 +752,11 @@ struct Placed {
 /// What stands on the floor at `p`: a room's furnishings (see `map::Decor`),
 /// otherwise scattered bones in the crypts, heaped in the ossuary.
 fn prop_at(g: &Game, p: IVec2) -> Option<Placed> {
-    if g.map.tile(p) != Tile::Floor {
-        return None;
+    match g.map.tile(p) {
+        Tile::Floor => {}
+        Tile::Brazier => return Some(Placed { prop: Prop::Brazier, offset: Vec2::ZERO, flip: false }),
+        Tile::BrazierLit => return Some(Placed { prop: Prop::BrazierLit, offset: Vec2::ZERO, flip: false }),
+        _ => return None,
     }
     let h = hash(p, 0x0DD5);
     let loose = vec2(nudge(h, 8), nudge(h, 11)) / voxel::SIDE as f32;
@@ -570,16 +782,16 @@ fn prop_at(g: &Game, p: IVec2) -> Option<Placed> {
             };
             (bone, loose)
         }
-        Decor::Rug | Decor::Cobweb { .. } | Decor::Banner | Decor::Shelf => return None,
+        Decor::Rug | Decor::Cobweb { .. } | Decor::Banner | Decor::Shelf | Decor::Embers => return None,
     };
     Some(Placed { prop, offset, flip })
 }
 
 /// How a prop at `p` is lit. Candlelight shows even beyond the torch,
 /// flickering a little.
-fn prop_tint(g: &Game, p: IVec2, prop: Prop, pal: &Palette) -> Color {
-    let tint = tile_tint(g, p, pal);
-    if prop != Prop::Candles {
+fn prop_tint(g: &Game, p: IVec2, prop: Prop, pal: &Palette, v: &View) -> Color {
+    let tint = tile_tint(g, p, pal, v);
+    if !matches!(prop, Prop::Candles | Prop::BrazierLit) {
         return tint;
     }
     let f = 0.85 + 0.15 * (g.time * 9.0 + (hash(p, 0x0DD5) % 31) as f32).sin();
@@ -612,30 +824,32 @@ fn draw_prop(g: &Game, tiles: &Tileset, p: IVec2, placed: &Placed, v: &View, pal
     let s = v.at(p.as_vec2() + placed.offset);
     let px = v.tpx / voxel::SIDE as f32;
     let lean = lean_at(s, v);
-    let tint = prop_tint(g, p, placed.prop, pal);
+    let tint = prop_tint(g, p, placed.prop, pal, v);
     tiles.props.draw(placed.prop, s, px, lean, tint, placed.flip);
+    // A brazier's fire is bigger than a candle's.
+    let size = if placed.prop == Prop::BrazierLit { 1.9 } else { 1.0 };
     for f in tiles.props.flames(placed.prop, px, lean, placed.flip) {
-        draw_flame(g, s + f, px, hash(p, f.x.to_bits()), g.map.is_visible(p));
+        draw_flame(g, s + f, px, hash(p, f.x.to_bits()), g.map.is_visible(p), size);
     }
 }
 
 /// A candle flame: a flickering teardrop, white at the heart, that the lens
 /// lets glow.
-fn draw_flame(g: &Game, base: Vec2, px: f32, h: u32, visible: bool) {
+fn draw_flame(g: &Game, base: Vec2, px: f32, h: u32, visible: bool, size: f32) {
     let flicker = 0.8 + 0.2 * (g.time * 11.0 + (h % 61) as f32).sin();
     let a = if visible { 1.0 } else { 0.6 };
-    let tall = (px * 2.6 * flicker).round();
-    let x = (base.x - px * 0.5).round();
-    let sway = ((g.time * 5.0 + (h % 17) as f32).sin() * px * 0.3).round();
-    draw_rectangle(x + sway, base.y - tall, px, tall, Color::new(1.0, 0.8, 0.35, a));
+    let (w, tall) = ((px * size).round().max(1.0), (px * 2.6 * size * flicker).round());
+    let x = (base.x - w * 0.5).round();
+    let sway = ((g.time * 5.0 + (h % 17) as f32).sin() * px * 0.3 * size).round();
+    draw_rectangle(x + sway, base.y - tall, w, tall, Color::new(1.0, 0.8, 0.35, a));
     draw_rectangle(
-        x - px * 0.5 + sway * 0.5,
-        base.y - px * 1.2,
-        px * 2.0,
-        px * 1.2,
+        x - w * 0.5 + sway * 0.5,
+        base.y - px * 1.2 * size,
+        w * 2.0,
+        px * 1.2 * size,
         Color::new(1.0, 0.62, 0.2, 0.55 * a),
     );
-    draw_rectangle(x + sway, base.y - px * 1.6, px, px, Color::new(1.0, 0.98, 0.86, a));
+    draw_rectangle(x + sway, base.y - px * 1.6 * size, w, px * size, Color::new(1.0, 0.98, 0.86, a));
 }
 
 /// A prop's shadow, cast away from the light like a figure's.
@@ -823,7 +1037,7 @@ fn draw_items(g: &Game, tiles: &Tileset, v: &View) {
                 ts::CLAPPER
             }
         };
-        tiles.draw(sprite, s.x, s.y, v.zoom, torch(light(g, it.pos.as_vec2())), false);
+        tiles.draw(sprite, s.x, s.y, v.zoom, v.torch(light(g, it.pos.as_vec2()), it.pos.as_vec2()), false);
     }
 }
 
@@ -1008,7 +1222,7 @@ fn draw_townsfolk(g: &Game, tiles: &Tileset, v: &View) {
         let sprite = pose(sprite, stride_frame(stride, draw, pos));
         let s = v.at(draw);
         draw_shadow(g, tiles, sprite, draw, flip, false, v);
-        tiles.draw(sprite, s.x, s.y, v.zoom, torch(light(g, draw).max(0.7)), flip);
+        tiles.draw(sprite, s.x, s.y, v.zoom, v.torch(light(g, draw).max(0.7), draw), flip);
     }
 }
 
@@ -1045,7 +1259,13 @@ fn draw_actors(g: &Game, tiles: &Tileset, v: &View) {
         // A winding-up monster draws back from its target and glows hotter until it strikes.
         let (windup, aim) = windup_of(a);
         let at = a.draw + a.bump - aim * 0.2 * windup;
-        let s = v.at(at);
+        let kneel = if i == 0 { g.kneel_progress() } else { None };
+        // Kneeling, the lamplighter sinks a little towards the brazier.
+        let sink = kneel.map_or(Vec2::ZERO, |t| {
+            let toward = g.kneeling_at().map_or(Vec2::ZERO, |b| (b.as_vec2() - a.draw).normalize_or_zero());
+            vec2(toward.x * 0.08, 0.14 + toward.y * 0.04) * (t * 8.0).min(1.0)
+        });
+        let s = v.at(at + sink);
         let frame = if a.kind == Kind::Gloamwing {
             // Always on the wing: base, wings up, base, wings down.
             let beat = (g.time * 14.0) as usize;
@@ -1062,7 +1282,7 @@ fn draw_actors(g: &Game, tiles: &Tileset, v: &View) {
         } else if i == 0 && g.dead {
             Color::new(0.45, 0.1, 0.1, 1.0)
         } else {
-            torch(light(g, a.draw).max(0.6))
+            v.torch(light(g, a.draw).max(0.6), a.draw)
         };
         if a.kind == Kind::Warden {
             // The Warden looms half again as large, standing on its own tile.
@@ -1076,6 +1296,9 @@ fn draw_actors(g: &Game, tiles: &Tileset, v: &View) {
             draw_lantern_glow(g, s, a.flip, v);
             if let Some(t) = g.drink_progress() {
                 draw_drinking(tiles, s, a.flip, t, tint, v);
+            }
+            if let (Some(t), Some(at)) = (kneel, g.kneeling_at()) {
+                draw_kneeling(g, s, at, t, v);
             }
         }
     }
@@ -1175,10 +1398,33 @@ fn draw_lantern_glow(g: &Game, s: Vec2, flip: bool, v: &View) {
     let x = if flip { 1.5 } else { 14.5 };
     let texel = v.tpx / 16.0;
     let (cx, cy) = (s.x + x * texel, s.y + 6.0 * texel);
-    let flicker = 1.0 + (g.time * 9.1).sin() * 0.08 + (g.time * 15.3).sin() * 0.05;
+    let flicker = 1.0 + ((g.time * 9.1).sin() * 0.08 + (g.time * 15.3).sin() * 0.05) * (1.0 + trouble(g) * 3.0);
+    let [r, gr, b] = cooled([1.0, 0.8, 0.4], trouble(g));
     for (radius, alpha) in [(6.0, 0.1), (3.5, 0.16)] {
-        draw_circle(cx, cy, radius * texel * flicker, Color::new(1.0, 0.8, 0.4, alpha));
+        draw_circle(cx, cy, radius * texel * flicker, Color::new(r, gr, b, alpha));
     }
+}
+
+/// The lamplighter lighting a brazier: the lamp held to its coals, which warm
+/// and swell with light as the kneel goes on, with a bar showing how long the
+/// lamplighter is tied up, and how little a blow would take to break it.
+fn draw_kneeling(g: &Game, s: Vec2, brazier: IVec2, t: f32, v: &View) {
+    let c = v.at(brazier.as_vec2()) + vec2(v.tpx * 0.5, v.tpx * 0.55);
+    let swell = 0.5 + t;
+    for (radius, alpha) in [(0.9, 0.06), (0.55, 0.1), (0.3, 0.16)] {
+        draw_circle(c.x, c.y, v.tpx * radius * swell, Color::new(1.0, 0.6, 0.2, alpha * (0.4 + t)));
+    }
+    // A few sparks lifting off the coals as they catch.
+    for k in 0..4 {
+        let rise = (g.time * 1.6 + k as f32 * 0.37).fract();
+        let x = c.x + ((g.time * 3.0 + k as f32 * 2.1).sin() * 0.25) * v.tpx;
+        draw_rectangle(x, c.y - rise * v.tpx * 0.7, v.zoom, v.zoom, Color::new(1.0, 0.8, 0.4, (1.0 - rise) * t));
+    }
+    let w = v.tpx * 0.75;
+    let h = v.zoom.max(2.0);
+    let (x, y) = (s.x + (v.tpx - w) * 0.5, s.y - h * 1.5);
+    draw_rectangle(x, y, w, h, Color::new(0.1, 0.04, 0.0, 0.8));
+    draw_rectangle(x, y, w * t, h, Color::new(1.0, 0.6, 0.2, 1.0));
 }
 
 /// The potion being drunk: raised to the hood, tipped back as it goes down,
@@ -1430,6 +1676,8 @@ fn draw_minimap(g: &Game) {
             | Tile::Hatch => Color::from_rgba(250, 210, 80, 255),
             Tile::Tree => Color::from_rgba(28, 52, 30, 255),
             Tile::Wood | Tile::Door | Tile::OpenDoor => Color::from_rgba(96, 70, 48, 255),
+            Tile::Brazier => Color::from_rgba(150, 96, 70, 255),
+            Tile::BrazierLit => Color::from_rgba(255, 150, 40, 255),
         };
         if !map.visible[i] {
             c = Color::new(c.r * 0.6, c.g * 0.6, c.b * 0.6, 1.0);
@@ -1569,5 +1817,70 @@ mod tests {
                 seen.push(theme);
             }
         }
+    }
+
+    /// A lit brazier throws amber light on the floor round it, stopping at walls,
+    /// and a cold one throws none.
+    #[test]
+    fn lit_braziers_cast_pools_that_stop_at_walls() {
+        let mut g = Game::new(7);
+        g.peek_at_brazier(false, false);
+        let b = g.map.braziers[0];
+        let cold = Glow::of(&g);
+        assert!(cold.at(b) == [0.0; 3] && cold.at(b + ivec2(1, 0)) == [0.0; 3], "cold braziers cast nothing");
+        for &q in &g.map.braziers.clone() {
+            g.map.set(q, Tile::BrazierLit);
+        }
+        let glow = Glow::of(&g);
+        let amber = |p: IVec2| {
+            let [r, gr, bl] = glow.at(p);
+            r > gr && gr > bl
+        };
+        let beside = [ivec2(1, 0), ivec2(-1, 0), ivec2(0, 1), ivec2(0, -1)]
+            .into_iter()
+            .map(|d| b + d)
+            .find(|&p| g.map.tile(p).walkable() && g.map.explored[g.map.idx(p)])
+            .expect("a floor tile beside it");
+        assert!(amber(beside), "warm light beside the brazier: {:?}", glow.at(beside));
+        // Unseen ground is left alone, and no light passes through rock.
+        for i in 0..g.map.tiles.len() {
+            let p = g.map.pos(i);
+            let near = (p - b).as_vec2().length() < 6.0;
+            if near && !g.map.clear_line(b, p) && glow.at(p) != [0.0; 3] {
+                assert!(
+                    g.map
+                        .braziers
+                        .iter()
+                        .any(|&o| o != b && (o - p).as_vec2().length() < 6.0 && g.map.clear_line(o, p)),
+                    "light reaches {p} through a wall"
+                );
+            }
+            if !g.map.explored[i] {
+                assert_eq!(glow.at(p), [0.0; 3], "light on unexplored ground at {p}");
+            }
+        }
+    }
+
+    /// The lamp gutters only once health is low, cooling towards blue as it
+    /// falls, and the colour it cools to stays within what a tint can do.
+    #[test]
+    fn the_lamp_cools_towards_blue_as_health_falls() {
+        let mut g = Game::new(7);
+        assert_eq!(trouble(&g), 0.0);
+        let max = g.actors[0].max_hp;
+        g.actors[0].hp = max / 2;
+        assert_eq!(trouble(&g), 0.0, "half health is still fine");
+        let mut prev = 0.0;
+        for hp in (1..max / 2).rev() {
+            g.actors[0].hp = hp;
+            let t = trouble(&g);
+            assert!(t >= prev && t <= 1.0, "trouble rises as health falls");
+            prev = t;
+        }
+        let warm = [1.0, 0.92, 0.8];
+        let cold = cooled(warm, prev);
+        assert!(cold[2] > warm[2] && cold[0] < warm[0], "cooler: {cold:?}");
+        assert!(cold.iter().all(|c| (0.0..=1.0).contains(c)));
+        assert_eq!(cooled(warm, 0.0), warm, "no change while healthy");
     }
 }
