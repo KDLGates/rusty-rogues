@@ -13,10 +13,19 @@ A small real-time roguelike prototype built on [macroquad](https://macroquad.rs)
   in the abbey's nave. Furniture is made of voxels and stops you walking through it. The ruined abbey's stair leads
   down. On every dungeon level a ladder climbs to the level above, and a rope beside it
   climbs straight back to town.
+- **Relight Hollowmere**: the town starts in ruin, and Brother Edric keeps a fund for mending it.
+  Give gold, a little at a time, to relight the lanterns along the north road, mend the well's winch,
+  rehang the abbey's banners and repair the bell tower's stair; each shows in the town as soon as
+  it is paid for. What is given is kept in the profile, so it outlives the run: dying costs the gold
+  you carry, never what Hollowmere has been given. Restorations unlock variety (new finds for
+  later runs and new things for the villagers to say), never power.
 - **Generated levels**: rooms-and-corridors crypts down to depth 5 (corridors join or cross
   rather than run side by side, and rooms are furnished by theme: grave slabs, shrines,
-  cobwebs, skull shelves), then cellular-automata caves below. Now and then a pack lies in
-  wait in a monster closet. Some crypt rooms are shut behind doors, which block the way and
+  cobwebs, skull shelves), then cellular-automata caves below. Rooms and cave lairs are dressed as
+  the haunts of the things that live there (nests and sacks for rats, ooze and urns for slimes,
+  chests and coin for goblins, headstones and bone heaps for the dead, stalagmites for bats,
+  boulders for crawlers), and their keepers turn up there more often than not, but not always.
+  Now and then a pack lies in wait in a monster closet, often with its own dressing. Some crypt rooms are shut behind doors, which block the way and
   the view until opened; about one monster in five is a patroller that walks the halls,
   opens doors and shuts them behind it, and grows wary of any door you leave standing open. Each band of depths has its own layout and palette, getting darker and less
   welcoming on the way down: the pillared Undercroft (1), Crypt (2-3), Ossuary (4-5), Caverns
@@ -30,7 +39,7 @@ A small real-time roguelike prototype built on [macroquad](https://macroquad.rs)
 - **Miniature look**: a tilt-shift lens keeps a band around you sharp and blurs towards the top
   and bottom of the screen, the ground tilts slightly away as if seen from an angle, bright
   light glows, and figures, trees and walls cast shadows, so the dungeon reads like a model on
-  a table. Candles, bones, grave slabs, rubble and mushrooms are small voxel models that stand
+  a table. Candles, bones, headstones, chests, nests, stalagmites and the like are small voxel models that stand
   up off the floor and show a side as you walk past, while the figures stay flat sprites.
   Turn the lens off in Esc → Options → Tilt-shift.
 - **The Warden**: a boss standing over the stair at depth 5, the last of the crypts. It casts its
@@ -109,10 +118,10 @@ of the per-user data directory), `--profile <file>` (likewise for the profile; s
 `--flat` (start with the tilt-shift lens off), `--export-tileset`, and for development,
 `--screenshot <file.png>` (render briefly, save a frame, exit), `--warden` (stand in the Warden's
 hall), `--fall <secs>` (lay the Warden to rest and hold the frame that many seconds into its fall;
-add `--take` to then pick up the clapper), `--closet` (stand in the mouth of the first monster closet below), `--page` (stand near the first torn page lying in a shrine), `--lake` (stand by the first lake with an eel; add `--shock` to wade in and hold the eel half way through a charge), `--at <x>,<y>` (stand
+add `--take` to then pick up the clapper), `--closet` (stand in the mouth of the first monster closet below), `--haunt <n>` (stand in the middle of the nth haunt on the level), `--page` (stand near the first torn page lying in a shrine), `--lake` (stand by the first lake with an eel; add `--shock` to wade in and hold the eel half way through a charge), `--at <x>,<y>` (stand
 on that tile), `--belfry` (climb the bell tower), `--menu <title|resume|class|daily|vows|history|feats|journal|main|records|pages|help|controls|options|dev>` (`title` as at launch, `resume` with the
 run suspended beneath it, `class` for the class screen, `daily` for its daily-descent version; `vows` shows once the
-profile has rung the bell), `--die` (end the run where it stands), `--talk <n>` and `--shop`.
+profile has rung the bell), `--die` (end the run where it stands), `--talk <n>`, `--shop` and `--fund` (Edric's window for giving to the restoration; `--restored <names|all>`, with `lanterns`, `winch`, `banners`, `stair`, shows the town restored that far, for screenshots).
 These scene flags, and `--screenshot`, start straight in a new run instead of at the title screen
 and leave any saved run alone.
 
