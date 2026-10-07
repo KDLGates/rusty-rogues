@@ -40,6 +40,7 @@ pub enum Sfx {
     PotionPickup,
     Clapper,
     Drink,
+    Flare,
     LevelUp,
     Stairs,
     Rope,
@@ -53,9 +54,12 @@ pub enum Sfx {
     Bell,
     DoorOpen,
     DoorClose,
+    WallCrack,
+    WallBreak,
+    Curio,
 }
 
-pub const ALL_SFX: [Sfx; 43] = [
+pub const ALL_SFX: [Sfx; 47] = [
     Sfx::Step,
     Sfx::Splash,
     Sfx::Swing,
@@ -86,6 +90,7 @@ pub const ALL_SFX: [Sfx; 43] = [
     Sfx::PotionPickup,
     Sfx::Clapper,
     Sfx::Drink,
+    Sfx::Flare,
     Sfx::LevelUp,
     Sfx::Stairs,
     Sfx::Rope,
@@ -99,6 +104,9 @@ pub const ALL_SFX: [Sfx; 43] = [
     Sfx::Bell,
     Sfx::DoorOpen,
     Sfx::DoorClose,
+    Sfx::WallCrack,
+    Sfx::WallBreak,
+    Sfx::Curio,
 ];
 
 impl Sfx {
@@ -135,6 +143,7 @@ impl Sfx {
             Sfx::PotionPickup => "potion_pickup",
             Sfx::Clapper => "clapper",
             Sfx::Drink => "drink",
+            Sfx::Flare => "flare",
             Sfx::LevelUp => "level_up",
             Sfx::Stairs => "stairs",
             Sfx::Rope => "rope",
@@ -148,6 +157,9 @@ impl Sfx {
             Sfx::Bell => "bell",
             Sfx::DoorOpen => "door_open",
             Sfx::DoorClose => "door_close",
+            Sfx::WallCrack => "wall_crack",
+            Sfx::WallBreak => "wall_break",
+            Sfx::Curio => "curio",
         }
     }
 
@@ -157,7 +169,9 @@ impl Sfx {
             Sfx::Step | Sfx::MenuMove => 0.3,
             Sfx::Splash | Sfx::Talk | Sfx::MenuBack | Sfx::DoorClose => 0.4,
             Sfx::Swing | Sfx::Coin | Sfx::PotionPickup | Sfx::Alert | Sfx::MenuConfirm | Sfx::Denied => 0.5,
-            Sfx::DoorOpen => 0.5,
+            Sfx::DoorOpen | Sfx::Curio => 0.5,
+            Sfx::WallCrack => 0.7,
+            Sfx::WallBreak => 0.8,
             Sfx::Hit | Sfx::Deflect | Sfx::Drink | Sfx::Stairs | Sfx::Rope | Sfx::Purchase => 0.6,
             Sfx::RatDeath | Sfx::SlimeDeath | Sfx::GoblinDeath | Sfx::GloamwingDeath | Sfx::CragbackDeath => 0.6,
             Sfx::SlagspitterDeath | Sfx::HollowMotherDeath | Sfx::EggBreak | Sfx::SacHatch => 0.6,
@@ -165,7 +179,7 @@ impl Sfx {
             Sfx::EelDeath => 0.6,
             // Bony clatter and sharp crits are spiky and level quieter, so they sit higher.
             Sfx::SkeletonDeath | Sfx::WardenDeath => 0.9,
-            Sfx::Clapper | Sfx::WardenChain | Sfx::WardenCleave => 0.7,
+            Sfx::Clapper | Sfx::WardenChain | Sfx::WardenCleave | Sfx::Flare => 0.7,
             Sfx::EelCharge => 0.6,
             Sfx::EelShock => 0.9,
             Sfx::Hurt | Sfx::LevelUp => 0.75,
@@ -185,6 +199,10 @@ impl Sfx {
             Sfx::HollowMotherDeath | Sfx::EggBreak | Sfx::SacHatch => Some(Sfx::SlimeDeath),
             Sfx::SlagLob => Some(Sfx::Swing),
             Sfx::SlagImpact => Some(Sfx::Splash),
+            Sfx::WallCrack => Some(Sfx::Hit),
+            Sfx::WallBreak => Some(Sfx::CragbackDeath),
+            Sfx::Curio => Some(Sfx::Coin),
+            Sfx::Flare => Some(Sfx::LevelUp),
             _ => None,
         }
     }

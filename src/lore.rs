@@ -24,7 +24,11 @@ pub const TUTORIAL: &[&str] = &[
      walk, and walk into a monster to attack it. Every swing needs a moment to recover, so \
      pick your fights, and use corridors to face one foe at a time. Monsters draw back and \
      glow before they strike: step off your tile and the blow misses, and a hit while they \
-     recover drives them back a step.",
+     recover drives them back a step. Press F to raise your lamp in a flare that throws \
+     everything next to you back a step, staggers it and breaks any blow it was winding up; it \
+     takes a long while to gutter back, so save it for a bad moment. A foe shoved into a wall \
+     takes 2 damage and reels longer, one shoved into another is staggered with it, and one \
+     shoved into water is slowed.",
     "Your descent begins in Hollowmere. Walk into townsfolk to talk to them; Mara the \
      provisioner sells potions and better weapons and armor for the gold you bring back, and \
      Bram at the tavern hears every rumour, and Brother Edric at the abbey takes gold to mend \
@@ -37,6 +41,10 @@ pub const TUTORIAL: &[&str] = &[
      or fight, so find an opening first. Shallow water slows anyone who wades through it. \
      Kills earn experience; every level-up restores your health and makes you stronger. \
      The crypts give way to caverns as you descend, and the monsters grow tougher on every floor.",
+    "Rare curios lie among the gold in some monster closets, and behind cracked stretches of crypt \
+     wall: strike one three times and it crumbles. A curio is never sold, and each bends one rule \
+     for whoever carries it. Carry up to three; with a full pouch, press 1, 2 or 3 to leave that \
+     one behind for the curio underfoot, or step away to leave it be.",
 ];
 
 /// Shown at the end of How to Play. ElevenLabs' free plan requires this attribution.
@@ -48,6 +56,8 @@ pub const CONTROLS: &[(&str, &str)] = &[
     ("Walk into a monster", "Attack"),
     ("Walk into a person", "Talk"),
     ("Q", "Drink a healing potion"),
+    ("1 / 2 / 3", "Full pouch: leave that curio for the one underfoot"),
+    ("F", "Lamp flare: drive back what's next to you (long wait)"),
     ("Space / Enter / E", "Use stairs, ladder or rope"),
     ("+ / -  or  mouse wheel", "Zoom"),
     ("M / Tab", "Toggle minimap"),
@@ -63,6 +73,7 @@ pub const PAD_CONTROLS: &[(&str, &str)] = &[
     ("Left stick / D-pad", "Move (diagonals too), attack, talk"),
     ("A", "Use stairs, ladder or rope; choose"),
     ("X", "Drink a healing potion"),
+    ("Y", "Lamp flare: drive back what's next to you (long wait)"),
     ("B", "Back, in menus and talk"),
     ("LB / RB", "Zoom out / in"),
     ("Back / Select", "Toggle minimap"),
@@ -74,10 +85,13 @@ const TIPS: &[[&str; 2]] = &[
     ["Shallow water slows", "everyone who wades in."],
     ["Fight in corridors so foes", "come at you one at a time."],
     ["Press Q to drink a potion", "and recover 40% of your health."],
+    ["Press F to raise a flare that", "drives back and staggers what's near."],
+    ["Shove a foe into a wall for", "extra damage, or into another foe."],
     ["Levelling up fully", "restores your health."],
     ["Break line of sight and", "pursuers soon lose your trail."],
     ["Patrols grow wary of any", "door you leave standing open."],
     ["The deeper you go,", "the tougher they get."],
+    ["Cracked walls give way", "to three hard blows."],
 ];
 
 /// The card shown when the lamplighter rings the great bell: a title, then lines.

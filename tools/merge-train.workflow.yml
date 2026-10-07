@@ -1,0 +1,50 @@
+# INSTALL: this file must live at .github/workflows/merge-train.yml to run. The Claude GitHub app is not
+# allowed to write under .github/workflows/, so a person moves it (docs/merge-train.md, "Install").
+name: Merge train
+
+# Lands open PRs on main one at a time, lowest number first (see docs/merge-train.md). The script
+# re-reads everything from GitHub on each run, so any trigger below can catch up on a missed one.
+on:
+  push:
+    branches: [main]
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+  # Runs the base branch's copy of this file, which never checks out a PR's code.
+  pull_request_target:
+    types: [opened, reopened, synchronize, ready_for_review, converted_to_draft, closed, labeled, unlabeled, auto_merge_enabled]
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "off, dry-run (plan only) or on. Default: the MERGE_TRAIN repository variable, else dry-run"
+        required: false
+        type: choice
+        options: ["", dry-run, "on", "off"]
+
+permissions:
+  contents: write # update-branch and merge
+  pull-requests: write
+  issues: write # labels, comments, the tracking issue
+  actions: write # dispatch CI on branches the train updates
+
+# One run at a time; a run waiting behind another is replaced by a newer one, which is fine
+# because every run decides from the current state.
+concurrency:
+  group: merge-train
+  cancel-in-progress: false
+
+jobs:
+  train:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - name: Self-test
+        run: python3 -m unittest discover -s tools -p 'test_merge_train.py'
+      - name: Run the train
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          MERGE_TRAIN: ${{ inputs.mode || vars.MERGE_TRAIN || 'dry-run' }}
+        run: python3 tools/merge_train.py

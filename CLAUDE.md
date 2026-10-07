@@ -14,13 +14,18 @@ A real-time roguelike in Rust on macroquad. See README.md for features, controls
   cargo clippy --all-targets -- -D warnings
   cargo test
   ```
+- PRs land in ascending number order: a session merges its own PR only after every lower-numbered
+  open, non-draft PR has merged or closed, after merging `main` in and passing the local checks above.
+  GitHub Actions is unavailable (billing), so CI is not required and local checks are the evidence;
+  nothing waits on or relays other PRs. See `.claude/skills/steward/SKILL.md`.
+  `docs/merge-train.md` describes an Actions workflow that automates this, for when Actions is back.
 
 ## Code
 
 - Keep game logic headless so it can be tested. `Game::update` takes an `Input` struct rather
   than reading the keyboard, and nothing in `game.rs`, `map.rs`, `fov.rs` or `townsfolk.rs`
   may call macroquad input, window or drawing functions. Rendering and UI live in `render.rs`,
-  `post.rs`, `menu.rs` and `talk.rs`.
+  `ambient.rs`, `post.rs`, `menu.rs` and `talk.rs`.
 - Content is data. Creatures, themes, props, room dressings, the quest and the town are definitions in
   `src/content/` (read its module docs), reached through handles (`Kind`, `Theme`, `Decor`, `Haunt`, `Milestone`).
   Add content by adding a definition and run `cargo test content`; don't match on a particular creature,
@@ -46,7 +51,11 @@ A real-time roguelike in Rust on macroquad. See README.md for features, controls
 Run the game to render a frame and save it, then view the PNG:
 
 ```
+<<<<<<< HEAD
 cargo run -- --seed 7 [--depth N | --warden | --fall SECS [--take] | --closet | --haunt N | --page | --slag SECS | --brood SECS | --belfry | --gear W,A | --drink | --at X,Y | --menu PAGE | --die | --talk N | --shop] [--profile FILE] [--restored all|lanterns,winch,banners,stair | --fund] --screenshot out.png
+=======
+cargo run -- --seed 7 [--depth N | --warden | --fall SECS [--take] | --closet | --flare | --haunt N | --page | --secret [HITS] | --curios | --belfry | --gear W,A | --drink | --at X,Y | --time SECS | --outline | --menu PAGE | --die | --talk N | --shop] [--profile FILE] [--restored all|lanterns,winch,banners,stair | --fund] --screenshot out.png
+>>>>>>> origin/main
 ```
 
 `PAGE` is one of title, resume, class, daily, vows, history, journal, feats, main, records, pages, help, controls, options or dev (`title` is the launch screen
@@ -59,6 +68,13 @@ the save.
 A class is an entry in `class::ALL` (`src/class.rs`): plain data holding its overview, kit, traits and
 starting template. `Game::with_class` applies the template and the class screen in `menu.rs` reads the
 same fields, so a new class needs no code beyond its entry (and art if it has its own sprite).
+
+## Curios
+
+A curio is an entry in `curio::ALL` (`src/curio.rs`) keyed by a `CurioId`; its rule is applied where
+game logic asks `Game::has_curio`. Anything that hands curios out (closets, cracked-wall caches,
+bounties) draws from `Game::roll_curio` with its own `Rng`, so none turns up twice in a run. A curio
+whose rule needs a mechanic that hasn't landed is `live: false` and stays out of the pool.
 
 ## Saves
 

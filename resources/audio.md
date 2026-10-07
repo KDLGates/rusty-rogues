@@ -88,6 +88,8 @@ Every prompt below already ends with the right exclusions, so paste it as is.
 | File | Duration | Notes | Prompt |
 | --- | --- | --- | --- |
 | `swing` | 0.5 s | 2 takes | A quick whoosh of a short sword swung through the air, close, with no impact. No music. |
+| `wall_crack` | 0.5 s | 2 takes | A heavy blow against an old stone wall that holds: one dull crack of stone and a dry sift of falling grit. No voice, no music. |
+| `wall_break` | 1.5 s |  | A section of old crypt wall giving way: a deep crack, blocks tumbling and a long slide of rubble, then dust and small stones settling. No voice, no music. |
 | `hit` | 0.5 s | 3 takes | A blunt, meaty blade strike landing on a creature: a short thud with a slight crunch. No voice, no music. |
 | `crit` | 1 s |  | A heavy, sharp blade strike with a hard metallic ring on impact, punchy and satisfying. No voice, no music. |
 | `hurt` | 1 s | 2 takes | A short pained grunt from an adventurer taking a blow, breathy and gender-neutral. No words, no music. |
@@ -108,6 +110,7 @@ Every prompt below already ends with the right exclusions, so paste it as is.
 | `slag_impact` | 1 s |  | A lump of molten slag splashing down on cold stone: a heavy wet splat with a sharp hiss and spit of sparks, then crackling as it cools. No voice, no music. |
 | `egg_break` | 0.5 s |  | A leathery egg-sac split open by a blow: a short, wet, tearing pop with a little slop of fluid. No voice, no music. |
 | `sac_hatch` | 1 s |  | Many tiny creatures bursting out of a leathery egg-sac at once: a wet tearing split, then a flurry of high, thin chittering and skittering. No words, no music. |
+| `flare` | 1 s |  | A lantern raised and flared up in a stone crypt: a sudden bright whoosh of flame bursting outward with a sharp crackling hiss, then a quick fading shimmer. No bells, no chimes, no voice, no music. |
 | `death_eel` | 1 s |  | A large eel dying in shallow cave water: a thrashing slap and splash, a wet rasping gurgle, then water lapping still. No voice, no music. |
 | `eel_charge` | 1 s |  | Electricity building under dark water in a stone cave: a low, rising electrical hum with a crackle of tiny sparks and a faint bubbling, growing tense. No voice, no ringing, no bells, no music. |
 | `eel_shock` | 1 s |  | A sudden violent electric discharge through water in a cave: one sharp, loud crackling zap with a hissing, spluttering splash, then silence. No voice, no ringing, no bells, no music. |
@@ -120,6 +123,7 @@ Every prompt below already ends with the right exclusions, so paste it as is.
 | `coin` | 0.5 s | 2 takes | A few old coins clinking together as they are scooped into a leather purse. No music. |
 | `potion_pickup` | 0.5 s |  | A small glass vial clinking softly against another as it's tucked into a pouch. No music. |
 | `clapper` | 1 s |  | A heavy iron object lifted from a stone floor with effort: a dull, low scrape and clank, no resonance. No ringing, no bells, no chimes, no music. |
+| `curio` | 0.5 s |  | A small trinket of bone and old iron lifted off a stone floor and dropped into a pouch: a soft dry rattle and a tiny muffled clink. No ringing, no bells, no chimes, no music. |
 | `drink` | 1.5 s |  | Pulling the cork from a small glass bottle, one quick gulp, then a soft relieved exhale. Gender-neutral, no words, no music. |
 | `level_up` | 1.5 s |  | A warm, rising shimmer like a lantern flame flaring brighter, uplifting and soft. No bells, no chimes, no melody. |
 
@@ -150,9 +154,8 @@ Every prompt below already ends with the right exclusions, so paste it as is.
 | `bell` | 6 s |  | One single toll of a huge, very old bronze abbey bell, heard from just below the tower: a deep, slightly dull strike that swells and hangs in the cold evening air, then fades slowly with a long, warm hum. One strike only, no melody, no voices, no music. |
 A sound with no files yet plays a stand-in from `Sfx::stand_in` in `src/sounds.rs`
 (currently `death_skeleton` for `death_warden`, `coin` for `clapper`, `swing` for
-`warden_chain`, `warden_cleave` and `slag_lob`, `death_cragback` for `death_slagspitter`, `splash` for
-`slag_impact`, and `death_slime` for `death_hollow_mother`, `egg_break` and `sac_hatch`); remove the stand-in
-once the real files are in.
+`warden_chain`, `warden_cleave` and `slag_lob`, `level_up` for `flare`, `denied` for `door_open` and `door_close`, `hit` for `wall_crack`,
+`death_cragback` for `wall_break`, `coin` for `curio`, `death_cragback` for `death_slagspitter`, `splash` for `slag_impact`, and `death_slime` for `death_hollow_mother`, `egg_break` and `sac_hatch`); remove the stand-in once the real files are in.
 
 The game trims trailing silence, so short sounds like `ui_move` can be generated at
 0.5 seconds and still play as a quick click.
