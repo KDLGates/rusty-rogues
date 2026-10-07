@@ -12,18 +12,15 @@ use crate::lore::{self, BESTIARY, BeastEntry, TORN_PAGES, TornPage};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
-/// The creatures in the bestiary, in `lore::BESTIARY`'s order.
-const KINDS: [Kind; 7] =
-    [Kind::Rat, Kind::Slime, Kind::Goblin, Kind::Skeleton, Kind::Gloamwing, Kind::Cragback, Kind::Warden];
-
-/// How a creature is named in the records and in the file: its lowercase name.
+/// How a creature is named in the records and in the file: its id.
 pub fn kind_id(kind: Kind) -> String {
-    kind.stats().name.to_lowercase()
+    kind.id().to_string()
 }
 
-/// The bestiary's creatures with their entries, in order.
+/// The bestiary's creatures with their entries, in `lore::BESTIARY`'s order: an
+/// entry belongs to the creature whose id it carries.
 pub fn beasts() -> Vec<(Kind, &'static BeastEntry)> {
-    BESTIARY.iter().filter_map(|e| KINDS.iter().find(|&&k| kind_id(k) == e.id).map(|&k| (k, e))).collect()
+    BESTIARY.iter().filter_map(|e| Kind::from_id(e.id).map(|k| (k, e))).collect()
 }
 
 /// What a kill opened in the bestiary.
@@ -110,8 +107,8 @@ pub fn numbers(kind: Kind) -> Vec<(&'static str, String)> {
         ("Draws back", format!("{:.2} seconds", s.windup)),
         ("Worth", format!("{} experience", s.xp)),
     ];
-    if s.min_depth < i32::MAX {
-        rows.push(("First found", format!("depth {}", s.min_depth)));
+    if let Some(first) = s.native_depth() {
+        rows.push(("First found", format!("depth {first}")));
     }
     if kind.shell() > 0 {
         rows.push(("Shell", format!("turns {} damage", kind.shell())));
@@ -149,7 +146,8 @@ mod tests {
 
     #[test]
     fn every_creature_has_an_entry_and_every_entry_a_creature() {
-        let all = [Kind::Rat, Kind::Slime, Kind::Goblin, Kind::Skeleton, Kind::Gloamwing, Kind::Cragback, Kind::Warden];
+        // (The eel, which lives in lakes, has no entry yet.)
+        let all = Kind::all().filter(|k| k.stats().spawn.is_some() || k.stats().boss.is_some());
         assert_eq!(beasts().len(), BESTIARY.len(), "each entry names a creature");
         for kind in all {
             let id = kind_id(kind);

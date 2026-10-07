@@ -21,6 +21,11 @@ A real-time roguelike in Rust on macroquad. See README.md for features, controls
   than reading the keyboard, and nothing in `game.rs`, `map.rs`, `fov.rs` or `townsfolk.rs`
   may call macroquad input, window or drawing functions. Rendering and UI live in `render.rs`,
   `ambient.rs`, `post.rs`, `menu.rs` and `talk.rs`.
+- Content is data. Creatures, themes, props, room dressings, the quest and the town are definitions in
+  `src/content/` (read its module docs), reached through handles (`Kind`, `Theme`, `Decor`, `Haunt`, `Milestone`).
+  Add content by adding a definition and run `cargo test content`; don't match on a particular creature,
+  theme or prop in `game.rs`, `map.rs` or `render.rs`: give the definition a field for what differs instead.
+  A saved game should store ids (`Kind::id`, `Theme::id`, ...), never handle numbers.
 - Add a test for each new mechanic. `src/game.rs` has helpers: `duel()` sets up a fight, and
   the soak test plays random input across many seeds.
 - Audio: game logic requests sounds by pushing to `Game::sounds` (`sound()` / `sound_at()`);
@@ -31,6 +36,9 @@ A real-time roguelike in Rust on macroquad. See README.md for features, controls
   ElevenLabs API (key in `ELEVENLABS_API_KEY`; never write the key to a file).
 - Adding a tileset cell means appending a constant and bumping `COUNT` in `tileset.rs`. Caches
   and custom sheets of the old size are then ignored and regenerated automatically.
+- Gear shows on the lamplighter: `tileset::geared` picks a pre-composed cell for each weapon and armour
+  tier (`WEAPON_ART` and `ARMOR_ART` are drawn over the sprite and its walk frames when the sheet is built).
+  A new shop tier needs a row in both, and a test fails until it has them.
 - Formatting follows `rustfmt.toml` (120 columns). Hand-laid tables use `#[rustfmt::skip]`.
 
 ## Seeing changes
@@ -38,7 +46,7 @@ A real-time roguelike in Rust on macroquad. See README.md for features, controls
 Run the game to render a frame and save it, then view the PNG:
 
 ```
-cargo run -- --seed 7 [--depth N | --warden | --fall SECS [--take] | --closet | --page | --belfry | --at X,Y | --time SECS | --outline | --menu PAGE | --die | --talk N | --shop] [--profile FILE] --screenshot out.png
+cargo run -- --seed 7 [--depth N | --warden | --fall SECS [--take] | --closet | --haunt N | --page | --belfry | --gear W,A | --drink | --at X,Y | --time SECS | --outline | --menu PAGE | --die | --talk N | --shop] [--profile FILE] [--restored all|lanterns,winch,banners,stair | --fund] --screenshot out.png
 ```
 
 `PAGE` is one of title, resume, class, daily, vows, history, journal, feats, main, records, pages, help, controls, options or dev (`title` is the launch screen
@@ -70,13 +78,19 @@ Carry-over is records and variety (unlocks), never power. The main loop owns the
 `&Profile` to the menus; game logic stays headless and builds records (`Game::run_record`) for the
 loop to store. A screenshot reads a profile (`--profile FILE`) but never writes one.
 
+Hollowmere's restorations (`src/restore.rs`) are the example of a section: `Profile::fund` holds gold
+given per restoration, `Game::fund` mirrors it (not saved with the run) and sets `fund_changed` for
+the loop to write. A system that unlocks something for later runs gates it on `Game::restored(r)`.
+A new piece is a row in `restore::ALL` (and its `Restoration` variant, art and `remarks` lines).
+
 ## Content
 
 - `resources/lore.md` is the canon: read it before writing dialogue, monsters, items or
   levels, and update it in the same PR when the canon changes. Don't resolve its "Open" threads
   without the user's direction.
-- Player-facing text lives in `src/lore.rs` (help text, controls, level signs) and
-  `src/townsfolk.rs` (dialogue topics and shop stock).
+- Player-facing text lives in `src/lore.rs` (help text, controls, level signs, the Warden quest's
+  log lines and banners) and `src/townsfolk.rs` (dialogue topics and shop stock); definitions in
+  `src/content/` point at them.
 - Licensing (see LICENSE): code is MIT; creative content (setting, story, characters, names,
   in-game text, pixel art, `resources/`) is CC BY-NC-ND 4.0, even inside source files. Write
   original content only; never copy third-party text, art or code into the project. The one

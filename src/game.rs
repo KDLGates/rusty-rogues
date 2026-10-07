@@ -3,14 +3,18 @@
 //! Movement is grid-based but not turn-based: every actor has a cooldown that
 //! ticks down in real time, and acts (moves or attacks) whenever it reaches zero.
 
+use crate::bounty::{self, Bounty, Stage, Task};
 use crate::class::{self, Class};
+use crate::content::props::Decor;
+use crate::content::quest::QUEST;
 use crate::fov;
 use crate::gamepad::{self, Button};
 use crate::lore;
-use crate::map::{self, DIRS8, Map, Theme, Tile};
+use crate::map::{self, DIRS8, Map, Tile};
 use crate::notebook::{self, Event, Feat, Hint};
 use crate::profile::{self, RunRecord};
 use crate::records::{self, Records, Unlocked};
+use crate::restore::{self, Fund, Restoration};
 use crate::rng::Rng;
 use crate::sounds::{Ambience, Sfx};
 use crate::tileset as ts;
@@ -20,7 +24,8 @@ use macroquad::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, VecDeque};
 
-pub const FOV_RADIUS: i32 = 9;
+use crate::content::monsters::ShockSpec;
+pub use crate::content::monsters::{FOV_RADIUS, Kind};
 /// Sight radius in town, which is lit by lanterns and windows.
 const TOWN_LIGHT: i32 = 18;
 pub const TEXT_LIFE: f32 = 0.9;
@@ -52,6 +57,12 @@ const WHIFF_RECOVERY: f32 = 0.4;
 /// One in this many of a level's monsters spawn within `GUARD_RANGE` steps of the stairs down.
 const GUARD_SHARE: i32 = 4;
 const GUARD_RANGE: i32 = 8;
+/// Chance a monster placed in a creature's haunt is of that kind, when it can
+/// be met at this depth; otherwise it is picked as anywhere else, so it may be
+/// that kind anyway.
+const HAUNT_PULL: f32 = 0.5;
+/// Chance a closet's pack has dressed it as their haunt.
+const CLOSET_DRESSED: f32 = 0.75;
 /// Share of potion spawns kept, on the floor and in monster drops (the shop is unaffected).
 const POTION_RATE: f32 = 0.35;
 /// Chance a slain monster drops a potion, before `POTION_RATE`.
@@ -72,54 +83,14 @@ const PATROL_PACE: f32 = 1.5;
 /// Seconds a patroller stands at each stop on its round.
 const PATROL_PAUSE: (f32, f32) = (1.0, 3.0);
 /// Extra seconds a patroller spends hunting after finding a door left open, on
-/// top of the usual few before an alert monster gives up the trail.
+/// top of its own trail memory (`Stats::memory`) before an alert monster gives up the trail.
 const DOOR_SUSPICION: f32 = 8.0;
+/// Healing potions the lamplighter can carry at once. Read through `Game::potion_cap`, so a boon or
+/// curio can raise it later.
+pub const POTION_CAP: i32 = 5;
 /// Mixed with the depth to seed a daily descent's levels.
 const LEVEL_SEED: u64 = 0x9E37_79B9_7F4A_7C15;
-/// The last crypt level, where the Warden stands over the stair down to the caverns.
-pub const WARDEN_DEPTH: i32 = map::LAST_CRYPT;
-/// The Warden's chain: seconds it swings the chain overhead before casting it,
-/// how many tiles it reaches, and how long until it can cast again.
-pub const CHAIN_WINDUP: f32 = 0.4;
-const CHAIN_REACH: i32 = 5;
-const CHAIN_COOLDOWN: f32 = 3.5;
-/// The chain hits for this fraction (1 / n) of a normal blow.
-const CHAIN_SHARE: i32 = 3;
-/// Seconds the player reels after being dragged in by the chain.
-const CHAIN_STAGGER: f32 = 0.3;
-/// The Warden's cleave: up close it heaves the chain back, then sweeps it through the
-/// tile it aims at and the two beside it. Seconds of wind-up, and the wait before
-/// it can cleave again.
-pub const CLEAVE_WINDUP: f32 = 0.4;
-const CLEAVE_COOLDOWN: f32 = 4.0;
-/// A cleave hits half again as hard as a normal blow (3 / 2), and throws the player back a pace.
-const CLEAVE_DAMAGE: (i32, i32) = (3, 2);
-
-/// The eel's shock: it charges for this long, the whole telegraphed area lit, then
-/// discharges through the water. A wader from the middle of a small lake can get out
-/// in the time (a step in water takes 0.23 s).
-pub const SHOCK_WINDUP: f32 = 1.0;
-/// Seconds between one shock and the next charge.
-const SHOCK_COOLDOWN: f32 = 5.0;
-/// How far from the eel a shock reaches through a big lake, in tiles.
-const SHOCK_RADIUS: i32 = 4;
-/// A lake of this many tiles or fewer is shocked from end to end.
-const SMALL_LAKE: usize = 30;
-/// A shock hits half again as hard as a bite (3 / 2), and stuns for a moment.
-const SHOCK_DAMAGE: (i32, i32) = (3, 2);
-const SHOCK_STAGGER: f32 = 0.35;
-/// A submerged eel breaks the surface when the player comes this close.
-const EEL_SURFACE_RANGE: i32 = 2;
-/// Lakes smaller than this are too shallow to hold an eel.
-const EEL_MIN_LAKE: usize = 12;
-/// A very big lake holds another eel for every this many tiles, up to three in all.
-const EEL_LAKE_TILES: usize = 90;
-/// Caves down to this depth are "the caverns", where nearly every lake has an eel.
-const EEL_CAVERNS_END: i32 = 8;
-/// The chance a lake holds an eel in the caverns, and (uncommonly) beyond them.
-const EEL_CHANCE_CAVERNS: f32 = 0.85;
-const EEL_CHANCE_DEEP: f32 = 0.2;
-/// The Warden's fall, in seconds from the killing blow: it reels until
+/// The boss's fall, in seconds from the killing blow: it reels until
 /// `FALL_TOPPLE`, topples until it hits the floor at `FALL_DROP` (when the
 /// clapper falls from its robes), and is gone at `FALL_END`.
 pub const FALL_TOPPLE: f32 = 0.7;
@@ -127,8 +98,8 @@ pub const FALL_DROP: f32 = 1.4;
 pub const FALL_END: f32 = 3.2;
 /// Motes of dust thrown up where the Warden hits the floor.
 const FALL_DUST: usize = 20;
-/// Sparks in the ring that bursts from the player on taking up the clapper.
-const CLAPPER_SPARKS: usize = 24;
+/// Sparks in the ring that bursts from the player on taking up the relic.
+const RELIC_SPARKS: usize = 24;
 
 /// Screen pixels per tile at the default zoom; sign layout is designed for that view.
 const VIEW_TPX: f32 = ts::TILE * ts::DEFAULT_ZOOM;
@@ -164,128 +135,6 @@ const SIGN_KEEP_OUT: [Rect; 4] = [
     view_rect(0.0, 656.0, 448.0, 144.0), // Message log, bottom left.
     view_rect(688.0, 768.0, 592.0, 32.0), // Controls hint, bottom right.
 ];
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
-pub enum Kind {
-    Player,
-    Rat,
-    Slime,
-    Goblin,
-    Skeleton,
-    Gloamwing,
-    Cragback,
-    /// Lives in cavern lakes and never leaves the water. Never spawned at random:
-    /// see `Game::populate`.
-    Eel,
-    /// The boss of the deep crypt. Never spawned at random: see `Game::populate`.
-    Warden,
-}
-
-const MONSTERS: [Kind; 6] = [Kind::Rat, Kind::Slime, Kind::Goblin, Kind::Skeleton, Kind::Gloamwing, Kind::Cragback];
-
-pub struct Stats {
-    pub name: &'static str,
-    pub sprite: usize,
-    pub hp: i32,
-    pub atk: (i32, i32),
-    /// Seconds per tile moved.
-    pub move_delay: f32,
-    /// Seconds of recovery after an attack.
-    pub attack_delay: f32,
-    /// Seconds a monster winds up before it strikes, telegraphing the blow. The
-    /// wind-up overlaps the end of its recovery, so it doesn't slow its attacks.
-    pub windup: f32,
-    pub sight: i32,
-    pub xp: i32,
-    pub min_depth: i32,
-    pub weight: i32,
-}
-
-impl Kind {
-    pub fn stats(self) -> Stats {
-        #[rustfmt::skip]
-        let s = match self {
-            Kind::Player => Stats { name: "you", sprite: ts::PLAYER, hp: 30, atk: (2, 5), move_delay: 0.13, attack_delay: 0.32, windup: 0.0, sight: FOV_RADIUS, xp: 0, min_depth: i32::MAX, weight: 0 },
-            Kind::Rat => Stats { name: "rat", sprite: ts::RAT, hp: 4, atk: (1, 2), move_delay: 0.2, attack_delay: 0.6, windup: 0.22, sight: 7, xp: 1, min_depth: 1, weight: 4 },
-            Kind::Slime => Stats { name: "slime", sprite: ts::SLIME, hp: 10, atk: (2, 3), move_delay: 0.55, attack_delay: 1.0, windup: 0.45, sight: 5, xp: 2, min_depth: 1, weight: 3 },
-            Kind::Goblin => Stats { name: "goblin", sprite: ts::GOBLIN, hp: 9, atk: (2, 4), move_delay: 0.3, attack_delay: 0.75, windup: 0.3, sight: 8, xp: 3, min_depth: 2, weight: 3 },
-            Kind::Skeleton => Stats { name: "skeleton", sprite: ts::SKELETON, hp: 15, atk: (3, 6), move_delay: 0.36, attack_delay: 0.9, windup: 0.38, sight: 9, xp: 5, min_depth: 3, weight: 3 },
-            Kind::Gloamwing => Stats { name: "gloamwing", sprite: ts::GLOAMWING, hp: 12, atk: (3, 6), move_delay: 0.15, attack_delay: 0.8, windup: 0.2, sight: 10, xp: 6, min_depth: 6, weight: 3 },
-            Kind::Cragback => Stats { name: "cragback", sprite: ts::CRAGBACK, hp: 28, atk: (5, 9), move_delay: 0.5, attack_delay: 1.2, windup: 0.5, sight: 6, xp: 10, min_depth: 8, weight: 2 },
-            Kind::Eel => Stats { name: "eel", sprite: ts::EEL, hp: 18, atk: (3, 6), move_delay: 0.2, attack_delay: 0.9, windup: 0.3, sight: 9, xp: 8, min_depth: 6, weight: 0 },
-            Kind::Warden => Stats { name: "Warden", sprite: ts::WARDEN, hp: 160, atk: (7, 13), move_delay: 0.42, attack_delay: 1.0, windup: 0.55, sight: 10, xp: 40, min_depth: i32::MAX, weight: 0 },
-        };
-        s
-    }
-
-    /// How a death at its hands is told: "a rat", "an eel", "the Warden".
-    pub fn named(self) -> String {
-        let name = self.stats().name;
-        match name.chars().next() {
-            _ if self == Kind::Warden => format!("the {name}"),
-            Some('a' | 'e' | 'i' | 'o' | 'u') => format!("an {name}"),
-            _ => format!("a {name}"),
-        }
-    }
-
-    /// Damage its hide or shell turns from every blow it takes (a hit always does at least 1).
-    pub fn shell(self) -> i32 {
-        if self == Kind::Cragback { 2 } else { 0 }
-    }
-
-    /// Too massive to be knocked back.
-    fn holds_ground(self) -> bool {
-        self == Kind::Warden
-    }
-
-    /// Casts a chain at a distant foe to drag them in (see `Game::cast_chain`).
-    fn casts_chain(self) -> bool {
-        self == Kind::Warden
-    }
-
-    /// Every few seconds, up close, sweeps a wide arc (see `Game::heave`).
-    fn cleaves(self) -> bool {
-        self == Kind::Warden
-    }
-
-    /// Never leaves the water, and swims without wading's slowdown.
-    fn swims(self) -> bool {
-        self == Kind::Eel
-    }
-
-    /// Charges the water it swims in and shocks everything wading there.
-    fn shocks(self) -> bool {
-        self == Kind::Eel
-    }
-
-    /// Darts back out of reach after each bite, so it has to be caught as it comes in.
-    fn flits(self) -> bool {
-        self == Kind::Gloamwing
-    }
-
-    fn death_sound(self) -> Sfx {
-        match self {
-            Kind::Slime => Sfx::SlimeDeath,
-            Kind::Goblin => Sfx::GoblinDeath,
-            Kind::Skeleton => Sfx::SkeletonDeath,
-            Kind::Gloamwing => Sfx::GloamwingDeath,
-            Kind::Cragback => Sfx::CragbackDeath,
-            Kind::Eel => Sfx::EelDeath,
-            Kind::Warden => Sfx::WardenDeath,
-            Kind::Rat | Kind::Player => Sfx::RatDeath,
-        }
-    }
-
-    fn blood(self) -> Color {
-        match self {
-            Kind::Slime => Color::from_rgba(100, 200, 90, 255),
-            Kind::Skeleton | Kind::Warden => Color::from_rgba(230, 230, 220, 255),
-            Kind::Cragback => Color::from_rgba(120, 112, 96, 255),
-            Kind::Eel => Color::from_rgba(90, 170, 190, 255),
-            _ => Color::from_rgba(190, 30, 40, 255),
-        }
-    }
-}
 
 #[derive(Serialize, Deserialize)]
 pub struct Actor {
@@ -356,7 +205,8 @@ pub struct Actor {
 impl Actor {
     fn new(kind: Kind, pos: IVec2, depth: i32) -> Self {
         let s = kind.stats();
-        let bonus = if kind == Kind::Player { 0 } else { (depth - s.min_depth).max(0) };
+        // Creatures that spawn at random toughen for every level below where they first turn up.
+        let bonus = s.native_depth().map_or(0, |first| (depth - first).max(0));
         let hp = s.hp + bonus * 3;
         Self {
             kind,
@@ -371,7 +221,7 @@ impl Actor {
             alert: false,
             lurking: false,
             closet: None,
-            submerged: kind == Kind::Eel,
+            submerged: s.traits.swims.is_some(),
             patrol: false,
             route: Vec::new(),
             lost: 0.0,
@@ -383,13 +233,13 @@ impl Actor {
             exposed: 0.0,
             chain: 0.0,
             chain_path: Vec::new(),
-            chain_ready: 1.5,
+            chain_ready: s.traits.chain.map_or(0.0, |c| c.first),
             cleave: 0.0,
             cleave_arc: Vec::new(),
-            cleave_ready: 1.5,
+            cleave_ready: s.traits.cleave.map_or(0.0, |c| c.first),
             shock: 0.0,
             shock_area: Vec::new(),
-            shock_ready: 1.0,
+            shock_ready: s.traits.shock.map_or(0.0, |c| c.first),
             step_speed: 1.0 / s.move_delay,
             stride: 0.0,
         }
@@ -400,8 +250,8 @@ impl Actor {
 pub enum ItemKind {
     Potion,
     Gold(i32),
-    /// The clapper of the abbey's great bell, dropped by the Warden.
-    Clapper,
+    /// What the quest's boss drops, carried home (see `content::quest::Relic`).
+    Relic,
     /// A torn page of the wardens' records, lying in a shrine. Which page it is
     /// is settled on picking it up (see `Records::next_page`).
     Page,
@@ -416,12 +266,13 @@ pub struct Item {
 /// The Warden's last moments, played out where it fell (drawn by `render.rs`).
 #[derive(Serialize, Deserialize)]
 pub struct Fall {
+    pub kind: Kind,
     pub pos: IVec2,
     pub draw: Vec2,
     pub flip: bool,
     /// Seconds since the killing blow.
     pub age: f32,
-    /// Whether the clapper and the gold have fallen from its robes yet.
+    /// Whether the relic and the gold have fallen from its robes yet.
     dropped: bool,
 }
 
@@ -543,9 +394,17 @@ pub struct Talk {
     /// `None` while showing the greeting, else the follow-up node.
     pub node: Option<usize>,
     pub shopping: bool,
+    /// Giving to Hollowmere's restoration instead of talking.
+    pub funding: bool,
+    /// What they are saying about a restoration, in place of the topic.
+    pub remark: Option<Restoration>,
+    /// How many restorations are done, which decides whether they have anything to say.
+    pub restored: usize,
     pub selected: usize,
-    /// Outcome of the last purchase attempt: (message, succeeded).
+    /// Outcome of the last purchase or gift: (message, succeeded).
     pub notice: Option<(String, bool)>,
+    /// While Hask talks about his bounty, what he says in place of the topic's nodes.
+    pub bounty: Option<bounty::Talk>,
 }
 
 impl Talk {
@@ -554,7 +413,13 @@ impl Talk {
     }
 
     pub fn text(&self, deepest: i32) -> String {
+        if let Some(r) = self.remark {
+            return townsfolk::fill(self.person().remarks[r as usize], deepest);
+        }
         let topic = &self.person().topics[self.topic];
+        if let Some(b) = &self.bounty {
+            return b.text.clone();
+        }
         let raw = match self.node {
             None => topic.greetings[self.greeting],
             Some(n) => topic.nodes[n].text,
@@ -562,12 +427,48 @@ impl Talk {
         townsfolk::fill(raw, deepest)
     }
 
-    pub fn choices(&self) -> &'static [Choice] {
+    /// The replies on offer. Whoever keeps the fund can always be given to, and once
+    /// anything is restored everyone can be asked about it; both come just before the
+    /// farewell.
+    pub fn choices(&self) -> Vec<&'static Choice> {
+        if let Some(b) = &self.bounty {
+            return b.choices.iter().collect();
+        }
+        if self.remark.is_some() {
+            let more = (self.restored > 1).then_some(&townsfolk::MORE_REMARKS);
+            return more.into_iter().chain([&townsfolk::BYE]).collect();
+        }
         let topic = &self.person().topics[self.topic];
-        match self.node {
+        let mut choices: Vec<&'static Choice> = match self.node {
             None => topic.choices,
             Some(n) => topic.nodes[n].choices,
         }
+        .iter()
+        .collect();
+        if self.node.is_some() {
+            return choices;
+        }
+        let mut extra = Vec::new();
+        if self.person().keeps_fund {
+            extra.push(&townsfolk::FUND);
+        }
+        if self.restored > 0 {
+            extra.push(&townsfolk::REMARK);
+        }
+        if extra.is_empty() {
+            return choices;
+        }
+        // Slot them in before the farewell; where there isn't one, they come last, then a farewell.
+        match choices.iter().rposition(|c| c.goto == Goto::End) {
+            Some(at) => {
+                choices.splice(at..at, extra);
+            }
+            None => {
+                choices.extend(extra);
+                choices.push(&townsfolk::BYE);
+            }
+        }
+        choices
     }
 }
 
@@ -622,6 +523,8 @@ pub enum Stock {
     /// Not sold, by the lamplighter's vow.
     Foresworn,
     TooDear,
+    /// Can't carry any more of it.
+    Full,
 }
 
 /// Text painted into the darkness near the start of a level, anchored to the map.
@@ -800,6 +703,9 @@ pub struct Game {
     pub armor: u8,
     pub deepest: i32,
     pub town_visits: u32,
+    /// Captain Hask's bounty, if he has one for the lamplighter.
+    #[serde(default)]
+    pub bounty: Option<Bounty>,
     /// Potions drunk this run, for the feat of going deep dry.
     #[serde(default)]
     pub potions_drunk: u32,
@@ -837,6 +743,13 @@ pub struct Game {
     /// save. The main loop clears it.
     #[serde(skip)]
     pub checkpoint: bool,
+    /// What Hollowmere has been given across all runs. It belongs to the profile,
+    /// not the run: the main loop hands it in (`set_fund`), and writes it back
+    /// whenever `fund_changed` is set.
+    #[serde(skip)]
+    pub fund: Fund,
+    #[serde(skip)]
+    pub fund_changed: bool,
     /// Edric's records, kept across runs in a file of their own: the main loop loads
     /// them into each new `Game` and writes them out when they change.
     #[serde(skip)]
@@ -880,7 +793,7 @@ impl Game {
         player.max_hp = class.start.hp;
         player.atk = class.start.atk;
         let camera = map.start.as_vec2();
-        let sign = Sign::place(&map, map.start, lore::level_sign(0, map.theme.name()));
+        let sign = Sign::place(&map, map.start, lore::level_sign(0));
         let mut game = Self {
             rng,
             map,
@@ -918,6 +831,7 @@ impl Game {
             armor: class.start.armor,
             deepest: 0,
             town_visits: 0,
+            bounty: None,
             potions_drunk: 0,
             hits_taken: 0,
             closet_fights: BTreeMap::new(),
@@ -931,6 +845,8 @@ impl Game {
             town_seed,
             levels: BTreeMap::new(),
             checkpoint: false,
+            fund: Fund::default(),
+            fund_changed: false,
             records: Records::default(),
             vows: Vec::new(),
             daily: None,
@@ -991,6 +907,7 @@ impl Game {
                 });
             }
             self.actors.retain(|a| a.alive);
+            self.check_bounty();
             self.update_fall(dt);
         }
         self.update_effects(dt);
@@ -1009,9 +926,12 @@ impl Game {
             Some(day) => profile::daily_seed(day),
             None => self.rng.next_u64(),
         };
+        let fund = std::mem::take(&mut self.fund);
         let records = std::mem::take(&mut self.records);
         *self = Game::with_class(seed, class);
         self.records = records;
+        // What Hollowmere has been given stays given, whatever the run.
+        self.set_fund(fund);
         self.daily = setup.daily;
         for info in vow::ALL.iter().filter(|i| setup.vows.contains(&i.vow)) {
             self.vows.push(info.vow);
@@ -1115,24 +1035,14 @@ impl Game {
     /// kind of place in full, plus a layer for each thing close by that makes
     /// its own sound.
     pub fn ambience(&self) -> Vec<(Ambience, f32)> {
-        let bed = match self.map.theme {
-            Theme::Town => Ambience::Town,
-            Theme::Undercroft => Ambience::Undercroft,
-            Theme::Crypt => Ambience::Crypt,
-            Theme::Ossuary => Ambience::Ossuary,
-            Theme::Caverns => Ambience::Caverns,
-            Theme::DrownedCaves => Ambience::DrownedCaves,
-            Theme::BlackHollows => Ambience::BlackHollows,
-        };
-        // The drowned caves' bed is already all water; the layer only brings it closer.
-        let water = if bed == Ambience::DrownedCaves { 0.5 } else { 1.0 };
-        let hall = if self.warden_alive() { self.nearness(|p| self.map.in_hall(p)) } else { 0.0 };
-        let layers = [
-            (Ambience::Water, water * self.nearness(|p| self.map.tile(p) == Tile::Water)),
-            (Ambience::Candles, self.nearness(|p| self.map.decor(p) == map::Decor::Candles)),
-            (Ambience::WardenHall, hall),
-        ];
-        std::iter::once((bed, 1.0)).chain(layers.into_iter().filter(|&(_, gain)| gain > 0.0)).collect()
+        let def = self.map.theme.def();
+        let hall = if self.boss_alive() { self.nearness(|p| self.map.in_hall(p)) } else { 0.0 };
+        let mut layers = vec![(Ambience::Water, def.water_layer * self.nearness(|p| self.map.tile(p) == Tile::Water))];
+        for (decor, hum) in Decor::humming() {
+            layers.push((hum, self.nearness(|p| self.map.decor(p) == decor)));
+        }
+        layers.push((QUEST.boss.hall.ambience, hall));
+        std::iter::once((def.ambience, 1.0)).chain(layers.into_iter().filter(|&(_, gain)| gain > 0.0)).collect()
     }
 
     /// How close the nearest spot matching `is` lies to the player: 1 underfoot,
@@ -1217,10 +1127,12 @@ impl Game {
             }
         } else {
             self.town_visits += 1;
+            self.bounty_arrival();
             if self.well_found() {
                 let well = self.map.well;
                 self.map.set(well, Tile::Well);
             }
+            map::restore_town(&mut self.map, &self.fund);
             self.spawn_townsfolk();
         }
         let at = match (depth, arrival) {
@@ -1241,10 +1153,10 @@ impl Game {
         self.particles.clear();
         self.talk = None;
         self.flow_origin = ivec2(-1, -1);
-        let lines = if self.warden_alive() {
-            lore::WARDEN_SIGN.iter().map(|l| l.to_string()).collect()
+        let lines = if self.boss_alive() {
+            QUEST.boss.sign.iter().map(|l| l.to_string()).collect()
         } else {
-            lore::level_sign(depth, self.map.theme.name())
+            lore::level_sign(depth)
         };
         self.sign = Sign::place(&self.map, at, lines);
         self.level_start = self.time;
@@ -1257,17 +1169,17 @@ impl Game {
     /// to its post beside the stair with its wounds closed: it can't be worn down
     /// a trip at a time.
     fn settle_returning_monsters(&mut self) {
-        let post = (self.depth == WARDEN_DEPTH).then(|| self.warden_post());
+        let post = (self.depth == QUEST.boss.depth).then(|| self.boss_post());
         let roused = self.vowed(Vow::WakingChain);
         for i in 1..self.actors.len() {
-            if self.actors[i].kind == Kind::Warden
+            if self.actors[i].kind.stats().traits.sentinel
                 && let Some(post) = post
                 && self.occupant(post).is_none_or(|j| j == i)
             {
                 self.actors[i].pos = post;
             }
             let a = &mut self.actors[i];
-            if a.kind == Kind::Warden {
+            if a.kind.stats().traits.sentinel {
                 a.hp = a.max_hp;
                 a.alert = roused;
             }
@@ -1352,24 +1264,71 @@ impl Game {
         self.milestones.contains(&m)
     }
 
+    /// Whether Hollowmere has been given everything `r` needs, in this or an earlier
+    /// run. This is what the curio and bounty tables gate their entries on
+    /// (see `restore::Info::unlocks`).
+    pub fn restored(&self, r: Restoration) -> bool {
+        self.fund.restored(r)
+    }
+
+    /// Takes in what Hollowmere has been given (from the profile) and dresses the
+    /// town to match, wherever it is now: underfoot, or below the belfry.
+    pub fn set_fund(&mut self, fund: Fund) {
+        self.fund = fund;
+        match self.ground_floor.as_mut() {
+            Some(below) => map::restore_town(&mut below.map, &self.fund),
+            None => map::restore_town(&mut self.map, &self.fund),
+        }
+    }
+
+    /// Gives up to `restore::STEP` gold towards `r`. The work is done when its cost has
+    /// been given in full, over as many runs as it takes.
+    pub fn donate(&mut self, r: Restoration) -> Result<String, String> {
+        let info = r.info();
+        let refusal = if self.fund.restored(r) {
+            Some("That work is finished.".to_string())
+        } else if self.gold <= 0 {
+            Some("You have no gold to give.".to_string())
+        } else {
+            None
+        };
+        if let Some(refusal) = refusal {
+            self.sound(Sfx::Denied);
+            return Err(refusal);
+        }
+        let taken = self.fund.give(r, self.gold.min(restore::STEP));
+        self.gold -= taken;
+        self.fund_changed = true;
+        self.sound(Sfx::Purchase);
+        if self.fund.restored(r) {
+            map::restore_town(&mut self.map, &self.fund);
+            self.log(info.done, GOLD);
+            return Ok(info.done.to_string());
+        }
+        let text = format!("You give {taken} gold. {} of {} given.", self.fund.given(r), info.cost);
+        self.log(text.clone(), GOLD);
+        Ok(text)
+    }
+
     fn reach(&mut self, m: Milestone) {
         if !self.has(m) {
             self.milestones.push(m);
         }
     }
 
-    /// Goes down to the Warden's hall and stands a few paces from the Warden,
-    /// in the open where its chain can reach (for `--warden` screenshots).
-    pub fn meet_warden(&mut self) {
-        while self.depth < WARDEN_DEPTH {
+    /// Goes down to the boss's hall and stands a few paces from the boss, in the
+    /// open where its chain can reach (for `--warden` screenshots).
+    pub fn meet_boss(&mut self) {
+        while self.depth < QUEST.boss.depth {
             self.descend();
         }
-        let Some(w) = self.actors.iter().position(|a| a.kind == Kind::Warden) else { return };
+        let Some(w) = self.actors.iter().position(|a| a.kind == QUEST.boss.monster) else { return };
         let post = self.actors[w].pos;
+        let reach = self.actors[w].kind.stats().traits.chain.map_or(4, |c| c.reach);
         let spot = (0..self.map.tiles.len())
             .map(|i| self.map.pos(i))
             .filter(|&p| self.map.in_hall(p) && self.map.tile(p) == Tile::Floor && (p - post).abs().max_element() == 4)
-            .find(|&p| self.chain_path(post, p).contains(&p));
+            .find(|&p| self.chain_path(post, p, reach).contains(&p));
         if let Some(p) = spot {
             let player = &mut self.actors[0];
             player.pos = p;
@@ -1397,6 +1356,25 @@ impl Game {
         }
     }
 
+    /// Stands in the middle of the `n`th haunt of the current level, wrapping
+    /// round, and says whose it is (for `--haunt` screenshots). Returns false
+    /// if the level has none.
+    pub fn visit_haunt(&mut self, n: usize) -> bool {
+        if self.map.haunts.is_empty() {
+            return false;
+        }
+        let (min, size, haunt) = self.map.haunts[n % self.map.haunts.len()];
+        let mid = min + size / 2;
+        let spot = (0..size.x.max(size.y))
+            .flat_map(|r| (-r..=r).flat_map(move |dy| (-r..=r).map(move |dx| mid + ivec2(dx, dy))))
+            .find(|&p| self.map.tile(p) == Tile::Floor && self.occupant(p).is_none());
+        println!("haunt {n} of {}: {haunt:?} at {mid}", self.map.haunts.len());
+        if let Some(p) = spot {
+            self.arrive(p);
+        }
+        spot.is_some()
+    }
+
     /// Dev flag `--lake`: descend to the first level with an eel, and stand on the
     /// shore a few paces from it. With `shock`, wade out instead and hold the
     /// moment the eel is half way through charging a shock.
@@ -1421,7 +1399,7 @@ impl Game {
             self.surface(e);
             self.actors[e].shock_ready = 0.0;
             self.charge_shock(e);
-            self.actors[e].shock = SHOCK_WINDUP * 0.55;
+            self.actors[e].shock = Kind::Eel.stats().traits.shock.map_or(0.0, |c| c.windup) * 0.55;
         }
     }
 
@@ -1478,13 +1456,14 @@ impl Game {
         }
     }
 
-    pub fn warden_alive(&self) -> bool {
-        self.actors.iter().any(|a| a.alive && a.kind == Kind::Warden)
+    /// Whether the quest's boss still stands on this level.
+    pub fn boss_alive(&self) -> bool {
+        self.actors.iter().any(|a| a.alive && a.kind == QUEST.boss.monster)
     }
 
-    /// The Warden's post: a reachable tile beside the stair down on its level,
+    /// The boss's post: a reachable tile beside the stair down on its level,
     /// facing into its hall.
-    fn warden_post(&self) -> IVec2 {
+    fn boss_post(&self) -> IVec2 {
         let dist = self.map.distances(self.map.start);
         let exit = self.map.exit;
         let middle = self.map.hall.map_or(exit, |(min, size)| min + size / 2);
@@ -1502,12 +1481,12 @@ impl Game {
 
     fn populate(&mut self) {
         let dist = self.map.distances(self.map.start);
-        if self.depth == WARDEN_DEPTH && !self.has(Milestone::WardenLaidToRest) {
-            // The Warden keeps the door: it stands beside the stair down.
-            let post = self.warden_post();
-            let mut warden = Actor::new(Kind::Warden, post, self.depth);
-            warden.alert = self.vowed(Vow::WakingChain);
-            self.actors.push(warden);
+        if self.depth == QUEST.boss.depth && !self.has(QUEST.boss.slain) {
+            // The boss keeps the door: it stands beside the stair down.
+            let post = self.boss_post();
+            let mut boss = Actor::new(QUEST.boss.monster, post, self.depth);
+            boss.alert = self.vowed(Vow::WakingChain);
+            self.actors.push(boss);
         }
         let to_exit = self.map.distances(self.map.exit);
         let monsters = ((4 + self.depth * 2) * 4 / 3).min(40);
@@ -1515,6 +1494,12 @@ impl Game {
         // little gold they were sitting on.
         for (n, (min, size)) in self.map.closets.clone().into_iter().enumerate() {
             let kind = self.pick_monster();
+            if let Some(haunt) = kind.haunt()
+                && self.rng.chance(CLOSET_DRESSED)
+                && map::dress_haunt(&mut self.map, &mut self.rng, min, size, haunt)
+            {
+                self.map.haunts.push((min, size, haunt));
+            }
             let mut spots: Vec<IVec2> = (0..size.y).flat_map(|y| (0..size.x).map(move |x| min + ivec2(x, y))).collect();
             let pack = size.x * size.y / 2 + 1;
             for _ in 0..pack {
@@ -1538,7 +1523,7 @@ impl Game {
                     _ => break,
                 }
             }
-            // Only the guards keep watch in the Warden's hall; the rest roam elsewhere.
+            // Only the guards keep watch in the boss's hall; the rest roam elsewhere.
             for _ in 0..80 {
                 match spot {
                     Some(p) if !guard && self.map.in_hall(p) => spot = self.free_tile(&dist, 7),
@@ -1549,7 +1534,7 @@ impl Game {
                 spot = None;
             }
             if let Some(p) = spot {
-                let kind = self.pick_monster();
+                let kind = self.pick_monster_at(p);
                 let mut a = Actor::new(kind, p, self.depth);
                 // Some of those who roam walk a round instead.
                 a.patrol = !guard && self.rng.chance(PATROL_SHARE);
@@ -1574,32 +1559,32 @@ impl Game {
         self.place_page();
     }
 
-    /// Sets eels in the lakes below the crypts: nearly every lake in the caverns
-    /// that is big enough, and uncommonly any deeper. A very big lake can hold more
-    /// than one. None starts within a few steps of where the player arrives.
+    /// Sets the creatures that live in water in the lakes (see `Lair`). A lake that
+    /// is big enough holds one, and a very big one more; a lair is the creature's
+    /// to leave as it likes, so none starts within a few steps of the player's arrival.
     fn populate_lakes(&mut self, dist: &[i32]) {
-        if self.depth <= map::LAST_CRYPT {
-            return;
-        }
-        let chance = if self.depth <= EEL_CAVERNS_END { EEL_CHANCE_CAVERNS } else { EEL_CHANCE_DEEP };
-        for body in self.map.water_bodies() {
-            if body.len() < EEL_MIN_LAKE {
-                continue;
-            }
-            for _ in 0..1 + (body.len() / EEL_LAKE_TILES).min(2) {
-                if !self.rng.chance(chance) {
+        for kind in Kind::all() {
+            let Some(lair) = kind.stats().lair.filter(|l| self.depth >= l.min_depth) else { continue };
+            let chance = if self.depth <= lair.until { lair.often } else { lair.seldom };
+            for body in self.map.water_bodies() {
+                if body.len() < lair.min_water {
                     continue;
                 }
-                let spots: Vec<IVec2> = body
-                    .iter()
-                    .copied()
-                    .filter(|&p| dist[self.map.idx(p)] >= 6 && self.occupant(p).is_none())
-                    .collect();
-                if spots.is_empty() {
-                    continue;
+                for _ in 0..1 + (body.len() / lair.per_tiles).min(lair.more) {
+                    if !self.rng.chance(chance) {
+                        continue;
+                    }
+                    let spots: Vec<IVec2> = body
+                        .iter()
+                        .copied()
+                        .filter(|&p| dist[self.map.idx(p)] >= lair.away && self.occupant(p).is_none())
+                        .collect();
+                    if spots.is_empty() {
+                        continue;
+                    }
+                    let at = spots[self.rng.range(0, spots.len() as i32) as usize];
+                    self.actors.push(Actor::new(kind, at, self.depth));
                 }
-                let at = spots[self.rng.range(0, spots.len() as i32) as usize];
-                self.actors.push(Actor::new(Kind::Eel, at, self.depth));
             }
         }
     }
@@ -1623,12 +1608,25 @@ impl Game {
         None
     }
 
+    /// A monster for the tile `p`: in a creature's haunt, more often than not
+    /// one of its keepers.
+    fn pick_monster_at(&mut self, p: IVec2) -> Kind {
+        if let Some(haunt) = self.map.haunt(p) {
+            let keeper = Kind::keeper(haunt);
+            if keeper.stats().native_depth().is_some_and(|first| first <= self.depth) && self.rng.chance(HAUNT_PULL) {
+                return keeper;
+            }
+        }
+        self.pick_monster()
+    }
+
     fn pick_monster(&mut self) -> Kind {
-        let pool: Vec<Kind> = MONSTERS.into_iter().filter(|k| k.stats().min_depth <= self.depth).collect();
-        let total: i32 = pool.iter().map(|k| k.stats().weight).sum();
+        let pool: Vec<Kind> = Kind::spawnable(self.depth).collect();
+        let weight = |k: &Kind| k.stats().spawn.map_or(0, |s| s.weight);
+        let total: i32 = pool.iter().map(weight).sum();
         let mut roll = self.rng.range(0, total);
         for k in &pool {
-            roll -= k.stats().weight;
+            roll -= weight(k);
             if roll < 0 {
                 return *k;
             }
@@ -1674,9 +1672,9 @@ impl Game {
         }
         if input.descend {
             match self.map.tile(pos) {
-                Tile::Stairs if self.warden_alive() => {
+                Tile::Stairs if self.boss_alive() => {
                     self.sound(Sfx::Denied);
-                    self.log("The Warden keeps this stair. It will not let you pass.", RED);
+                    self.log(QUEST.boss.blocks, RED);
                 }
                 Tile::Stairs => return self.descend(),
                 Tile::StairsUp => return self.ascend(),
@@ -1717,6 +1715,12 @@ impl Game {
             self.drinking = DRINK_TIME;
             self.stride = None;
             self.sound(Sfx::Drink);
+            if self.depth > 0
+                && self.bounty.is_some_and(|b| matches!(b.task, Task::NoDrink { .. }) && b.stage == Stage::Taken)
+            {
+                self.bounty = None;
+                self.log("You drink, and Captain Hask's bounty is forfeit.", RED);
+            }
         }
     }
 
@@ -1743,6 +1747,12 @@ impl Game {
                 i += 1;
                 continue;
             }
+            if self.items[i].kind == ItemKind::Potion && self.potions >= self.potion_cap() {
+                // It stays where it lies; come back for it once there's room.
+                self.log(format!("You can't carry more than {} potions.", self.potion_cap()), GRAY);
+                i += 1;
+                continue;
+            }
             match self.items.swap_remove(i).kind {
                 ItemKind::Potion => {
                     self.potions += 1;
@@ -1754,7 +1764,7 @@ impl Game {
                     self.sound(Sfx::Coin);
                     self.float_text(pos.as_vec2(), format!("+{n}g"), GOLD);
                 }
-                ItemKind::Clapper => self.take_clapper(),
+                ItemKind::Relic => self.take_relic(),
                 ItemKind::Page => self.take_page(),
             }
         }
@@ -1771,10 +1781,10 @@ impl Game {
                 self.log(format!("A ladder climbs to depth {above}. Press [Space] to climb."), GOLD)
             }
             Tile::Rope => self.log("A rope climbs straight up to Hollowmere. Press [Space] to climb.", GOLD),
-            Tile::BellRope if self.has(Milestone::BellRung) => {
+            Tile::BellRope if self.has(QUEST.finale.reached) => {
                 self.log("The great bell hangs quiet above you, its voice returned.", GOLD)
             }
-            Tile::BellRope if self.has(Milestone::BellClapperFound) => {
+            Tile::BellRope if self.has(QUEST.relic.found) => {
                 self.log("The great bell's rope. Press [Space] to hang the clapper and ring it.", GOLD)
             }
             Tile::BellRope => self.log("The great bell of Hollowmere hangs silent above you. It has no clapper.", GRAY),
@@ -1790,13 +1800,13 @@ impl Game {
     /// Pulls the great bell's rope. With the clapper, the bell rings for the
     /// first time since the winter it fell silent: the run's ending beat.
     fn ring_bell(&mut self) {
-        if self.has(Milestone::BellRung) {
+        if self.has(QUEST.finale.reached) {
             self.log("The bell has spoken. Brother Edric will ring it at dusk now.", GRAY);
-        } else if !self.has(Milestone::BellClapperFound) {
+        } else if !self.has(QUEST.relic.found) {
             self.sound(Sfx::Denied);
             self.log("The rope moves, but the bell has no clapper. It makes no sound.", GRAY);
         } else {
-            self.reach(Milestone::BellRung);
+            self.reach(QUEST.finale.reached);
             if self.armor <= self.class().start.armor {
                 self.events.push(Event::Feat(Feat::PlainCloth));
             }
@@ -2022,6 +2032,16 @@ impl Game {
         }
     }
 
+    /// Opens the window for giving to Hollowmere's restoration, by way of whoever keeps
+    /// the fund. For the `--fund` dev flag.
+    pub fn open_fund(&mut self) {
+        let Some(keeper) = townsfolk::ALL.iter().position(|p| p.keeps_fund) else { return };
+        self.open_talk(keeper, false);
+        if let Some(at) = self.talk.as_ref().and_then(|t| t.choices().iter().position(|c| c.goto == Goto::Fund)) {
+            self.talk_choose(at);
+        }
+    }
+
     fn talk_to(&mut self, n: usize) {
         let who = self.npcs[n].who;
         let person = &townsfolk::ALL[who];
@@ -2029,7 +2049,19 @@ impl Game {
         let greeting = self.rng.range(0, person.topics[topic].greetings.len() as i32) as usize;
         // Turn to face the player.
         self.npcs[n].flip = self.actors[0].pos.x < self.npcs[n].pos.x;
-        self.talk = Some(Talk { who, topic, greeting, node: None, shopping: false, selected: 0, notice: None });
+        self.talk = Some(Talk {
+            who,
+            topic,
+            greeting,
+            node: None,
+            shopping: false,
+            funding: false,
+            remark: None,
+            restored: self.fund.restored_count(),
+            selected: 0,
+            notice: None,
+            bounty: None,
+        });
         self.sound(Sfx::Talk);
     }
 
@@ -2048,8 +2080,134 @@ impl Game {
                 talk.notice = None;
                 self.sound(Sfx::MenuConfirm);
             }
+            Goto::Bounty => {
+                let said = self.bounty_talk();
+                self.say_bounty(said);
+            }
+            Goto::Accept => self.accept_bounty(),
+            Goto::Collect => self.collect_bounty(),
+            Goto::Fund => {
+                talk.funding = true;
+                talk.selected = 0;
+                talk.notice = None;
+                self.sound(Sfx::MenuConfirm);
+            }
+            Goto::Remark => {
+                // Any restoration they haven't just spoken of.
+                let done: Vec<Restoration> = restore::ALL
+                    .iter()
+                    .map(|i| i.which)
+                    .filter(|&r| self.fund.restored(r) && talk.remark != Some(r))
+                    .collect();
+                if !done.is_empty() {
+                    talk.remark = Some(done[self.folk_rng.range(0, done.len() as i32) as usize]);
+                    talk.selected = 0;
+                    self.sound(Sfx::Talk);
+                }
+            }
             Goto::End => self.end_talk(),
         }
+    }
+
+    // --------------------------------------------------------------- bounties
+
+    /// Puts Hask's words about his bounty into the open conversation.
+    fn say_bounty(&mut self, said: bounty::Talk) {
+        if let Some(talk) = &mut self.talk {
+            talk.bounty = Some(said);
+            talk.selected = 0;
+            self.sound(Sfx::Talk);
+        }
+    }
+
+    /// What Hask says about his bounty, posting one first if he has none.
+    fn bounty_talk(&mut self) -> bounty::Talk {
+        if self.bounty.is_none() {
+            self.bounty = self.roll_bounty();
+        }
+        self.bounty.as_ref().map_or_else(bounty::nothing_to_post, bounty::talk)
+    }
+
+    /// Whether anything of closet `closet` on `depth` is still alive.
+    fn closet_stirs(&self, depth: i32, closet: u8) -> bool {
+        let monsters = if depth == self.depth {
+            Some(&self.actors[1..])
+        } else {
+            self.levels.get(&depth).map(|l| &l.monsters[..])
+        };
+        monsters.is_some_and(|ms| ms.iter().any(|a| a.alive && a.closet == Some(closet as usize)))
+    }
+
+    /// Picks a task from what the lamplighter has seen: a closet left with its pack
+    /// still in it on a level already been to, or a trip without potions if there is
+    /// one to be tempted by.
+    fn roll_bounty(&mut self) -> Option<Bounty> {
+        let closets: Vec<Task> = self
+            .levels
+            .iter()
+            .flat_map(|(&depth, level)| (0..level.map.closets.len() as u8).map(move |closet| (depth, closet)))
+            .filter(|&(depth, closet)| self.closet_stirs(depth, closet))
+            .map(|(depth, closet)| Task::ClearCloset { depth, closet })
+            .collect();
+        let dry = (self.potions > 0).then_some(Task::NoDrink { depth: (self.deepest + 1).clamp(2, QUEST.boss.depth) });
+        let task = match (closets.is_empty(), dry) {
+            (true, dry) => dry,
+            (false, Some(dry)) if self.folk_rng.chance(0.5) => Some(dry),
+            (false, _) => Some(closets[self.folk_rng.range(0, closets.len() as i32) as usize]),
+        };
+        task.map(Bounty::offer)
+    }
+
+    fn accept_bounty(&mut self) {
+        let Some(b) = self.bounty.as_mut().filter(|b| b.stage == Stage::Offered) else { return };
+        b.stage = Stage::Taken;
+        let b = *b;
+        self.log(format!("Bounty taken: {}. {} gold on your return.", b.task.short(), b.reward), SKYBLUE);
+        self.say_bounty(bounty::accepted(&b));
+    }
+
+    /// Pays what Hask owes, then he posts the next.
+    fn collect_bounty(&mut self) {
+        let Some(b) = self.bounty.filter(|b| b.stage == Stage::Done) else { return };
+        self.gold += b.reward;
+        self.bounty = None;
+        self.sound(Sfx::Coin);
+        self.log(format!("Captain Hask pays you {} gold.", b.reward), GOLD);
+        let said = self.bounty_talk();
+        self.say_bounty(said);
+    }
+
+    /// Arriving in town: an offer left untaken lapses, and a bounty finished is owed.
+    fn bounty_arrival(&mut self) {
+        match self.bounty {
+            Some(b) if b.stage == Stage::Offered => self.bounty = None,
+            Some(mut b) if b.stage == Stage::Taken && b.reached => {
+                b.stage = Stage::Done;
+                self.bounty = Some(b);
+            }
+            _ => {}
+        }
+        if self.bounty.is_some_and(|b| b.stage == Stage::Done) {
+            self.log("Captain Hask has gold waiting for you.", SKYBLUE);
+        }
+    }
+
+    /// Notices a bounty being met, as it happens below.
+    fn check_bounty(&mut self) {
+        let Some(mut b) = self.bounty.filter(|b| b.stage == Stage::Taken) else { return };
+        match b.task {
+            Task::ClearCloset { depth, closet } if depth == self.depth && !self.closet_stirs(depth, closet) => {
+                b.stage = Stage::Done;
+                self.log("The closet is quiet. Captain Hask will want to hear of it.", SKYBLUE);
+                self.sound(Sfx::Coin);
+            }
+            Task::NoDrink { depth } if self.depth >= depth && !b.reached => {
+                b.reached = true;
+                self.log("Deep enough for the Captain. Now back up, with your potions still corked.", SKYBLUE);
+            }
+            _ => return,
+        }
+        self.bounty = Some(b);
     }
 
     pub fn end_talk(&mut self) {
@@ -2088,18 +2246,25 @@ impl Game {
                 return Stock::Locked(needed);
             }
         }
-        if self.gold < self.price(ware) { Stock::TooDear } else { Stock::Available }
+        if ware == Ware::Potion && self.potions >= self.potion_cap() {
+            Stock::Full
+        } else if self.gold < self.price(ware) {
+            Stock::TooDear
+        } else {
+            Stock::Available
+        }
+    }
+
+    /// Most potions that can be carried at once.
+    pub fn potion_cap(&self) -> i32 {
+        POTION_CAP
     }
 
     /// What `ware` costs now: its list price, less Mara's discount once the Warden is laid to
     /// rest (rounded to the nearest coin).
     pub fn price(&self, ware: Ware) -> i32 {
         let list = ware.price();
-        if self.has(Milestone::WardenLaidToRest) {
-            (list * (100 - townsfolk::WARDEN_DISCOUNT) + 50) / 100
-        } else {
-            list
-        }
+        if self.has(QUEST.boss.slain) { (list * (100 - townsfolk::WARDEN_DISCOUNT) + 50) / 100 } else { list }
     }
 
     pub fn buy(&mut self, ware: Ware) -> Result<String, String> {
@@ -2108,6 +2273,7 @@ impl Game {
             Stock::Locked(needed) => Some(format!("You'll need the {needed} first.")),
             Stock::Foresworn => Some("You swore off potions. Mara keeps them on the shelf.".to_string()),
             Stock::TooDear => Some(format!("You can't afford the {}.", ware.name())),
+            Stock::Full => Some(format!("You can't carry more than {} potions.", self.potion_cap())),
             Stock::Available => None,
         };
         if let Some(refusal) = refusal {
@@ -2388,13 +2554,13 @@ impl Game {
         self.burst(at, kind.blood(), 16);
 
         let roll = self.rng.f32();
-        if kind == Kind::Warden {
-            // It reels and topples first; the clapper falls when it hits the floor.
-            self.reach(Milestone::WardenLaidToRest);
+        if kind == QUEST.boss.monster {
+            // It reels and topples first; the relic falls when it hits the floor.
+            self.reach(QUEST.boss.slain);
             self.shake = 0.4;
-            self.fall = Some(Fall { pos, draw: at, flip: self.actors[t].flip, age: 0.0, dropped: false });
-            self.banner = Some(Banner { lines: lore::WARDEN_FALLEN, icon: None, at: self.time });
-            self.log("The Warden is laid to rest.", GOLD);
+            self.fall = Some(Fall { kind, pos, draw: at, flip: self.actors[t].flip, age: 0.0, dropped: false });
+            self.banner = Some(Banner { lines: QUEST.boss.fallen, icon: None, at: self.time });
+            self.log(QUEST.boss.laid_to_rest, GOLD);
         } else if roll < POTION_DROP * POTION_RATE {
             self.items.push(Item { kind: ItemKind::Potion, pos });
         } else if (POTION_DROP..GOLD_DROP).contains(&roll) {
@@ -2427,7 +2593,7 @@ impl Game {
         }
     }
 
-    /// Plays out the Warden's fall: the clapper drops when it hits the floor.
+    /// Plays out the boss's fall: the relic drops when it hits the floor.
     fn update_fall(&mut self, dt: f32) {
         let Some(f) = &mut self.fall else { return };
         f.age += dt;
@@ -2440,7 +2606,7 @@ impl Game {
         }
     }
 
-    /// The clapper and the Warden's gold fall where it lies, with a clang and a cloud of dust.
+    /// The relic and the boss's gold fall where it lies, with a clang and a cloud of dust.
     fn drop_from_robes(&mut self) {
         let Some(f) = &mut self.fall else { return };
         if f.dropped {
@@ -2448,11 +2614,12 @@ impl Game {
         }
         f.dropped = true;
         let (pos, at) = (f.pos, f.draw);
-        self.items.push(Item { kind: ItemKind::Clapper, pos });
-        self.items.push(Item { kind: ItemKind::Gold(30 + self.depth * 3), pos });
+        let (base, per_depth) = QUEST.boss.gold;
+        self.items.push(Item { kind: ItemKind::Relic, pos });
+        self.items.push(Item { kind: ItemKind::Gold(base + self.depth * per_depth), pos });
         self.sound_at(Sfx::Clapper, pos);
         self.shake = self.shake.max(0.3);
-        self.log("Something heavy and iron falls from its robes.", GOLD);
+        self.log(QUEST.boss.drop, GOLD);
         // Dust rolls out low along the floor; no dice, so the run's rolls are untouched.
         for k in 0..FALL_DUST {
             let angle = k as f32 / FALL_DUST as f32 * std::f32::consts::TAU;
@@ -2462,7 +2629,6 @@ impl Game {
         }
     }
 
-    /// Takes up the clapper: a ring of sparks, a banner, and a marker in the HUD from now on.
     /// Writes a kill into Edric's records, and tells the player what it opened.
     fn note_kill(&mut self, kind: Kind) {
         let name = kind.stats().name;
@@ -2505,30 +2671,32 @@ impl Game {
         }
     }
 
-    fn take_clapper(&mut self) {
-        self.reach(Milestone::BellClapperFound);
+    /// Takes up the relic: a ring of sparks, a banner, and a marker in the HUD from now on.
+    fn take_relic(&mut self) {
+        self.reach(QUEST.relic.found);
         self.sound(Sfx::Clapper);
-        self.log("You take up the clapper of the great bell. Brother Edric will want to see it.", GOLD);
+        self.log(QUEST.relic.taken, GOLD);
         let at = self.actors[0].draw;
-        for k in 0..CLAPPER_SPARKS {
-            let angle = k as f32 / CLAPPER_SPARKS as f32 * std::f32::consts::TAU;
+        for k in 0..RELIC_SPARKS {
+            let angle = k as f32 / RELIC_SPARKS as f32 * std::f32::consts::TAU;
             let vel = vec2(angle.cos(), angle.sin()) * 4.0 - vec2(0.0, 1.0);
             self.particles.push(Particle { pos: at + vec2(0.5, 0.5), vel, color: GOLD, life: 0.8 });
         }
         self.shake = self.shake.max(0.15);
-        self.banner = Some(Banner { lines: lore::CLAPPER_FOUND, icon: Some(ts::CLAPPER), at: self.time });
+        self.banner = Some(Banner { lines: QUEST.relic.banner, icon: Some(QUEST.relic.sprite), at: self.time });
     }
 
-    /// Whether the player is carrying the clapper home.
-    pub fn carrying_clapper(&self) -> bool {
-        self.has(Milestone::BellClapperFound) && !self.has(Milestone::BellRung)
+    /// Whether the player is carrying the relic home.
+    pub fn carrying_relic(&self) -> bool {
+        self.has(QUEST.relic.found) && !self.has(QUEST.finale.reached)
     }
 
-    /// Clears the Warden's guards, steps up beside it and lays it to rest with
+    /// Clears the boss's guards, steps up beside it and lays it to rest with
     /// one blow (for `--fall` screenshots).
-    pub fn lay_warden_to_rest(&mut self) {
-        self.actors.retain(|a| matches!(a.kind, Kind::Player | Kind::Warden));
-        let Some(w) = self.actors.iter().position(|a| a.kind == Kind::Warden) else { return };
+    pub fn lay_boss_to_rest(&mut self) {
+        let boss = QUEST.boss.monster;
+        self.actors.retain(|a| a.kind == Kind::Player || a.kind == boss);
+        let Some(w) = self.actors.iter().position(|a| a.kind == boss) else { return };
         let post = self.actors[w].pos;
         // Strike from the west where there's room, so it falls away to the east.
         let beside = [ivec2(-1, 0), ivec2(-1, 1), ivec2(-1, -1), ivec2(0, 1), ivec2(0, -1), ivec2(1, 0)]
@@ -2543,15 +2711,22 @@ impl Game {
         self.actors.retain(|a| a.alive);
     }
 
-    /// Steps onto the clapper where it lies (for `--fall --take` screenshots).
     /// Ends the run where the player stands (the `--die` dev flag).
     pub fn die(&mut self) {
         self.actors[0].hp = 0;
         self.kill(0);
     }
 
-    pub fn take_clapper_for_screenshot(&mut self) {
-        if let Some(at) = self.items.iter().find(|it| it.kind == ItemKind::Clapper).map(|it| it.pos) {
+    /// Wounds the player and starts a potion down, for screenshots of the drinking pose.
+    pub fn drink_for_screenshot(&mut self) {
+        self.potions = self.potions.max(1);
+        self.actors[0].hp = self.actors[0].max_hp / 2;
+        self.quaff();
+    }
+
+    /// Steps onto the relic where it lies (for `--fall --take` screenshots).
+    pub fn take_relic_for_screenshot(&mut self) {
+        if let Some(at) = self.items.iter().find(|it| it.kind == ItemKind::Relic).map(|it| it.pos) {
             self.arrive(at);
             self.on_player_moved();
         }
@@ -2590,8 +2765,8 @@ impl Game {
                 a.lost = 0.0;
             } else if a.alert {
                 a.lost += dt;
-                // Once roused, the Warden never lets the trail go.
-                a.alert = a.lost < 5.0 || a.kind == Kind::Warden;
+                // Some, once roused, never let the trail go.
+                a.alert = a.lost < stats.memory || stats.traits.relentless;
             }
             let (alert, ready, at) = (a.alert, a.cooldown <= 0.0, a.draw);
             if roused {
@@ -2685,9 +2860,9 @@ impl Game {
             } else if self.actors[i].patrol {
                 self.patrol(i);
             } else {
-                // The Warden stands its post and closet packs lie in wait until
+                // Sentinels stand their post and closet packs lie in wait until
                 // roused; the rest wander.
-                let stays = self.actors[i].kind == Kind::Warden || self.actors[i].lurking;
+                let stays = self.actors[i].kind.stats().traits.sentinel || self.actors[i].lurking;
                 if !stays && self.rng.chance(0.6) {
                     let dir = DIRS8[self.rng.range(0, 8) as usize];
                     self.try_act(i, dir);
@@ -2701,7 +2876,7 @@ impl Game {
 
     /// A submerged eel patrols its lake unseen. While the player is at the water's
     /// edge or in it, it stalks them under the surface, then bursts out when they
-    /// come within `EEL_SURFACE_RANGE`.
+    /// come within its `surface_range`.
     fn eel_lurk(&mut self, i: usize, dt: f32) {
         let ppos = self.actors[0].pos;
         let a = &mut self.actors[i];
@@ -2709,7 +2884,8 @@ impl Game {
         a.shock_ready -= dt;
         a.alert = false;
         let pos = a.pos;
-        if (ppos - pos).abs().max_element() <= EEL_SURFACE_RANGE {
+        let surface = a.kind.stats().traits.swims.map_or(0, |w| w.surface_range);
+        if (ppos - pos).abs().max_element() <= surface {
             self.surface(i);
             return;
         }
@@ -2795,12 +2971,12 @@ impl Game {
         self.try_act(i, at - start)
     }
 
-    /// The water an eel at `from` would shock: the whole lake if it's a small one,
-    /// otherwise the part within `SHOCK_RADIUS` tiles of the eel.
-    pub fn shock_area(&self, from: IVec2) -> Vec<IVec2> {
+    /// The water a shocker at `from` would shock: the whole lake if it's a small one,
+    /// otherwise the part within the shock's radius.
+    pub fn shock_area(&self, from: IVec2, shock: &ShockSpec) -> Vec<IVec2> {
         let mut body = self.map.water_body(from);
-        if body.len() > SMALL_LAKE {
-            body.retain(|&p| (p - from).abs().max_element() <= SHOCK_RADIUS);
+        if body.len() > shock.small_lake {
+            body.retain(|&p| (p - from).abs().max_element() <= shock.radius);
         }
         body
     }
@@ -2808,19 +2984,20 @@ impl Game {
     /// Eel `i` starts charging a shock if the player is wading where it would
     /// reach, and the shock is ready. The area is locked in as the charge begins.
     fn charge_shock(&mut self, i: usize) -> bool {
+        let Some(shock) = self.actors[i].kind.stats().traits.shock else { return false };
         if self.actors[i].shock_ready > 0.0 {
             return false;
         }
-        let area = self.shock_area(self.actors[i].pos);
+        let area = self.shock_area(self.actors[i].pos, &shock);
         if !area.contains(&self.actors[0].pos) {
             return false;
         }
         let a = &mut self.actors[i];
-        a.shock = SHOCK_WINDUP;
+        a.shock = shock.windup;
         a.shock_area = area;
-        a.shock_ready = SHOCK_COOLDOWN;
+        a.shock_ready = shock.cooldown;
         let at = a.pos;
-        self.sound_at(Sfx::EelCharge, at);
+        self.sound_at(shock.charge, at);
         true
     }
 
@@ -2828,6 +3005,7 @@ impl Game {
     /// are still wading in it; if they got out, it spends itself and leaves the eel
     /// stunned and open.
     fn discharge(&mut self, i: usize) {
+        let Some(shock) = self.actors[i].kind.stats().traits.shock else { return };
         let area = std::mem::take(&mut self.actors[i].shock_area);
         self.actors[i].shock = 0.0;
         let (from, ppos) = (self.actors[i].pos, self.actors[0].pos);
@@ -2839,7 +3017,7 @@ impl Game {
                 self.particles.push(Particle { pos: at, vel, color: Color::new(0.7, 0.95, 1.0, 1.0), life: 0.3 });
             }
         }
-        self.sound_at(Sfx::EelShock, from);
+        self.sound_at(shock.discharge, from);
         let stats = self.actors[i].kind.stats();
         if !area.contains(&ppos) {
             let a = &mut self.actors[i];
@@ -2848,15 +3026,15 @@ impl Game {
             self.float_text(from.as_vec2(), "fizzle", LIGHTGRAY);
             return;
         }
-        self.attack_for(i, 0, SHOCK_DAMAGE);
+        self.attack_for(i, 0, shock.damage);
         self.actors[i].cooldown = stats.attack_delay;
         self.shake = self.shake.max(0.35);
         if self.dead {
             return;
         }
         let p = &mut self.actors[0];
-        p.cooldown = p.cooldown.max(SHOCK_STAGGER);
-        self.log("The eel's shock jolts through the water!", RED);
+        p.cooldown = p.cooldown.max(shock.stagger);
+        self.log(shock.catch, RED);
     }
 
     /// A patroller looks for doors the lamplighter has left open within its
@@ -2969,17 +3147,17 @@ impl Game {
     }
 
     /// The tiles a chain cast from `from` toward `at` would sweep, nearest first:
-    /// a straight line out to `CHAIN_REACH`, stopped by walls and pillars.
-    pub fn chain_path(&self, from: IVec2, at: IVec2) -> Vec<IVec2> {
+    /// a straight line out to `reach`, stopped by walls and pillars.
+    pub fn chain_path(&self, from: IVec2, at: IVec2, reach: i32) -> Vec<IVec2> {
         let dir = (at - from).as_vec2().normalize_or_zero();
         let mut path: Vec<IVec2> = Vec::new();
         let mut last = from;
-        for k in 1..=CHAIN_REACH * 4 {
+        for k in 1..=reach * 4 {
             let p = from + (dir * k as f32 * 0.25).round().as_ivec2();
             if p == last {
                 continue;
             }
-            if (p - from).abs().max_element() > CHAIN_REACH || !self.map.can_step(last, p - last) {
+            if (p - from).abs().max_element() > reach || !self.map.can_step(last, p - last) {
                 break;
             }
             path.push(p);
@@ -2992,23 +3170,24 @@ impl Game {
     /// they stand in the open within reach but not next to it, and the chain is
     /// ready. The cast is locked to the line it aims along when the swing starts.
     fn cast_chain(&mut self, i: usize) -> bool {
+        let Some(spec) = self.actors[i].kind.stats().traits.chain else { return false };
         let (from, at) = (self.actors[i].pos, self.actors[0].pos);
         let range = (at - from).abs().max_element();
-        if self.actors[i].chain_ready > 0.0 || !(2..=CHAIN_REACH).contains(&range) {
+        if self.actors[i].chain_ready > 0.0 || !(2..=spec.reach).contains(&range) {
             return false;
         }
-        let path = self.chain_path(from, at);
+        let path = self.chain_path(from, at, spec.reach);
         if !path.contains(&at) {
             return false;
         }
         let a = &mut self.actors[i];
-        a.chain = CHAIN_WINDUP;
+        a.chain = spec.windup;
         a.chain_path = path;
-        a.chain_ready = CHAIN_COOLDOWN;
+        a.chain_ready = spec.cooldown;
         if at.x != from.x {
             a.flip = at.x < from.x;
         }
-        self.sound_at(Sfx::WardenChain, from);
+        self.sound_at(spec.sound, from);
         self.events.push(Event::Hint(Hint::Chain));
         true
     }
@@ -3027,6 +3206,7 @@ impl Game {
         }
         let Some(&end) = path.last() else { return };
         let stats = self.actors[i].kind.stats();
+        let Some(spec) = stats.traits.chain else { return };
         if !path.contains(&ppos) {
             let a = &mut self.actors[i];
             a.cooldown = stats.attack_delay + WHIFF_RECOVERY;
@@ -3036,7 +3216,7 @@ impl Game {
             return;
         }
         // The chain's bite is light; the danger is where it leaves you.
-        self.attack_for(i, 0, (1, CHAIN_SHARE));
+        self.attack_for(i, 0, (1, spec.share));
         let d = (ppos - from).signum();
         self.actors[i].bump = d.as_vec2() * 0.35;
         self.actors[i].cooldown = stats.attack_delay;
@@ -3052,8 +3232,8 @@ impl Game {
             self.on_player_moved();
         }
         let p = &mut self.actors[0];
-        p.cooldown = p.cooldown.max(CHAIN_STAGGER);
-        self.log("The Warden's chain catches you and drags you in!", RED);
+        p.cooldown = p.cooldown.max(spec.stagger);
+        self.log(spec.catch, RED);
     }
 
     /// The tiles a cleave from `from` aimed along `d` sweeps: the one it aims at and
@@ -3082,16 +3262,17 @@ impl Game {
     /// Monster `i` heaves its chain back to cleave across the player's side of it,
     /// aimed along `d`.
     fn heave(&mut self, i: usize, d: IVec2) {
+        let Some(spec) = self.actors[i].kind.stats().traits.cleave else { return };
         let arc = self.cleave_arc(self.actors[i].pos, d);
         let a = &mut self.actors[i];
-        a.cleave = CLEAVE_WINDUP;
+        a.cleave = spec.windup;
         a.cleave_arc = arc;
-        a.cleave_ready = CLEAVE_COOLDOWN;
+        a.cleave_ready = spec.cooldown;
         if d.x != 0 {
             a.flip = d.x < 0;
         }
         let at = a.pos;
-        self.sound_at(Sfx::WardenCleave, at);
+        self.sound_at(spec.sound, at);
         self.events.push(Event::Hint(Hint::WindUp));
     }
 
@@ -3111,6 +3292,7 @@ impl Game {
             self.particles.push(Particle { pos: p.as_vec2() + 0.5, vel, color: GRAY, life: 0.35 });
         }
         let stats = self.actors[i].kind.stats();
+        let Some(spec) = stats.traits.cleave else { return };
         let d = arc.get(arc.len() / 2).map_or(ppos - from, |&p| p - from);
         self.actors[i].bump = d.as_vec2() * 0.45;
         if !arc.contains(&ppos) {
@@ -3121,7 +3303,7 @@ impl Game {
             self.float_text((from + d).as_vec2(), "miss", LIGHTGRAY);
             return;
         }
-        self.attack_for(i, 0, CLEAVE_DAMAGE);
+        self.attack_for(i, 0, spec.damage);
         self.actors[i].cooldown = stats.attack_delay;
         self.shake = self.shake.max(0.35);
         if self.dead {
@@ -3137,8 +3319,8 @@ impl Game {
             self.on_player_moved();
         }
         let p = &mut self.actors[0];
-        p.cooldown = p.cooldown.max(CHAIN_STAGGER);
-        self.log("The Warden's chain cleaves into you and throws you back!", RED);
+        p.cooldown = p.cooldown.max(spec.stagger);
+        self.log(spec.catch, RED);
     }
 
     /// Steps monster `i` to the free neighbouring tile furthest from the player,
@@ -3306,6 +3488,22 @@ impl Game {
     }
 }
 
+/// The Warden's chain and cleave, for tests that dodge or time them.
+#[cfg(test)]
+fn warden_chain() -> crate::content::monsters::ChainSpec {
+    Kind::Warden.stats().traits.chain.expect("the Warden casts a chain")
+}
+
+#[cfg(test)]
+fn eel_shock() -> ShockSpec {
+    Kind::Eel.stats().traits.shock.expect("the eel shocks")
+}
+
+#[cfg(test)]
+fn warden_cleave() -> crate::content::monsters::CleaveSpec {
+    Kind::Warden.stats().traits.cleave.expect("the Warden cleaves")
+}
+
 #[cfg(test)]
 #[path = "balance.rs"]
 mod balance_tests;
@@ -3313,6 +3511,8 @@ mod balance_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::content::town::{BELFRY, TOWN};
+    use crate::map::Haunt;
 
     const DT: f32 = 1.0 / 60.0;
 
@@ -3673,7 +3873,7 @@ mod tests {
         assert_eq!(gain(&g, Candles), 1.0);
 
         let mut g = Game::new(7);
-        g.meet_warden();
+        g.meet_boss();
         assert_eq!(gain(&g, WardenHall), 1.0, "the Warden's hall has its own sound");
         assert_eq!(g.ambience()[0].0, Ossuary);
         for a in g.actors.iter_mut().filter(|a| a.kind == Kind::Warden) {
@@ -3915,7 +4115,7 @@ mod tests {
     fn laying_the_warden_to_rest_takes_fifteen_percent_off_for_good() {
         let mut g = Game::new(3);
         assert_eq!(g.price(Ware::Potion), townsfolk::POTION_PRICE);
-        g.reach(Milestone::WardenLaidToRest);
+        g.reach(QUEST.boss.slain);
         assert_eq!(g.price(Ware::Potion), 10);
         assert_eq!(g.price(Ware::Gear(0)), 26);
         for (i, gear) in townsfolk::GEAR.iter().enumerate() {
@@ -3948,6 +4148,83 @@ mod tests {
         }
     }
 
+    /// Haunts pull their keepers in, but only about as often as `HAUNT_PULL`
+    /// says, and never before their keepers' depth.
+    #[test]
+    fn haunts_draw_their_own_kind_but_only_loosely() {
+        let mut g = Game::new(5);
+        g.depth = 6;
+        let spot = ivec2(10, 10);
+        g.map.haunts.push((spot - IVec2::ONE, IVec2::splat(3), Haunt::Goblins));
+        let n = 2000;
+        let share = |g: &mut Game, at: IVec2, kind: Kind| {
+            (0..n).filter(|_| g.pick_monster_at(at) == kind).count() as f32 / n as f32
+        };
+        let inside = share(&mut g, spot, Kind::Goblin);
+        let outside = share(&mut g, spot + ivec2(20, 0), Kind::Goblin);
+        assert!(inside > outside + 0.35 && inside < 0.8, "goblins: {inside} in their haunt, {outside} elsewhere");
+        // Not a promise: the rest of the room is still anyone's.
+        let others = (0..n).map(|_| g.pick_monster_at(spot)).filter(|&k| k != Kind::Goblin).count();
+        assert!(others as f32 > n as f32 * 0.2, "only {others} others in a goblin haunt");
+        // A haunt whose keepers haven't arrived yet draws no one.
+        g.depth = 3;
+        g.map.haunts.push((spot + ivec2(5, 0) - IVec2::ONE, IVec2::splat(3), Haunt::Bats));
+        assert!((0..n).all(|_| g.pick_monster_at(spot + ivec2(5, 0)) != Kind::Gloamwing));
+    }
+
+    /// Placed monsters really do favour the haunts they're in, over whole levels.
+    #[test]
+    fn populated_haunts_hold_more_of_their_keepers() {
+        let (mut inside, mut keepers) = (0, 0);
+        for seed in 0..40 {
+            let mut g = Game::new(seed);
+            for _ in 0..3 {
+                g.descend();
+            }
+            for a in &g.actors[1..] {
+                if g.map.in_closet(a.pos) {
+                    continue;
+                }
+                if let Some(haunt) = g.map.haunt(a.pos) {
+                    inside += 1;
+                    keepers += (a.kind.haunt() == Some(haunt)) as i32;
+                }
+            }
+        }
+        assert!(inside > 50, "only {inside} monsters in haunts");
+        let rate = keepers as f32 / inside as f32;
+        assert!(rate > 0.3, "keepers are only {rate} of those in their haunts");
+    }
+
+    /// A closet's pack mostly dresses it as their haunt, so the pack can be
+    /// guessed at from the doorway.
+    #[test]
+    fn closets_are_often_dressed_for_their_packs() {
+        let (mut closets, mut dressed) = (0, 0);
+        for seed in 0..60 {
+            let mut g = Game::new(seed);
+            for _ in 0..3 {
+                g.descend();
+            }
+            for &(min, size) in &g.map.closets {
+                closets += 1;
+                let lurkers: Vec<Kind> = g
+                    .actors
+                    .iter()
+                    .filter(|a| a.lurking && a.pos.cmpge(min).all() && a.pos.cmplt(min + size).all())
+                    .map(|a| a.kind)
+                    .collect();
+                assert!(!lurkers.is_empty() && lurkers.iter().all(|&k| k == lurkers[0]), "a closet's pack is one kind");
+                if let Some(h) = g.map.haunt(min) {
+                    dressed += 1;
+                    assert_eq!(lurkers[0].haunt(), Some(h), "the closet's dressing is its pack's");
+                }
+            }
+        }
+        assert!(closets >= 8, "only {closets} closets");
+        assert!(dressed * 10 >= closets * 5 && dressed < closets, "{dressed} of {closets} closets are dressed");
+    }
+
     #[test]
     fn cavern_monsters_wait_for_their_depths() {
         let mut g = Game::new(5);
@@ -3956,7 +4233,7 @@ mod tests {
             (0..400).map(|_| g.pick_monster()).collect::<Vec<Kind>>()
         };
         let shallow = seen(&mut g, 5);
-        assert!(!shallow.iter().any(|k| matches!(k, Kind::Gloamwing | Kind::Cragback)));
+        assert!(!shallow.iter().any(|k| matches!(*k, Kind::Gloamwing | Kind::Cragback)));
         let six = seen(&mut g, 6);
         assert!(six.contains(&Kind::Gloamwing) && !six.contains(&Kind::Cragback));
         let eight = seen(&mut g, 8);
@@ -4050,7 +4327,7 @@ mod tests {
         // Wade straight out of the lake, west, in the time the charge allows.
         let hp = g.actors[0].hp;
         let west = Input { dir: ivec2(-1, 0), ..Input::default() };
-        run(&mut g, SHOCK_WINDUP, &west);
+        run(&mut g, eel_shock().windup, &west);
         assert!(!g.map.tile(g.actors[0].pos).eq(&Tile::Water), "the player should have waded clear in a second");
         run(&mut g, 0.3, &Input::default());
         assert_eq!(g.actors[0].hp, hp, "a dodged shock shouldn't hurt");
@@ -4068,7 +4345,7 @@ mod tests {
         g.actors[e].cooldown = 0.5;
         put_player(&mut g, min + ivec2(2, 2));
         let hp = g.actors[0].hp;
-        run(&mut g, SHOCK_WINDUP + 0.1, &Input::default());
+        run(&mut g, eel_shock().windup + 0.1, &Input::default());
         assert!(g.actors[0].hp < hp, "standing in the lake should cost health");
         assert!(g.actors[0].cooldown > 0.0, "the shock should stagger you");
         assert!(g.messages.iter().any(|m| m.text.contains("shock")));
@@ -4078,9 +4355,9 @@ mod tests {
     fn a_big_lake_is_shocked_only_around_the_eel() {
         let (mut g, min) = lake_level(12, 12);
         let e = put_eel(&mut g, min + ivec2(1, 1));
-        let area = g.shock_area(g.actors[e].pos);
+        let area = g.shock_area(g.actors[e].pos, &eel_shock());
         assert!(!area.is_empty() && area.len() < 144);
-        assert!(area.iter().all(|&p| (p - g.actors[e].pos).abs().max_element() <= SHOCK_RADIUS));
+        assert!(area.iter().all(|&p| (p - g.actors[e].pos).abs().max_element() <= eel_shock().radius));
         // A wader far across the lake is out of reach, so the eel doesn't charge.
         g.actors[e].submerged = false;
         g.actors[e].alert = true;
@@ -4149,8 +4426,19 @@ mod tests {
         assert_eq!(loaded.actors[charger].shock_area, g.actors[charger].shock_area);
         // The loaded shock still lands.
         let hp = loaded.actors[0].hp;
-        run(&mut loaded, SHOCK_WINDUP, &Input::default());
+        run(&mut loaded, eel_shock().windup, &Input::default());
         assert!(loaded.actors[0].hp < hp, "a shock charging when the run was saved should still land");
+    }
+
+    #[test]
+    fn creatures_toughen_for_every_level_below_where_they_first_turn_up() {
+        // The eel lives in lakes, not the general pool, but grows from the caverns' first level all the same.
+        let base = Kind::Eel.stats().hp;
+        assert_eq!(Actor::new(Kind::Eel, IVec2::ZERO, 6).max_hp, base);
+        assert_eq!(Actor::new(Kind::Eel, IVec2::ZERO, 9).max_hp, base + 9);
+        // Bosses and the player don't.
+        assert_eq!(Actor::new(Kind::Warden, IVec2::ZERO, 12).max_hp, Kind::Warden.stats().hp);
+        assert_eq!(Actor::new(Kind::Player, IVec2::ZERO, 12).max_hp, Kind::Player.stats().hp);
     }
 
     #[test]
@@ -4161,7 +4449,12 @@ mod tests {
                 for depth in depths.clone() {
                     let mut g = Game::new(seed);
                     g.enter_level(depth, Arrival::Ladder);
-                    let big = g.map.water_bodies().into_iter().filter(|b| b.len() >= EEL_MIN_LAKE).count();
+                    let big = g
+                        .map
+                        .water_bodies()
+                        .into_iter()
+                        .filter(|b| b.len() >= Kind::Eel.stats().lair.map_or(0, |l| l.min_water))
+                        .count();
                     lakes += big;
                     for a in g.actors.iter().filter(|a| a.kind == Kind::Eel) {
                         assert_eq!(g.map.tile(a.pos), Tile::Water, "an eel spawned on dry land");
@@ -4421,7 +4714,7 @@ mod tests {
 
     fn warden_level(seed: u64) -> (Game, usize) {
         let mut g = Game::new(seed);
-        for _ in 0..WARDEN_DEPTH {
+        for _ in 0..QUEST.boss.depth {
             g.descend();
         }
         let w = g.actors.iter().position(|a| a.kind == Kind::Warden).expect("the Warden is here");
@@ -4434,7 +4727,7 @@ mod tests {
             let (mut g, w) = warden_level(seed);
             assert_eq!(g.actors.iter().filter(|a| a.kind == Kind::Warden).count(), 1);
             assert_eq!((g.actors[w].pos - g.map.exit).abs().max_element(), 1, "seed {seed}: Warden not by the stair");
-            assert_eq!(g.sign.lines[0], lore::WARDEN_SIGN[0]);
+            assert_eq!(g.sign.lines[0], QUEST.boss.sign[0]);
 
             // It holds its post while unroused, and the stair won't take you past it.
             let post = g.actors[w].pos;
@@ -4447,13 +4740,13 @@ mod tests {
             g.actors[0].pos = g.map.exit;
             g.sounds.clear();
             g.update(DT, &Input { descend: true, ..Default::default() });
-            assert_eq!(g.depth, WARDEN_DEPTH, "seed {seed}: descended past the Warden");
+            assert_eq!(g.depth, QUEST.boss.depth, "seed {seed}: descended past the Warden");
             assert!(g.sounds.iter().any(|&(s, _)| s == Sfx::Denied));
         }
         let mut g = Game::new(1);
-        for _ in 0..WARDEN_DEPTH - 1 {
+        for _ in 0..QUEST.boss.depth - 1 {
             g.descend();
-            assert!(!g.warden_alive(), "the Warden only appears at depth {WARDEN_DEPTH}");
+            assert!(!g.boss_alive(), "the Warden only appears at depth {}", QUEST.boss.depth);
         }
     }
 
@@ -4472,7 +4765,7 @@ mod tests {
     /// a few paces off in the chain's reach, the Warden roused and its chain ready.
     fn chain_duel(seed: u64) -> (Game, usize) {
         let mut g = Game::new(seed);
-        g.meet_warden();
+        g.meet_boss();
         g.actors.retain(|a| matches!(a.kind, Kind::Player | Kind::Warden));
         let w = 1;
         g.actors[w].alert = true;
@@ -4489,7 +4782,7 @@ mod tests {
         for seed in 0..6 {
             let (mut g, w) = chain_duel(seed);
             let hp = g.actors[0].hp;
-            for _ in 0..(CHAIN_WINDUP / DT) as usize + 2 {
+            for _ in 0..(warden_chain().windup / DT) as usize + 2 {
                 g.update(DT, &Input::default());
             }
             assert!(g.actors[0].hp < hp, "seed {seed}: the chain should hurt");
@@ -4510,7 +4803,7 @@ mod tests {
                 .find(|&d| g.map.can_step(p, d) && !path.contains(&(p + d)))
                 .expect("somewhere to step");
             g.update(DT, &Input { dir: d, ..Default::default() });
-            for _ in 0..(CHAIN_WINDUP / DT) as usize + 2 {
+            for _ in 0..(warden_chain().windup / DT) as usize + 2 {
                 g.update(DT, &Input::default());
             }
             assert_eq!(g.actors[0].hp, hp, "seed {seed}: a dodged chain shouldn't hurt");
@@ -4524,7 +4817,7 @@ mod tests {
     /// cleave ready. Returns the game and the Warden's index, before the heave.
     fn cleave_duel(seed: u64) -> (Game, usize) {
         let mut g = Game::new(seed);
-        g.meet_warden();
+        g.meet_boss();
         g.actors.retain(|a| matches!(a.kind, Kind::Player | Kind::Warden));
         let w = 1;
         let post = g.actors[w].pos;
@@ -4571,11 +4864,11 @@ mod tests {
             let (mut g, w) = cleave_duel(seed);
             let (hp, p) = (g.actors[0].hp, g.actors[0].pos);
             let back = (p - g.actors[w].pos).signum();
-            for _ in 0..(CLEAVE_WINDUP / DT) as usize + 2 {
+            for _ in 0..(warden_cleave().windup / DT) as usize + 2 {
                 g.update(DT, &Input::default());
             }
             let (lo, _) = g.actors[w].atk;
-            let floor = lo * CLEAVE_DAMAGE.0 / CLEAVE_DAMAGE.1 - g.gear_bonus(Slot::Armor);
+            let floor = lo * warden_cleave().damage.0 / warden_cleave().damage.1 - g.gear_bonus(Slot::Armor);
             assert!(hp - g.actors[0].hp >= floor, "seed {seed}: a cleave should hit harder than a blow");
             assert_eq!(g.actors[0].pos, p + back, "seed {seed}: the cleave should throw you back a pace");
             assert!(g.actors[w].cleave_arc.is_empty());
@@ -4594,7 +4887,7 @@ mod tests {
                 .find(|&d| g.map.can_step(p, d) && g.occupant(p + d).is_none() && !arc.contains(&(p + d)))
                 .expect("somewhere to step");
             g.update(DT, &Input { dir: d, ..Default::default() });
-            for _ in 0..(CLEAVE_WINDUP / DT) as usize + 2 {
+            for _ in 0..(warden_cleave().windup / DT) as usize + 2 {
                 g.update(DT, &Input::default());
             }
             assert_eq!(g.actors[0].hp, hp, "seed {seed}: a dodged cleave shouldn't hurt");
@@ -4610,24 +4903,24 @@ mod tests {
         let at = g.actors[w].pos;
         g.actors[w].hp = 1;
         g.attack(0, w);
-        assert!(!g.warden_alive());
-        assert!(g.milestones.contains(&Milestone::WardenLaidToRest));
+        assert!(!g.boss_alive());
+        assert!(g.milestones.contains(&QUEST.boss.slain));
         g.actors.retain(|a| a.alive);
         g.update_fall(FALL_DROP);
-        assert!(g.items.iter().any(|it| it.kind == ItemKind::Clapper && it.pos == at));
+        assert!(g.items.iter().any(|it| it.kind == ItemKind::Relic && it.pos == at));
 
         g.actors[0].pos = at;
         g.on_player_moved();
-        assert!(g.milestones.contains(&Milestone::BellClapperFound));
-        assert!(!g.items.iter().any(|it| it.kind == ItemKind::Clapper));
+        assert!(g.milestones.contains(&QUEST.relic.found));
+        assert!(!g.items.iter().any(|it| it.kind == ItemKind::Relic));
 
         // The way down opens, and the Warden doesn't rise again.
         g.actors[0].pos = g.map.exit;
         g.update(DT, &Input { descend: true, ..Default::default() });
-        assert_eq!(g.depth, WARDEN_DEPTH + 1);
+        assert_eq!(g.depth, QUEST.boss.depth + 1);
         g.ascend();
-        assert_eq!(g.depth, WARDEN_DEPTH);
-        assert!(!g.warden_alive());
+        assert_eq!(g.depth, QUEST.boss.depth);
+        assert!(!g.boss_alive());
 
         // Back in town, Brother Edric asks for the clapper.
         g.climb_rope();
@@ -4646,15 +4939,15 @@ mod tests {
     fn the_warden_falls_before_the_clapper_drops() {
         let heard = |g: &Game, sfx: Sfx| g.sounds.iter().any(|&(s, _)| s == sfx);
         let mut g = Game::new(3);
-        g.meet_warden();
+        g.meet_boss();
         g.actors.retain(|a| matches!(a.kind, Kind::Player | Kind::Warden));
         let w = 1;
         let at = g.actors[w].pos;
         g.actors[w].hp = 1;
         g.attack(0, w);
         assert!(g.fall.as_ref().is_some_and(|f| f.pos == at), "the Warden should fall where it stood");
-        assert_eq!(g.banner.as_ref().map(|b| b.lines), Some(lore::WARDEN_FALLEN));
-        let clapper = |g: &Game| g.items.iter().any(|it| it.kind == ItemKind::Clapper);
+        assert_eq!(g.banner.as_ref().map(|b| b.lines), Some(QUEST.boss.fallen));
+        let clapper = |g: &Game| g.items.iter().any(|it| it.kind == ItemKind::Relic);
 
         g.sounds.clear();
         while g.fall.as_ref().is_some_and(|f| f.age + DT < FALL_DROP) {
@@ -4665,13 +4958,13 @@ mod tests {
         g.update(DT, &Input::default());
         g.update(DT, &Input::default());
         assert!(clapper(&g) && heard(&g, Sfx::Clapper), "the clapper drops with a clang");
-        assert_eq!(g.items.iter().filter(|it| it.kind == ItemKind::Clapper).count(), 1, "and only once");
+        assert_eq!(g.items.iter().filter(|it| it.kind == ItemKind::Relic).count(), 1, "and only once");
 
         for _ in 0..((FALL_END - FALL_DROP) / DT) as usize + 2 {
             g.update(DT, &Input::default());
         }
         assert!(g.fall.is_none(), "the fall plays out");
-        assert_eq!(g.items.iter().filter(|it| it.kind == ItemKind::Clapper).count(), 1);
+        assert_eq!(g.items.iter().filter(|it| it.kind == ItemKind::Relic).count(), 1);
     }
 
     /// Taking up the clapper puts up its banner and marks it carried until the bell rings.
@@ -4683,15 +4976,15 @@ mod tests {
         g.attack(0, w);
         g.actors.retain(|a| a.alive);
         g.update_fall(FALL_DROP);
-        assert!(!g.carrying_clapper());
+        assert!(!g.carrying_relic());
         g.actors[0].pos = at;
         g.on_player_moved();
-        assert!(g.carrying_clapper());
+        assert!(g.carrying_relic());
         let banner = g.banner.as_ref().expect("a banner goes up");
-        assert_eq!(banner.lines, lore::CLAPPER_FOUND);
+        assert_eq!(banner.lines, QUEST.relic.banner);
         assert_eq!(banner.icon, Some(ts::CLAPPER));
-        g.reach(Milestone::BellRung);
-        assert!(!g.carrying_clapper(), "once hung, it is no longer carried");
+        g.reach(QUEST.finale.reached);
+        assert!(!g.carrying_relic(), "once hung, it is no longer carried");
     }
 
     #[test]
@@ -4705,21 +4998,21 @@ mod tests {
         // Leaving it on the floor, by the stair down or the rope, it is still there on the way back.
         g.actors[0].pos = g.map.exit;
         g.update(DT, &Input { descend: true, ..Default::default() });
-        assert_eq!(g.depth, WARDEN_DEPTH + 1);
+        assert_eq!(g.depth, QUEST.boss.depth + 1);
         g.climb_rope();
         g.actors[0].pos = g.map.exit;
         g.update(DT, &Input { descend: true, ..Default::default() });
-        assert_eq!(g.depth, WARDEN_DEPTH, "the abbey stair returns to the last crypt");
-        assert!(!g.warden_alive());
-        assert!(g.items.iter().any(|it| it.kind == ItemKind::Clapper && it.pos == at), "the clapper waits");
+        assert_eq!(g.depth, QUEST.boss.depth, "the abbey stair returns to the last crypt");
+        assert!(!g.boss_alive());
+        assert!(g.items.iter().any(|it| it.kind == ItemKind::Relic && it.pos == at), "the clapper waits");
         g.actors[0].pos = at;
         g.on_player_moved();
-        assert!(g.milestones.contains(&Milestone::BellClapperFound));
+        assert!(g.milestones.contains(&QUEST.relic.found));
 
         // Once it's taken, it doesn't come back.
         g.descend();
         g.ascend();
-        assert!(!g.items.iter().any(|it| it.kind == ItemKind::Clapper));
+        assert!(!g.items.iter().any(|it| it.kind == ItemKind::Relic));
     }
 
     #[test]
@@ -4731,7 +5024,7 @@ mod tests {
         g.actors[w].pos = g.map.start + ivec2(1, 0);
         g.climb_rope();
         g.descend();
-        assert_eq!(g.depth, WARDEN_DEPTH);
+        assert_eq!(g.depth, QUEST.boss.depth);
         let w = g.actors.iter().position(|a| a.kind == Kind::Warden).unwrap();
         assert_eq!(g.actors[w].hp, g.actors[w].max_hp, "the Warden's wounds close");
         assert_eq!(g.actors[w].pos, post, "the Warden goes back to its post");
@@ -4771,7 +5064,7 @@ mod tests {
             g.update(DT, &Input::default());
         }
         assert!(g.in_belfry());
-        assert_eq!((g.map.w, g.map.h), (map::BELFRY_W, map::BELFRY_H), "the belfry stays underfoot");
+        assert_eq!((g.map.w, g.map.h), (BELFRY.size.x, BELFRY.size.y), "the belfry stays underfoot");
         let now = walkers(&g);
         assert!(now.iter().zip(&start).any(|(w, s)| w.0 != s.0), "nobody moved down in town");
         assert!(now.iter().all(|&(pos, draw)| (draw - pos.as_vec2()).length() < 1.5), "sprites left behind");
@@ -4787,7 +5080,7 @@ mod tests {
         assert!(!g.map.is_visible(ivec2(43, 16)), "seen through a shut door");
         g.arrive(ivec2(11, 20)); // Outside the shop.
         assert!(g.map.is_visible(ivec2(11, 16)), "the shop's open door hides its inside");
-        assert!(g.map.is_visible(g.map.shop_sign));
+        assert!(g.map.is_visible(g.map.signs[0].0));
     }
 
     #[test]
@@ -4840,11 +5133,11 @@ mod tests {
         assert!(heard(&g, Sfx::Denied) && !heard(&g, Sfx::Bell), "no clapper, no sound");
         assert!(g.bell_rung_at.is_none());
 
-        g.milestones.push(Milestone::BellClapperFound);
+        g.milestones.push(QUEST.relic.found);
         g.sounds.clear();
         g.update(DT, &pull);
         assert!(heard(&g, Sfx::Bell));
-        assert!(g.milestones.contains(&Milestone::BellRung));
+        assert!(g.milestones.contains(&QUEST.finale.reached));
         let rung = g.bell_rung_at.expect("ending card shown");
 
         g.sounds.clear();
@@ -4942,6 +5235,68 @@ mod tests {
         assert!(kills > 0 && hits_taken > 0, "no combat happened during the soak");
     }
 
+    /// Lays a potion under the player and picks up whatever lies there.
+    fn walk_onto_potion(g: &mut Game) {
+        let pos = g.actors[0].pos;
+        g.items.push(Item { kind: ItemKind::Potion, pos });
+        g.on_player_moved();
+    }
+
+    #[test]
+    fn potions_stop_at_the_carry_cap() {
+        let mut g = Game::new(3);
+        g.descend();
+        g.items.clear();
+        g.potions = POTION_CAP - 1;
+        walk_onto_potion(&mut g);
+        assert_eq!(g.potions, POTION_CAP, "room for one more");
+        walk_onto_potion(&mut g);
+        assert_eq!(g.potions, POTION_CAP, "a full pack takes no more");
+        assert_eq!(g.items.len(), 1, "the potion is left where it lies");
+        // Drinking one makes room, and stepping back on picks it up.
+        g.potions -= 1;
+        g.on_player_moved();
+        assert_eq!((g.potions, g.items.len()), (POTION_CAP, 0));
+    }
+
+    #[test]
+    fn the_provisioner_wont_sell_past_the_cap() {
+        let mut g = Game::new(3);
+        g.gold = 1000;
+        g.potions = POTION_CAP - 1;
+        assert_eq!(g.stock(Ware::Potion), Stock::Available);
+        assert!(g.buy(Ware::Potion).is_ok());
+        assert_eq!(g.stock(Ware::Potion), Stock::Full);
+        let gold = g.gold;
+        assert!(g.buy(Ware::Potion).is_err());
+        assert_eq!((g.potions, g.gold), (POTION_CAP, gold), "no potion, and no gold taken");
+    }
+
+    #[test]
+    fn each_kind_gives_up_the_trail_after_its_own_memory() {
+        let mut times = Vec::new();
+        for kind in [Kind::Rat, Kind::Goblin, Kind::Skeleton] {
+            let mut g = Game::new(11);
+            g.descend();
+            g.actors.truncate(1);
+            let far = (0..g.map.tiles.len())
+                .find(|&i| g.map.tiles[i] == Tile::Floor && !g.map.visible[i])
+                .expect("a floor tile out of sight");
+            let mut a = Actor::new(kind, g.map.pos(far), 1);
+            a.alert = true;
+            g.actors.push(a);
+            let mut t = 0.0;
+            while g.actors[1].alert && t < 20.0 {
+                g.update(DT, &Input::default());
+                t += DT;
+            }
+            let memory = kind.stats().memory;
+            assert!((t - memory).abs() < 0.3, "{kind:?} gave up after {t}s, not {memory}s");
+            times.push(t);
+        }
+        assert!(times[0] < times[1] && times[1] < times[2], "rats forget first, skeletons last: {times:?}");
+    }
+
     fn potions_on_floor(g: &Game) -> usize {
         g.items.iter().filter(|i| i.kind == ItemKind::Potion).count()
     }
@@ -4977,6 +5332,169 @@ mod tests {
         let rate = drops as f32 / kills as f32;
         let expected = POTION_DROP * POTION_RATE;
         assert!((rate - expected).abs() < 0.015, "potion drop rate {rate}, expected {expected}");
+    }
+
+    /// Asks Captain Hask for work, as the conversation does, and says what he answered.
+    fn ask_hask(g: &mut Game) -> String {
+        let hask = g.npcs.iter().position(|n| n.person().name == "Captain Hask").unwrap();
+        g.talk_to(hask);
+        let ask = g.talk.as_ref().unwrap().choices().iter().position(|c| c.goto == Goto::Bounty).expect("a way to ask");
+        g.talk_choose(ask);
+        g.talk.as_ref().unwrap().text(g.deepest)
+    }
+
+    #[test]
+    fn hask_offers_a_dry_trip_to_a_first_timer() {
+        let mut g = Game::new(5);
+        assert!(g.bounty.is_none());
+        let said = ask_hask(&mut g);
+        assert!(said.contains("depth 2") && said.contains("potion"), "{said}");
+        let b = g.bounty.unwrap();
+        assert_eq!((b.task, b.stage), (Task::NoDrink { depth: 2 }, Stage::Offered));
+        // Asking again offers the same job rather than rolling another.
+        ask_hask(&mut g);
+        assert_eq!(g.bounty, Some(b));
+    }
+
+    #[test]
+    fn a_trip_without_potions_pays_on_return() {
+        let mut g = Game::new(5);
+        ask_hask(&mut g);
+        g.talk_choose(0); // "I'll take it."
+        assert_eq!(g.bounty.unwrap().stage, Stage::Taken);
+        let gold = g.gold;
+        g.descend();
+        g.descend();
+        g.update(DT, &Input::default());
+        assert!(g.bounty.unwrap().reached);
+        g.ascend();
+        g.ascend();
+        assert_eq!((g.depth, g.bounty.unwrap().stage), (0, Stage::Done));
+        // Hask pays when asked, and then has another job.
+        let said = ask_hask(&mut g);
+        assert!(said.contains("gold"), "{said}");
+        g.talk_choose(0); // "Thank you, Captain."
+        assert_eq!(g.gold, gold + Task::NoDrink { depth: 2 }.reward());
+        assert!(g.bounty.is_some_and(|b| b.stage == Stage::Offered));
+    }
+
+    #[test]
+    fn coming_back_early_does_not_count() {
+        let mut g = Game::new(5);
+        ask_hask(&mut g);
+        g.talk_choose(0);
+        g.descend();
+        g.update(DT, &Input::default());
+        g.ascend();
+        assert_eq!(g.bounty.unwrap().stage, Stage::Taken);
+        assert!(!g.bounty.unwrap().reached);
+    }
+
+    #[test]
+    fn drinking_below_forfeits_a_dry_trip() {
+        let mut g = Game::new(5);
+        ask_hask(&mut g);
+        g.talk_choose(0);
+        g.descend();
+        g.actors[0].hp = 1;
+        g.quaff();
+        assert!(g.bounty.is_none());
+        // Having been to depth 2 first would not have saved it.
+        g.potions = 1;
+        g.drinking = 0.0;
+        g.actors[0].hp = 1;
+        g.quaff();
+        assert!(g.bounty.is_none());
+    }
+
+    #[test]
+    fn a_drink_in_town_before_setting_out_is_fine() {
+        let mut g = Game::new(5);
+        ask_hask(&mut g);
+        g.talk_choose(0);
+        g.end_talk();
+        g.actors[0].hp = 1;
+        g.quaff();
+        assert_eq!(g.bounty.unwrap().stage, Stage::Taken);
+    }
+
+    /// A game back in town having been down to a depth-1 level with a closet.
+    fn town_after_a_closet() -> Game {
+        for seed in 0..200 {
+            let mut g = Game::new(seed);
+            g.descend();
+            if !g.map.closets.is_empty() {
+                g.ascend();
+                return g;
+            }
+        }
+        panic!("no closet on depth 1 in 200 seeds");
+    }
+
+    #[test]
+    fn hask_posts_a_closet_left_with_its_pack_in_it() {
+        let mut g = town_after_a_closet();
+        g.potions = 0;
+        let said = ask_hask(&mut g);
+        assert!(said.contains("closet on depth 1"), "{said}");
+        let Task::ClearCloset { depth, closet } = g.bounty.unwrap().task else { panic!("not a closet job") };
+        assert!(depth == 1 && (closet as usize) < g.levels[&1].map.closets.len());
+        g.talk_choose(0);
+        let gold = g.gold;
+        // Down again, and the pack is put down one by one; the last is what counts.
+        g.descend();
+        let pack: Vec<usize> = (1..g.actors.len()).filter(|&i| g.actors[i].closet == Some(closet as usize)).collect();
+        assert!(pack.len() >= 3);
+        for &i in &pack[..pack.len() - 1] {
+            g.actors[i].alive = false;
+        }
+        g.update(DT, &Input::default());
+        assert_eq!(g.bounty.unwrap().stage, Stage::Taken);
+        let last = g.actors.iter().position(|a| a.closet == Some(closet as usize)).expect("one left");
+        g.actors[last].alive = false;
+        g.update(DT, &Input::default());
+        assert_eq!(g.bounty.unwrap().stage, Stage::Done);
+        g.ascend();
+        ask_hask(&mut g);
+        g.talk_choose(0);
+        assert_eq!(g.gold, gold + Task::ClearCloset { depth, closet }.reward());
+    }
+
+    #[test]
+    fn a_closet_already_emptied_is_not_posted() {
+        let mut g = town_after_a_closet();
+        g.potions = 0;
+        g.levels.get_mut(&1).unwrap().monsters.retain(|a| a.closet.is_none());
+        let said = ask_hask(&mut g);
+        assert!(said.contains("Nothing to post"), "{said}");
+        assert!(g.bounty.is_none());
+    }
+
+    #[test]
+    fn an_offer_not_taken_lapses_on_the_next_visit() {
+        let mut g = Game::new(5);
+        ask_hask(&mut g);
+        g.end_talk();
+        g.descend();
+        g.ascend();
+        assert!(g.bounty.is_none());
+    }
+
+    #[test]
+    fn bounties_survive_a_save_and_old_saves_still_load() {
+        let mut g = Game::new(5);
+        ask_hask(&mut g);
+        g.talk_choose(0);
+        g.end_talk();
+        let g2 = crate::save::from_json(&crate::save::to_json(&g)).expect("loads");
+        assert_eq!(g2.bounty, g.bounty);
+        // A save from before bounties has neither the bounty nor closet tags.
+        let mut json: serde_json::Value = serde_json::from_str(&crate::save::to_json(&g)).unwrap();
+        let game = json["game"].as_object_mut().unwrap();
+        game.remove("bounty");
+        game["actors"][0].as_object_mut().unwrap().remove("closet");
+        let old = crate::save::from_json(&json.to_string()).expect("an old save loads");
+        assert!(old.bounty.is_none());
     }
 
     #[test]
@@ -5170,12 +5688,23 @@ mod tests {
         assert_eq!(g.hits_taken, 2, "blows the player lands don't count");
     }
 
+    /// A game three levels down, on the first seed whose level there has a monster closet.
+    fn game_with_closet() -> Game {
+        (0..200)
+            .map(|seed| {
+                let mut g = Game::new(seed);
+                for _ in 0..3 {
+                    g.descend();
+                }
+                g
+            })
+            .find(|g| !g.map.closets.is_empty())
+            .expect("some seed has a closet on depth 3")
+    }
+
     #[test]
     fn a_closet_pack_remembers_its_closet() {
-        let mut g = Game::new(5);
-        for _ in 0..3 {
-            g.descend();
-        }
+        let g = game_with_closet();
         for (n, &(min, size)) in g.map.closets.iter().enumerate() {
             let inside = |p: IVec2| p.cmpge(min).all() && p.cmplt(min + size).all();
             for a in g.actors.iter().skip(1).filter(|a| inside(a.pos)) {
@@ -5187,10 +5716,7 @@ mod tests {
 
     /// The first closet's pack on a level a few below, and its length.
     fn closet_pack() -> (Game, Vec<usize>) {
-        let mut g = Game::new(5);
-        for _ in 0..3 {
-            g.descend();
-        }
+        let g = game_with_closet();
         let pack: Vec<usize> = (1..g.actors.len()).filter(|&i| g.actors[i].closet == Some(0)).collect();
         assert!(pack.len() >= 3, "a pack of {}", pack.len());
         (g, pack)
@@ -5403,7 +5929,7 @@ mod tests {
     fn the_waking_chain_rouses_the_warden_at_once() {
         for seed in 0..4 {
             let mut g = sworn(seed, &[Vow::WakingChain]);
-            for _ in 0..WARDEN_DEPTH {
+            for _ in 0..QUEST.boss.depth {
                 g.descend();
             }
             let w = g.actors.iter().position(|a| a.kind == Kind::Warden).expect("the Warden is here");
@@ -5481,5 +6007,204 @@ mod tests {
         assert_eq!(profile::clock(run.time), "12:34");
         assert!(!run.died, "a run still going is recorded as given up");
         assert_eq!(run.cause(), "Abandoned in Hollowmere");
+    }
+
+    /// Decor in the town of a kind `f` accepts, anywhere.
+    fn town_decor(g: &Game, f: impl Fn(map::Decor) -> bool) -> usize {
+        g.map.decor.iter().filter(|&&d| f(d)).count()
+    }
+
+    /// How many lanterns stand along the north road.
+    fn lantern_posts() -> usize {
+        TOWN.fixtures.iter().filter(|f| f.by == Restoration::Lanterns).map(|f| f.at.len()).sum()
+    }
+
+    /// Decor inside the bell tower's walls.
+    fn tower_decor(g: &Game, f: impl Fn(map::Decor) -> bool) -> usize {
+        let (lo, hi) = (TOWN.tower.min, TOWN.tower.max);
+        (lo.y..=hi.y).flat_map(|y| (lo.x..=hi.x).map(move |x| ivec2(x, y))).filter(|&p| f(g.map.decor(p))).count()
+    }
+
+    #[test]
+    fn the_town_stands_in_ruin_until_it_is_given_to() {
+        use map::Decor;
+        let mut g = Game::new(5);
+        let posts = lantern_posts();
+        assert_eq!(town_decor(&g, |d| d == Decor::LanternCold), posts, "every lantern stands cold");
+        assert_eq!(town_decor(&g, |d| d == Decor::WinchBroken), 1);
+        assert_eq!(tower_decor(&g, |d| d == Decor::Rubble), 3, "planks choke the tower's foot");
+        assert_eq!(town_decor(&g, |d| matches!(d, Decor::Banner | Decor::Steps)), 0);
+
+        g.set_fund(Fund::complete());
+        assert_eq!(town_decor(&g, |d| d == Decor::LanternLit), posts);
+        assert_eq!(town_decor(&g, |d| d == Decor::WinchMended), 1);
+        let banners = town_decor(&g, |d| d == Decor::Banner);
+        assert!((3..=5).contains(&banners), "the abbey's banners hang again ({banners})");
+        assert_eq!((town_decor(&g, |d| d == Decor::Steps), tower_decor(&g, |d| d == Decor::Rubble)), (1, 0));
+        assert_eq!(town_decor(&g, |d| matches!(d, Decor::LanternCold | Decor::WinchBroken)), 0);
+        assert_invariants(&g);
+
+        // Each piece changes only its own part of the town.
+        g.set_fund(Fund::from_names("winch"));
+        assert_eq!(town_decor(&g, |d| d == Decor::WinchMended), 1);
+        assert_eq!(town_decor(&g, |d| d == Decor::LanternCold), posts);
+        assert_eq!(town_decor(&g, |d| d == Decor::Banner), 0);
+        assert_eq!(tower_decor(&g, |d| d == Decor::Rubble), 3);
+    }
+
+    #[test]
+    fn the_restored_town_is_as_open_as_the_ruined_one() {
+        // The fixtures are decor: nothing is blocked, and everyone can still be reached.
+        let mut counts = Vec::new();
+        for fund in [Fund::default(), Fund::complete()] {
+            let mut g = Game::new(5);
+            g.set_fund(fund);
+            let reach = g.map.distances(g.map.start);
+            counts.push(reach.iter().filter(|&&d| d != i32::MAX).count());
+            for n in &g.npcs {
+                assert!(reach[g.map.idx(n.pos)] != i32::MAX, "{} can't be reached", n.person().name);
+            }
+        }
+        assert_eq!(counts[0], counts[1], "restoring changed what can be walked to");
+    }
+
+    #[test]
+    fn gold_given_goes_into_the_fund_and_finishes_the_work_at_its_cost() {
+        let mut g = Game::new(5);
+        g.gold = 100;
+        let lanterns = Restoration::Lanterns;
+        assert!(!g.restored(lanterns) && !g.fund_changed);
+        assert!(g.donate(lanterns).is_ok());
+        assert_eq!((g.gold, g.fund.given(lanterns)), (100 - restore::STEP, restore::STEP));
+        assert!(g.fund_changed, "the profile is told");
+        assert!(!g.restored(lanterns));
+        assert_eq!(town_decor(&g, |d| d == map::Decor::LanternLit), 0, "not lit till paid for");
+        while !g.restored(lanterns) {
+            assert!(g.donate(lanterns).is_ok());
+        }
+        assert_eq!(g.gold, 100 - lanterns.cost());
+        assert_eq!(town_decor(&g, |d| d == map::Decor::LanternLit), lantern_posts());
+        assert!(g.donate(lanterns).is_err(), "nothing more to give to finished work");
+        assert_eq!(g.gold, 100 - lanterns.cost(), "and nothing taken");
+    }
+
+    #[test]
+    fn a_gift_is_what_the_purse_holds_and_never_more_than_the_work_needs() {
+        let mut g = Game::new(5);
+        g.gold = 7;
+        assert!(g.donate(Restoration::Winch).is_ok());
+        assert_eq!((g.gold, g.fund.given(Restoration::Winch)), (0, 7), "a short purse gives what it has");
+        assert!(g.donate(Restoration::Winch).is_err(), "an empty one gives nothing");
+        // The last gift is only what's left of the cost.
+        g.fund = Fund::default();
+        g.fund.give(Restoration::Winch, Restoration::Winch.cost() - 5);
+        g.gold = 50;
+        assert!(g.donate(Restoration::Winch).is_ok());
+        assert_eq!(g.gold, 45);
+        assert!(g.restored(Restoration::Winch));
+    }
+
+    #[test]
+    fn what_the_town_is_given_outlives_the_run_but_not_through_the_save() {
+        let mut g = Game::new(5);
+        g.gold = 500;
+        for r in [Restoration::Lanterns, Restoration::Banners] {
+            while !g.restored(r) {
+                g.donate(r).unwrap();
+            }
+        }
+        // A new run, by death or by choice, finds the town as it was left.
+        g.restart_with(class::DEFAULT, Setup::default());
+        assert!(g.restored(Restoration::Lanterns) && g.restored(Restoration::Banners));
+        assert!(!g.restored(Restoration::Winch));
+        assert_eq!(g.gold, class::DEFAULT.start.gold, "the gold itself does not carry over");
+        assert_eq!(town_decor(&g, |d| d == map::Decor::LanternLit), lantern_posts());
+        // Back in town from below, it is still dressed.
+        g.descend();
+        g.climb_rope();
+        // At least the three on the stretch of wall that never crumbles.
+        let banners = town_decor(&g, |d| d == map::Decor::Banner);
+        assert!((3..=5).contains(&banners), "{banners} banners");
+
+        // The fund belongs to the profile: a saved run carries none of it, and is dressed from
+        // whatever the profile holds when it is loaded.
+        let json = crate::save::to_json(&g);
+        let mut loaded = crate::save::from_json(&json).expect("loads");
+        assert_eq!(loaded.fund.restored_count(), 0);
+        loaded.set_fund(g.fund.clone());
+        assert_eq!(town_decor(&loaded, |d| d == map::Decor::Banner), banners);
+    }
+
+    #[test]
+    fn the_fund_dresses_the_town_below_the_belfry_too() {
+        let mut g = Game::new(5);
+        g.climb_tower();
+        g.set_fund(Fund::complete());
+        g.leave_belfry();
+        assert!(town_decor(&g, |d| d == map::Decor::Banner) >= 3);
+    }
+
+    #[test]
+    fn edric_takes_gifts_and_everyone_has_a_word_once_something_is_mended() {
+        let edric = townsfolk::ALL.iter().position(|p| p.keeps_fund).expect("someone keeps the fund");
+        assert_eq!(townsfolk::ALL.iter().filter(|p| p.keeps_fund).count(), 1);
+        assert_eq!(townsfolk::ALL[edric].name, "Brother Edric");
+
+        let mut g = Game::new(5);
+        for who in 0..townsfolk::ALL.len() {
+            g.open_talk(who, false);
+            let choices = g.talk.as_ref().unwrap().choices();
+            assert_eq!(choices.iter().any(|c| c.goto == Goto::Fund), who == edric, "who {who}");
+            assert!(choices.iter().all(|c| c.goto != Goto::Remark), "nothing to remark on yet");
+            g.end_talk();
+        }
+
+        // Pick the fund, give, and find the window works while talking.
+        g.open_talk(edric, false);
+        let at = g.talk.as_ref().unwrap().choices().iter().position(|c| c.goto == Goto::Fund).unwrap();
+        g.talk_choose(at);
+        assert!(g.talk.as_ref().unwrap().funding);
+        g.gold = 100;
+        g.donate(Restoration::Lanterns).unwrap();
+        g.end_talk();
+
+        // Once anything is finished, everyone can be asked how the town looks, and the farewell stays last.
+        g.fund.give(Restoration::Winch, Restoration::Winch.cost());
+        for who in 0..townsfolk::ALL.len() {
+            g.open_talk(who, false);
+            let choices = g.talk.as_ref().unwrap().choices();
+            let at = choices.iter().position(|c| c.goto == Goto::Remark).expect("something to remark on");
+            assert_eq!(choices.last().map(|c| c.goto), Some(Goto::End), "who {who}");
+            g.talk_choose(at);
+            let talk = g.talk.as_ref().unwrap();
+            assert_eq!(talk.remark, Some(Restoration::Winch), "only what is done is remarked on");
+            assert_eq!(talk.text(0), townsfolk::ALL[who].remarks[Restoration::Winch as usize]);
+            assert_eq!(talk.choices().len(), 1, "one thing mended, one thing to say; then the farewell");
+            g.end_talk();
+        }
+    }
+
+    #[test]
+    fn asking_again_gives_a_different_remark() {
+        let mut g = Game::new(5);
+        g.set_fund(Fund::from_names("winch,stair,banners"));
+        g.open_talk(0, false);
+        let ask = |g: &mut Game| {
+            let at = g.talk.as_ref().unwrap().choices().iter().position(|c| c.goto == Goto::Remark).unwrap();
+            g.talk_choose(at);
+            g.talk.as_ref().unwrap().remark.unwrap()
+        };
+        let mut last = ask(&mut g);
+        let mut heard = vec![last];
+        for _ in 0..30 {
+            let next = ask(&mut g);
+            assert_ne!(next, last, "the same remark twice running");
+            assert!(g.restored(next), "remarked on something not done");
+            if !heard.contains(&next) {
+                heard.push(next);
+            }
+            last = next;
+        }
+        assert_eq!(heard.len(), 3, "never heard all three: {heard:?}");
     }
 }

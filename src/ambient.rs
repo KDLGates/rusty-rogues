@@ -8,26 +8,28 @@
 //! desync a save. The `Settings::ambient` option turns the lot off.
 
 use crate::game::Game;
-use crate::map::{Map, Theme, Tile};
+use crate::map::{Map, Tile};
 use crate::render::{View, hash, light, tiles_in_view};
 use macroquad::prelude::*;
 
 /// Ambient motion on the ground, under the figures: drips and their rings.
 pub fn on_ground(g: &Game, v: &View) {
-    if matches!(g.map.theme, Theme::Caverns | Theme::DrownedCaves) {
+    if g.map.theme.def().motion.drips {
         draw_drips(g, v);
     }
 }
 
 /// Ambient motion in the air, over the figures: a bat, smoke, moths.
 pub fn in_air(g: &Game, v: &View) {
-    match g.map.theme {
-        Theme::Town => {
-            draw_smoke(g, v);
-            draw_moths(g, v);
-        }
-        Theme::BlackHollows => {}
-        _ => draw_bat(g, v),
+    let motion = g.map.theme.def().motion;
+    if motion.bats {
+        draw_bat(g, v);
+    }
+    if motion.chimneys {
+        draw_smoke(g, v);
+    }
+    if motion.moths {
+        draw_moths(g, v);
     }
 }
 
@@ -281,8 +283,10 @@ fn draw_moths(g: &Game, v: &View) {
     let me = g.player();
     let lantern = me.draw + vec2(if me.flip { 1.5 } else { 14.5 } / 16.0, 6.0 / 16.0);
     let mut lights = vec![(lantern, 3)];
-    if g.map.is_visible(g.map.shop_sign) {
-        lights.push((g.map.shop_sign.as_vec2() + vec2(0.5, 0.4), 3));
+    for &(sign, _) in &g.map.signs {
+        if g.map.is_visible(sign) {
+            lights.push((sign.as_vec2() + vec2(0.5, 0.4), 3));
+        }
     }
     for (source, moths) in lights {
         for k in 0..moths {
@@ -302,6 +306,7 @@ fn draw_moths(g: &Game, v: &View) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::content::themes::Theme;
     use crate::rng::Rng;
 
     #[test]
