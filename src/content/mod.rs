@@ -145,6 +145,9 @@ mod tests {
             (Decor::WinchBroken, "winch_broken"),
             (Decor::WinchMended, "winch_mended"),
             (Decor::Steps, "steps"),
+            (Decor::Embers, "embers"),
+            (Decor::BrazierCold, "brazier_cold"),
+            (Decor::BrazierLit, "brazier_lit"),
         ];
         assert_eq!(decor.len(), PROPS.len());
         for (d, id) in decor {

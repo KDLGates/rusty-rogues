@@ -84,6 +84,12 @@ impl Decor {
     pub const WinchMended: Decor = Decor(35);
     /// New timber steps at the foot of the bell tower.
     pub const Steps: Decor = Decor(36);
+    /// A crack in the Black Hollows' floor that flares and burns (see `map::ember_phase`).
+    pub const Embers: Decor = Decor(37);
+    /// A cold iron brazier standing against a wall, to be lit by kneeling beside it...
+    pub const BrazierCold: Decor = Decor(38);
+    /// ...and the same once lit.
+    pub const BrazierLit: Decor = Decor(39);
 }
 
 impl fmt::Debug for Decor {
@@ -168,11 +174,45 @@ pub struct PropDef {
     pub anywhere: bool,
     /// Throws a halo and a pool of light about it, as a lit lantern does.
     pub halo: bool,
+    /// Casts a coloured pool of light on the ground around it, stopping at walls (see `render::Glow`).
+    pub light: Option<Light>,
+    /// How big its flames burn, as a multiple of a candle's.
+    pub flame: f32,
+    /// Flares on a rhythm and burns whoever stands on it, monster or lamplighter
+    /// (see `map::ember_phase`); its light follows the flare.
+    pub burns: bool,
+}
+
+/// A pool of coloured light: its colour, how far it reaches (in tiles) and how bright it
+/// is at its heart. Added to the lamp's own light wherever a tile is drawn.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Light {
+    pub colour: [f32; 3],
+    pub reach: f32,
+    pub power: f32,
 }
 
 const fn prop(id: &'static str, form: Form) -> PropDef {
-    PropDef { id, form, glows: false, hum: None, blocks: false, anywhere: false, halo: false }
+    PropDef {
+        id,
+        form,
+        glows: false,
+        hum: None,
+        blocks: false,
+        anywhere: false,
+        halo: false,
+        light: None,
+        flame: 1.0,
+        burns: false,
+    }
 }
+
+pub const CANDLE_LIGHT: Light = Light { colour: [1.0, 0.7, 0.34], reach: 3.6, power: 0.7 };
+pub const BRAZIER_LIGHT: Light = Light { colour: [1.0, 0.58, 0.24], reach: 6.0, power: 1.3 };
+pub const EMBER_LIGHT: Light = Light { colour: [1.0, 0.24, 0.08], reach: 2.8, power: 1.0 };
+pub const FUNGUS_LIGHT: Light = Light { colour: [0.5, 0.95, 0.78], reach: 2.6, power: 0.38 };
+/// The pale violet fungus that grows on the Black Hollows' grass.
+pub const HOLLOW_FUNGUS_LIGHT: Light = Light { colour: [0.62, 0.55, 0.95], reach: 2.2, power: 0.28 };
 
 /// Furniture: a model that stands in the way, flipped at random like the rest (`loose` ones sit a pixel or so off centre).
 const fn furniture(id: &'static str, model: Prop, loose: bool) -> PropDef {
@@ -197,19 +237,23 @@ const fn fixture(id: &'static str, model: Prop) -> PropDef {
 /// Bones, and now and then a skull, lie where they fell.
 pub const BONES: &[Prop] = &[Prop::Skull, Prop::Bone, Prop::BoneSlant];
 
-pub static PROPS: [PropDef; 37] = [
+pub static PROPS: [PropDef; 40] = [
     prop("none", Form::Nothing),
     prop("slab", Form::Standing { model: Prop::Slab, loose: false, mirror: false }),
     PropDef {
         glows: true,
         hum: Some(Ambience::Candles),
+        light: Some(CANDLE_LIGHT),
         ..prop("candles", Form::Standing { model: Prop::Candles, loose: false, mirror: true })
     },
     prop("cobweb_left", Form::Flat { sprite: ts::COBWEB, mirrored: false, under_shade: false }),
     prop("cobweb_right", Form::Flat { sprite: ts::COBWEB, mirrored: true, under_shade: false }),
     prop("rubble", Form::Standing { model: Prop::Rubble, loose: true, mirror: true }),
     prop("rug", Form::Flat { sprite: ts::RUG, mirrored: false, under_shade: true }),
-    prop("mushrooms", Form::Standing { model: Prop::Mushrooms, loose: true, mirror: true }),
+    PropDef {
+        light: Some(FUNGUS_LIGHT),
+        ..prop("mushrooms", Form::Standing { model: Prop::Mushrooms, loose: true, mirror: true })
+    },
     prop("banner", Form::Hanging { sprite: ts::BANNER }),
     prop("shelf", Form::Hanging { sprite: ts::SHELF }),
     furniture("table", Prop::Table, false),
@@ -239,6 +283,15 @@ pub static PROPS: [PropDef; 37] = [
     fixture("winch_broken", Prop::WinchBroken),
     fixture("winch_mended", Prop::WinchMended),
     fixture("steps", Prop::Steps),
+    PropDef { burns: true, light: Some(EMBER_LIGHT), ..prop("embers", Form::Nothing) },
+    furniture("brazier_cold", Prop::Brazier, false),
+    PropDef {
+        glows: true,
+        hum: Some(Ambience::Candles),
+        light: Some(BRAZIER_LIGHT),
+        flame: 1.9,
+        ..furniture("brazier_lit", Prop::BrazierLit, false)
+    },
 ];
 
 /// Where in a room a prop goes.

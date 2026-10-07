@@ -54,12 +54,14 @@ pub enum Sfx {
     Bell,
     DoorOpen,
     DoorClose,
+    BrazierLight,
+    EmberFlare,
     WallCrack,
     WallBreak,
     Curio,
 }
 
-pub const ALL_SFX: [Sfx; 47] = [
+pub const ALL_SFX: [Sfx; 49] = [
     Sfx::Step,
     Sfx::Splash,
     Sfx::Swing,
@@ -104,6 +106,8 @@ pub const ALL_SFX: [Sfx; 47] = [
     Sfx::Bell,
     Sfx::DoorOpen,
     Sfx::DoorClose,
+    Sfx::BrazierLight,
+    Sfx::EmberFlare,
     Sfx::WallCrack,
     Sfx::WallBreak,
     Sfx::Curio,
@@ -157,6 +161,8 @@ impl Sfx {
             Sfx::Bell => "bell",
             Sfx::DoorOpen => "door_open",
             Sfx::DoorClose => "door_close",
+            Sfx::BrazierLight => "brazier_light",
+            Sfx::EmberFlare => "ember_flare",
             Sfx::WallCrack => "wall_crack",
             Sfx::WallBreak => "wall_break",
             Sfx::Curio => "curio",
@@ -172,6 +178,8 @@ impl Sfx {
             Sfx::DoorOpen | Sfx::Curio => 0.5,
             Sfx::WallCrack => 0.7,
             Sfx::WallBreak => 0.8,
+            Sfx::EmberFlare => 0.4,
+            Sfx::BrazierLight => 0.7,
             Sfx::Hit | Sfx::Deflect | Sfx::Drink | Sfx::Stairs | Sfx::Rope | Sfx::Purchase => 0.6,
             Sfx::RatDeath | Sfx::SlimeDeath | Sfx::GoblinDeath | Sfx::GloamwingDeath | Sfx::CragbackDeath => 0.6,
             Sfx::SlagspitterDeath | Sfx::HollowMotherDeath | Sfx::EggBreak | Sfx::SacHatch => 0.6,
@@ -195,6 +203,7 @@ impl Sfx {
         match self {
             Sfx::WardenDeath => Some(Sfx::SkeletonDeath),
             Sfx::Clapper => Some(Sfx::Coin),
+            Sfx::BrazierLight | Sfx::EmberFlare => Some(Sfx::Swing),
             Sfx::SlagspitterDeath => Some(Sfx::CragbackDeath),
             Sfx::HollowMotherDeath | Sfx::EggBreak | Sfx::SacHatch => Some(Sfx::SlimeDeath),
             Sfx::SlagLob => Some(Sfx::Swing),

@@ -106,6 +106,7 @@ Every prompt below already ends with the right exclusions, so paste it as is.
 | `death_warden` | 2.5 s |  | A huge robed figure collapsing in a stone crypt: a long, hollow, rattling exhale, then heavy cloth, old bones and iron crumpling onto flagstones, and a deep settling silence. Dark and weighty. No words, no bells, no music. |
 | `warden_chain` | 1.5 s |  | A heavy rusted iron chain being whirled overhead in a stone crypt: a rising whoosh with loose links rattling and grinding, ending in a sharp metallic snap as it is cast out. No ringing, no bells, no voice, no music. |
 | `warden_cleave` | 1 s |  | A huge figure heaving a heavy rusted iron chain back and sweeping it low and wide through the air in a stone crypt: a short grinding rattle of links drawn back, then one deep, heavy whoosh. No impact, no ringing, no bells, no voice, no music. |
+| `ember_flare` | 1 s |  | A sudden hiss and low whump as hot embers flare up out of a crack in dark rock, a short spit of sparks fading into a soft crackle. No voice, no music. |
 | `slag_lob` | 1 s |  | A thick glob of molten rock being coughed up and hurled in a high arc in a dark cave: a wet gurgling hawk, a hot hiss, and a rising whistle of something burning through the air. No voice, no music. |
 | `slag_impact` | 1 s |  | A lump of molten slag splashing down on cold stone: a heavy wet splat with a sharp hiss and spit of sparks, then crackling as it cools. No voice, no music. |
 | `egg_break` | 0.5 s |  | A leathery egg-sac split open by a blow: a short, wet, tearing pop with a little slop of fluid. No voice, no music. |
@@ -125,6 +126,7 @@ Every prompt below already ends with the right exclusions, so paste it as is.
 | `clapper` | 1 s |  | A heavy iron object lifted from a stone floor with effort: a dull, low scrape and clank, no resonance. No ringing, no bells, no chimes, no music. |
 | `curio` | 0.5 s |  | A small trinket of bone and old iron lifted off a stone floor and dropped into a pouch: a soft dry rattle and a tiny muffled clink. No ringing, no bells, no chimes, no music. |
 | `drink` | 1.5 s |  | Pulling the cork from a small glass bottle, one quick gulp, then a soft relieved exhale. Gender-neutral, no words, no music. |
+| `brazier_light` | 1.5 s |  | A cold iron brazier catching light: a quick scrape of flint, then a soft rising whoosh as oiled coals take flame and settle into a low steady crackle. No voice, no bells, no music. |
 | `level_up` | 1.5 s |  | A warm, rising shimmer like a lantern flame flaring brighter, uplifting and soft. No bells, no chimes, no melody. |
 
 ## Travel
@@ -154,6 +156,8 @@ Every prompt below already ends with the right exclusions, so paste it as is.
 | `bell` | 6 s |  | One single toll of a huge, very old bronze abbey bell, heard from just below the tower: a deep, slightly dull strike that swells and hangs in the cold evening air, then fades slowly with a long, warm hum. One strike only, no melody, no voices, no music. |
 A sound with no files yet plays a stand-in from `Sfx::stand_in` in `src/sounds.rs`
 (currently `death_skeleton` for `death_warden`, `coin` for `clapper`, `swing` for
+`warden_chain`, `warden_cleave`, `brazier_light` and `ember_flare`, `level_up` for `flare`, `denied` for `door_open` and `door_close`, `hit` for `wall_crack`,
+`death_cragback` for `wall_break`, and `coin` for `curio`); remove the stand-in once the real files are in.
 `warden_chain`, `warden_cleave` and `slag_lob`, `level_up` for `flare`, `denied` for `door_open` and `door_close`, `hit` for `wall_crack`,
 `death_cragback` for `wall_break`, `coin` for `curio`, `death_cragback` for `death_slagspitter`, `splash` for `slag_impact`, and `death_slime` for `death_hollow_mother`, `egg_break` and `sac_hatch`); remove the stand-in once the real files are in.
 

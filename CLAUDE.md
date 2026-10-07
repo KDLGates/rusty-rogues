@@ -51,11 +51,7 @@ A real-time roguelike in Rust on macroquad. See README.md for features, controls
 Run the game to render a frame and save it, then view the PNG:
 
 ```
-<<<<<<< HEAD
-cargo run -- --seed 7 [--depth N | --warden | --fall SECS [--take] | --closet | --haunt N | --page | --slag SECS | --brood SECS | --belfry | --gear W,A | --drink | --at X,Y | --menu PAGE | --die | --talk N | --shop] [--profile FILE] [--restored all|lanterns,winch,banners,stair | --fund] --screenshot out.png
-=======
-cargo run -- --seed 7 [--depth N | --warden | --fall SECS [--take] | --closet | --flare | --haunt N | --page | --secret [HITS] | --curios | --belfry | --gear W,A | --drink | --at X,Y | --time SECS | --outline | --menu PAGE | --die | --talk N | --shop] [--profile FILE] [--restored all|lanterns,winch,banners,stair | --fund] --screenshot out.png
->>>>>>> origin/main
+cargo run -- --seed 7 [--depth N | --warden | --fall SECS [--take] | --closet | --flare | --haunt N | --page | --slag SECS | --brood SECS | --brazier [lit] [--far] | --embers | --secret [HITS] | --curios | --belfry | --gear W,A | --drink | --at X,Y | --time SECS | --outline | --menu PAGE | --die | --talk N | --shop] [--profile FILE] [--restored all|lanterns,winch,banners,stair | --fund] --screenshot out.png
 ```
 
 `PAGE` is one of title, resume, class, daily, vows, history, journal, feats, main, records, pages, help, controls, options or dev (`title` is the launch screen
