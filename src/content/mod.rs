@@ -83,6 +83,10 @@ mod tests {
             (Kind::Cragback, "cragback"),
             (Kind::Eel, "eel"),
             (Kind::Warden, "warden"),
+            (Kind::Slagspitter, "slagspitter"),
+            (Kind::HollowMother, "hollow-mother"),
+            (Kind::EggSac, "egg-sac"),
+            (Kind::Mite, "mite"),
         ];
         assert_eq!(kinds.len(), MONSTERS.len());
         for (kind, id) in kinds {

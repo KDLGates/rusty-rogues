@@ -118,6 +118,9 @@ pub const WARDEN_CHAINED: &str = "The Warden's chain catches you and drags you i
 pub const WARDEN_CLEAVED: &str = "The Warden's chain cleaves into you and throws you back!";
 /// Log line when an eel's shock catches someone wading.
 pub const EEL_SHOCKED: &str = "The eel's shock jolts through the water!";
+pub const SLAG_SPLASHED: &str = "Molten slag splashes over you!";
+pub const SAC_LAID: &str = "The hollow-mother heaves out an egg-sac.";
+pub const SAC_HATCHED: &str = "An egg-sac splits, and mites pour out!";
 
 /// The sign on the Warden's level, while the Warden still stands.
 pub const WARDEN_SIGN: &[&str] = &["THE WARDEN'S DOOR", "Something keeps the stair down", "It will not let you pass"];
