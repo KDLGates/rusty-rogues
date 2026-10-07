@@ -1,6 +1,7 @@
 mod audio;
 mod bounty;
 mod class;
+mod content;
 mod fov;
 mod game;
 mod gamepad;
@@ -111,20 +112,20 @@ async fn main() {
     }
     // `--warden`: stand in the Warden's hall, a few paces from the Warden.
     if std::env::args().any(|a| a == "--warden") {
-        game.meet_warden();
+        game.meet_boss();
     }
     // `--fall <secs>`: lay the Warden to rest and hold the scene that many seconds later.
     // With `--take`, then step onto the clapper and hold that moment instead.
     let fall: Option<f32> = arg_value("--fall").and_then(|s| s.parse().ok());
     if let Some(secs) = fall {
-        game.meet_warden();
-        game.lay_warden_to_rest();
+        game.meet_boss();
+        game.lay_boss_to_rest();
         let step = 1.0 / 60.0;
         for _ in 0..(secs / step).round() as u32 {
             game.update(step, &game::Input::default());
         }
         if std::env::args().any(|a| a == "--take") {
-            game.take_clapper_for_screenshot();
+            game.take_relic_for_screenshot();
             for _ in 0..20 {
                 game.update(step, &game::Input::default());
             }

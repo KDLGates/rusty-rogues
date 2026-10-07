@@ -1,6 +1,7 @@
 //! Player-facing prose: the setting, the tutorial, the control legend, and the
 //! signs painted into the darkness at the start of each level.
 
+use crate::content::themes::Theme;
 use crate::notebook::{Feat, Hint};
 
 /// The game's name, shown as the menu title and window title.
@@ -101,38 +102,55 @@ pub const CLAPPER_FOUND: &[&str] =
     &["THE BELL'S CLAPPER", "Carry it home to the bell tower in Hollowmere", "and ring the great bell"];
 pub const CLAPPER_CARRIED: &str = "Clapper: ring the bell";
 
+/// Log lines of the Warden's story: trying its stair, laying it to rest, what falls from its robes.
+pub const WARDEN_BLOCKS: &str = "The Warden keeps this stair. It will not let you pass.";
+pub const WARDEN_LAID_TO_REST: &str = "The Warden is laid to rest.";
+pub const WARDEN_DROP: &str = "Something heavy and iron falls from its robes.";
+pub const CLAPPER_TAKEN: &str = "You take up the clapper of the great bell. Brother Edric will want to see it.";
+/// What the Warden's chain and cleave say when they land.
+pub const WARDEN_CHAINED: &str = "The Warden's chain catches you and drags you in!";
+pub const WARDEN_CLEAVED: &str = "The Warden's chain cleaves into you and throws you back!";
+/// Log line when an eel's shock catches someone wading.
+pub const EEL_SHOCKED: &str = "The eel's shock jolts through the water!";
+
 /// The sign on the Warden's level, while the Warden still stands.
 pub const WARDEN_SIGN: &[&str] = &["THE WARDEN'S DOOR", "Something keeps the stair down", "It will not let you pass"];
 
-/// Lines painted into the void near the start of a level: a title, then a hint.
 /// The sign on climbing into the belfry.
 pub const BELFRY_SIGN: [&str; 2] = ["THE BELFRY", "The great bell hangs here"];
 
-pub fn level_sign(depth: i32, theme: &str) -> Vec<String> {
-    let fixed: &[&str] = match depth {
-        ..=0 => &[
-            "HOLLOWMERE",
-            "WASD or arrows to move",
-            "Walk into people to talk",
-            "The abbey stair lies north",
-            "Esc for menu and help",
-        ],
-        1 => &[TITLE, "Walk into foes to attack", "The rope here climbs to town"],
-        _ => &[],
-    };
-    if !fixed.is_empty() {
+/// The signs painted into the darkness where the player arrives: a title, then
+/// lines. Each theme says in `content::themes` which of these it uses.
+pub const SIGN_TOWN: &[&str] = &[
+    "HOLLOWMERE",
+    "WASD or arrows to move",
+    "Walk into people to talk",
+    "The abbey stair lies north",
+    "Esc for menu and help",
+];
+pub const SIGN_UNDERCROFT: &[&str] = &[TITLE, "Walk into foes to attack", "The rope here climbs to town"];
+
+/// The first level of each new band says what lies ahead.
+pub const HINT_CRYPT: [&str; 2] = ["The wardens' dead lie here,", "and not all of them rest."];
+pub const HINT_OSSUARY: [&str; 2] = ["Bones stacked to the roof.", "The last of the stonework."];
+pub const HINT_CAVERNS: [&str; 2] = ["The dressed stone ends.", "Below it, only wet rock."];
+pub const HINT_DROWNED: [&str; 2] = ["Black water fills the deep.", "It slows all who wade in."];
+pub const HINT_HOLLOWS: [&str; 2] = ["No map reaches this far.", "Your torch is all there is."];
+
+/// The lines painted into the void near where the player arrives on `depth`:
+/// the theme's fixed sign if it has one, else a title and the hint for the first
+/// level of a band or a tip for the rest.
+pub fn level_sign(depth: i32) -> Vec<String> {
+    let theme = Theme::for_depth(depth);
+    let def = theme.def();
+    if let Some(fixed) = def.signs.fixed {
         return fixed.iter().map(|l| l.to_string()).collect();
     }
-    // The first level of each new band says what lies ahead; the rest give tips.
-    let hint = match depth {
-        2 => ["The wardens' dead lie here,", "and not all of them rest."],
-        4 => ["Bones stacked to the roof.", "The last of the stonework."],
-        6 => ["The dressed stone ends.", "Below it, only wet rock."],
-        7 => ["Black water fills the deep.", "It slows all who wade in."],
-        8 => ["No map reaches this far.", "Your torch is all there is."],
-        _ => TIPS[(depth as usize - 2) % TIPS.len()],
+    let hint = match def.signs.first {
+        Some(hint) if theme.first_depth() == Some(depth) => hint,
+        _ => TIPS[(depth as usize).saturating_sub(2) % TIPS.len()],
     };
-    vec![format!("DEPTH {depth}: THE {}", theme.to_uppercase()), hint[0].into(), hint[1].into()]
+    vec![format!("DEPTH {depth}: THE {}", def.name.to_uppercase()), hint[0].into(), hint[1].into()]
 }
 
 /// Edric's entry for one kind of creature in his records (see `records.rs`). The

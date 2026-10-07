@@ -10,20 +10,8 @@
 
 use crate::restore;
 use crate::tileset as ts;
-use serde::{Deserialize, Serialize};
 
-/// Story events. Laying the Warden to rest (at `game::WARDEN_DEPTH`) drops the
-/// bell clapper; picking it up is the second milestone, and ringing the great
-/// bell with it in the town's bell tower is the third.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
-pub enum Milestone {
-    /// Recovered the clapper of the abbey's silent bell.
-    BellClapperFound,
-    /// Defeated the Warden who haunts the deep crypt.
-    WardenLaidToRest,
-    /// Rang the great bell again with its clapper.
-    BellRung,
-}
+pub use crate::content::quest::Milestone;
 
 /// What the dialogue system knows about the player's progress.
 pub struct Progress<'a> {
@@ -91,6 +79,8 @@ pub struct Topic {
 }
 
 pub struct Townsperson {
+    /// Stable name, which `content::town` keys their home on.
+    pub id: &'static str,
     pub name: &'static str,
     pub role: &'static str,
     pub sprite: usize,
@@ -133,6 +123,7 @@ const WORK: Choice = choice("Any work for me, Captain?", Goto::Bounty);
 /// In `Map::npc_spots` order.
 pub const ALL: [Townsperson; 6] = [
     Townsperson {
+        id: "mara",
         name: "Mara",
         role: "Provisioner",
         sprite: ts::SHOPKEEPER,
@@ -213,6 +204,7 @@ pub const ALL: [Townsperson; 6] = [
         ],
     },
     Townsperson {
+        id: "edric",
         name: "Brother Edric",
         role: "Last of the abbey",
         sprite: ts::ELDER,
@@ -295,6 +287,7 @@ pub const ALL: [Townsperson; 6] = [
         ],
     },
     Townsperson {
+        id: "hask",
         name: "Captain Hask",
         role: "Retired watch captain",
         sprite: ts::GUARD,
@@ -370,6 +363,7 @@ pub const ALL: [Townsperson; 6] = [
         ],
     },
     Townsperson {
+        id: "pell",
         name: "Pell",
         role: "Farmer",
         sprite: ts::VILLAGER,
@@ -433,6 +427,7 @@ pub const ALL: [Townsperson; 6] = [
         ],
     },
     Townsperson {
+        id: "wren",
         name: "Wren",
         role: "Curious child",
         sprite: ts::CHILD,
@@ -505,6 +500,7 @@ pub const ALL: [Townsperson; 6] = [
         ],
     },
     Townsperson {
+        id: "bram",
         name: "Bram",
         role: "Keeper of The Hollow Mere",
         sprite: ts::KEEPER,
