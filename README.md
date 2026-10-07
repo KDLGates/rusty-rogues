@@ -50,6 +50,12 @@ A small real-time roguelike prototype built on [macroquad](https://macroquad.rs)
   now and then crosses the edge of the light, chimneys smoke in Hollowmere and moths circle its
   lights. It is all cosmetic; Esc → Options → Ambient motion turns it off. Esc → Options →
   Outlines adds a dark one-pixel outline round creatures and people, for busy floors.
+- **Lamp flare and knockback**: press F to raise the lamp in a burst of light that throws
+  everything next to you back a step, staggers it and breaks any blow it was winding up (14 s
+  to recover, shown as a ring on the HUD). Every shove, from the flare or a crit or a punished
+  whiff, has consequences where it lands: a wall costs the monster 2 damage and a longer
+  stagger, another monster is staggered along with it, and water slows it for 2 s. The Warden
+  gives no ground, and the flare dazzles its chain cast away but not its cleave.
 - **The Warden**: a boss standing over the stair at depth 5, the last of the crypts. It casts its
   chain to drag you in from afar and, up close, heaves it back to cleave the three tiles in front
   of it; step out of the reddened tiles to dodge either. Lay it to rest to go deeper and recover
@@ -99,6 +105,7 @@ cargo run --release
 | --- | --- |
 | WASD / arrows / numpad | Move; walk into a monster to attack, or into a person to talk |
 | Q | Drink a healing potion |
+| F | Lamp flare: knocks back and staggers everything adjacent (14 s wait) |
 | Space / Enter / E | Use stairs, ladder or rope |
 | + / - or mouse wheel | Zoom |
 | M / Tab | Toggle minimap |
@@ -126,7 +133,7 @@ of the per-user data directory), `--profile <file>` (likewise for the profile; s
 `--flat` (start with the tilt-shift lens off), `--outline` (start with figure outlines on), `--export-tileset`, and for development,
 `--screenshot <file.png>` (render briefly, save a frame, exit), `--warden` (stand in the Warden's
 hall), `--fall <secs>` (lay the Warden to rest and hold the frame that many seconds into its fall;
-add `--take` to then pick up the clapper), `--closet` (stand in the mouth of the first monster closet below), `--haunt <n>` (stand in the middle of the nth haunt on the level), `--page` (stand near the first torn page lying in a shrine), `--lake` (stand by the first lake with an eel; add `--shock` to wade in and hold the eel half way through a charge), `--at <x>,<y>` (stand
+add `--take` to then pick up the clapper), `--closet` (stand in the mouth of the first monster closet below), `--flare` (surround yourself and raise the lamp flare), `--haunt <n>` (stand in the middle of the nth haunt on the level), `--page` (stand near the first torn page lying in a shrine), `--lake` (stand by the first lake with an eel; add `--shock` to wade in and hold the eel half way through a charge), `--at <x>,<y>` (stand
 on that tile), `--belfry` (climb the bell tower), `--time <secs>` (set the clock, to catch a moment of the ambient motion), `--gear <weapon>,<armor>` (wear those shop tiers, 0 to 3), `--drink` (hold a moment into drinking a potion), `--menu <title|resume|class|daily|vows|history|feats|journal|main|records|pages|help|controls|options|dev>` (`title` as at launch, `resume` with the
 run suspended beneath it, `class` for the class screen, `daily` for its daily-descent version; `vows` shows once the
 profile has rung the bell), `--die` (end the run where it stands), `--talk <n>`, `--shop` and `--fund` (Edric's window for giving to the restoration; `--restored <names|all>`, with `lanterns`, `winch`, `banners`, `stair`, shows the town restored that far, for screenshots).

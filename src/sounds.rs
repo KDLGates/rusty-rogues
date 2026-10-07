@@ -34,6 +34,7 @@ pub enum Sfx {
     PotionPickup,
     Clapper,
     Drink,
+    Flare,
     LevelUp,
     Stairs,
     Rope,
@@ -49,7 +50,7 @@ pub enum Sfx {
     DoorClose,
 }
 
-pub const ALL_SFX: [Sfx; 37] = [
+pub const ALL_SFX: [Sfx; 38] = [
     Sfx::Step,
     Sfx::Splash,
     Sfx::Swing,
@@ -74,6 +75,7 @@ pub const ALL_SFX: [Sfx; 37] = [
     Sfx::PotionPickup,
     Sfx::Clapper,
     Sfx::Drink,
+    Sfx::Flare,
     Sfx::LevelUp,
     Sfx::Stairs,
     Sfx::Rope,
@@ -117,6 +119,7 @@ impl Sfx {
             Sfx::PotionPickup => "potion_pickup",
             Sfx::Clapper => "clapper",
             Sfx::Drink => "drink",
+            Sfx::Flare => "flare",
             Sfx::LevelUp => "level_up",
             Sfx::Stairs => "stairs",
             Sfx::Rope => "rope",
@@ -145,7 +148,7 @@ impl Sfx {
             Sfx::EelDeath => 0.6,
             // Bony clatter and sharp crits are spiky and level quieter, so they sit higher.
             Sfx::SkeletonDeath | Sfx::WardenDeath => 0.9,
-            Sfx::Clapper | Sfx::WardenChain | Sfx::WardenCleave => 0.7,
+            Sfx::Clapper | Sfx::WardenChain | Sfx::WardenCleave | Sfx::Flare => 0.7,
             Sfx::EelCharge => 0.6,
             Sfx::EelShock => 0.9,
             Sfx::Hurt | Sfx::LevelUp => 0.75,
@@ -161,6 +164,7 @@ impl Sfx {
         match self {
             Sfx::WardenDeath => Some(Sfx::SkeletonDeath),
             Sfx::Clapper => Some(Sfx::Coin),
+            Sfx::Flare => Some(Sfx::LevelUp),
             _ => None,
         }
     }

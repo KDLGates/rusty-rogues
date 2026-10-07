@@ -47,9 +47,9 @@ fn arg_value(flag: &str) -> Option<String> {
 
 /// Flags that set up a particular scene. They start straight in a new run rather
 /// than at the title screen with any saved run.
-const SCENE_FLAGS: [&str; 14] = [
+const SCENE_FLAGS: [&str; 15] = [
     "--depth", "--warden", "--fall", "--closet", "--lake", "--shock", "--at", "--belfry", "--talk", "--shop", "--fund",
-    "--menu", "--die", "--page",
+    "--menu", "--die", "--page", "--flare",
 ];
 
 fn save_screenshot(path: &str) {
@@ -135,6 +135,11 @@ async fn main() {
     // `--closet`: stand in the mouth of the first monster closet below.
     if std::env::args().any(|a| a == "--closet") {
         game.peek_into_closet();
+    }
+    // `--flare`: surround the lamplighter with monsters, raise the lamp flare and hold the burst.
+    let flare = std::env::args().any(|a| a == "--flare");
+    if flare {
+        game.stage_flare();
     }
     // `--haunt <n>`: stand in the middle of the nth creature's haunt on this level.
     if let Some(n) = arg_value("--haunt").and_then(|s| s.parse().ok()) {
@@ -324,7 +329,7 @@ async fn main() {
                     menu.show(menu::Page::Main);
                 }
                 menu.sounds.push(sounds::Sfx::MenuConfirm);
-            } else if fall.is_none() && !lake_shot && !drinking {
+            } else if fall.is_none() && !lake_shot && !drinking && !flare {
                 settings.hotkeys();
                 game.update(dt, &game::Input::read());
             }

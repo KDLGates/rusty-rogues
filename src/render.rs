@@ -8,7 +8,7 @@ use crate::content::quest::{Milestone, QUEST};
 use crate::content::themes::{Motes, PLAIN, Palette, Theme};
 use crate::content::town::{BELFRY, TOWN};
 use crate::game::{
-    FALL_DROP, FALL_END, FALL_TOPPLE, Fall, Game, ItemKind, Npc, SIGN_BODY, SIGN_BODY_LINE, SIGN_TITLE,
+    FALL_DROP, FALL_END, FALL_TOPPLE, FLARE_GLOW, Fall, Game, ItemKind, Npc, SIGN_BODY, SIGN_BODY_LINE, SIGN_TITLE,
     SIGN_TITLE_LINE, TEXT_LIFE, Walker, stride_frame,
 };
 use crate::gamepad;
@@ -19,6 +19,7 @@ use crate::tileset::{self as ts, TILE, Tileset};
 use crate::townsfolk::Slot;
 use crate::voxel::{self, Prop};
 use macroquad::prelude::*;
+use std::f32::consts::{FRAC_PI_2, TAU};
 
 /// Maps world positions (tile units) to screen pixels.
 pub struct View {
@@ -130,6 +131,7 @@ pub fn draw(g: &Game, tiles: &Tileset, settings: &Settings, post: &mut Post, tit
         draw_motes(g, &view, pal);
     }
     draw_level_up_halo(g, &view);
+    draw_flare_burst(g, &view);
     draw_particles(g, &view);
     let tilt = if settings.tilt_shift { TILT } else { 0.0 };
     // Words and bars are drawn over the lens, at the world's tilted positions.
@@ -167,6 +169,8 @@ pub fn light(g: &Game, p: Vec2) -> f32 {
     let flicker = (g.time * 7.3).sin() * 0.12 + (g.time * 12.7).sin() * 0.08;
     let radius = g.light_radius() as f32 + 0.5 + flicker;
     let d = (p - g.player().draw).length();
+    // The flare throws the light wide for an instant.
+    let radius = radius + 2.5 * g.flare_glow / FLARE_GLOW;
     let ambient = palette(g.map.theme).ambient;
     let torch = ambient + (1.0 - ambient) * (1.0 - (d / radius).powi(2)).clamp(0.0, 1.0);
     torch.max(lantern_light(g, p, ambient))
@@ -1127,6 +1131,10 @@ fn draw_actors(g: &Game, tiles: &Tileset, v: &View) {
             Color::new(1.0, 1.0 - 0.3 * windup, 0.55 - 0.4 * windup, 1.0)
         } else if i == 0 && g.dead {
             Color::new(0.45, 0.1, 0.1, 1.0)
+        } else if a.slowed > 0.0 {
+            // Sodden: slowed by a shove into water.
+            let lit = torch(light(g, a.draw).max(0.6));
+            Color::new(lit.r * 0.6, lit.g * 0.8, lit.b, 1.0)
         } else {
             torch(light(g, a.draw).max(0.6))
         };
@@ -1345,6 +1353,18 @@ fn draw_level_up_halo(g: &Game, v: &View) {
     }
 }
 
+/// The lamp flare's burst: a white-gold flash and a ring racing out to the tiles it reaches.
+fn draw_flare_burst(g: &Game, v: &View) {
+    let left = g.flare_glow / FLARE_GLOW;
+    if left <= 0.0 {
+        return;
+    }
+    let c = v.at(g.player().draw + 0.5);
+    let grow = 1.0 - left;
+    draw_circle(c.x, c.y, v.tpx * (0.8 + grow * 1.6), Color::new(1.0, 0.95, 0.7, left * 0.3));
+    draw_circle_lines(c.x, c.y, v.tpx * (0.5 + grow.sqrt() * 2.2), 4.0 * left + 1.0, Color::new(1.0, 0.92, 0.6, left));
+}
+
 /// Blends from `a` to `b` as `t` goes from 0 to 1.
 fn mix(a: Color, b: Color, t: f32) -> Color {
     Color::new(a.r + (b.r - a.r) * t, a.g + (b.g - a.g) * t, a.b + (b.b - a.b) * t, a.a + (b.a - a.a) * t)
@@ -1445,6 +1465,10 @@ fn draw_hud(g: &Game, tiles: &Tileset, titled: bool) {
         shadow_text(line, 24.0, 80.0 + k as f32 * 24.0, 22.0, color);
     }
 
+    if g.depth > 0 {
+        draw_flare_ring(g, 36.0, 12.0 + panel_h + 26.0);
+    }
+
     // Message log, newest at the bottom, fading out with age. Long messages wrap, so the
     // log keeps to its corner, clear of level signs and the controls hint.
     let h = screen_height();
@@ -1475,12 +1499,39 @@ fn draw_hud(g: &Game, tiles: &Tileset, titled: bool) {
         )
     } else {
         gamepad::hint(
-            "WASD/Arrows: move & attack   Q: potion   Space: stairs / climb   Esc: menu & help",
-            "Stick: move & attack   X: potion   A: stairs / climb   Start: menu & help",
+            "WASD/Arrows: move & attack   Q: potion   F: flare   Space: stairs / climb   Esc: menu & help",
+            "Stick: move & attack   X: potion   Y: flare   A: stairs / climb   Start: menu & help",
         )
     };
     let dim = measure_text(help, None, 16, 1.0);
     draw_text(help, screen_width() - dim.width - 12.0, h - 10.0, 16.0, Color::new(1.0, 1.0, 1.0, 0.4));
+}
+
+/// The lamp flare's readout: a ring that fills as the lamp recovers, and glows gold
+/// with the key to press once the flare is ready.
+fn draw_flare_ring(g: &Game, x: f32, y: f32) {
+    let (r, left) = (14.0, g.flare_cooldown());
+    let ready = left <= 0.0;
+    let pulse = 0.5 + 0.5 * (g.time * 4.0).sin();
+    draw_circle(x, y, r, Color::new(0.0, 0.0, 0.0, 0.6));
+    if ready {
+        draw_circle(x, y, r + 3.0, Color::new(1.0, 0.8, 0.35, 0.1 + 0.12 * pulse));
+    }
+    draw_circle_lines(x, y, r, 3.0, Color::new(1.0, 1.0, 1.0, 0.15));
+    // The ring fills clockwise from the top.
+    let (filled, tint) = (1.0 - left, if ready { GOLD } else { Color::new(0.75, 0.62, 0.3, 0.9) });
+    let segments = 48;
+    let lit = (segments as f32 * filled).round() as i32;
+    for k in 0..lit {
+        let at = |k: i32| k as f32 / segments as f32 * TAU - FRAC_PI_2;
+        let (a0, a1) = (at(k), at(k + 1));
+        draw_line(x + r * a0.cos(), y + r * a0.sin(), x + r * a1.cos(), y + r * a1.sin(), 3.0, tint);
+    }
+    let (key, size) = ("F", 20.0);
+    let dim = measure_text(key, None, size as u16, 1.0);
+    shadow_text(key, x - dim.width * 0.5, y + 6.0, size, if ready { WHITE } else { GRAY });
+    let label = if ready { "Lamp flare".to_string() } else { format!("Lamp flare  {:.0}s", g.flare_ready.ceil()) };
+    shadow_text(&label, x + r + 10.0, y + 6.0, 18.0, if ready { GOLD } else { GRAY });
 }
 
 /// How long a story banner stays up, in seconds, including its fades.

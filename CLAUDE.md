@@ -14,6 +14,11 @@ A real-time roguelike in Rust on macroquad. See README.md for features, controls
   cargo clippy --all-targets -- -D warnings
   cargo test
   ```
+- PRs land in ascending number order: a session merges its own PR only after every lower-numbered
+  open, non-draft PR has merged or closed, after merging `main` in and passing the local checks above.
+  GitHub Actions is unavailable (billing), so CI is not required and local checks are the evidence;
+  nothing waits on or relays other PRs. See `.claude/skills/steward/SKILL.md`.
+  `docs/merge-train.md` describes an Actions workflow that automates this, for when Actions is back.
 
 ## Code
 
@@ -46,7 +51,7 @@ A real-time roguelike in Rust on macroquad. See README.md for features, controls
 Run the game to render a frame and save it, then view the PNG:
 
 ```
-cargo run -- --seed 7 [--depth N | --warden | --fall SECS [--take] | --closet | --haunt N | --page | --belfry | --gear W,A | --drink | --at X,Y | --time SECS | --outline | --menu PAGE | --die | --talk N | --shop] [--profile FILE] [--restored all|lanterns,winch,banners,stair | --fund] --screenshot out.png
+cargo run -- --seed 7 [--depth N | --warden | --fall SECS [--take] | --closet | --flare | --haunt N | --page | --belfry | --gear W,A | --drink | --at X,Y | --time SECS | --outline | --menu PAGE | --die | --talk N | --shop] [--profile FILE] [--restored all|lanterns,winch,banners,stair | --fund] --screenshot out.png
 ```
 
 `PAGE` is one of title, resume, class, daily, vows, history, journal, feats, main, records, pages, help, controls, options or dev (`title` is the launch screen
