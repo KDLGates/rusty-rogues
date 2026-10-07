@@ -87,7 +87,7 @@ const WALK_CELLS: usize = 65;
 // Then the lamplighter in each combination of gear (see `geared`), after the walk frames
 // so that cells added above shift them along.
 const GEAR_CELLS: usize = WALK_CELLS + 2 * WALK.len();
-const COUNT: usize = GEAR_CELLS + GEAR_SPRITES;
+pub const COUNT: usize = GEAR_CELLS + GEAR_SPRITES;
 
 /// Gear tiers a figure can be drawn wearing: the starting kit and each tier in Mara's shop.
 pub const GEAR_TIERS: usize = 4;

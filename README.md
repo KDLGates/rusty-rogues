@@ -176,12 +176,20 @@ without restarting.
 phenomena, open mysteries, and tone rules. Read it before adding dialogue, monsters or items,
 and update it when the canon changes.
 
+Creatures, themes, props, the quest and the town are definitions in
+[src/content/](src/content/mod.rs), not code: the simulation, generators and renderer read them through
+handles and never name a particular creature or theme. A new creature is a row in
+`content::monsters::MONSTERS`; a new theme is a row in `content::themes::THEMES` (its layout, how it's furnished,
+palette, ambience and signs) plus a place in `BANDS`; a new prop or room dressing is a row in `content::props`; a new haunt is a row in `content::haunts` kept by a creature's `haunt` field and given to rooms or lairs in a theme's `furnish`.
+`cargo test content` checks the tables against each other and the rest of the game.
+
 ## Layout
 
 | File | Contents |
 | --- | --- |
 | `src/game.rs` | Game state, real-time simulation, combat, monster AI, town, shop logic |
-| `src/map.rs` | Tiles, the town layout, and the two dungeon generators |
+| `src/map.rs` | Tiles, and the generators that build the town, rooms-and-corridors levels and caves from the definitions |
+| `src/content/` | The content as data: creatures (`monsters`), themes and which depths use them (`themes`), props and room dressings (`props`), the creatures' haunts (`haunts`), the quest (`quest`) and the town layout (`town`) |
 | `src/bounty.rs` | Captain Hask's bounties: the tasks, their rewards and his words |
 | `src/townsfolk.rs` | Townsfolk, progress-keyed dialogue topics, shop stock |
 | `src/lore.rs` | How to Play text, control legend, level signs, Edric's bestiary entries and the torn pages |
