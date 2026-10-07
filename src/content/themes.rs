@@ -176,6 +176,8 @@ pub struct RoomsSpec {
     pub niches: Option<f32>,
     /// Doors hung in the doorways of some rooms.
     pub doors: Option<Doors>,
+    /// Chance a level has one cracked wall hiding a small cache (see `map::Secret`).
+    pub secrets: Option<f32>,
 }
 
 /// Doors in a level's rooms: the share of rooms whose doorways all get one (only a
@@ -186,6 +188,7 @@ pub struct Doors {
     pub open: f32,
 }
 
+const SECRETS: Option<f32> = Some(0.4);
 const DOORS: Option<Doors> = Some(Doors { rooms: 0.35, open: 0.25 });
 
 /// Pillars `inset` tiles in from a room's walls and `step` apart, in rooms at
@@ -326,7 +329,7 @@ pub static THEMES: [ThemeDef; 7] = [
         layout: Layout::Rooms(RoomsSpec {
             max: 10, w: (8, 16), h: (6, 11), winding: false,
             pillars: Some(Pillars { inset: 2, step: 3, min_room: (7, 6) }),
-            moss: Some(0.15), flood: None, niches: None, doors: DOORS,
+            moss: Some(0.15), flood: None, niches: None, doors: DOORS, secrets: SECRETS,
         }),
         furnish: Furnish::Rooms {
             styles: &[
@@ -357,7 +360,7 @@ pub static THEMES: [ThemeDef; 7] = [
         name: "Crypt",
         layout: Layout::Rooms(RoomsSpec {
             max: 14, w: (5, 13), h: (4, 9), winding: false,
-            pillars: None, moss: Some(0.25), flood: Some(0.2), niches: Some(0.35), doors: DOORS,
+            pillars: None, moss: Some(0.25), flood: Some(0.2), niches: Some(0.35), doors: DOORS, secrets: SECRETS,
         }),
         furnish: Furnish::Rooms {
             styles: &[
@@ -389,7 +392,7 @@ pub static THEMES: [ThemeDef; 7] = [
         name: "Ossuary",
         layout: Layout::Rooms(RoomsSpec {
             max: 22, w: (3, 8), h: (3, 6), winding: true,
-            pillars: None, moss: None, flood: None, niches: Some(0.6), doors: DOORS,
+            pillars: None, moss: None, flood: None, niches: Some(0.6), doors: DOORS, secrets: SECRETS,
         }),
         furnish: Furnish::Rooms {
             styles: &[

@@ -41,6 +41,10 @@ pub const TUTORIAL: &[&str] = &[
      or fight, so find an opening first. Shallow water slows anyone who wades through it. \
      Kills earn experience; every level-up restores your health and makes you stronger. \
      The crypts give way to caverns as you descend, and the monsters grow tougher on every floor.",
+    "Rare curios lie among the gold in some monster closets, and behind cracked stretches of crypt \
+     wall: strike one three times and it crumbles. A curio is never sold, and each bends one rule \
+     for whoever carries it. Carry up to three; with a full pouch, press 1, 2 or 3 to leave that \
+     one behind for the curio underfoot, or step away to leave it be.",
 ];
 
 /// Shown at the end of How to Play. ElevenLabs' free plan requires this attribution.
@@ -52,6 +56,7 @@ pub const CONTROLS: &[(&str, &str)] = &[
     ("Walk into a monster", "Attack"),
     ("Walk into a person", "Talk"),
     ("Q", "Drink a healing potion"),
+    ("1 / 2 / 3", "Full pouch: leave that curio for the one underfoot"),
     ("F", "Lamp flare: drive back what's next to you (long wait)"),
     ("Space / Enter / E", "Use stairs, ladder or rope"),
     ("+ / -  or  mouse wheel", "Zoom"),
@@ -86,6 +91,7 @@ const TIPS: &[[&str; 2]] = &[
     ["Break line of sight and", "pursuers soon lose your trail."],
     ["Patrols grow wary of any", "door you leave standing open."],
     ["The deeper you go,", "the tougher they get."],
+    ["Cracked walls give way", "to three hard blows."],
 ];
 
 /// The card shown when the lamplighter rings the great bell: a title, then lines.

@@ -28,7 +28,7 @@ A small real-time roguelike prototype built on [macroquad](https://macroquad.rs)
   the haunts of the things that live there (nests and sacks for rats, ooze and urns for slimes,
   chests and coin for goblins, headstones and bone heaps for the dead, stalagmites for bats,
   boulders for crawlers), and their keepers turn up there more often than not, but not always.
-  Now and then a pack lies in wait in a monster closet, often with its own dressing. Some crypt rooms are shut behind doors, which block the way and
+  Now and then a pack lies in wait in a monster closet, often with its own dressing, and now and then a cracked wall hides a small cache: three blows break it open onto gold, or a curio. Some crypt rooms are shut behind doors, which block the way and
   the view until opened; about one monster in five is a patroller that walks the halls,
   opens doors and shuts them behind it, and grows wary of any door you leave standing open. Each band of depths has its own layout and palette, getting darker and less
   welcoming on the way down: the pillared Undercroft (1), Crypt (2-3), Ossuary (4-5), Caverns
@@ -93,7 +93,7 @@ A small real-time roguelike prototype built on [macroquad](https://macroquad.rs)
   armour, clear a monster closet without being struck, and reach depth 10 without drinking a
   potion. Hints seen and feats earned live in the profile.
 - Shadowcast field of view with torch lighting, monsters that notice and chase you (and lose the trail at their own pace: rats fast, skeletons slowly), potions (carry up to five),
-  gold, XP and levels, a minimap, and an Esc menu with help, controls and options.
+  gold, XP and levels, curios (rare trinkets from closets and cracked walls, three carried at a time), a minimap, and an Esc menu with help, controls and options.
 
 ## Run
 
@@ -105,6 +105,7 @@ cargo run --release
 | --- | --- |
 | WASD / arrows / numpad | Move; walk into a monster to attack, or into a person to talk |
 | Q | Drink a healing potion |
+| 1 / 2 / 3 | With a full pouch of curios, leave that one behind for the curio underfoot |
 | F | Lamp flare: knocks back and staggers everything adjacent (14 s wait) |
 | Space / Enter / E | Use stairs, ladder or rope |
 | + / - or mouse wheel | Zoom |
@@ -133,7 +134,7 @@ of the per-user data directory), `--profile <file>` (likewise for the profile; s
 `--flat` (start with the tilt-shift lens off), `--outline` (start with figure outlines on), `--export-tileset`, and for development,
 `--screenshot <file.png>` (render briefly, save a frame, exit), `--warden` (stand in the Warden's
 hall), `--fall <secs>` (lay the Warden to rest and hold the frame that many seconds into its fall;
-add `--take` to then pick up the clapper), `--closet` (stand in the mouth of the first monster closet below), `--flare` (surround yourself and raise the lamp flare), `--haunt <n>` (stand in the middle of the nth haunt on the level), `--page` (stand near the first torn page lying in a shrine), `--lake` (stand by the first lake with an eel; add `--shock` to wade in and hold the eel half way through a charge), `--at <x>,<y>` (stand
+add `--take` to then pick up the clapper), `--closet` (stand in the mouth of the first monster closet below), `--flare` (surround yourself and raise the lamp flare), `--haunt <n>` (stand in the middle of the nth haunt on the level), `--page` (stand near the first torn page lying in a shrine), `--lake` (stand by the first lake with an eel; add `--shock` to wade in and hold the eel half way through a charge), `--secret [hits]` (stand before the first cracked wall below, struck that many times), `--curios` (carry a full pouch of curios, with another underfoot), `--at <x>,<y>` (stand
 on that tile), `--belfry` (climb the bell tower), `--time <secs>` (set the clock, to catch a moment of the ambient motion), `--gear <weapon>,<armor>` (wear those shop tiers, 0 to 3), `--drink` (hold a moment into drinking a potion), `--menu <title|resume|class|daily|vows|history|feats|journal|main|records|pages|help|controls|options|dev>` (`title` as at launch, `resume` with the
 run suspended beneath it, `class` for the class screen, `daily` for its daily-descent version; `vows` shows once the
 profile has rung the bell), `--die` (end the run where it stands), `--talk <n>`, `--shop` and `--fund` (Edric's window for giving to the restoration; `--restored <names|all>`, with `lanterns`, `winch`, `banners`, `stair`, shows the town restored that far, for screenshots).
@@ -207,6 +208,7 @@ palette, ambience and signs) plus a place in `BANDS`; a new prop or room dressin
 | `src/talk.rs` | Dialogue and shop windows |
 | `src/gamepad.rs` | Gamepad input through gilrs: sticks, D-pad and buttons, merged into `Input` and the menu keys |
 | `src/menu.rs` | Title screen, Esc menu and view settings |
+| `src/curio.rs` | Curios as data: rare trinkets that each bend one rule, carried three at a time |
 | `src/class.rs` | Player classes as data (the lamplighter): overview, starting template and level-up growth |
 | `src/save.rs` | Saving and loading a run, and where the save lives |
 | `src/profile.rs` | The profile kept across runs (history, best depth, vows unlocked), the daily seed and date helpers |
