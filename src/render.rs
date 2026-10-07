@@ -49,6 +49,8 @@ impl View {
     }
 }
 
+/// Seconds before it hatches that an egg-sac starts to quiver.
+const HATCH_WOBBLE: f32 = 1.5;
 /// How far the ground leans away from the camera under the lens.
 const TILT: f32 = 0.22;
 
@@ -241,10 +243,13 @@ pub fn draw(g: &Game, tiles: &Tileset, settings: &Settings, post: &mut Post, tit
     draw_chains(g, &view);
     draw_cleaves(g, &view);
     draw_shocks(g, &view);
+    draw_slag_landings(g, &view);
+    draw_egg_sites(g, &view);
     if let Some(f) = &g.fall {
         draw_fall(g, f, tiles, &view);
     }
     draw_actors(g, tiles, &view);
+    draw_slag_globs(g, &view);
     draw_props_in_front(g, tiles, &view, pal);
     if settings.ambient {
         ambient::in_air(g, &view);
@@ -1343,7 +1348,12 @@ fn draw_actors(g: &Game, tiles: &Tileset, v: &View) {
             continue;
         }
         let (windup, aim) = windup_of(a);
-        let at = a.draw + a.bump - aim * 0.2 * windup;
+        let mut at = a.draw + a.bump - aim * 0.2 * windup;
+        if a.kind.stats().traits.hatch.is_some() && a.hatch < HATCH_WOBBLE {
+            // About to split: it quivers harder as the last moments run out.
+            let shake = 1.0 - a.hatch / HATCH_WOBBLE;
+            at.x += (g.time * 40.0).sin() * 0.06 * shake;
+        }
         let kneel = if i == 0 { g.kneel_progress() } else { None };
         // Kneeling, the lamplighter sinks a little towards the brazier.
         let sink = kneel.map_or(Vec2::ZERO, |t| {
@@ -1437,6 +1447,13 @@ fn windup_of(a: &crate::game::Actor) -> (f32, Vec2) {
         // Swinging a chain: it draws back from the line it is about to cast along.
         let aim = a.chain_path.first().map_or(Vec2::ZERO, |p| (*p - a.pos).as_vec2());
         (1.0 - a.chain / a.kind.stats().traits.chain.map_or(1.0, |c| c.windup), aim)
+    } else if a.lob > 0.0 {
+        // Hawking up slag: it rears back from where the glob will land.
+        let windup = a.kind.stats().traits.lob.map_or(1.0, |l| l.windup);
+        (1.0 - a.lob / windup, (a.lob_at - a.pos).as_vec2().normalize_or_zero())
+    } else if a.lay > 0.0 {
+        // Straining to lay: it swells and glows until the sac is out.
+        (1.0 - a.lay / a.kind.stats().traits.lay.map_or(1.0, |l| l.time), Vec2::ZERO)
     } else if a.cleave > 0.0 {
         // Heaving for a cleave: it draws back from the middle of the arc.
         let aim = a.cleave_arc.iter().fold(Vec2::ZERO, |sum, p| sum + (*p - a.pos).as_vec2());
@@ -1509,6 +1526,55 @@ fn draw_cleaves(g: &Game, v: &View) {
             let at = centre + vec2(angle.cos(), angle.sin()) * r;
             draw_rectangle(at.x, at.y, v.zoom * 1.5, v.zoom * 1.5, Color::new(0.62, 0.6, 0.58, 1.0));
         }
+    }
+}
+
+/// The tiles a glob of slag will splash, brightening as it comes down, with a
+/// ring closing on the one it lands on.
+fn draw_slag_landings(g: &Game, v: &View) {
+    for a in g.actors.iter().filter(|a| a.lob > 0.0 && g.map.is_visible(a.lob_at)) {
+        let t = 1.0 - a.lob / a.kind.stats().traits.lob.map_or(1.0, |l| l.windup);
+        let pulse = 0.5 + 0.5 * (g.time * 16.0).sin();
+        for p in g.slag_tiles(a.lob_at) {
+            let s = v.at(p.as_vec2());
+            let inset = v.tpx * 0.08;
+            let heat = if p == a.lob_at { 0.3 } else { 0.14 };
+            let c = Color::new(1.0, 0.55 - 0.25 * t, 0.08, heat + 0.3 * t + 0.1 * pulse);
+            draw_rectangle(s.x + inset, s.y + inset, v.tpx - inset * 2.0, v.tpx - inset * 2.0, c);
+        }
+        let mid = v.at(a.lob_at.as_vec2()) + vec2(v.tpx, v.tpx) * 0.5;
+        let radius = v.tpx * (1.1 - 0.65 * t);
+        draw_circle_lines(mid.x, mid.y, radius, v.zoom.max(2.0), Color::new(1.0, 0.8, 0.3, 0.5 + 0.4 * t));
+    }
+}
+
+/// A glob of slag arcing through the air from the slagspitter to where it will land.
+fn draw_slag_globs(g: &Game, v: &View) {
+    for a in g.actors.iter().filter(|a| a.lob > 0.0 && (g.map.is_visible(a.pos) || g.map.is_visible(a.lob_at))) {
+        let t = 1.0 - a.lob / a.kind.stats().traits.lob.map_or(1.0, |l| l.windup);
+        let from = a.draw + vec2(0.5, 0.35);
+        let to = a.lob_at.as_vec2() + vec2(0.5, 0.5);
+        let ground = from.lerp(to, t);
+        // Higher the further it flies, peaking mid-way.
+        let height = (to - from).length().max(2.0) * 0.35 * (t * std::f32::consts::PI).sin();
+        let at = v.at(ground - vec2(0.0, height));
+        let shadow = v.at(ground);
+        let size = v.tpx * 0.16;
+        draw_circle(shadow.x, shadow.y + v.tpx * 0.1, size * 0.8, Color::new(0.0, 0.0, 0.0, 0.3));
+        draw_circle(at.x, at.y, size * 1.5, Color::new(1.0, 0.45, 0.1, 0.35));
+        draw_circle(at.x, at.y, size, Color::new(1.0, 0.6, 0.15, 1.0));
+        draw_circle(at.x - size * 0.2, at.y - size * 0.2, size * 0.5, Color::new(1.0, 0.92, 0.5, 1.0));
+    }
+}
+
+/// The tile a hollow-mother is straining to lay a sac on, filling in as it comes.
+fn draw_egg_sites(g: &Game, v: &View) {
+    for a in g.actors.iter().filter(|a| a.lay > 0.0 && g.map.is_visible(a.lay_at)) {
+        let t = 1.0 - a.lay / a.kind.stats().traits.lay.map_or(1.0, |l| l.time);
+        let s = v.at(a.lay_at.as_vec2());
+        let inset = v.tpx * (0.3 - 0.2 * t);
+        let c = Color::new(0.85, 0.8, 0.5, 0.2 + 0.4 * t);
+        draw_rectangle(s.x + inset, s.y + inset, v.tpx - inset * 2.0, v.tpx - inset * 2.0, c);
     }
 }
 
