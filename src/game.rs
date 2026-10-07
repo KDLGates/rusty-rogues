@@ -25,8 +25,8 @@ use macroquad::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, VecDeque};
 
-use crate::content::monsters::ShockSpec;
 pub use crate::content::monsters::{FOV_RADIUS, Kind};
+use crate::content::monsters::{HatchSpec, LaySpec, LobSpec, ShockSpec};
 /// Sight radius in town, which is lit by lanterns and windows.
 const TOWN_LIGHT: i32 = 18;
 pub const TEXT_LIFE: f32 = 0.9;
@@ -36,6 +36,8 @@ const WATER_SLOWDOWN: f32 = 1.8;
 const XP_PER_LEVEL: i32 = 16;
 /// Sparks in the ring that bursts from the player on a level-up.
 const LEVEL_UP_SPARKS: usize = 16;
+/// Sparks that leap from a brazier as it catches.
+const BRAZIER_SPARKS: usize = 14;
 /// Townsfolk hold still while the player is within this many tiles.
 const TALK_RANGE: i32 = 4;
 /// Tiles away at which a nearby ambience layer (water, candles) fades to nothing.
@@ -85,6 +87,17 @@ const POTION_DROP: f32 = 0.12;
 /// A slain monster drops gold on a roll from `POTION_DROP` up to this.
 const GOLD_DROP: f32 = 0.5;
 /// Seconds anyone spends heaving a shut door open before they can move on.
+/// Seconds the lamplighter kneels to light a brazier. A blow breaks it.
+pub const KNEEL_TIME: f32 = 1.0;
+/// Share of full health that lighting a level's last brazier restores.
+const BRAZIER_HEAL: (i32, i32) = (1, 5);
+/// Damage a skeleton takes on top of any blow while it stands in brazier light.
+const BRAZIER_BONUS: i32 = 1;
+/// What an ember crack flaring under someone does, plus one more for every two
+/// depths below the Black Hollows' first.
+const EMBER_DAMAGE: i32 = 6;
+/// An ember crack's flare is heard within this many tiles.
+const EMBER_HEARD: i32 = 7;
 pub const DOOR_TIME: f32 = 0.45;
 /// Seconds after a patroller opens a door until it pulls it shut behind it.
 const DOOR_CLOSE_DELAY: f32 = 2.4;
@@ -226,6 +239,26 @@ pub struct Actor {
     pub cleave_arc: Vec<IVec2>,
     /// Seconds until the next cleave.
     cleave_ready: f32,
+    /// Remaining flight of a lobbed glob of slag, which lands on `lob_at` when it
+    /// runs out. Stepping off the tiles it splashes dodges it.
+    #[serde(default)]
+    pub lob: f32,
+    #[serde(default)]
+    pub lob_at: IVec2,
+    /// Seconds until the next lob.
+    #[serde(default)]
+    lob_ready: f32,
+    /// Remaining time of laying a sac on `lay_at`.
+    #[serde(default)]
+    pub lay: f32,
+    #[serde(default)]
+    pub lay_at: IVec2,
+    /// Seconds until the next sac.
+    #[serde(default)]
+    lay_ready: f32,
+    /// Seconds until an egg-sac hatches.
+    #[serde(default)]
+    pub hatch: f32,
     /// Remaining charge of an eel's shock, which discharges through `shock_area`
     /// (every tile of water it reaches) when it runs out. Leaving the area dodges it.
     pub shock: f32,
@@ -276,6 +309,13 @@ impl Actor {
             cleave: 0.0,
             cleave_arc: Vec::new(),
             cleave_ready: s.traits.cleave.map_or(0.0, |c| c.first),
+            lob: 0.0,
+            lob_at: IVec2::ZERO,
+            lob_ready: s.traits.lob.map_or(0.0, |c| c.first),
+            lay: 0.0,
+            lay_at: IVec2::ZERO,
+            lay_ready: s.traits.lay.map_or(0.0, |c| c.first),
+            hatch: s.traits.hatch.map_or(0.0, |c| c.after),
             shock: 0.0,
             shock_area: Vec::new(),
             shock_ready: s.traits.shock.map_or(0.0, |c| c.first),
@@ -707,6 +747,9 @@ pub struct Game {
     pub potions: i32,
     /// Seconds left of drinking a potion; the player is helpless until it runs out.
     pub drinking: f32,
+    /// Kneeling to light the brazier at `.0`, with seconds left. A blow breaks it.
+    #[serde(skip)]
+    kneeling: Option<(IVec2, f32)>,
     /// Seconds until the lamp flare can be raised again.
     #[serde(default)]
     pub flare_ready: f32,
@@ -830,6 +873,9 @@ pub struct Game {
     /// What last dealt the player a blow, for the history if it proves the last.
     #[serde(default)]
     pub slain_by: Option<Kind>,
+    /// The last thing to hurt the player was an ember crack, not a creature.
+    #[serde(default)]
+    pub scorched: bool,
 }
 
 /// How a new run differs from the default: the daily descent and the vows sworn.
@@ -876,6 +922,7 @@ impl Game {
             gold: class.start.gold,
             potions: class.start.potions,
             drinking: 0.0,
+            kneeling: None,
             flare_ready: 0.0,
             flare_glow: 0.0,
             kills: 0,
@@ -923,6 +970,7 @@ impl Game {
             vows: Vec::new(),
             daily: None,
             slain_by: None,
+            scorched: false,
         };
         game.enter_level(0, Arrival::Ladder);
         game.log("Welcome to Hollowmere. The abbey stair to the north leads down.", GOLD);
@@ -967,6 +1015,7 @@ impl Game {
             self.update_player(dt, input);
             self.refresh_view();
             self.update_monsters(dt);
+            self.update_embers(dt);
             self.update_doors(dt);
             self.update_npcs(dt);
             self.update_walkers(dt);
@@ -1027,7 +1076,7 @@ impl Game {
             time: self.time,
             kills: self.kills,
             died: self.dead,
-            killer: self.slain_by.map(Kind::named),
+            killer: if self.scorched { Some("an ember crack".to_string()) } else { self.slain_by.map(Kind::named) },
             bell: self.has(Milestone::BellRung),
             daily: self.daily.is_some(),
             vows: self.vows.clone(),
@@ -1263,6 +1312,8 @@ impl Game {
             a.chain_path.clear();
             a.cleave = 0.0;
             a.cleave_arc.clear();
+            a.lob = 0.0;
+            a.lay = 0.0;
             a.shock = 0.0;
             a.shock_area.clear();
             a.exposed = 0.0;
@@ -1502,6 +1553,35 @@ impl Game {
         spot.is_some()
     }
 
+    /// Goes down to where `kind` is found, clears the level, and stands the player in
+    /// the open 5 paces from one of them, roused and ready, then lets the first
+    /// moment pass so it has begun its first lob or egg-sac (for `--slag` and
+    /// `--brood` screenshots).
+    pub fn face_deep_monster(&mut self, kind: Kind) {
+        while self.depth < kind.stats().native_depth().expect("a deep creature") {
+            self.descend();
+        }
+        self.actors.truncate(1);
+        let open = |g: &Game, q: IVec2| g.map.tile(q) == Tile::Floor && DIRS8.iter().all(|&d| g.map.can_step(q, d));
+        let spot = (0..self.map.tiles.len()).map(|i| self.map.pos(i)).find(|&q| {
+            let far = q + ivec2(5, 0);
+            open(self, q) && open(self, far) && self.map.clear_line(q, far)
+        });
+        let Some(me) = spot else { return };
+        let player = &mut self.actors[0];
+        player.pos = me;
+        player.draw = me.as_vec2();
+        self.camera = me.as_vec2();
+        let mut a = Actor::new(kind, me + ivec2(5, 0), self.depth);
+        a.alert = true;
+        a.lob_ready = 0.0;
+        a.lay_ready = 0.0;
+        a.cooldown = 0.0;
+        self.actors.push(a);
+        self.refresh_view();
+        self.update(1.0 / 60.0, &Input::default());
+    }
+
     /// Dev flag `--lake`: descend to the first level with an eel, and stand on the
     /// shore a few paces from it. With `shock`, wade out instead and hold the
     /// moment the eel is half way through charging a shock.
@@ -1560,6 +1640,66 @@ impl Game {
             }
         }
         self.refresh_view();
+    }
+
+    /// Goes down to the first level with braziers and stands beside the first
+    /// of them, having lit every one if `lit` (for `--brazier` screenshots).
+    pub fn peek_at_brazier(&mut self, lit: bool, far: bool) {
+        while self.map.braziers.is_empty() && self.depth < 12 {
+            self.descend();
+        }
+        if lit {
+            for b in self.map.braziers.clone() {
+                self.map.set_decor(b, map::Decor::BrazierLit);
+            }
+        }
+        let Some(&b) = self.map.braziers.first() else { return };
+        if far {
+            // Five or so tiles off, in its sight, to see the pool of light it casts.
+            let spot = (0..self.map.tiles.len()).map(|i| self.map.pos(i)).find(|&p| {
+                let d = (p - b).abs().max_element();
+                (5..=6).contains(&d) && self.map.tile(p) == Tile::Floor && self.map.clear_line(b, p)
+            });
+            if let Some(p) = spot {
+                let player = &mut self.actors[0];
+                player.pos = p;
+                player.draw = p.as_vec2();
+                self.camera = p.as_vec2();
+                self.refresh_view();
+                return;
+            }
+        }
+        self.stand_beside(b);
+    }
+
+    /// Goes down to the Black Hollows and stands beside the nearest ember crack
+    /// to the way in (for `--embers` screenshots).
+    pub fn peek_at_embers(&mut self) {
+        while self.depth < map::HOLLOWS_DEPTH {
+            self.descend();
+        }
+        let start = self.map.start;
+        let near = (0..self.map.tiles.len())
+            .map(|i| self.map.pos(i))
+            .filter(|&p| self.map.decor(p) == map::Decor::Embers)
+            .min_by_key(|&p| (p - start).length_squared());
+        if let Some(p) = near {
+            self.stand_beside(p);
+        }
+    }
+
+    /// Puts the player on the open tile nearest `p` that is not `p` itself.
+    fn stand_beside(&mut self, p: IVec2) {
+        let spot = DIRS8.into_iter().map(|d| p + d).find(|&q| {
+            self.map.tile(q).walkable() && self.map.decor(q) != map::Decor::Embers && self.occupant(q).is_none()
+        });
+        if let Some(q) = spot {
+            let player = &mut self.actors[0];
+            player.pos = q;
+            player.draw = q.as_vec2();
+            self.camera = q.as_vec2();
+            self.refresh_view();
+        }
     }
 
     /// Goes down to the first level with a torn page lying in its shrine and stands
@@ -1669,6 +1809,7 @@ impl Game {
             }
         }
         self.populate_lakes(&dist);
+        self.populate_deep(&dist);
         for _ in 0..self.rng.range(1, 4) {
             if !self.rng.chance(POTION_RATE) {
                 continue;
@@ -1810,6 +1951,20 @@ impl Game {
         }
     }
 
+    /// Adds the creatures that live deep down (see `Deep`), roaming where the rest do, on top
+    /// of the level's usual lot.
+    fn populate_deep(&mut self, dist: &[i32]) {
+        for kind in Kind::all() {
+            let Some(deep) = kind.stats().deep.filter(|d| self.depth >= d.min_depth) else { continue };
+            for _ in 0..deep.base + (self.depth - deep.min_depth) / deep.step {
+                let Some(p) = self.free_tile(dist, 7) else { continue };
+                if !self.map.in_hall(p) {
+                    self.actors.push(Actor::new(kind, p, self.depth));
+                }
+            }
+        }
+    }
+
     /// A random reachable, unoccupied tile at least `min_dist` steps from the start.
     fn free_tile(&mut self, dist: &[i32], min_dist: i32) -> Option<IVec2> {
         for _ in 0..300 {
@@ -1889,6 +2044,20 @@ impl Game {
             }
             return;
         }
+        if let Some((at, left)) = self.kneeling {
+            // Walking away abandons it; otherwise the lamplighter is tied up until it's done.
+            if input.dir != IVec2::ZERO {
+                self.kneeling = None;
+            } else {
+                if left > dt {
+                    self.kneeling = Some((at, left - dt));
+                } else {
+                    self.kneeling = None;
+                    self.light_brazier(at);
+                }
+                return;
+            }
+        }
         self.update_offer();
         if let (Some(k), Some(_)) = (input.pick, self.offer) {
             self.swap_curio(k);
@@ -1913,7 +2082,14 @@ impl Game {
                 Tile::TowerLadder => self.climb_tower(),
                 Tile::Hatch => self.leave_belfry(),
                 Tile::Well => return self.descend_well(),
-                _ => self.log("There are no stairs here.", GRAY),
+                _ => match self.map.cold_brazier_near(pos) {
+                    Some(at) if ready => {
+                        self.kneeling = Some((at, KNEEL_TIME));
+                        self.stride = None;
+                    }
+                    Some(_) => {}
+                    None => self.log("There are no stairs here.", GRAY),
+                },
             }
         }
 
@@ -2042,8 +2218,66 @@ impl Game {
         (self.drinking > 0.0 && !self.dead).then(|| 1.0 - self.drinking / DRINK_TIME)
     }
 
+    /// How far through kneeling to light a brazier the player is, from 0 to 1, or None if not kneeling.
+    pub fn kneel_progress(&self) -> Option<f32> {
+        self.kneeling.filter(|_| !self.dead).map(|(_, left)| 1.0 - left / KNEEL_TIME)
+    }
+
+    /// The brazier the player is kneeling at, while they are.
+    pub fn kneeling_at(&self) -> Option<IVec2> {
+        self.kneeling.map(|(at, _)| at)
+    }
+
+    /// A blow breaks the lamplighter's kneel, and the brazier stays cold.
+    fn break_kneel(&mut self) {
+        if self.kneeling.take().is_some() {
+            self.log("The blow breaks your kneel. The brazier stays cold.", ORANGE);
+        }
+    }
+
+    /// The kneel is done: the brazier at `at` takes the lamp's flame and stays lit.
+    /// Lighting the last of a level's braziers shows the stair down on the map
+    /// and steadies the lamplighter with a little health.
+    fn light_brazier(&mut self, at: IVec2) {
+        self.map.set_decor(at, map::Decor::BrazierLit);
+        self.sound(Sfx::BrazierLight);
+        let draw = at.as_vec2();
+        for k in 0..BRAZIER_SPARKS {
+            let angle = k as f32 / BRAZIER_SPARKS as f32 * std::f32::consts::TAU;
+            let vel = vec2(angle.cos(), angle.sin() * 0.5) * 2.0 - vec2(0.0, 2.2);
+            self.particles.push(Particle { pos: draw + vec2(0.5, 0.4), vel, color: ORANGE, life: 0.7 });
+        }
+        let (lit, all) = self.map.braziers_lit();
+        if lit < all {
+            self.log(format!("The brazier catches. {lit} of {all} lit on this level."), ORANGE);
+            return;
+        }
+        // The last one: a reward for the whole round.
+        let exit = self.map.exit;
+        for d in DIRS8.into_iter().chain([IVec2::ZERO]) {
+            let q = exit + d;
+            if self.map.in_bounds(q) {
+                let i = self.map.idx(q);
+                self.map.explored[i] = true;
+            }
+        }
+        let p = &self.actors[0];
+        let heal = (p.max_hp * BRAZIER_HEAL.0 / BRAZIER_HEAL.1).max(4).min(p.max_hp - p.hp);
+        self.actors[0].hp += heal;
+        let me = self.actors[0].draw;
+        if heal > 0 {
+            self.float_text(me, format!("+{heal}"), GREEN);
+        }
+        self.log(
+            format!("The last brazier catches. Every flame here burns, and the way down shows itself (+{heal} HP)."),
+            GOLD,
+        );
+        self.shake = self.shake.max(0.1);
+    }
+
     fn on_player_moved(&mut self) {
         let pos = self.actors[0].pos;
+        self.scorch_if_flaring(0);
         let mut i = 0;
         while i < self.items.len() {
             // A full pouch leaves the curio where it lies, to choose over (`offer`), and
@@ -2677,6 +2911,11 @@ impl Game {
                 self.log(line, LIGHTGRAY);
             }
         }
+        // Nothing but the lamplighter steps onto a crack that is about to flare, or flaring.
+        if i != 0 && self.map.decor(to) == map::Decor::Embers && map::ember_phase(to, self.time) != map::Ember::Dormant
+        {
+            return false;
+        }
         let stats = self.actors[i].kind.stats();
         match self.occupant(to) {
             // Only the player and monsters fight each other; monsters don't infight.
@@ -2705,6 +2944,8 @@ impl Game {
                     }
                     self.step_sound(if wading { Sfx::Splash } else { Sfx::Step }, stats.move_delay * slow);
                     self.on_player_moved();
+                } else {
+                    self.scorch_if_flaring(i);
                 }
                 true
             }
@@ -2836,6 +3077,10 @@ impl Game {
         dmg = dmg * num / den;
         let block = if t == 0 { self.gear_bonus(Slot::Armor) } else { self.actors[t].kind.shell() };
         dmg = (dmg - block).max(1);
+        // The dead burn the worse for a brazier's light.
+        if self.actors[t].kind == Kind::Skeleton && self.map.brazier_light(self.actors[t].pos) {
+            dmg += BRAZIER_BONUS;
+        }
         let dir = (self.actors[t].pos - self.actors[a].pos).as_vec2();
         self.actors[a].bump = dir * 0.35;
         if a == 0 {
@@ -2851,6 +3096,7 @@ impl Game {
         let spared = t == 0 && self.fleece_ready();
         if t == 0 {
             self.slain_by = Some(self.actors[a].kind);
+            self.scorched = false;
             self.hits_taken += 1;
         } else {
             self.begin_closet_fight(t);
@@ -2875,6 +3121,7 @@ impl Game {
         self.burst(at, kind.blood(), 6);
         if t == 0 {
             self.shake = 0.25;
+            self.break_kneel();
             if hp > 0 && hp * 3 <= self.actors[0].max_hp && self.potions > 0 {
                 self.events.push(Event::Hint(Hint::Faint));
             }
@@ -2961,6 +3208,80 @@ impl Game {
             self.sound_at(Sfx::Splash, at);
             self.burst(draw, Color::from_rgba(120, 170, 230, 255), 6);
         }
+        self.scorch_if_flaring(t);
+    }
+
+    /// Burns actor `i` if it stands on an ember crack that is flaring just now.
+    /// Called wherever an actor is put on a new tile, shoves and drags included.
+    fn scorch_if_flaring(&mut self, i: usize) {
+        let pos = self.actors[i].pos;
+        if self.map.decor(pos).def().burns && map::ember_phase(pos, self.time) == map::Ember::Flaring {
+            self.scorch(i);
+        }
+    }
+
+    /// The cracks flare: everyone standing on one as it does is burned. Which
+    /// cracks do, and when, is a matter of the clock alone (see `map::ember_phase`).
+    fn update_embers(&mut self, dt: f32) {
+        if self.map.theme.def().embers.is_none() {
+            return;
+        }
+        let (from, to) = (self.time - dt, self.time);
+        let me = self.actors[0].pos;
+        let mut heard = false;
+        for i in 0..self.actors.len() {
+            let pos = self.actors[i].pos;
+            if self.actors[i].alive && !self.dead && self.map.decor(pos).def().burns && map::ember_flared(pos, from, to)
+            {
+                self.scorch(i);
+            }
+        }
+        // A flare near enough to hear, flaring or not under anyone.
+        let reach = EMBER_HEARD;
+        'near: for dy in -reach..=reach {
+            for dx in -reach..=reach {
+                let p = me + ivec2(dx, dy);
+                if self.map.decor(p).def().burns && map::ember_flared(p, from, to) {
+                    heard = true;
+                    break 'near;
+                }
+            }
+        }
+        if heard {
+            self.sounds.push((Sfx::EmberFlare, 1.0));
+        }
+    }
+
+    /// An ember crack flares under actor `i`: a burn that fire's own way ignores
+    /// armour, breaks a wind-up and costs a beat.
+    fn scorch(&mut self, i: usize) {
+        let dmg = EMBER_DAMAGE + (self.depth - 8).max(0) / 2;
+        let a = &mut self.actors[i];
+        a.hp -= dmg;
+        a.flash = 0.15;
+        a.windup = 0.0;
+        a.cooldown = a.cooldown.max(KNOCKBACK_STAGGER);
+        let (at, hp, kind) = (a.draw, a.hp, a.kind);
+        self.float_text(at, dmg.to_string(), ORANGE);
+        self.burst(at, Color::from_rgba(255, 140, 40, 255), 8);
+        if i == 0 {
+            self.scorched = true;
+            self.sound(Sfx::Hurt);
+            self.shake = self.shake.max(0.2);
+            self.break_kneel();
+            if hp > 0 && hp * 3 <= self.actors[0].max_hp && self.potions > 0 {
+                self.events.push(Event::Hint(Hint::Faint));
+            }
+            self.log(format!("The cracks flare under you. {dmg} damage."), ORANGE);
+        } else {
+            self.sound_at(Sfx::EmberFlare, self.actors[i].pos);
+        }
+        if hp <= 0 {
+            if i != 0 {
+                self.log(format!("A {} burns up in the cracks.", kind.stats().name), LIGHTGRAY);
+            }
+            self.kill(i);
+        }
     }
 
     fn kill(&mut self, t: usize) {
@@ -2975,11 +3296,17 @@ impl Game {
         let (kind, pos, at) = (self.actors[t].kind, self.actors[t].pos, self.actors[t].draw);
         let stats = kind.stats();
         self.actors[t].alive = false;
-        self.kills += 1;
-        self.note_kill(kind);
         self.finish_closet_fight(t);
         self.sound_at(kind.death_sound(), pos);
-        self.log(format!("You slay the {}.", stats.name), LIGHTGRAY);
+        if stats.traits.hatch.is_some() {
+            self.burst(at, kind.blood(), 10);
+            return;
+        }
+        if !kind.is_brood() {
+            self.kills += 1;
+            self.note_kill(kind);
+            self.log(format!("You slay the {}.", stats.name), LIGHTGRAY);
+        }
         self.burst(at, kind.blood(), 16);
 
         let roll = self.rng.f32();
@@ -2990,6 +3317,8 @@ impl Game {
             self.fall = Some(Fall { kind, pos, draw: at, flip: self.actors[t].flip, age: 0.0, dropped: false });
             self.banner = Some(Banner { lines: QUEST.boss.fallen, icon: None, at: self.time });
             self.log(QUEST.boss.laid_to_rest, GOLD);
+        } else if kind.is_brood() {
+            // Nothing to loot from a mite.
         } else if roll < POTION_DROP * POTION_RATE {
             self.items.push(Item { kind: ItemKind::Potion, pos });
         } else if (POTION_DROP..GOLD_DROP).contains(&roll) {
@@ -3172,6 +3501,13 @@ impl Game {
             if !self.actors[i].alive {
                 continue;
             }
+            if let Some(hatch) = self.actors[i].kind.stats().traits.hatch {
+                self.actors[i].hatch -= dt;
+                if self.actors[i].hatch <= 0.0 {
+                    self.hatch(i, &hatch);
+                }
+                continue;
+            }
             if self.actors[i].submerged {
                 self.eel_lurk(i, dt);
                 continue;
@@ -3202,6 +3538,8 @@ impl Game {
             a.cooldown -= dt;
             a.chain_ready -= dt;
             a.cleave_ready -= dt;
+            a.lob_ready -= dt;
+            a.lay_ready -= dt;
             a.shock_ready -= dt;
             let noticed = sees && !a.alert;
             let mut roused = false;
@@ -3244,6 +3582,20 @@ impl Game {
                 self.actors[i].cleave -= dt;
                 if self.actors[i].cleave <= 0.0 {
                     self.sweep(i);
+                }
+                continue;
+            }
+            if self.actors[i].lob > 0.0 {
+                self.actors[i].lob -= dt;
+                if self.actors[i].lob <= 0.0 {
+                    self.splash(i);
+                }
+                continue;
+            }
+            if self.actors[i].lay > 0.0 {
+                self.actors[i].lay -= dt;
+                if self.actors[i].lay <= 0.0 {
+                    self.lay_sac(i);
                 }
                 continue;
             }
@@ -3297,6 +3649,23 @@ impl Game {
 
             if alert {
                 if sees && self.actors[i].kind.casts_chain() && self.cast_chain(i) {
+                    continue;
+                }
+                if sees && let Some(lob) = self.actors[i].kind.stats().traits.lob {
+                    if self.start_lob(i, &lob) {
+                        continue;
+                    }
+                    // It holds its ground while it has a shot at range: the lamplighter must come to it.
+                    let range = to_player.abs().max_element();
+                    if (2..=lob.range).contains(&range) && self.map.clear_line(pos, ppos) {
+                        self.actors[i].cooldown = 0.15;
+                        continue;
+                    }
+                }
+                if sees
+                    && let Some(lay) = self.actors[i].kind.stats().traits.lay
+                    && self.start_lay(i, &lay)
+                {
                     continue;
                 }
                 if self.actors[i].kind.swims() {
@@ -3710,6 +4079,146 @@ impl Game {
         self.log(spec.catch, RED);
     }
 
+    /// The tiles a glob of slag landing on `at` covers: that one, and the four beside
+    /// it that aren't wall.
+    pub fn slag_tiles(&self, at: IVec2) -> Vec<IVec2> {
+        let mut tiles = vec![at];
+        tiles.extend(DIRS8[..4].iter().map(|&d| at + d).filter(|&p| self.map.tile(p).walkable()));
+        tiles
+    }
+
+    /// Monster `i` starts lobbing a glob of slag at the player, if they stand in
+    /// view within range but not next to it, and it is ready. The glob is aimed at
+    /// the tile the player is on when it is thrown.
+    fn start_lob(&mut self, i: usize, lob: &LobSpec) -> bool {
+        let (from, at) = (self.actors[i].pos, self.actors[0].pos);
+        let range = (at - from).abs().max_element();
+        if self.actors[i].lob_ready > 0.0 || !(2..=lob.range).contains(&range) || !self.map.clear_line(from, at) {
+            return false;
+        }
+        let a = &mut self.actors[i];
+        a.lob = lob.windup;
+        a.lob_at = at;
+        a.lob_ready = lob.cooldown;
+        if at.x != from.x {
+            a.flip = at.x < from.x;
+        }
+        self.sound_at(lob.throw, from);
+        true
+    }
+
+    /// A lobbed glob of slag comes down. It splashes the tile it was aimed at and
+    /// spatters the four beside it, hitting the player if they are on any of them.
+    fn splash(&mut self, i: usize) {
+        let Some(lob) = self.actors[i].kind.stats().traits.lob else { return };
+        let at = self.actors[i].lob_at;
+        self.actors[i].lob = 0.0;
+        self.actors[i].cooldown = self.actors[i].kind.stats().attack_delay;
+        let tiles = self.slag_tiles(at);
+        self.sound_at(lob.impact, at);
+        // Sparks and spits of orange, in a fixed pattern so the run's rolls are untouched.
+        for (n, &p) in tiles.iter().enumerate() {
+            for k in 0..4 {
+                let angle = (n * 4 + k) as f32 * 1.7;
+                let vel = vec2(angle.cos() * 2.0, angle.sin() * 1.0 - 2.2);
+                let color = if k % 2 == 0 { ORANGE } else { Color::new(1.0, 0.85, 0.3, 1.0) };
+                self.particles.push(Particle { pos: p.as_vec2() + 0.5, vel, color, life: 0.5 });
+            }
+        }
+        let ppos = self.actors[0].pos;
+        if !tiles.contains(&ppos) {
+            return;
+        }
+        let share = if ppos == at { lob.damage } else { lob.spatter };
+        self.attack_for(i, 0, share);
+        self.shake = self.shake.max(0.2);
+        if !self.dead {
+            self.log(lob.catch, RED);
+        }
+    }
+
+    /// Monster `i` starts laying a sac on the free tile beside it nearest the
+    /// player, if its brood isn't already large and it is ready.
+    fn start_lay(&mut self, i: usize, lay: &LaySpec) -> bool {
+        let (from, ppos) = (self.actors[i].pos, self.actors[0].pos);
+        if self.actors[i].lay_ready > 0.0 {
+            return false;
+        }
+        let nearby = self
+            .actors
+            .iter()
+            .filter(|a| a.alive && a.kind == lay.sac && (a.pos - from).abs().max_element() <= lay.brood_range)
+            .count();
+        if nearby >= lay.brood_max {
+            return false;
+        }
+        let spot = DIRS8
+            .into_iter()
+            .filter(|&d| self.map.can_step(from, d) && self.occupant(from + d).is_none())
+            .map(|d| from + d)
+            .filter(|&p| self.map.tile(p) == Tile::Floor && !self.items.iter().any(|it| it.pos == p))
+            .min_by_key(|&p| (p - ppos).length_squared());
+        let Some(at) = spot else { return false };
+        let a = &mut self.actors[i];
+        a.lay = lay.time;
+        a.lay_at = at;
+        a.lay_ready = lay.cooldown;
+        if at.x != from.x {
+            a.flip = at.x < from.x;
+        }
+        true
+    }
+
+    /// The sac is laid, unless something has moved onto its tile since.
+    fn lay_sac(&mut self, i: usize) {
+        let Some(lay) = self.actors[i].kind.stats().traits.lay else { return };
+        let at = self.actors[i].lay_at;
+        self.actors[i].lay = 0.0;
+        self.actors[i].cooldown = 0.6;
+        if self.occupant(at).is_some() {
+            self.actors[i].lay_ready = 1.0;
+            return;
+        }
+        let mut sac = Actor::new(lay.sac, at, self.depth);
+        sac.cooldown = 0.0;
+        self.actors.push(sac);
+        self.sound_at(lay.sound, at);
+        if self.map.is_visible(at) {
+            self.log(lay.laid, ORANGE);
+        }
+    }
+
+    /// A sac splits and its brood pours out: one onto its tile, the rest into free tiles beside it.
+    fn hatch(&mut self, i: usize, hatch: &HatchSpec) {
+        let pos = self.actors[i].pos;
+        let blood = self.actors[i].kind.blood();
+        self.actors[i].alive = false;
+        let mut spots = vec![pos];
+        let offset = self.rng.range(0, 8) as usize;
+        for k in 0..8 {
+            let d = DIRS8[(offset + k) % 8];
+            let to = pos + d;
+            if spots.len() < hatch.count
+                && self.map.can_step(pos, d)
+                && self.occupant(to).is_none()
+                && self.map.tile(to) != Tile::Water
+            {
+                spots.push(to);
+            }
+        }
+        for &p in &spots {
+            let mut young = Actor::new(hatch.brood, p, self.depth);
+            young.alert = true;
+            young.cooldown = 0.3;
+            self.actors.push(young);
+        }
+        self.sound_at(hatch.sound, pos);
+        self.burst(pos.as_vec2(), blood, 10);
+        if self.map.is_visible(pos) {
+            self.log(hatch.split, ORANGE);
+        }
+    }
+
     /// The tiles a cleave from `from` aimed along `d` sweeps: the one it aims at and
     /// its two neighbours around the caster, wherever a blow could reach.
     fn cleave_arc(&self, from: IVec2, d: IVec2) -> Vec<IVec2> {
@@ -3968,6 +4477,22 @@ impl Game {
 #[cfg(test)]
 fn warden_chain() -> crate::content::monsters::ChainSpec {
     Kind::Warden.stats().traits.chain.expect("the Warden casts a chain")
+}
+
+/// The deep monsters' abilities, likewise.
+#[cfg(test)]
+fn lob() -> LobSpec {
+    Kind::Slagspitter.stats().traits.lob.expect("the slagspitter lobs")
+}
+
+#[cfg(test)]
+fn lay() -> LaySpec {
+    Kind::HollowMother.stats().traits.lay.expect("the hollow-mother lays")
+}
+
+#[cfg(test)]
+fn hatch() -> HatchSpec {
+    Kind::EggSac.stats().traits.hatch.expect("an egg-sac hatches")
 }
 
 #[cfg(test)]
@@ -4356,6 +4881,286 @@ mod tests {
             a.alive = false;
         }
         assert_eq!(gain(&g, WardenHall), 0.0, "and falls quiet once the Warden is laid to rest");
+    }
+
+    /// A game on the first level with the player standing beside its first
+    /// brazier and no monsters about.
+    fn by_a_brazier(seed: u64) -> (Game, IVec2) {
+        let mut g = Game::new(seed);
+        g.peek_at_brazier(false, false);
+        g.actors.truncate(1);
+        let b = g.map.braziers[0];
+        assert_eq!(g.map.cold_brazier_near(g.actors[0].pos), Some(b), "the player stands beside it");
+        (g, b)
+    }
+
+    const USE: Input =
+        Input { dir: IVec2::ZERO, quaff: false, flare: false, descend: true, restart: false, pick: None };
+
+    fn idle(g: &mut Game, secs: f32) {
+        for _ in 0..(secs / DT).round() as i32 {
+            g.update(DT, &Input::default());
+        }
+    }
+
+    #[test]
+    fn kneeling_for_a_second_lights_a_brazier_that_stays_lit() {
+        let (mut g, b) = by_a_brazier(5);
+        let n = g.map.braziers.len();
+        g.update(DT, &USE);
+        assert!(g.kneel_progress().is_some(), "pressing Use begins the kneel");
+        assert_eq!(g.map.decor(b), map::Decor::BrazierCold, "not yet");
+        idle(&mut g, KNEEL_TIME * 0.5);
+        assert!(g.kneel_progress().is_some_and(|t| (0.3..0.8).contains(&t)));
+        assert_eq!(g.map.decor(b), map::Decor::BrazierCold);
+        idle(&mut g, KNEEL_TIME * 0.6);
+        assert_eq!(g.map.decor(b), map::Decor::BrazierLit);
+        assert!(g.kneel_progress().is_none());
+        assert!(g.sounds.iter().any(|&(s, _)| s == Sfx::BrazierLight));
+        assert_eq!(g.map.braziers_lit(), (1, n));
+        // Walking into a brazier doesn't move you, lit or cold.
+        let at = g.actors[0].pos;
+        let toward = (b - at).signum();
+        idle(&mut g, 0.5);
+        g.update(DT, &Input { dir: toward, ..Default::default() });
+        assert_eq!(g.actors[0].pos, at);
+        assert_invariants(&g);
+    }
+
+    #[test]
+    fn a_blow_breaks_the_kneel_and_walking_off_abandons_it() {
+        let (mut g, b) = by_a_brazier(5);
+        g.update(DT, &USE);
+        idle(&mut g, 0.3);
+        assert!(g.kneel_progress().is_some());
+        // A monster's blow lands: the kneel breaks and the brazier stays cold.
+        let me = g.actors[0].pos;
+        let free = DIRS8.into_iter().map(|d| me + d).find(|&p| g.map.tile(p).walkable()).unwrap();
+        g.actors.push(Actor::new(Kind::Rat, free, 1));
+        g.attack(1, 0);
+        assert!(g.kneel_progress().is_none(), "the hit broke the kneel");
+        idle(&mut g, KNEEL_TIME * 2.0);
+        assert_eq!(g.map.decor(b), map::Decor::BrazierCold);
+        assert!(g.messages.iter().any(|m| m.text.contains("breaks your kneel")));
+        // Walking away mid-kneel abandons it too.
+        g.actors.truncate(1);
+        g.actors[0].cooldown = 0.0;
+        g.update(DT, &USE);
+        assert!(g.kneel_progress().is_some());
+        let away = DIRS8.into_iter().find(|&d| g.map.can_step(me, d) && me + d != b).unwrap();
+        g.update(DT, &Input { dir: away, ..Default::default() });
+        assert!(g.kneel_progress().is_none());
+        idle(&mut g, KNEEL_TIME * 2.0);
+        assert_eq!(g.map.decor(b), map::Decor::BrazierCold);
+    }
+
+    #[test]
+    fn lit_braziers_are_kept_with_the_level_and_the_save() {
+        let (mut g, b) = by_a_brazier(8);
+        g.update(DT, &USE);
+        idle(&mut g, KNEEL_TIME + 0.2);
+        assert_eq!(g.map.decor(b), map::Decor::BrazierLit);
+        let depth = g.depth;
+        g.climb_rope();
+        g.enter_level(depth, Arrival::Ladder);
+        assert_eq!(g.map.decor(b), map::Decor::BrazierLit, "still lit on the way back");
+        let loaded = crate::save::from_json(&crate::save::to_json(&g)).expect("loads");
+        assert_eq!(loaded.map.decor(b), map::Decor::BrazierLit, "and after a save");
+        assert_eq!(loaded.map.braziers, g.map.braziers);
+    }
+
+    #[test]
+    fn the_last_brazier_shows_the_stair_and_heals() {
+        let (mut g, _) = by_a_brazier(5);
+        let (exit, hp) = (g.map.exit, 10);
+        // Forget the stair, so that lighting the last brazier has something to show.
+        for d in DIRS8.into_iter().chain([IVec2::ZERO]) {
+            let i = g.map.idx(exit + d);
+            g.map.explored[i] = false;
+        }
+        g.actors[0].hp = hp;
+        let all = g.map.braziers.clone();
+        for &b in &all[1..] {
+            g.map.set_decor(b, map::Decor::BrazierLit);
+        }
+        assert!(!g.map.explored[g.map.idx(exit)]);
+        g.update(DT, &USE);
+        idle(&mut g, KNEEL_TIME + 0.2);
+        assert_eq!(g.map.braziers_lit(), (all.len(), all.len()));
+        assert!(g.map.explored[g.map.idx(exit)], "the way down shows itself");
+        let heal = g.actors[0].hp - hp;
+        assert!(heal >= 4 && heal <= g.actors[0].max_hp / 4, "a small heal, not a potion's: {heal}");
+        // Lighting an earlier one gave nothing of the kind.
+        let (mut g, _) = by_a_brazier(5);
+        g.actors[0].hp = hp;
+        g.update(DT, &USE);
+        idle(&mut g, KNEEL_TIME + 0.2);
+        assert_eq!(g.actors[0].hp, hp);
+    }
+
+    #[test]
+    fn skeletons_in_brazier_light_take_one_more_from_every_blow() {
+        let (mut g, b) = by_a_brazier(5);
+        let me = g.actors[0].pos;
+        // A spot beside the player, in the brazier's sight and reach.
+        let spot = DIRS8.into_iter().map(|d| me + d).find(|&p| g.map.tile(p).walkable() && p != b).unwrap();
+        let damage = |g: &mut Game, kind: Kind| {
+            let mut dealt = Vec::new();
+            for _ in 0..40 {
+                g.actors.truncate(1);
+                g.actors.push(Actor::new(kind, spot, 1));
+                g.actors[1].hp = 1000;
+                g.actors[0].atk = (4, 4);
+                g.attack(0, 1);
+                dealt.push(1000 - g.actors[1].hp);
+            }
+            dealt
+        };
+        let cold = damage(&mut g, Kind::Skeleton);
+        g.map.set_decor(b, map::Decor::BrazierLit);
+        assert!(g.map.brazier_light(spot));
+        let lit = damage(&mut g, Kind::Skeleton);
+        assert!(cold.iter().all(|&d| d == 4 || d == 8), "a cold skeleton takes plain damage: {cold:?}");
+        assert!(lit.iter().all(|&d| d == 5 || d == 9), "+1 a blow in the light: {lit:?}");
+        // Nothing else in the light takes the bonus.
+        let rats = damage(&mut g, Kind::Rat);
+        assert!(rats.iter().all(|&d| d == 4 || d == 8), "a rat takes plain damage: {rats:?}");
+    }
+
+    /// The Black Hollows with the player beside an ember crack and nobody else about.
+    fn by_a_crack() -> (Game, IVec2) {
+        let mut g = Game::new(9);
+        g.peek_at_embers();
+        g.actors.truncate(1);
+        let crack = (0..g.map.tiles.len())
+            .map(|i| g.map.pos(i))
+            .filter(|&p| g.map.decor(p) == map::Decor::Embers)
+            .min_by_key(|&p| (p - g.actors[0].pos).length_squared())
+            .expect("a crack");
+        (g, crack)
+    }
+
+    /// Seconds from now until the crack at `p` is `phase`.
+    fn until(g: &Game, p: IVec2, phase: impl Fn(map::Ember) -> bool) -> f32 {
+        (0..2000).map(|k| k as f32 * 0.01).find(|&dt| phase(map::ember_phase(p, g.time + dt))).expect("it comes round")
+    }
+
+    /// A monster shoved onto a crack that is flaring is burned, as one that steps on it is.
+    #[test]
+    fn a_shove_onto_a_flaring_crack_burns() {
+        let (mut g, crack) = by_a_crack();
+        let (from, d) = DIRS8
+            .into_iter()
+            .map(|d| (crack - d, d))
+            .find(|&(p, d)| g.map.open(p) && g.map.can_step(p, d) && g.map.decor(p) != map::Decor::Embers)
+            .expect("a way onto the crack");
+        g.time += until(&g, crack, |e| e == map::Ember::Flaring) + 0.05;
+        g.actors.push(Actor::new(Kind::Rat, from, 8));
+        g.actors[1].hp = 100;
+        g.knock_back(1, d, KNOCKBACK_STAGGER);
+        assert_eq!(g.actors[1].pos, crack, "shoved onto the crack");
+        assert_eq!(100 - g.actors[1].hp, EMBER_DAMAGE + (g.depth - 8).max(0) / 2);
+    }
+
+    #[test]
+    fn ember_cracks_burn_whoever_stands_on_them_as_they_flare() {
+        let (mut g, crack) = by_a_crack();
+        let hp = g.actors[0].hp;
+        // Standing off the crack, nothing happens, flare after flare.
+        idle(&mut g, map::EMBER_PERIOD * 2.0);
+        assert_eq!(g.actors[0].hp, hp);
+        // A rat stands on it through a whole cycle and burns once.
+        let me = g.actors[0].pos;
+        let rat_at = crack;
+        g.actors.push(Actor::new(Kind::Rat, rat_at, 8));
+        g.actors[1].hp = 100;
+        g.actors[1].cooldown = 1000.0;
+        g.sounds.clear();
+        idle(&mut g, map::EMBER_PERIOD + 0.1);
+        let burn = EMBER_DAMAGE + (g.depth - 8).max(0) / 2;
+        assert_eq!(100 - g.actors[1].hp, burn, "one burn a flare");
+        assert!(g.actors[1].alive);
+        // The player standing on one is burned too, and a kneel is broken by it.
+        g.actors.truncate(1);
+        let player = &mut g.actors[0];
+        player.pos = crack;
+        player.draw = crack.as_vec2();
+        g.kneeling = Some((g.map.braziers.first().copied().unwrap_or(me), 5.0));
+        idle(&mut g, map::EMBER_PERIOD + 0.1);
+        assert_eq!(hp - g.actors[0].hp, burn);
+        assert!(g.kneeling.is_none());
+        assert!(g.sounds.iter().any(|&(s, _)| s == Sfx::EmberFlare), "the flare is heard");
+    }
+
+    /// Dying on a crack is recorded as the crack's doing, and a creature's blow after
+    /// that takes the blame back.
+    #[test]
+    fn a_death_in_the_cracks_is_told_so_in_the_history() {
+        let (mut g, crack) = by_a_crack();
+        let player = &mut g.actors[0];
+        player.pos = crack;
+        player.draw = crack.as_vec2();
+        player.hp = 1;
+        idle(&mut g, map::EMBER_PERIOD + 0.1);
+        assert!(g.dead);
+        assert_eq!(g.run_record(0).cause(), format!("Slain by an ember crack on depth {}", g.depth));
+
+        let (mut g, _) = by_a_crack();
+        g.scorched = true;
+        g.actors.push(Actor::new(Kind::Rat, g.actors[0].pos + ivec2(1, 0), 8));
+        g.attack(1, 0);
+        assert_eq!(g.run_record(0).killer.as_deref(), Some("a rat"));
+    }
+
+    /// A daily descent's braziers and cracks come from the day alone, like the rest of the level.
+    #[test]
+    fn a_daily_descents_braziers_and_cracks_are_the_same_for_everyone() {
+        let day = 20_731;
+        let seen = |seed: u64, spin: usize| {
+            let mut g = Game::new(seed);
+            g.restart_with(class::DEFAULT, Setup { daily: Some(day), vows: vec![] });
+            for _ in 0..spin {
+                g.rng.next_u64();
+            }
+            while g.depth < map::HOLLOWS_DEPTH {
+                g.descend();
+            }
+            let cracks: Vec<usize> = (0..g.map.tiles.len()).filter(|&i| g.map.decor[i] == map::Decor::Embers).collect();
+            (g.map.braziers.clone(), cracks)
+        };
+        let (a, b) = (seen(1, 0), seen(2, 50));
+        assert!(!a.0.is_empty() && !a.1.is_empty());
+        assert_eq!(a, b);
+    }
+
+    #[test]
+    fn stepping_onto_a_flaring_crack_burns_and_monsters_wait_out_the_warning() {
+        let (mut g, crack) = by_a_crack();
+        let hp = g.actors[0].hp;
+        let wait = until(&g, crack, |e| e == map::Ember::Flaring);
+        g.time += wait + 0.05;
+        // A monster won't step onto a crack that is flaring...
+        let from =
+            DIRS8.into_iter().map(|d| crack + d).find(|&p| g.map.tile(p).walkable() && p != g.actors[0].pos).unwrap();
+        g.actors.push(Actor::new(Kind::Rat, from, 8));
+        let dir = crack - from;
+        if dir.abs().max_element() == 1 && g.map.can_step(from, dir) {
+            assert!(!g.try_act(1, dir), "a rat steps onto a flaring crack");
+            assert_eq!(g.actors[1].pos, from);
+        }
+        // ...but the player may, and a knockback or a drag lands them there just the same.
+        g.actors.truncate(1);
+        let player = &mut g.actors[0];
+        player.pos = crack;
+        g.on_player_moved();
+        assert!(g.actors[0].hp < hp, "stepping onto a flaring crack burns");
+        // Dormant cracks are safe underfoot.
+        let (mut g, crack) = by_a_crack();
+        let hp = g.actors[0].hp;
+        g.time += until(&g, crack, |e| e == map::Ember::Dormant) + 0.01;
+        g.actors[0].pos = crack;
+        g.on_player_moved();
+        assert_eq!(g.actors[0].hp, hp);
     }
 
     #[test]
@@ -4947,6 +5752,244 @@ mod tests {
         assert!(caverns > 0.6, "most big lakes in the caverns should hold an eel ({caverns:.2})");
         assert!(deep > 0.0 && deep < 0.4, "eels should be uncommon below the caverns ({deep:.2})");
         assert_eq!(share(1..=5), 0.0, "no eels in the crypts");
+    }
+
+    #[test]
+    fn the_deep_monsters_come_on_top_of_a_levels_usual_lot() {
+        let count = |g: &Game, kind: Kind| g.actors.iter().filter(|a| a.kind == kind).count();
+        for seed in 0..4 {
+            let mut g = Game::new(seed);
+            while g.depth < 9 {
+                g.descend();
+            }
+            let spitters = |g: &Game| count(g, Kind::Slagspitter);
+            assert_eq!((spitters(&g), count(&g, Kind::HollowMother)), (0, 0), "seed {seed}: nothing before depth 10");
+            g.descend();
+            assert!(spitters(&g) >= 1 && spitters(&g) <= 2, "seed {seed}: {} spitters at depth 10", spitters(&g));
+            assert_eq!(count(&g, Kind::HollowMother), 0, "seed {seed}: no mothers before depth 12");
+            // The usual lot is all still there.
+            let usual = g.actors[1..].iter().filter(|a| !matches!(a.kind, Kind::Slagspitter | Kind::Eel)).count();
+            assert!(usual >= ((4 + g.depth * 2) * 4 / 3).min(40) as usize, "seed {seed}: {usual} usual monsters");
+            g.descend();
+            g.descend();
+            assert!(count(&g, Kind::HollowMother) >= 1, "seed {seed}: a mother by depth 12");
+            assert!(!g.actors.iter().any(|a| a.kind.is_brood()), "eggs and mites only come from a mother");
+        }
+        let mut g = Game::new(5);
+        g.depth = 14;
+        assert!((0..800).map(|_| g.pick_monster()).all(|k| !matches!(k, Kind::Slagspitter | Kind::HollowMother)));
+    }
+
+    /// A slagspitter in view a few tiles from the player, roused and ready to lob.
+    fn slag_duel(steps: i32) -> Game {
+        let mut g = duel(Kind::Slagspitter, steps);
+        let a = &mut g.actors[1];
+        a.alert = true;
+        a.lob_ready = 0.0;
+        a.cooldown = 0.0;
+        g
+    }
+
+    #[test]
+    fn the_slagspitter_lobs_at_your_tile_and_holds_its_ground() {
+        for steps in 3..=6 {
+            let mut g = slag_duel(steps);
+            let spitter = g.actors[1].pos;
+            g.update(DT, &Input::default());
+            let a = &g.actors[1];
+            assert!(a.lob > 0.0, "{steps} tiles: it should start a lob");
+            assert_eq!(a.lob_at, g.actors[0].pos, "{steps} tiles: aimed at where you stand");
+            assert!(g.slag_tiles(a.lob_at).len() >= 2 && g.slag_tiles(a.lob_at)[0] == a.lob_at);
+            // While the glob is up it doesn't walk, and afterwards it keeps its distance.
+            for _ in 0..(lob().windup / DT) as usize + 30 {
+                g.update(DT, &Input::default());
+                if g.dead {
+                    break;
+                }
+            }
+            assert_eq!(g.actors[1].pos, spitter, "{steps} tiles: it should hold its ground");
+        }
+    }
+
+    #[test]
+    fn standing_in_the_slag_burns_and_stepping_aside_dodges_it() {
+        for steps in 3..=6 {
+            // Stand still: the landing tile hurts.
+            let mut g = slag_duel(steps);
+            g.update(DT, &Input::default());
+            let hp = g.actors[0].hp;
+            for _ in 0..(lob().windup / DT) as usize + 2 {
+                g.update(DT, &Input::default());
+            }
+            assert!(g.actors[0].hp < hp, "{steps} tiles: slag should burn");
+            assert_eq!(g.actors[1].lob, 0.0);
+
+            // Step off every tile it splashes: nothing lands.
+            let mut g = slag_duel(steps);
+            g.update(DT, &Input::default());
+            let (hp, p) = (g.actors[0].hp, g.actors[0].pos);
+            let splash = g.slag_tiles(g.actors[1].lob_at);
+            let d = DIRS8
+                .into_iter()
+                .find(|&d| g.map.can_step(p, d) && g.occupant(p + d).is_none() && !splash.contains(&(p + d)))
+                .expect("somewhere to step");
+            g.update(DT, &Input { dir: d, ..Default::default() });
+            for _ in 0..(lob().windup / DT) as usize + 2 {
+                g.update(DT, &Input::default());
+                assert_eq!(g.actors[0].hp, hp, "{steps} tiles: a dodged glob shouldn't hurt");
+                if g.actors[1].lob_ready > lob().cooldown - lob().windup {
+                    break; // Land before it lobs again.
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn slag_spatters_the_tiles_beside_the_landing_for_less() {
+        let mut centre = slag_duel(4);
+        centre.update(DT, &Input::default());
+        let at = centre.actors[1].lob_at;
+        let arm = *centre.slag_tiles(at).get(1).expect("a tile beside the landing");
+        let hp = centre.actors[0].hp;
+        centre.actors[1].lob = DT / 2.0;
+        centre.update(DT, &Input::default());
+        let burnt = hp - centre.actors[0].hp;
+
+        let mut spatter = slag_duel(4);
+        spatter.update(DT, &Input::default());
+        spatter.actors[1].lob_at = arm;
+        let hp = spatter.actors[0].hp;
+        spatter.actors[1].lob = DT / 2.0;
+        spatter.update(DT, &Input::default());
+        let spattered = hp - spatter.actors[0].hp;
+        assert!(spattered > 0 && spattered < burnt, "spatter {spattered}, direct {burnt}");
+    }
+
+    #[test]
+    fn the_slagspitter_fights_up_close_like_the_rest() {
+        let mut g = slag_duel(1);
+        g.actors[1].cooldown = 0.0;
+        g.update(DT, &Input::default());
+        assert_eq!(g.actors[1].lob, 0.0, "next to you it strikes rather than lobs");
+        assert!(g.actors[1].windup > 0.0);
+    }
+
+    /// A hollow-mother in view a few tiles from the player, roused and ready to lay.
+    fn mother_duel() -> Game {
+        let mut g = duel(Kind::HollowMother, 4);
+        let a = &mut g.actors[1];
+        a.alert = true;
+        a.lay_ready = 0.0;
+        a.cooldown = 0.0;
+        g
+    }
+
+    fn sacs(g: &Game) -> Vec<&Actor> {
+        g.actors.iter().filter(|a| a.alive && a.kind == Kind::EggSac).collect()
+    }
+
+    #[test]
+    fn the_hollow_mother_lays_sacs_beside_itself_but_only_so_many() {
+        let mut g = mother_duel();
+        let mother = g.actors[1].pos;
+        g.update(DT, &Input::default());
+        assert!(g.actors[1].lay > 0.0, "it should start straining");
+        let site = g.actors[1].lay_at;
+        assert_eq!((site - mother).abs().max_element(), 1, "laid at its side");
+        assert!(sacs(&g).is_empty(), "not out yet");
+        for _ in 0..(lay().time / DT) as usize + 2 {
+            g.update(DT, &Input::default());
+        }
+        assert_eq!(sacs(&g).len(), 1);
+        assert_eq!(sacs(&g)[0].pos, site);
+
+        // With a full brood about it, it lays no more.
+        let mut g = mother_duel();
+        let mother = g.actors[1].pos;
+        let spots: Vec<IVec2> = DIRS8
+            .into_iter()
+            .filter(|&d| g.map.can_step(mother, d) && g.occupant(mother + d).is_none())
+            .map(|d| mother + d)
+            .take(lay().brood_max)
+            .collect();
+        assert_eq!(spots.len(), lay().brood_max, "room for a brood");
+        for p in spots {
+            g.actors.push(Actor::new(Kind::EggSac, p, 1));
+        }
+        g.update(DT, &Input::default());
+        assert_eq!(g.actors[1].lay, 0.0);
+    }
+
+    #[test]
+    fn an_unbroken_sac_hatches_into_alert_mites() {
+        let mut g = duel(Kind::EggSac, 3);
+        let at = g.actors[1].pos;
+        for _ in 0..(hatch().after / DT) as usize + 3 {
+            g.update(DT, &Input::default());
+            if g.dead {
+                break;
+            }
+        }
+        assert!(sacs(&g).is_empty(), "the sac is spent");
+        let mites: Vec<&Actor> = g.actors.iter().filter(|a| a.kind == Kind::Mite).collect();
+        assert_eq!(mites.len(), hatch().count);
+        assert!(mites.iter().any(|m| m.pos == at), "one mite takes the sac's tile");
+        assert!(mites.iter().all(|m| m.alert));
+        // Mites are fast and weak.
+        let (mite, player) = (Kind::Mite.stats(), Kind::Player.stats());
+        assert!(mite.move_delay < player.move_delay && mite.atk.1 <= 2 && mite.hp <= 2);
+    }
+
+    #[test]
+    fn a_sac_broken_in_time_hatches_nothing_and_pays_nothing() {
+        let mut g = duel(Kind::EggSac, 1);
+        let at = g.actors[1].pos;
+        let (xp, kills) = (g.xp, g.kills);
+        let dir = at - g.actors[0].pos;
+        g.update(DT, &Input { dir, ..Default::default() });
+        assert!(sacs(&g).is_empty(), "one blow breaks it");
+        for _ in 0..(hatch().after / DT) as usize + 3 {
+            g.update(DT, &Input::default());
+        }
+        assert!(!g.actors.iter().any(|a| a.kind == Kind::Mite), "a broken sac stays broken");
+        assert_eq!((g.xp, g.kills), (xp, kills), "no reward for stamping on eggs");
+        assert!(g.items.is_empty() || g.items.iter().all(|it| it.pos != at), "and nothing to loot");
+    }
+
+    #[test]
+    fn the_deep_monsters_survive_a_save_and_a_long_walk() {
+        for seed in 0..4 {
+            let mut g = Game::new(seed);
+            while g.depth < 12 {
+                g.descend();
+            }
+            // A mother, a spitter and a sac mid-flight, wherever there's room.
+            let p = g.actors[0].pos;
+            let dist = g.map.distances(p);
+            let mut free = (0..dist.len()).filter(|&i| dist[i] >= 3 && dist[i] <= 6 && g.map.tiles[i] == Tile::Floor);
+            for kind in [Kind::HollowMother, Kind::Slagspitter, Kind::EggSac] {
+                let i = free.next().expect("room near the stair");
+                let mut a = Actor::new(kind, g.map.pos(i), g.depth);
+                a.alert = true;
+                a.lob_ready = 0.0;
+                a.lay_ready = 0.0;
+                g.actors.push(a);
+            }
+            let mut rng = Rng::new(seed ^ 0xBEEF);
+            let mut input = Input::default();
+            for frame in 0..3000 {
+                if frame % 15 == 0 {
+                    input.dir = if rng.chance(0.33) { IVec2::ZERO } else { ivec2(rng.range(-1, 2), rng.range(-1, 2)) };
+                }
+                input.restart = g.dead;
+                if frame % 500 == 499 {
+                    g = crate::save::from_json(&crate::save::to_json(&g)).expect("a saved run loads");
+                }
+                g.update(DT, &input);
+                let hp = g.actors[0].hp;
+                assert!(hp <= g.actors[0].max_hp);
+            }
+        }
     }
 
     #[test]
