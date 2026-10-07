@@ -46,6 +46,10 @@ A small real-time roguelike prototype built on [macroquad](https://macroquad.rs)
   up off the floor and show a side as you walk past, while the figures stay flat sprites. Walls
   of the dungeon stand a tile and a half tall, so the rooms read as rooms.
   Turn the lens off in Esc → Options → Tilt-shift.
+- **Ambient motion**: dust glints in the lamp's light, caverns drip and ring the floor, a bat
+  now and then crosses the edge of the light, chimneys smoke in Hollowmere and moths circle its
+  lights. It is all cosmetic; Esc → Options → Ambient motion turns it off. Esc → Options →
+  Outlines adds a dark one-pixel outline round creatures and people, for busy floors.
 - **Lamp flare and knockback**: press F to raise the lamp in a burst of light that throws
   everything next to you back a step, staggers it and breaks any blow it was winding up (14 s
   to recover, shown as a ring on the HUD). Every shove, from the flare or a crit or a punished
@@ -126,11 +130,11 @@ Y is held for the lamp flare. On Linux, building needs the udev headers (`libude
 
 Command-line flags: `--seed <n>` (seeds a new run), `--save <file>` (keep the save there instead
 of the per-user data directory), `--profile <file>` (likewise for the profile; screenshots only read it), `--depth <n>` (start n levels down),
-`--flat` (start with the tilt-shift lens off), `--export-tileset`, and for development,
+`--flat` (start with the tilt-shift lens off), `--outline` (start with figure outlines on), `--export-tileset`, and for development,
 `--screenshot <file.png>` (render briefly, save a frame, exit), `--warden` (stand in the Warden's
 hall), `--fall <secs>` (lay the Warden to rest and hold the frame that many seconds into its fall;
 add `--take` to then pick up the clapper), `--closet` (stand in the mouth of the first monster closet below), `--flare` (surround yourself and raise the lamp flare), `--haunt <n>` (stand in the middle of the nth haunt on the level), `--page` (stand near the first torn page lying in a shrine), `--lake` (stand by the first lake with an eel; add `--shock` to wade in and hold the eel half way through a charge), `--at <x>,<y>` (stand
-on that tile), `--belfry` (climb the bell tower), `--gear <weapon>,<armor>` (wear those shop tiers, 0 to 3), `--drink` (hold a moment into drinking a potion), `--menu <title|resume|class|daily|vows|history|feats|journal|main|records|pages|help|controls|options|dev>` (`title` as at launch, `resume` with the
+on that tile), `--belfry` (climb the bell tower), `--time <secs>` (set the clock, to catch a moment of the ambient motion), `--gear <weapon>,<armor>` (wear those shop tiers, 0 to 3), `--drink` (hold a moment into drinking a potion), `--menu <title|resume|class|daily|vows|history|feats|journal|main|records|pages|help|controls|options|dev>` (`title` as at launch, `resume` with the
 run suspended beneath it, `class` for the class screen, `daily` for its daily-descent version; `vows` shows once the
 profile has rung the bell), `--die` (end the run where it stands), `--talk <n>`, `--shop` and `--fund` (Edric's window for giving to the restoration; `--restored <names|all>`, with `lanterns`, `winch`, `banners`, `stair`, shows the town restored that far, for screenshots).
 These scene flags, and `--screenshot`, start straight in a new run instead of at the title screen
@@ -211,6 +215,7 @@ palette, ambience and signs) plus a place in `BANDS`; a new prop or room dressin
 | `src/journal.rs` | The journal page's contents: the objective and how the run stands |
 | `src/vow.rs` | Vows as data: the handicaps offered once the bell has been rung |
 | `src/render.rs` | World and HUD drawing |
+| `src/ambient.rs` | Cosmetic ambient motion drawn over the world: cavern drips, a passing bat, chimney smoke, moths |
 | `src/post.rs` | Tilt-shift lens: blur, tilt, glow and colour applied to the drawn world |
 | `src/fov.rs` | Recursive shadowcasting |
 | `src/tileset.rs` | Procedural tileset and its cache |
