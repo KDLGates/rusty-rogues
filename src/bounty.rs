@@ -62,6 +62,14 @@ impl Task {
 }
 
 impl Task {
+    /// Whether the task is hard enough that Hask adds a curio to the gold.
+    pub fn earns_curio(self) -> bool {
+        match self {
+            Task::ClearCloset { depth, .. } => depth >= 3,
+            Task::NoDrink { depth } => depth >= 4,
+        }
+    }
+
     /// Shorter still, for the stats panel.
     pub fn brief(self) -> String {
         match self {
@@ -90,11 +98,14 @@ pub struct Bounty {
     /// For `Task::NoDrink`: whether the lamplighter has got down to the depth asked.
     #[serde(default)]
     pub reached: bool,
+    /// Whether a curio is owed besides the gold, from the old watch's stores.
+    #[serde(default)]
+    pub curio: bool,
 }
 
 impl Bounty {
     pub fn offer(task: Task) -> Self {
-        Self { task, reward: task.reward(), stage: Stage::Offered, reached: false }
+        Self { task, reward: task.reward(), stage: Stage::Offered, reached: false, curio: task.earns_curio() }
     }
 }
 
@@ -118,13 +129,19 @@ pub fn talk(bounty: &Bounty) -> Talk {
     let gold = bounty.reward;
     match bounty.stage {
         Stage::Offered => {
-            Talk { text: format!("{} {gold} gold, and I pay on the day.", bounty.task.pitch()), choices: OFFER }
+            let curio =
+                if bounty.curio { " And, for a job this hard, a trinket from the old watch's stores." } else { "" };
+            let text = format!("{} {gold} gold, and I pay on the day.{curio}", bounty.task.pitch());
+            Talk { text, choices: OFFER }
         }
         Stage::Taken => Talk { text: bounty.task.reminder(), choices: LEAVE },
-        Stage::Done => Talk {
-            text: format!("Well, that's the work done, and done properly. {gold} gold, as I said."),
-            choices: COLLECT,
-        },
+        Stage::Done => {
+            let curio = if bounty.curio { " And the trinket I promised, out of the old watch's chest." } else { "" };
+            Talk {
+                text: format!("Well, that's the work done, and done properly. {gold} gold, as I said.{curio}"),
+                choices: COLLECT,
+            }
+        }
     }
 }
 

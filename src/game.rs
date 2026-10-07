@@ -2486,8 +2486,27 @@ impl Game {
         self.bounty = None;
         self.sound(Sfx::Coin);
         self.log(format!("Captain Hask pays you {} gold.", b.reward), GOLD);
+        if b.curio {
+            self.hand_over_curio(b.reward);
+        }
         let said = self.bounty_talk();
         self.say_bounty(said);
+    }
+
+    /// Hask's curio for a hard bounty, drawn from the shared pool with a stream of its
+    /// own (so it leaves the dungeon as it was). It goes into the pouch if there is
+    /// room, else he sets it at the lamplighter's feet to choose over. The pool can be
+    /// dry by then, in which case the gold is all there is.
+    fn hand_over_curio(&mut self, salt: i32) {
+        let mut rng = Rng::new(self.town_seed ^ 0xBA_17 ^ (u64::from(self.town_visits) << 16) ^ salt as u64);
+        let Some(id) = self.roll_curio(&mut rng) else { return };
+        if self.curios.len() < curio::MAX_CARRIED && !self.has_curio(id) {
+            self.take_curio(id);
+        } else {
+            let pos = self.actors[0].pos;
+            self.items.push(Item { kind: ItemKind::Curio(id), pos });
+            self.log(format!("Your pouch is full, so Captain Hask sets {} at your feet.", id.curio().name), VIOLET);
+        }
     }
 
     /// Arriving in town: an offer left untaken lapses, and a bounty finished is owed.
@@ -7271,5 +7290,61 @@ mod tests {
         let g = crate::save::from_json(&json.to_string()).expect("an older save loads");
         assert_eq!(g.flare_ready, 0.0);
         assert_eq!(g.actors[1].slowed, 0.0);
+    }
+
+    /// A bounty already done, waiting to be paid.
+    fn owed(task: Task) -> Bounty {
+        Bounty { stage: Stage::Done, ..Bounty::offer(task) }
+    }
+
+    #[test]
+    fn a_hard_bounty_pays_a_curio_besides_the_gold() {
+        let mut g = Game::new(5);
+        let task = Task::ClearCloset { depth: 3, closet: 0 };
+        g.bounty = Some(owed(task));
+        let gold = g.gold;
+        let said = ask_hask(&mut g);
+        assert!(said.contains("trinket"), "{said}");
+        g.talk_choose(0); // "Thank you, Captain."
+        assert_eq!(g.gold, gold + task.reward());
+        assert_eq!(g.curios.len(), 1, "one curio");
+        assert_eq!(g.curios_found, g.curios, "counted as found, so it turns up nowhere else");
+    }
+
+    #[test]
+    fn an_easy_bounty_pays_gold_only() {
+        let mut g = Game::new(5);
+        g.bounty = Some(owed(Task::ClearCloset { depth: 1, closet: 0 }));
+        let said = ask_hask(&mut g);
+        assert!(!said.contains("trinket"), "{said}");
+        g.talk_choose(0);
+        assert!(g.curios.is_empty());
+        assert!(!Bounty::offer(Task::NoDrink { depth: 3 }).curio && Bounty::offer(Task::NoDrink { depth: 4 }).curio);
+    }
+
+    #[test]
+    fn a_full_pouch_gets_the_curio_at_its_feet_to_choose_over() {
+        let mut g = Game::new(5);
+        g.curios = vec![CurioId::RatBoneCharm, CurioId::WardensKeys, CurioId::CloversCollar];
+        g.curios_found = g.curios.clone();
+        g.bounty = Some(owed(Task::NoDrink { depth: 5 }));
+        ask_hask(&mut g);
+        g.talk_choose(0);
+        assert_eq!(g.curios.len(), curio::MAX_CARRIED);
+        let here = g.actors[0].pos;
+        let ItemKind::Curio(lying) = g.items.iter().find(|it| it.pos == here).expect("set down").kind else {
+            panic!("not a curio")
+        };
+        g.end_talk();
+        g.update(DT, &Input::default());
+        assert_eq!(g.offer, Some(lying), "offered as a swap");
+    }
+
+    #[test]
+    fn a_bounty_saved_before_curios_still_loads() {
+        let b: Bounty =
+            serde_json::from_str(r#"{"task":{"NoDrink":{"depth":5}},"reward":105,"stage":"Done","reached":true}"#)
+                .expect("loads");
+        assert!(!b.curio);
     }
 }
