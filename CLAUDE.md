@@ -14,9 +14,11 @@ A real-time roguelike in Rust on macroquad. See README.md for features, controls
   cargo clippy --all-targets -- -D warnings
   cargo test
   ```
-- PRs land through the merge train, in ascending number order: a PR waits for every lower-numbered
-  open PR, so don't merge by hand or rely on auto-merge, and don't wait on or relay other PRs. React
-  to the `train:*` labels on your own PR. See `.claude/skills/steward/SKILL.md` and `docs/merge-train.md`.
+- PRs land in ascending number order: a session merges its own PR only after every lower-numbered
+  open, non-draft PR has merged or closed, after merging `main` in and passing the local checks above.
+  GitHub Actions is unavailable (billing), so CI is not required and local checks are the evidence;
+  nothing waits on or relays other PRs. See `.claude/skills/steward/SKILL.md`.
+  `docs/merge-train.md` describes an Actions workflow that automates this, for when Actions is back.
 
 ## Code
 

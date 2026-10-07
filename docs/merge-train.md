@@ -1,5 +1,9 @@
 # Merge train
 
+> **Status (2026-10-07):** not installed. GitHub Actions can't run (billing), so sessions merge their own
+> PRs in ascending order after local checks (`.claude/skills/steward/SKILL.md`). This page is the design
+> for automating that once Actions is available again.
+
 Open PRs land on `main` one at a time in ascending number order. A PR waits until every
 lower-numbered open PR has merged or closed. This is a GitHub Actions workflow plus a script, so it
 does not depend on any Claude session waking up.
