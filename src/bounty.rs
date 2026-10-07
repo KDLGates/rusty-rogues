@@ -1,0 +1,165 @@
+//! Captain Hask's bounties: one short task at a time for the next trip below,
+//! paid in gold at his hands once it is done and the lamplighter is back.
+//!
+//! This holds the data and the words; `Game` decides what is on offer (from the
+//! levels the player has been to) and notices when a task is done.
+
+use crate::townsfolk::{Choice, Goto};
+use serde::{Deserialize, Serialize};
+
+/// What Hask asks for.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub enum Task {
+    /// Kill the whole pack in closet number `closet` (an index into the level's
+    /// `Map::closets`) on `depth`.
+    ClearCloset { depth: i32, closet: u8 },
+    /// Go down to `depth`, then come back to Hollowmere without drinking a potion.
+    NoDrink { depth: i32 },
+}
+
+impl Task {
+    /// Gold paid for the task.
+    pub fn reward(self) -> i32 {
+        match self {
+            Task::ClearCloset { depth, .. } => 20 + 12 * depth,
+            Task::NoDrink { depth } => 30 + 15 * depth,
+        }
+    }
+
+    /// What Hask says when he posts it.
+    fn pitch(self) -> String {
+        match self {
+            Task::ClearCloset { depth, .. } => format!(
+                "There's a pack bedded down in a closet on depth {depth}, and they'll not shift on their own. \
+                 Clear them out, every last one."
+            ),
+            Task::NoDrink { depth } => format!(
+                "A test of nerve, then. Go down to depth {depth} and come back up without touching a potion. \
+                 Pride is the only medicine I trust."
+            ),
+        }
+    }
+
+    /// What Hask says while it is under way.
+    fn reminder(self) -> String {
+        match self {
+            Task::ClearCloset { depth, .. } => {
+                format!("The closet on depth {depth}. That pack's still breathing, last I heard. Go and put it right.")
+            }
+            Task::NoDrink { depth } => {
+                format!("Depth {depth} and back, and not a drop of potion on the way. Don't make a liar of yourself.")
+            }
+        }
+    }
+
+    /// The task in a few words, for the stats panel and the log.
+    pub fn short(self) -> String {
+        match self {
+            Task::ClearCloset { depth, .. } => format!("Clear the closet on depth {depth}"),
+            Task::NoDrink { depth } => format!("Depth {depth} and back, no potions"),
+        }
+    }
+}
+
+impl Task {
+    /// Shorter still, for the stats panel.
+    pub fn brief(self) -> String {
+        match self {
+            Task::ClearCloset { depth, .. } => format!("clear closet, depth {depth}"),
+            Task::NoDrink { depth } => format!("no potions to depth {depth}"),
+        }
+    }
+}
+
+/// How far along a bounty is.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub enum Stage {
+    /// Posted but not taken up. Lapses when the lamplighter next comes back to town.
+    Offered,
+    /// Under way.
+    Taken,
+    /// Done, and owed to the lamplighter at Hask's hands.
+    Done,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct Bounty {
+    pub task: Task,
+    pub reward: i32,
+    pub stage: Stage,
+    /// For `Task::NoDrink`: whether the lamplighter has got down to the depth asked.
+    #[serde(default)]
+    pub reached: bool,
+}
+
+impl Bounty {
+    pub fn offer(task: Task) -> Self {
+        Self { task, reward: task.reward(), stage: Stage::Offered, reached: false }
+    }
+}
+
+/// What Hask says and the replies on offer, for a bounty at its `stage`.
+pub struct Talk {
+    pub text: String,
+    pub choices: &'static [Choice],
+}
+
+const TAKE: Choice = Choice { label: "I'll take it.", goto: Goto::Accept };
+const NOT_NOW: Choice = Choice { label: "Not this time.", goto: Goto::End };
+const PAID: Choice = Choice { label: "Thank you, Captain.", goto: Goto::Collect };
+const UNDERSTOOD: Choice = Choice { label: "Understood.", goto: Goto::End };
+
+const OFFER: &[Choice] = &[TAKE, NOT_NOW];
+const COLLECT: &[Choice] = &[PAID];
+const LEAVE: &[Choice] = &[UNDERSTOOD];
+
+/// What Hask has to say about `bounty`, which is the one he has for the lamplighter.
+pub fn talk(bounty: &Bounty) -> Talk {
+    let gold = bounty.reward;
+    match bounty.stage {
+        Stage::Offered => {
+            Talk { text: format!("{} {gold} gold, and I pay on the day.", bounty.task.pitch()), choices: OFFER }
+        }
+        Stage::Taken => Talk { text: bounty.task.reminder(), choices: LEAVE },
+        Stage::Done => Talk {
+            text: format!("Well, that's the work done, and done properly. {gold} gold, as I said."),
+            choices: COLLECT,
+        },
+    }
+}
+
+/// Said when he has nothing to post.
+pub fn nothing_to_post() -> Talk {
+    Talk {
+        text: "Nothing to post just now. Go below, or lay in a potion, and ask me again.".to_string(),
+        choices: LEAVE,
+    }
+}
+
+/// Said as the lamplighter takes the job.
+pub fn accepted(bounty: &Bounty) -> Talk {
+    Talk { text: format!("Good. {}", bounty.task.reminder()), choices: LEAVE }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_stage_has_something_to_say_and_a_way_out() {
+        for task in [Task::ClearCloset { depth: 3, closet: 0 }, Task::NoDrink { depth: 2 }] {
+            for stage in [Stage::Offered, Stage::Taken, Stage::Done] {
+                let t = talk(&Bounty { stage, ..Bounty::offer(task) });
+                assert!(!t.text.is_empty() && !t.choices.is_empty());
+            }
+            assert!(Bounty::offer(task).reward > 0);
+        }
+    }
+
+    #[test]
+    fn deeper_pays_more() {
+        for task in [|depth| Task::ClearCloset { depth, closet: 0 }, |depth| Task::NoDrink { depth }] {
+            assert!(task(4).reward() > task(1).reward());
+        }
+    }
+}

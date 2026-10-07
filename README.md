@@ -13,6 +13,9 @@ A small real-time roguelike prototype built on [macroquad](https://macroquad.rs)
   in the abbey's nave. Furniture is made of voxels and stops you walking through it. The ruined abbey's stair leads
   down. On every dungeon level a ladder climbs to the level above, and a rope beside it
   climbs straight back to town.
+- **Hask's bounties**: ask Captain Hask for work and he posts one job for the next trip down:
+  clear the pack out of a closet you left on a level you've been to, or reach a new depth and
+  come back without drinking a potion. He pays in gold when you're back and have told him.
 - **Relight Hollowmere**: the town starts in ruin, and Brother Edric keeps a fund for mending it.
   Give gold, a little at a time, to relight the lanterns along the north road, mend the well's winch,
   rehang the abbey's banners and repair the bell tower's stair; each shows in the town as soon as
@@ -78,7 +81,7 @@ A small real-time roguelike prototype built on [macroquad](https://macroquad.rs)
   appears, once, ever. The title screen's Feats lists three: ring the great bell without buying
   armour, clear a monster closet without being struck, and reach depth 10 without drinking a
   potion. Hints seen and feats earned live in the profile.
-- Shadowcast field of view with torch lighting, monsters that notice and chase you, potions,
+- Shadowcast field of view with torch lighting, monsters that notice and chase you (and lose the trail at their own pace: rats fast, skeletons slowly), potions (carry up to five),
   gold, XP and levels, a minimap, and an Esc menu with help, controls and options.
 
 ## Run
@@ -186,6 +189,7 @@ palette, ambience and signs) plus a place in `BANDS`; a new prop or room dressin
 | `src/game.rs` | Game state, real-time simulation, combat, monster AI, town, shop logic |
 | `src/map.rs` | Tiles, and the generators that build the town, rooms-and-corridors levels and caves from the definitions |
 | `src/content/` | The content as data: creatures (`monsters`), themes and which depths use them (`themes`), props and room dressings (`props`), the creatures' haunts (`haunts`), the quest (`quest`) and the town layout (`town`) |
+| `src/bounty.rs` | Captain Hask's bounties: the tasks, their rewards and his words |
 | `src/townsfolk.rs` | Townsfolk, progress-keyed dialogue topics, shop stock |
 | `src/lore.rs` | How to Play text, control legend, level signs, Edric's bestiary entries and the torn pages |
 | `src/talk.rs` | Dialogue and shop windows |

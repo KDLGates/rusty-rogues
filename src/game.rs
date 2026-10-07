@@ -3,6 +3,7 @@
 //! Movement is grid-based but not turn-based: every actor has a cooldown that
 //! ticks down in real time, and acts (moves or attacks) whenever it reaches zero.
 
+use crate::bounty::{self, Bounty, Stage, Task};
 use crate::class::{self, Class};
 use crate::content::props::Decor;
 use crate::content::quest::QUEST;
@@ -82,8 +83,11 @@ const PATROL_PACE: f32 = 1.5;
 /// Seconds a patroller stands at each stop on its round.
 const PATROL_PAUSE: (f32, f32) = (1.0, 3.0);
 /// Extra seconds a patroller spends hunting after finding a door left open, on
-/// top of the usual few before an alert monster gives up the trail.
+/// top of its own trail memory (`Stats::memory`) before an alert monster gives up the trail.
 const DOOR_SUSPICION: f32 = 8.0;
+/// Healing potions the lamplighter can carry at once. Read through `Game::potion_cap`, so a boon or
+/// curio can raise it later.
+pub const POTION_CAP: i32 = 5;
 /// Mixed with the depth to seed a daily descent's levels.
 const LEVEL_SEED: u64 = 0x9E37_79B9_7F4A_7C15;
 /// The boss's fall, in seconds from the killing blow: it reels until
@@ -399,6 +403,8 @@ pub struct Talk {
     pub selected: usize,
     /// Outcome of the last purchase or gift: (message, succeeded).
     pub notice: Option<(String, bool)>,
+    /// While Hask talks about his bounty, what he says in place of the topic's nodes.
+    pub bounty: Option<bounty::Talk>,
 }
 
 impl Talk {
@@ -411,6 +417,9 @@ impl Talk {
             return townsfolk::fill(self.person().remarks[r as usize], deepest);
         }
         let topic = &self.person().topics[self.topic];
+        if let Some(b) = &self.bounty {
+            return b.text.clone();
+        }
         let raw = match self.node {
             None => topic.greetings[self.greeting],
             Some(n) => topic.nodes[n].text,
@@ -422,6 +431,9 @@ impl Talk {
     /// anything is restored everyone can be asked about it; both come just before the
     /// farewell.
     pub fn choices(&self) -> Vec<&'static Choice> {
+        if let Some(b) = &self.bounty {
+            return b.choices.iter().collect();
+        }
         if self.remark.is_some() {
             let more = (self.restored > 1).then_some(&townsfolk::MORE_REMARKS);
             return more.into_iter().chain([&townsfolk::BYE]).collect();
@@ -511,6 +523,8 @@ pub enum Stock {
     /// Not sold, by the lamplighter's vow.
     Foresworn,
     TooDear,
+    /// Can't carry any more of it.
+    Full,
 }
 
 /// Text painted into the darkness near the start of a level, anchored to the map.
@@ -689,6 +703,9 @@ pub struct Game {
     pub armor: u8,
     pub deepest: i32,
     pub town_visits: u32,
+    /// Captain Hask's bounty, if he has one for the lamplighter.
+    #[serde(default)]
+    pub bounty: Option<Bounty>,
     /// Potions drunk this run, for the feat of going deep dry.
     #[serde(default)]
     pub potions_drunk: u32,
@@ -814,6 +831,7 @@ impl Game {
             armor: class.start.armor,
             deepest: 0,
             town_visits: 0,
+            bounty: None,
             potions_drunk: 0,
             hits_taken: 0,
             closet_fights: BTreeMap::new(),
@@ -889,6 +907,7 @@ impl Game {
                 });
             }
             self.actors.retain(|a| a.alive);
+            self.check_bounty();
             self.update_fall(dt);
         }
         self.update_effects(dt);
@@ -1108,6 +1127,7 @@ impl Game {
             }
         } else {
             self.town_visits += 1;
+            self.bounty_arrival();
             if self.well_found() {
                 let well = self.map.well;
                 self.map.set(well, Tile::Well);
@@ -1695,6 +1715,12 @@ impl Game {
             self.drinking = DRINK_TIME;
             self.stride = None;
             self.sound(Sfx::Drink);
+            if self.depth > 0
+                && self.bounty.is_some_and(|b| matches!(b.task, Task::NoDrink { .. }) && b.stage == Stage::Taken)
+            {
+                self.bounty = None;
+                self.log("You drink, and Captain Hask's bounty is forfeit.", RED);
+            }
         }
     }
 
@@ -1718,6 +1744,12 @@ impl Game {
         let mut i = 0;
         while i < self.items.len() {
             if self.items[i].pos != pos {
+                i += 1;
+                continue;
+            }
+            if self.items[i].kind == ItemKind::Potion && self.potions >= self.potion_cap() {
+                // It stays where it lies; come back for it once there's room.
+                self.log(format!("You can't carry more than {} potions.", self.potion_cap()), GRAY);
                 i += 1;
                 continue;
             }
@@ -2028,6 +2060,7 @@ impl Game {
             restored: self.fund.restored_count(),
             selected: 0,
             notice: None,
+            bounty: None,
         });
         self.sound(Sfx::Talk);
     }
@@ -2047,6 +2080,12 @@ impl Game {
                 talk.notice = None;
                 self.sound(Sfx::MenuConfirm);
             }
+            Goto::Bounty => {
+                let said = self.bounty_talk();
+                self.say_bounty(said);
+            }
+            Goto::Accept => self.accept_bounty(),
+            Goto::Collect => self.collect_bounty(),
             Goto::Fund => {
                 talk.funding = true;
                 talk.selected = 0;
@@ -2068,6 +2107,107 @@ impl Game {
             }
             Goto::End => self.end_talk(),
         }
+    }
+
+    // --------------------------------------------------------------- bounties
+
+    /// Puts Hask's words about his bounty into the open conversation.
+    fn say_bounty(&mut self, said: bounty::Talk) {
+        if let Some(talk) = &mut self.talk {
+            talk.bounty = Some(said);
+            talk.selected = 0;
+            self.sound(Sfx::Talk);
+        }
+    }
+
+    /// What Hask says about his bounty, posting one first if he has none.
+    fn bounty_talk(&mut self) -> bounty::Talk {
+        if self.bounty.is_none() {
+            self.bounty = self.roll_bounty();
+        }
+        self.bounty.as_ref().map_or_else(bounty::nothing_to_post, bounty::talk)
+    }
+
+    /// Whether anything of closet `closet` on `depth` is still alive.
+    fn closet_stirs(&self, depth: i32, closet: u8) -> bool {
+        let monsters = if depth == self.depth {
+            Some(&self.actors[1..])
+        } else {
+            self.levels.get(&depth).map(|l| &l.monsters[..])
+        };
+        monsters.is_some_and(|ms| ms.iter().any(|a| a.alive && a.closet == Some(closet as usize)))
+    }
+
+    /// Picks a task from what the lamplighter has seen: a closet left with its pack
+    /// still in it on a level already been to, or a trip without potions if there is
+    /// one to be tempted by.
+    fn roll_bounty(&mut self) -> Option<Bounty> {
+        let closets: Vec<Task> = self
+            .levels
+            .iter()
+            .flat_map(|(&depth, level)| (0..level.map.closets.len() as u8).map(move |closet| (depth, closet)))
+            .filter(|&(depth, closet)| self.closet_stirs(depth, closet))
+            .map(|(depth, closet)| Task::ClearCloset { depth, closet })
+            .collect();
+        let dry = (self.potions > 0).then_some(Task::NoDrink { depth: (self.deepest + 1).clamp(2, QUEST.boss.depth) });
+        let task = match (closets.is_empty(), dry) {
+            (true, dry) => dry,
+            (false, Some(dry)) if self.folk_rng.chance(0.5) => Some(dry),
+            (false, _) => Some(closets[self.folk_rng.range(0, closets.len() as i32) as usize]),
+        };
+        task.map(Bounty::offer)
+    }
+
+    fn accept_bounty(&mut self) {
+        let Some(b) = self.bounty.as_mut().filter(|b| b.stage == Stage::Offered) else { return };
+        b.stage = Stage::Taken;
+        let b = *b;
+        self.log(format!("Bounty taken: {}. {} gold on your return.", b.task.short(), b.reward), SKYBLUE);
+        self.say_bounty(bounty::accepted(&b));
+    }
+
+    /// Pays what Hask owes, then he posts the next.
+    fn collect_bounty(&mut self) {
+        let Some(b) = self.bounty.filter(|b| b.stage == Stage::Done) else { return };
+        self.gold += b.reward;
+        self.bounty = None;
+        self.sound(Sfx::Coin);
+        self.log(format!("Captain Hask pays you {} gold.", b.reward), GOLD);
+        let said = self.bounty_talk();
+        self.say_bounty(said);
+    }
+
+    /// Arriving in town: an offer left untaken lapses, and a bounty finished is owed.
+    fn bounty_arrival(&mut self) {
+        match self.bounty {
+            Some(b) if b.stage == Stage::Offered => self.bounty = None,
+            Some(mut b) if b.stage == Stage::Taken && b.reached => {
+                b.stage = Stage::Done;
+                self.bounty = Some(b);
+            }
+            _ => {}
+        }
+        if self.bounty.is_some_and(|b| b.stage == Stage::Done) {
+            self.log("Captain Hask has gold waiting for you.", SKYBLUE);
+        }
+    }
+
+    /// Notices a bounty being met, as it happens below.
+    fn check_bounty(&mut self) {
+        let Some(mut b) = self.bounty.filter(|b| b.stage == Stage::Taken) else { return };
+        match b.task {
+            Task::ClearCloset { depth, closet } if depth == self.depth && !self.closet_stirs(depth, closet) => {
+                b.stage = Stage::Done;
+                self.log("The closet is quiet. Captain Hask will want to hear of it.", SKYBLUE);
+                self.sound(Sfx::Coin);
+            }
+            Task::NoDrink { depth } if self.depth >= depth && !b.reached => {
+                b.reached = true;
+                self.log("Deep enough for the Captain. Now back up, with your potions still corked.", SKYBLUE);
+            }
+            _ => return,
+        }
+        self.bounty = Some(b);
     }
 
     pub fn end_talk(&mut self) {
@@ -2106,7 +2246,18 @@ impl Game {
                 return Stock::Locked(needed);
             }
         }
-        if self.gold < self.price(ware) { Stock::TooDear } else { Stock::Available }
+        if ware == Ware::Potion && self.potions >= self.potion_cap() {
+            Stock::Full
+        } else if self.gold < self.price(ware) {
+            Stock::TooDear
+        } else {
+            Stock::Available
+        }
+    }
+
+    /// Most potions that can be carried at once.
+    pub fn potion_cap(&self) -> i32 {
+        POTION_CAP
     }
 
     /// What `ware` costs now: its list price, less Mara's discount once the Warden is laid to
@@ -2122,6 +2273,7 @@ impl Game {
             Stock::Locked(needed) => Some(format!("You'll need the {needed} first.")),
             Stock::Foresworn => Some("You swore off potions. Mara keeps them on the shelf.".to_string()),
             Stock::TooDear => Some(format!("You can't afford the {}.", ware.name())),
+            Stock::Full => Some(format!("You can't carry more than {} potions.", self.potion_cap())),
             Stock::Available => None,
         };
         if let Some(refusal) = refusal {
@@ -2607,7 +2759,7 @@ impl Game {
             } else if a.alert {
                 a.lost += dt;
                 // Some, once roused, never let the trail go.
-                a.alert = a.lost < 5.0 || a.kind.stats().traits.relentless;
+                a.alert = a.lost < stats.memory || stats.traits.relentless;
             }
             let (alert, ready, at) = (a.alert, a.cooldown <= 0.0, a.draw);
             if roused {
@@ -5076,6 +5228,68 @@ mod tests {
         assert!(kills > 0 && hits_taken > 0, "no combat happened during the soak");
     }
 
+    /// Lays a potion under the player and picks up whatever lies there.
+    fn walk_onto_potion(g: &mut Game) {
+        let pos = g.actors[0].pos;
+        g.items.push(Item { kind: ItemKind::Potion, pos });
+        g.on_player_moved();
+    }
+
+    #[test]
+    fn potions_stop_at_the_carry_cap() {
+        let mut g = Game::new(3);
+        g.descend();
+        g.items.clear();
+        g.potions = POTION_CAP - 1;
+        walk_onto_potion(&mut g);
+        assert_eq!(g.potions, POTION_CAP, "room for one more");
+        walk_onto_potion(&mut g);
+        assert_eq!(g.potions, POTION_CAP, "a full pack takes no more");
+        assert_eq!(g.items.len(), 1, "the potion is left where it lies");
+        // Drinking one makes room, and stepping back on picks it up.
+        g.potions -= 1;
+        g.on_player_moved();
+        assert_eq!((g.potions, g.items.len()), (POTION_CAP, 0));
+    }
+
+    #[test]
+    fn the_provisioner_wont_sell_past_the_cap() {
+        let mut g = Game::new(3);
+        g.gold = 1000;
+        g.potions = POTION_CAP - 1;
+        assert_eq!(g.stock(Ware::Potion), Stock::Available);
+        assert!(g.buy(Ware::Potion).is_ok());
+        assert_eq!(g.stock(Ware::Potion), Stock::Full);
+        let gold = g.gold;
+        assert!(g.buy(Ware::Potion).is_err());
+        assert_eq!((g.potions, g.gold), (POTION_CAP, gold), "no potion, and no gold taken");
+    }
+
+    #[test]
+    fn each_kind_gives_up_the_trail_after_its_own_memory() {
+        let mut times = Vec::new();
+        for kind in [Kind::Rat, Kind::Goblin, Kind::Skeleton] {
+            let mut g = Game::new(11);
+            g.descend();
+            g.actors.truncate(1);
+            let far = (0..g.map.tiles.len())
+                .find(|&i| g.map.tiles[i] == Tile::Floor && !g.map.visible[i])
+                .expect("a floor tile out of sight");
+            let mut a = Actor::new(kind, g.map.pos(far), 1);
+            a.alert = true;
+            g.actors.push(a);
+            let mut t = 0.0;
+            while g.actors[1].alert && t < 20.0 {
+                g.update(DT, &Input::default());
+                t += DT;
+            }
+            let memory = kind.stats().memory;
+            assert!((t - memory).abs() < 0.3, "{kind:?} gave up after {t}s, not {memory}s");
+            times.push(t);
+        }
+        assert!(times[0] < times[1] && times[1] < times[2], "rats forget first, skeletons last: {times:?}");
+    }
+
     fn potions_on_floor(g: &Game) -> usize {
         g.items.iter().filter(|i| i.kind == ItemKind::Potion).count()
     }
@@ -5111,6 +5325,169 @@ mod tests {
         let rate = drops as f32 / kills as f32;
         let expected = POTION_DROP * POTION_RATE;
         assert!((rate - expected).abs() < 0.015, "potion drop rate {rate}, expected {expected}");
+    }
+
+    /// Asks Captain Hask for work, as the conversation does, and says what he answered.
+    fn ask_hask(g: &mut Game) -> String {
+        let hask = g.npcs.iter().position(|n| n.person().name == "Captain Hask").unwrap();
+        g.talk_to(hask);
+        let ask = g.talk.as_ref().unwrap().choices().iter().position(|c| c.goto == Goto::Bounty).expect("a way to ask");
+        g.talk_choose(ask);
+        g.talk.as_ref().unwrap().text(g.deepest)
+    }
+
+    #[test]
+    fn hask_offers_a_dry_trip_to_a_first_timer() {
+        let mut g = Game::new(5);
+        assert!(g.bounty.is_none());
+        let said = ask_hask(&mut g);
+        assert!(said.contains("depth 2") && said.contains("potion"), "{said}");
+        let b = g.bounty.unwrap();
+        assert_eq!((b.task, b.stage), (Task::NoDrink { depth: 2 }, Stage::Offered));
+        // Asking again offers the same job rather than rolling another.
+        ask_hask(&mut g);
+        assert_eq!(g.bounty, Some(b));
+    }
+
+    #[test]
+    fn a_trip_without_potions_pays_on_return() {
+        let mut g = Game::new(5);
+        ask_hask(&mut g);
+        g.talk_choose(0); // "I'll take it."
+        assert_eq!(g.bounty.unwrap().stage, Stage::Taken);
+        let gold = g.gold;
+        g.descend();
+        g.descend();
+        g.update(DT, &Input::default());
+        assert!(g.bounty.unwrap().reached);
+        g.ascend();
+        g.ascend();
+        assert_eq!((g.depth, g.bounty.unwrap().stage), (0, Stage::Done));
+        // Hask pays when asked, and then has another job.
+        let said = ask_hask(&mut g);
+        assert!(said.contains("gold"), "{said}");
+        g.talk_choose(0); // "Thank you, Captain."
+        assert_eq!(g.gold, gold + Task::NoDrink { depth: 2 }.reward());
+        assert!(g.bounty.is_some_and(|b| b.stage == Stage::Offered));
+    }
+
+    #[test]
+    fn coming_back_early_does_not_count() {
+        let mut g = Game::new(5);
+        ask_hask(&mut g);
+        g.talk_choose(0);
+        g.descend();
+        g.update(DT, &Input::default());
+        g.ascend();
+        assert_eq!(g.bounty.unwrap().stage, Stage::Taken);
+        assert!(!g.bounty.unwrap().reached);
+    }
+
+    #[test]
+    fn drinking_below_forfeits_a_dry_trip() {
+        let mut g = Game::new(5);
+        ask_hask(&mut g);
+        g.talk_choose(0);
+        g.descend();
+        g.actors[0].hp = 1;
+        g.quaff();
+        assert!(g.bounty.is_none());
+        // Having been to depth 2 first would not have saved it.
+        g.potions = 1;
+        g.drinking = 0.0;
+        g.actors[0].hp = 1;
+        g.quaff();
+        assert!(g.bounty.is_none());
+    }
+
+    #[test]
+    fn a_drink_in_town_before_setting_out_is_fine() {
+        let mut g = Game::new(5);
+        ask_hask(&mut g);
+        g.talk_choose(0);
+        g.end_talk();
+        g.actors[0].hp = 1;
+        g.quaff();
+        assert_eq!(g.bounty.unwrap().stage, Stage::Taken);
+    }
+
+    /// A game back in town having been down to a depth-1 level with a closet.
+    fn town_after_a_closet() -> Game {
+        for seed in 0..200 {
+            let mut g = Game::new(seed);
+            g.descend();
+            if !g.map.closets.is_empty() {
+                g.ascend();
+                return g;
+            }
+        }
+        panic!("no closet on depth 1 in 200 seeds");
+    }
+
+    #[test]
+    fn hask_posts_a_closet_left_with_its_pack_in_it() {
+        let mut g = town_after_a_closet();
+        g.potions = 0;
+        let said = ask_hask(&mut g);
+        assert!(said.contains("closet on depth 1"), "{said}");
+        let Task::ClearCloset { depth, closet } = g.bounty.unwrap().task else { panic!("not a closet job") };
+        assert!(depth == 1 && (closet as usize) < g.levels[&1].map.closets.len());
+        g.talk_choose(0);
+        let gold = g.gold;
+        // Down again, and the pack is put down one by one; the last is what counts.
+        g.descend();
+        let pack: Vec<usize> = (1..g.actors.len()).filter(|&i| g.actors[i].closet == Some(closet as usize)).collect();
+        assert!(pack.len() >= 3);
+        for &i in &pack[..pack.len() - 1] {
+            g.actors[i].alive = false;
+        }
+        g.update(DT, &Input::default());
+        assert_eq!(g.bounty.unwrap().stage, Stage::Taken);
+        let last = g.actors.iter().position(|a| a.closet == Some(closet as usize)).expect("one left");
+        g.actors[last].alive = false;
+        g.update(DT, &Input::default());
+        assert_eq!(g.bounty.unwrap().stage, Stage::Done);
+        g.ascend();
+        ask_hask(&mut g);
+        g.talk_choose(0);
+        assert_eq!(g.gold, gold + Task::ClearCloset { depth, closet }.reward());
+    }
+
+    #[test]
+    fn a_closet_already_emptied_is_not_posted() {
+        let mut g = town_after_a_closet();
+        g.potions = 0;
+        g.levels.get_mut(&1).unwrap().monsters.retain(|a| a.closet.is_none());
+        let said = ask_hask(&mut g);
+        assert!(said.contains("Nothing to post"), "{said}");
+        assert!(g.bounty.is_none());
+    }
+
+    #[test]
+    fn an_offer_not_taken_lapses_on_the_next_visit() {
+        let mut g = Game::new(5);
+        ask_hask(&mut g);
+        g.end_talk();
+        g.descend();
+        g.ascend();
+        assert!(g.bounty.is_none());
+    }
+
+    #[test]
+    fn bounties_survive_a_save_and_old_saves_still_load() {
+        let mut g = Game::new(5);
+        ask_hask(&mut g);
+        g.talk_choose(0);
+        g.end_talk();
+        let g2 = crate::save::from_json(&crate::save::to_json(&g)).expect("loads");
+        assert_eq!(g2.bounty, g.bounty);
+        // A save from before bounties has neither the bounty nor closet tags.
+        let mut json: serde_json::Value = serde_json::from_str(&crate::save::to_json(&g)).unwrap();
+        let game = json["game"].as_object_mut().unwrap();
+        game.remove("bounty");
+        game["actors"][0].as_object_mut().unwrap().remove("closet");
+        let old = crate::save::from_json(&json.to_string()).expect("an old save loads");
+        assert!(old.bounty.is_none());
     }
 
     #[test]
