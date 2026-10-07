@@ -1,5 +1,7 @@
 mod audio;
+mod bounty;
 mod class;
+mod content;
 mod curio;
 mod fov;
 mod game;
@@ -13,6 +15,7 @@ mod post;
 mod profile;
 mod records;
 mod render;
+mod restore;
 mod rng;
 mod save;
 mod sound_file;
@@ -44,9 +47,9 @@ fn arg_value(flag: &str) -> Option<String> {
 
 /// Flags that set up a particular scene. They start straight in a new run rather
 /// than at the title screen with any saved run.
-const SCENE_FLAGS: [&str; 15] = [
-    "--depth", "--warden", "--fall", "--closet", "--lake", "--shock", "--at", "--belfry", "--talk", "--shop", "--menu",
-    "--die", "--page", "--secret", "--curios",
+const SCENE_FLAGS: [&str; 16] = [
+    "--depth", "--warden", "--fall", "--closet", "--lake", "--shock", "--at", "--belfry", "--talk", "--shop", "--fund",
+    "--menu", "--die", "--page", "--secret", "--curios",
 ];
 
 fn save_screenshot(path: &str) {
@@ -99,22 +102,31 @@ async fn main() {
     for _ in 0..depth {
         game.descend();
     }
+    // What Hollowmere has been given lives in the profile, not the run.
+    game.set_fund(profile.fund.clone());
+    // `--restored <names|all>`: Hollowmere restored as far as the named pieces (lanterns,
+    // winch, banners, stair), for a screenshot.
+    if auto_shot.is_some()
+        && let Some(names) = arg_value("--restored")
+    {
+        game.set_fund(restore::Fund::from_names(&names));
+    }
     // `--warden`: stand in the Warden's hall, a few paces from the Warden.
     if std::env::args().any(|a| a == "--warden") {
-        game.meet_warden();
+        game.meet_boss();
     }
     // `--fall <secs>`: lay the Warden to rest and hold the scene that many seconds later.
     // With `--take`, then step onto the clapper and hold that moment instead.
     let fall: Option<f32> = arg_value("--fall").and_then(|s| s.parse().ok());
     if let Some(secs) = fall {
-        game.meet_warden();
-        game.lay_warden_to_rest();
+        game.meet_boss();
+        game.lay_boss_to_rest();
         let step = 1.0 / 60.0;
         for _ in 0..(secs / step).round() as u32 {
             game.update(step, &game::Input::default());
         }
         if std::env::args().any(|a| a == "--take") {
-            game.take_clapper_for_screenshot();
+            game.take_relic_for_screenshot();
             for _ in 0..20 {
                 game.update(step, &game::Input::default());
             }
@@ -131,6 +143,10 @@ async fn main() {
     // `--curios`: carry a full pouch of curios, with another lying underfoot.
     if std::env::args().any(|a| a == "--curios") {
         game.show_curios();
+    }
+    // `--haunt <n>`: stand in the middle of the nth creature's haunt on this level.
+    if let Some(n) = arg_value("--haunt").and_then(|s| s.parse().ok()) {
+        game.visit_haunt(n);
     }
     // `--page`: stand near the first torn page lying in a shrine below.
     if std::env::args().any(|a| a == "--page") {
@@ -164,6 +180,25 @@ async fn main() {
     if std::env::args().any(|a| a == "--shop") {
         game.open_talk(0, true);
     }
+    // `--gear <weapon>,<armor>`: wear those tiers from Mara's shop (0 is the starting kit).
+    if let Some((w, a)) = arg_value("--gear").as_deref().and_then(|s| s.split_once(','))
+        && let (Ok(w), Ok(a)) = (w.parse(), a.parse())
+    {
+        game.weapon = w;
+        game.armor = a;
+    }
+    // `--drink`: hold the player a moment into drinking a potion.
+    let drinking = std::env::args().any(|a| a == "--drink");
+    if drinking {
+        game.drink_for_screenshot();
+        for _ in 0..24 {
+            game.update(1.0 / 60.0, &game::Input::default());
+        }
+    }
+    // `--fund`: open the window for giving to Hollowmere's restoration.
+    if std::env::args().any(|a| a == "--fund") {
+        game.open_fund();
+    }
     // `--flat`: start with the miniature lens off.
     let mut settings = menu::Settings { tilt_shift: !std::env::args().any(|a| a == "--flat"), ..Default::default() };
     let mut post = post::Post::new();
@@ -192,6 +227,7 @@ async fn main() {
                 let records = std::mem::take(&mut game.records);
                 game = *saved;
                 game.records = records;
+                game.set_fund(profile.fund.clone());
                 menu.show_title(true);
             }
             save::Load::Discarded(why) => {
@@ -287,7 +323,7 @@ async fn main() {
                     menu.show(menu::Page::Main);
                 }
                 menu.sounds.push(sounds::Sfx::MenuConfirm);
-            } else if fall.is_none() && !lake_shot {
+            } else if fall.is_none() && !lake_shot && !drinking {
                 settings.hotkeys();
                 game.update(dt, &game::Input::read());
             }
@@ -322,6 +358,11 @@ async fn main() {
             save_profile(&profile);
         }
         was_dead = game.dead;
+        // What was given to Hollowmere stays given, so it goes to the profile at once.
+        if std::mem::take(&mut game.fund_changed) {
+            profile.fund = game.fund.clone();
+            save_profile(&profile);
+        }
         // Edric's records are kept in the profile; the run works on a copy, written back as it changes.
         if game.records.take_dirty() {
             profile.records = game.records.clone();

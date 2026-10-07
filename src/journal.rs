@@ -22,7 +22,7 @@ pub fn objective(g: &Game) -> [&'static str; 2] {
         if g.depth == 0 { lore::OBJECTIVE_RING } else { lore::OBJECTIVE_RING_BELOW }
     } else if g.has(Milestone::WardenLaidToRest) {
         lore::OBJECTIVE_CLAPPER
-    } else if g.deepest >= crate::game::WARDEN_DEPTH {
+    } else if g.deepest >= crate::content::quest::QUEST.boss.depth {
         lore::OBJECTIVE_WARDEN
     } else {
         lore::OBJECTIVE_DESCEND
@@ -72,10 +72,10 @@ mod tests {
         assert_eq!(objective(&g), lore::OBJECTIVE_DESCEND);
         g.descend();
         assert_eq!(objective(&g), lore::OBJECTIVE_DESCEND, "still short of the Warden's depth");
-        g.meet_warden();
+        g.meet_boss();
         assert_eq!(objective(&g), lore::OBJECTIVE_WARDEN);
         // Laying the Warden to rest drops the clapper; the next step is to take it up.
-        g.lay_warden_to_rest();
+        g.lay_boss_to_rest();
         assert_eq!(objective(&g), lore::OBJECTIVE_CLAPPER);
         g.milestones.push(Milestone::BellClapperFound);
         assert_eq!(objective(&g), lore::OBJECTIVE_RING_BELOW, "the clapper is carried up from the depths");

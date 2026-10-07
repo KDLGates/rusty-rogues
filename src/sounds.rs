@@ -172,7 +172,6 @@ impl Sfx {
         match self {
             Sfx::WardenDeath => Some(Sfx::SkeletonDeath),
             Sfx::Clapper => Some(Sfx::Coin),
-            Sfx::WardenChain | Sfx::WardenCleave => Some(Sfx::Swing),
             Sfx::WallCrack => Some(Sfx::Hit),
             Sfx::WallBreak => Some(Sfx::CragbackDeath),
             Sfx::Curio => Some(Sfx::Coin),
