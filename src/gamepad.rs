@@ -13,7 +13,7 @@
 //! | A (bottom)            | stairs, ladders, ropes; new run after death | choose |
 //! | B (right)             |                              | back                  |
 //! | X (left)              | drink a potion               |                       |
-//! | Y (top)               | reserved for the lamp flare  |                       |
+//! | Y (top)               | raise the lamp flare         |                       |
 //! | LB / RB               | zoom out / in                |                       |
 //! | Back / Select         | toggle the minimap           |                       |
 //! | Start                 | open the menu                | back                  |
@@ -31,7 +31,7 @@ pub enum Button {
     Back,
     /// X: drink a potion.
     Quaff,
-    /// Y: held for the lamp flare, which isn't wired to anything yet.
+    /// Y: raise the lamp flare.
     Flare,
     /// Start: the menu, or back out of it.
     Menu,
