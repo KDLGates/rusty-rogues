@@ -2717,6 +2717,13 @@ impl Game {
         self.kill(0);
     }
 
+    /// Wounds the player and starts a potion down, for screenshots of the drinking pose.
+    pub fn drink_for_screenshot(&mut self) {
+        self.potions = self.potions.max(1);
+        self.actors[0].hp = self.actors[0].max_hp / 2;
+        self.quaff();
+    }
+
     /// Steps onto the relic where it lies (for `--fall --take` screenshots).
     pub fn take_relic_for_screenshot(&mut self) {
         if let Some(at) = self.items.iter().find(|it| it.kind == ItemKind::Relic).map(|it| it.pos) {

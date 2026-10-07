@@ -171,6 +171,21 @@ async fn main() {
     if std::env::args().any(|a| a == "--shop") {
         game.open_talk(0, true);
     }
+    // `--gear <weapon>,<armor>`: wear those tiers from Mara's shop (0 is the starting kit).
+    if let Some((w, a)) = arg_value("--gear").as_deref().and_then(|s| s.split_once(','))
+        && let (Ok(w), Ok(a)) = (w.parse(), a.parse())
+    {
+        game.weapon = w;
+        game.armor = a;
+    }
+    // `--drink`: hold the player a moment into drinking a potion.
+    let drinking = std::env::args().any(|a| a == "--drink");
+    if drinking {
+        game.drink_for_screenshot();
+        for _ in 0..24 {
+            game.update(1.0 / 60.0, &game::Input::default());
+        }
+    }
     // `--fund`: open the window for giving to Hollowmere's restoration.
     if std::env::args().any(|a| a == "--fund") {
         game.open_fund();
@@ -299,7 +314,7 @@ async fn main() {
                     menu.show(menu::Page::Main);
                 }
                 menu.sounds.push(sounds::Sfx::MenuConfirm);
-            } else if fall.is_none() && !lake_shot {
+            } else if fall.is_none() && !lake_shot && !drinking {
                 settings.hotkeys();
                 game.update(dt, &game::Input::read());
             }
