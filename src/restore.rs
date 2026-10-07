@@ -32,6 +32,16 @@ pub enum Pool {
     Bounty,
 }
 
+impl Pool {
+    /// What the fund window says it opens.
+    pub fn line(self) -> &'static str {
+        match self {
+            Pool::Curio => "Once done, a new curio can turn up below.",
+            Pool::Bounty => "Once done, Captain Hask posts a new kind of bounty.",
+        }
+    }
+}
+
 pub struct Info {
     pub which: Restoration,
     /// Stable key in the profile; never change one once shipped.
@@ -42,8 +52,7 @@ pub struct Info {
     pub done: &'static str,
     /// Gold that has to be given before the work is done.
     pub cost: i32,
-    // Read by the curio and bounty tables, which gate entries on `Game::restored`, once they land.
-    #[allow(dead_code)]
+    /// What it opens for later runs, which the curio and bounty tables gate on `Game::restored`.
     pub unlocks: Pool,
 }
 

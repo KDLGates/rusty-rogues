@@ -91,8 +91,11 @@ pub const ASH: usize = 69;
 // Cracks drawn over a wall face (see `map::Secret`): a hairline, then once struck.
 pub const WALL_CRACK: usize = 70;
 pub const WALL_CRACKED: usize = 71;
+// Curios that Hollowmere's restorations bring to the dungeon.
+pub const BUCKET: usize = 72;
+pub const RIBBON: usize = 73;
 // Walk frames: two cells for each mover in `WALK`, in its order, from here on.
-const WALK_CELLS: usize = 72;
+const WALK_CELLS: usize = 74;
 // Then the lamplighter in each combination of gear (see `geared`), after the walk frames
 // so that cells added above shift them along.
 const GEAR_CELLS: usize = WALK_CELLS + 2 * WALK.len();
@@ -368,7 +371,7 @@ const ART: [(usize, [&str; 8]); 0] = [];
 /// The 16x16 sprites, drawn in `hi_palette` with dark outlines. Creatures and
 /// people face right.
 #[rustfmt::skip]
-const HI: [(usize, [&str; 16]); 55] = [
+const HI: [(usize, [&str; 16]); 57] = [
     // Steps down into the dark.
     (STAIRS, [
         "dddddddddddddddd",
@@ -1371,6 +1374,44 @@ const HI: [(usize, [&str; 16]); 55] = [
         "..kgGGdGgGdGddk.",
         "...kddGdGddddk..",
         "....kkkkkkkkk...",
+        "................",
+    ]),
+    // Well-bucket: a stave bucket on a rope handle, full of well-water.
+    (BUCKET, [
+        "................",
+        ".....kttttk.....",
+        "....kt....tk....",
+        "...kt......tk...",
+        "..kkkkkkkkkkkk..",
+        "..kMbiibbiibMk..",
+        "..kMMMMMMMMMMk..",
+        "..knMnMnMnMnMk..",
+        "..kGGGGGGGGGGk..",
+        "..knMnMnMnMnMk..",
+        "..knMnMnMnMnMk..",
+        "..kGGGGGGGGGGk..",
+        "...kMnMnMnMnk...",
+        "....kkkkkkkk....",
+        "................",
+        "................",
+    ]),
+    // Nave ribbon: a red cloth tied in a bow, its tails frayed.
+    (RIBBON, [
+        "................",
+        "................",
+        "..kkkk....kkkk..",
+        ".krrrrkkkkrrrrk.",
+        ".krRrrrkRkrrRrk.",
+        ".krrrrrkRkrrrrk.",
+        "..kkrrrkRkrrkk..",
+        "....kkkkRkkkk...",
+        ".....krRRrk.....",
+        ".....krrRrk.....",
+        "....krrk..krrk..",
+        "....krRk..kRrk..",
+        "....krrk..krrk..",
+        "....kRrk..kRrk..",
+        ".....kk....kk...",
         "................",
     ]),
     // Cracks running through a wall face, over the brick.

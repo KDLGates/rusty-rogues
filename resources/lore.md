@@ -97,7 +97,7 @@ that is not yet decided, so don't write about other callings as canon. The class
 | --- | --- | --- |
 | Mara | Provisioner, runs Hollowmere Provisions | Brisk, practical, warm under a mercantile shell; jokes about prices. Sells potions and tiered weapons and armor. |
 | Brother Edric | Last monk of the abbey | Grave, formal, kind. The lore-keeper: speaks of bells, wardens, records. Keeps a book of what the lamplighter learns below (see Edric's records) and the fund for restoring Hollowmere. |
-| Captain Hask | Retired watch captain | Gruff and fatherly; gives tactical advice in soldier's idiom. Posts one bounty at a time for the next trip below (clear a closet, or go down and back without a potion) and pays in gold on the lamplighter's return. |
+| Captain Hask | Retired watch captain | Gruff and fatherly; gives tactical advice in soldier's idiom. Posts one bounty at a time for the next trip below (clear a closet, or go down and back without a potion; mending the lanterns and the tower stair adds two more trips) and pays in gold on the lamplighter's return. |
 | Pell | Farmer | Rambling and comic, but notices real omens (green lights, the well humming, iron-tasting water). Lost a sheep named Clover. |
 | Wren | Village child | Eager and fearless. Wants "something shiny"; believes rats hoard gold. |
 | Bram | Keeper of The Hollow Mere | Genial and unhurried; a good listener who hears every rumour in the village and keeps his own counsel. Stays behind his bar. Humour is dry and warm. |
@@ -165,7 +165,7 @@ then (or a lucky heavy one) drives it back a pace. The Warden alone gives no gro
   their distance, unless cornered), the **Warden's ring of keys** (closet packs are slow to
   stir at the sight of the lamplighter), **Clover's collar** (monsters notice the lamplighter only
   from nearer), and **Pell's lucky fleece** (once on each level, a killing blow leaves the
-  lamplighter at 1 HP), and **wick-ash** (the lamp flare heals the lamplighter a little for each foe it drives back). The collar and the fleece are named for Pell's flock; how they came
+  lamplighter at 1 HP), and **wick-ash** (the lamp flare heals the lamplighter a little for each foe it drives back); mending Hollowmere adds two more (see Restoring Hollowmere). The collar and the fleece are named for Pell's flock; how they came
   below is not said. The collar is worn leather with a tag and no bell.
 - **The bell clapper** is carried, not sold or used. It is the one item that matters to the
   story.
@@ -182,17 +182,22 @@ Four pieces of the village fell to ruin when the bells stopped. Brother Edric ke
 fund the lamplighter's gold goes into, and anyone in the village will say what they make of
 the work once a piece is done:
 
-| Piece | What it looks like | Cost |
-| --- | --- | --- |
-| The north-road lanterns | Eight iron lanterns stand cold along the road to the abbey; relit, they burn and pool light on the grass. | 60 |
-| The well's winch | A snapped frame and a frayed rope; mended, a frame, crank and bucket. | 100 |
-| The abbey's banners | The nave's north wall is bare; rehung, red banners hang along it. | 160 |
-| The bell tower's stair | Fallen planks and rubble choke the tower's foot; cleared, new timber steps stand by the ladder. | 220 |
+| Piece | What it looks like | Cost | What it opens |
+| --- | --- | --- | --- |
+| The north-road lanterns | Eight iron lanterns stand cold along the road to the abbey; relit, they burn and pool light on the grass. | 60 | Hask posts scouting trips |
+| The well's winch | A snapped frame and a frayed rope; mended, a frame, crank and bucket. | 100 | The well-bucket curio |
+| The abbey's banners | The nave's north wall is bare; rehung, red banners hang along it. | 160 | The nave ribbon curio |
+| The bell tower's stair | Fallen planks and rubble choke the tower's foot; cleared, new timber steps stand by the ladder. | 220 | Hask posts unhurt trips |
 
 Gold is given a little at a time and what is given is kept: it outlives the lamplighter,
 so a death never undoes the work. Restoring Hollowmere is variety, never power: each piece
 opens a new find (a curio or a bounty) for later runs and gives the villagers new things
-to say, and nothing in it makes the lamplighter stronger. The bell tower's ladder to the
+to say. The finds are other ways to play, not stronger ones: the **well-bucket** (a stave
+bucket on a rope, for potions that drink twice as fast and heal a quarter less), the **nave
+ribbon** (red cloth from the abbey, so patrollers never grow wary of doors the lamplighter
+leaves open), Hask's **scouting trip** (down to a new depth and back, to tell him what the
+lanterns' light showed of it) and his **unhurt trip** (the same, without taking a blow). A daily descent
+leaves the town's curios out, so everyone's dungeon holds the same finds. The bell tower's ladder to the
 belfry works throughout, so the great bell can always be rung.
 
 ## Edric's records

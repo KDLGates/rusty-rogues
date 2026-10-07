@@ -118,6 +118,8 @@ const COLLAR_SHRINK: i32 = 2;
 const CHARM_RANGE: i32 = 5;
 /// With Wick-ash, hit points the lamp flare restores for each foe it drives back.
 const ASH_HEAL: i32 = 2;
+/// What the well-bucket leaves of a potion's healing, as a fraction.
+const BUCKET_HEAL: (i32, i32) = (3, 4);
 
 /// The boss's fall, in seconds from the killing blow: it reels until
 /// `FALL_TOPPLE`, topples until it hits the floor at `FALL_DROP` (when the
@@ -1729,7 +1731,11 @@ impl Game {
     /// everyone's dungeon holds the same curios whatever order they met them in.
     pub fn roll_curio(&mut self, rng: &mut Rng) -> Option<CurioId> {
         let fresh = |id: CurioId| self.daily.is_some() || !self.curios_found.contains(&id);
-        let pool: Vec<CurioId> = curio::ALL.iter().filter(|c| c.live && fresh(c.id)).map(|c| c.id).collect();
+        let open = |c: &curio::Curio| match c.unlocked_by {
+            None => true,
+            Some(r) => self.daily.is_none() && self.restored(r),
+        };
+        let pool: Vec<CurioId> = curio::ALL.iter().filter(|c| c.live && open(c) && fresh(c.id)).map(|c| c.id).collect();
         if pool.is_empty() {
             return None;
         }
@@ -2015,7 +2021,7 @@ impl Game {
         } else {
             self.potions -= 1;
             self.potions_drunk += 1;
-            self.drinking = DRINK_TIME;
+            self.drinking = self.drink_time();
             self.stride = None;
             self.sound(Sfx::Drink);
             if self.depth > 0
@@ -2027,9 +2033,18 @@ impl Game {
         }
     }
 
+    /// How long a potion takes to drink: half as long with the well-bucket.
+    fn drink_time(&self) -> f32 {
+        if self.has_curio(CurioId::WellBucket) { DRINK_TIME / 2.0 } else { DRINK_TIME }
+    }
+
     fn finish_drink(&mut self) {
         let p = &self.actors[0];
-        let heal = (p.max_hp * 2 / 5).max(8).min(p.max_hp - p.hp);
+        let mut heal = (p.max_hp * 2 / 5).max(8);
+        if self.has_curio(CurioId::WellBucket) {
+            heal = heal * BUCKET_HEAL.0 / BUCKET_HEAL.1;
+        }
+        let heal = heal.min(p.max_hp - p.hp);
         let at = p.draw;
         self.actors[0].hp += heal;
         self.float_text(at, format!("+{heal}"), GREEN);
@@ -2039,7 +2054,7 @@ impl Game {
 
     /// How far through drinking a potion the player is, from 0 to 1, or None if not drinking.
     pub fn drink_progress(&self) -> Option<f32> {
-        (self.drinking > 0.0 && !self.dead).then(|| 1.0 - self.drinking / DRINK_TIME)
+        (self.drinking > 0.0 && !self.dead).then(|| 1.0 - self.drinking / self.drink_time())
     }
 
     fn on_player_moved(&mut self) {
@@ -2462,11 +2477,26 @@ impl Game {
             .filter(|&(depth, closet)| self.closet_stirs(depth, closet))
             .map(|(depth, closet)| Task::ClearCloset { depth, closet })
             .collect();
-        let dry = (self.potions > 0).then_some(Task::NoDrink { depth: (self.deepest + 1).clamp(2, QUEST.boss.depth) });
+        let trip = (self.deepest + 1).clamp(2, QUEST.boss.depth);
+        let dry = (self.potions > 0).then_some(Task::NoDrink { depth: trip });
         let task = match (closets.is_empty(), dry) {
             (true, dry) => dry,
             (false, Some(dry)) if self.folk_rng.chance(0.5) => Some(dry),
             (false, _) => Some(closets[self.folk_rng.range(0, closets.len() as i32) as usize]),
+        };
+        // What Hollowmere's restorations add to Hask's board: a trip each, when it is mended.
+        let extras: Vec<Task> = [
+            (Restoration::Lanterns, Task::Scout { depth: trip }),
+            (Restoration::Stair, Task::Unscathed { depth: trip }),
+        ]
+        .into_iter()
+        .filter(|&(r, _)| self.restored(r))
+        .map(|(_, task)| task)
+        .collect();
+        let task = if !extras.is_empty() && (task.is_none() || self.folk_rng.chance(0.5)) {
+            Some(extras[self.folk_rng.range(0, extras.len() as i32) as usize])
+        } else {
+            task
         };
         task.map(Bounty::offer)
     }
@@ -2474,6 +2504,7 @@ impl Game {
     fn accept_bounty(&mut self) {
         let Some(b) = self.bounty.as_mut().filter(|b| b.stage == Stage::Offered) else { return };
         b.stage = Stage::Taken;
+        b.hits = self.hits_taken;
         let b = *b;
         self.log(format!("Bounty taken: {}. {} gold on your return.", b.task.short(), b.reward), SKYBLUE);
         self.say_bounty(bounty::accepted(&b));
@@ -2514,9 +2545,18 @@ impl Game {
                 self.log("The closet is quiet. Captain Hask will want to hear of it.", SKYBLUE);
                 self.sound(Sfx::Coin);
             }
+            Task::Unscathed { .. } if self.depth > 0 && self.hits_taken > b.hits => {
+                self.bounty = None;
+                self.log("You take a blow, and Captain Hask's bounty is forfeit.", RED);
+                return;
+            }
             Task::NoDrink { depth } if self.depth >= depth && !b.reached => {
                 b.reached = true;
                 self.log("Deep enough for the Captain. Now back up, with your potions still corked.", SKYBLUE);
+            }
+            Task::Scout { depth } | Task::Unscathed { depth } if self.depth >= depth && !b.reached => {
+                b.reached = true;
+                self.log("Deep enough for the Captain. Now back up to tell him of it.", SKYBLUE);
             }
             _ => return,
         }
@@ -2742,8 +2782,9 @@ impl Game {
         let d = at - self.actors[i].pos;
         self.map.set(at, Tile::OpenDoor);
         let (player, patrolling) = (i == 0, self.actors[i].patrol && !self.actors[i].alert);
+        let marked = player && !self.has_curio(CurioId::NaveRibbon);
         if let Some(door) = self.map.doorway(at) {
-            door.tampered |= player;
+            door.tampered |= marked;
             door.closing = if patrolling { DOOR_CLOSE_DELAY } else { 0.0 };
         }
         let a = &mut self.actors[i];
@@ -5953,7 +5994,7 @@ mod tests {
     fn the_curio_pool_runs_dry_and_leaves_out_what_cannot_work_yet() {
         let mut g = Game::new(1);
         let mut rng = Rng::new(9);
-        let live = curio::ALL.iter().filter(|c| c.live).count();
+        let live = curio::ALL.iter().filter(|c| c.live && c.unlocked_by.is_none()).count();
         let rolled: Vec<CurioId> = (0..live + 3).filter_map(|_| g.roll_curio(&mut rng)).collect();
         assert_eq!(rolled.len(), live);
         assert!((0..live).all(|i| !rolled[i + 1..].contains(&rolled[i])));
@@ -7271,5 +7312,178 @@ mod tests {
         let g = crate::save::from_json(&json.to_string()).expect("an older save loads");
         assert_eq!(g.flare_ready, 0.0);
         assert_eq!(g.actors[1].slowed, 0.0);
+    }
+
+    // ------------------------------------------------ what restoring Hollowmere unlocks
+
+    /// Every curio `g` can roll before the pool runs dry.
+    fn whole_curio_pool(g: &mut Game) -> Vec<CurioId> {
+        let mut rng = Rng::new(3);
+        std::iter::from_fn(|| g.roll_curio(&mut rng)).collect()
+    }
+
+    #[test]
+    fn the_towns_curios_turn_up_only_once_their_restoration_is_done() {
+        let towns: Vec<_> = curio::ALL.iter().filter(|c| c.unlocked_by.is_some()).collect();
+        assert!(!towns.is_empty());
+        let base = curio::ALL.len() - towns.len();
+        assert_eq!(whole_curio_pool(&mut Game::new(1)).len(), base, "a ruined town adds nothing");
+
+        for c in &towns {
+            let r = c.unlocked_by.unwrap();
+            let mut g = Game::new(1);
+            g.set_fund(Fund::from_names(r.info().id));
+            let pool = whole_curio_pool(&mut g);
+            assert!(pool.contains(&c.id), "{} not unlocked by its restoration", c.name);
+            assert_eq!(pool.len(), base + towns.iter().filter(|o| o.unlocked_by == Some(r)).count());
+        }
+        let mut all = Game::new(1);
+        all.set_fund(Fund::complete());
+        assert_eq!(whole_curio_pool(&mut all).len(), curio::ALL.len());
+    }
+
+    #[test]
+    fn a_daily_descent_holds_the_same_curios_whatever_the_town_has_been_given() {
+        let mut g = Game::new(1);
+        g.set_fund(Fund::complete());
+        g.daily = Some(20261007);
+        let mut rng = Rng::new(3);
+        let rolled: Vec<CurioId> = (0..40).filter_map(|_| g.roll_curio(&mut rng)).collect();
+        assert!(rolled.iter().all(|&id| curio::ALL.iter().any(|c| c.id == id && c.unlocked_by.is_none())));
+    }
+
+    #[test]
+    fn every_restoration_that_opens_curios_has_one_and_the_others_open_bounties() {
+        for info in restore::ALL {
+            let has_curio = curio::ALL.iter().any(|c| c.unlocked_by == Some(info.which));
+            assert_eq!(has_curio, info.unlocks == restore::Pool::Curio, "{} says it opens the wrong thing", info.id);
+        }
+    }
+
+    #[test]
+    fn the_well_bucket_drinks_twice_as_fast_and_heals_a_quarter_less() {
+        let drink = |bucket: bool| {
+            let mut g = duel(Kind::Slime, 2);
+            g.actors.truncate(1);
+            g.potions = 1;
+            g.actors[0].hp = 1;
+            if bucket {
+                g.curios = vec![CurioId::WellBucket];
+            }
+            g.quaff();
+            let mut t = 0.0;
+            while g.drink_progress().is_some() {
+                g.update(DT, &Input::default());
+                t += DT;
+            }
+            (t, g.actors[0].hp - 1)
+        };
+        let ((plain_t, plain_heal), (bucket_t, bucket_heal)) = (drink(false), drink(true));
+        assert!((bucket_t - plain_t / 2.0).abs() < 0.1, "{bucket_t} vs {plain_t}");
+        assert_eq!(bucket_heal, plain_heal * 3 / 4);
+    }
+
+    #[test]
+    fn the_nave_ribbon_keeps_doors_you_open_from_giving_you_away() {
+        for ribbon in [false, true] {
+            let (mut g, door, before, _) = door_level();
+            put_player(&mut g, before);
+            if ribbon {
+                g.curios = vec![CurioId::NaveRibbon];
+            }
+            assert!(g.try_act(0, door - before));
+            let marked = g.map.doors.iter().any(|w| w.pos == door && w.tampered);
+            assert_eq!(marked, !ribbon, "ribbon: {ribbon}");
+        }
+    }
+
+    /// A game with nothing else for Hask to post, so only a restoration's trip is left.
+    fn hask_with_only_what_was_restored(names: &str) -> Game {
+        let mut g = Game::new(5);
+        g.potions = 0;
+        g.set_fund(Fund::from_names(names));
+        g
+    }
+
+    #[test]
+    fn hask_has_nothing_to_post_until_the_lanterns_or_stair_are_mended() {
+        for names in ["", "winch,banners"] {
+            let mut g = hask_with_only_what_was_restored(names);
+            let said = ask_hask(&mut g);
+            assert!(said.contains("Nothing to post"), "{names}: {said}");
+            assert!(g.bounty.is_none());
+        }
+        let mut g = hask_with_only_what_was_restored("lanterns");
+        let said = ask_hask(&mut g);
+        assert!(said.contains("lanterns"), "{said}");
+        assert_eq!(g.bounty.unwrap().task, Task::Scout { depth: 2 });
+        let mut g = hask_with_only_what_was_restored("stair");
+        let said = ask_hask(&mut g);
+        assert!(said.contains("stair"), "{said}");
+        assert_eq!(g.bounty.unwrap().task, Task::Unscathed { depth: 2 });
+    }
+
+    #[test]
+    fn a_scouting_trip_pays_on_return_and_drinking_does_not_spoil_it() {
+        let mut g = hask_with_only_what_was_restored("lanterns");
+        ask_hask(&mut g);
+        g.talk_choose(0);
+        g.end_talk();
+        let gold = g.gold;
+        g.descend();
+        g.descend();
+        g.potions = 1;
+        g.actors[0].hp = 1;
+        g.quaff();
+        g.update(DT, &Input::default());
+        assert!(g.bounty.unwrap().reached, "a drink forfeited a plain scouting trip");
+        g.ascend();
+        g.ascend();
+        assert_eq!(g.bounty.unwrap().stage, Stage::Done);
+        ask_hask(&mut g);
+        g.talk_choose(0);
+        assert_eq!(g.gold, gold + Task::Scout { depth: 2 }.reward());
+    }
+
+    #[test]
+    fn a_blow_taken_below_forfeits_the_unhurt_trip_but_one_taken_before_does_not() {
+        let mut g = hask_with_only_what_was_restored("stair");
+        g.hits_taken = 4;
+        ask_hask(&mut g);
+        g.talk_choose(0);
+        g.end_talk();
+        assert_eq!(g.bounty.unwrap().hits, 4);
+        g.descend();
+        g.update(DT, &Input::default());
+        assert!(g.bounty.is_some_and(|b| b.stage == Stage::Taken), "a blow from before was held against it");
+        g.hits_taken += 1;
+        g.update(DT, &Input::default());
+        assert!(g.bounty.is_none(), "a blow taken below should forfeit it");
+    }
+
+    #[test]
+    fn an_unhurt_trip_made_whole_is_done_on_return() {
+        let mut g = hask_with_only_what_was_restored("stair");
+        ask_hask(&mut g);
+        g.talk_choose(0);
+        g.end_talk();
+        g.descend();
+        g.descend();
+        g.update(DT, &Input::default());
+        g.ascend();
+        g.ascend();
+        assert_eq!(g.bounty.unwrap().stage, Stage::Done);
+    }
+
+    #[test]
+    fn what_hask_posts_is_unchanged_by_a_town_left_in_ruin() {
+        // The extras must not disturb the roll for a player who has given nothing.
+        let mut a = Game::new(5);
+        let mut b = Game::new(5);
+        b.set_fund(Fund::from_names("winch,banners"));
+        ask_hask(&mut a);
+        ask_hask(&mut b);
+        assert_eq!(a.bounty, b.bounty);
+        assert_eq!(a.folk_rng.next_u64(), b.folk_rng.next_u64());
     }
 }
