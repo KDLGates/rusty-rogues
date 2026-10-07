@@ -1,7 +1,9 @@
+mod ambient;
 mod audio;
 mod bounty;
 mod class;
 mod content;
+mod curio;
 mod fov;
 mod game;
 mod gamepad;
@@ -46,7 +48,7 @@ fn arg_value(flag: &str) -> Option<String> {
 
 /// Flags that set up a particular scene. They start straight in a new run rather
 /// than at the title screen with any saved run.
-const SCENE_FLAGS: [&str; 16] = [
+const SCENE_FLAGS: [&str; 19] = [
     "--depth",
     "--warden",
     "--fall",
@@ -61,6 +63,9 @@ const SCENE_FLAGS: [&str; 16] = [
     "--menu",
     "--die",
     "--page",
+    "--flare",
+    "--secret",
+    "--curios",
     "--brazier",
     "--embers",
 ];
@@ -158,6 +163,19 @@ async fn main() {
     if std::env::args().any(|a| a == "--embers") {
         game.peek_at_embers();
     }
+    // `--flare`: surround the lamplighter with monsters, raise the lamp flare and hold the burst.
+    let flare = std::env::args().any(|a| a == "--flare");
+    if flare {
+        game.stage_flare();
+    }
+    // `--secret [hits]`: stand before the first cracked wall below, struck that many times.
+    if std::env::args().any(|a| a == "--secret") {
+        game.peek_at_secret(arg_value("--secret").and_then(|s| s.parse().ok()).unwrap_or(0));
+    }
+    // `--curios`: carry a full pouch of curios, with another lying underfoot.
+    if std::env::args().any(|a| a == "--curios") {
+        game.show_curios();
+    }
     // `--haunt <n>`: stand in the middle of the nth creature's haunt on this level.
     if let Some(n) = arg_value("--haunt").and_then(|s| s.parse().ok()) {
         game.visit_haunt(n);
@@ -213,8 +231,17 @@ async fn main() {
     if std::env::args().any(|a| a == "--fund") {
         game.open_fund();
     }
-    // `--flat`: start with the miniature lens off.
-    let mut settings = menu::Settings { tilt_shift: !std::env::args().any(|a| a == "--flat"), ..Default::default() };
+    // `--flat`: start with the miniature lens off. `--outline`: draw figures with their dark
+    // outline, as the Outlines option does.
+    let mut settings = menu::Settings {
+        tilt_shift: !std::env::args().any(|a| a == "--flat"),
+        outlines: std::env::args().any(|a| a == "--outline"),
+        ..Default::default()
+    };
+    // `--time <secs>`: set the clock, to catch a moment of the ambient motion on a screenshot.
+    if let Some(secs) = arg_value("--time").and_then(|s| s.parse().ok()) {
+        game.time = secs;
+    }
     let mut post = post::Post::new();
     // `--die`: end the run where it stands.
     if std::env::args().any(|a| a == "--die") {
@@ -337,7 +364,7 @@ async fn main() {
                     menu.show(menu::Page::Main);
                 }
                 menu.sounds.push(sounds::Sfx::MenuConfirm);
-            } else if fall.is_none() && !lake_shot && !drinking {
+            } else if fall.is_none() && !lake_shot && !drinking && !flare {
                 settings.hotkeys();
                 game.update(dt, &game::Input::read());
             }

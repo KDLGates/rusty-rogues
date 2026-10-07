@@ -1,13 +1,15 @@
 //! Drawing: world (terrain, items, actors, effects) and the HUD.
 
+use crate::ambient;
 use crate::bounty::Stage;
 use crate::content::monsters::Motion;
 use crate::content::props::{Decor, Form};
 use crate::content::quest::{Milestone, QUEST};
 use crate::content::themes::{Motes, PLAIN, Palette, Theme};
 use crate::content::town::{BELFRY, TOWN};
+use crate::curio::CurioId;
 use crate::game::{
-    FALL_DROP, FALL_END, FALL_TOPPLE, Fall, Game, ItemKind, Npc, SIGN_BODY, SIGN_BODY_LINE, SIGN_TITLE,
+    FALL_DROP, FALL_END, FALL_TOPPLE, FLARE_GLOW, Fall, Game, ItemKind, Npc, SIGN_BODY, SIGN_BODY_LINE, SIGN_TITLE,
     SIGN_TITLE_LINE, TEXT_LIFE, Walker, stride_frame,
 };
 use crate::gamepad;
@@ -18,12 +20,13 @@ use crate::tileset::{self as ts, TILE, Tileset};
 use crate::townsfolk::Slot;
 use crate::voxel::{self, Prop};
 use macroquad::prelude::*;
+use std::f32::consts::{FRAC_PI_2, TAU};
 
 /// Maps world positions (tile units) to screen pixels.
-struct View {
+pub struct View {
     origin: Vec2,
-    tpx: f32,
-    zoom: f32,
+    pub tpx: f32,
+    pub zoom: f32,
     /// The lens's ground tilt, for things drawn over the lens that must line up
     /// with the tilted world; the world itself is drawn flat and tilted after.
     tilt: f32,
@@ -31,10 +34,12 @@ struct View {
     glow: Glow,
     /// How far the lamp has cooled towards blue, from 0 to 1 (see `trouble`).
     cool: f32,
+    /// Whether figures get a dark outline (see `outline`).
+    outlines: bool,
 }
 
 impl View {
-    fn at(&self, p: Vec2) -> Vec2 {
+    pub fn at(&self, p: Vec2) -> Vec2 {
         let flat = self.origin + p * self.tpx;
         if self.tilt == 0.0 {
             flat.round()
@@ -184,7 +189,7 @@ fn cast(c: Color, k: [f32; 3]) -> Color {
 }
 
 /// Cheap per-tile hash for scattering decorations.
-fn hash(p: IVec2, salt: u32) -> u32 {
+pub fn hash(p: IVec2, salt: u32) -> u32 {
     let mut h = (p.x as u32).wrapping_mul(0x9E37_79B1) ^ (p.y as u32).wrapping_mul(0x85EB_CA77) ^ salt;
     h ^= h >> 15;
     h = h.wrapping_mul(0x2C1B_3C6D);
@@ -206,7 +211,7 @@ pub fn draw(g: &Game, tiles: &Tileset, settings: &Settings, post: &mut Post, tit
     let cool = trouble(g);
     let pal = &Palette { torch: cooled(pal.torch, cool), ..*pal };
     let glow = Glow::of(g);
-    let view = View { origin, tpx, zoom: settings.zoom, tilt: 0.0, glow, cool };
+    let view = View { origin, tpx, zoom: settings.zoom, tilt: 0.0, glow, cool, outlines: settings.outlines };
 
     // From the belfry, the town far below goes down first, onto its own layer.
     let below = g.town_below();
@@ -229,6 +234,9 @@ pub fn draw(g: &Game, tiles: &Tileset, settings: &Settings, post: &mut Post, tit
     draw_props(g, tiles, &view, pal);
     draw_trees(g, tiles, &view, pal);
     draw_items(g, tiles, &view);
+    if settings.ambient {
+        ambient::on_ground(g, &view);
+    }
     draw_townsfolk(g, tiles, &view);
     draw_chains(g, &view);
     draw_cleaves(g, &view);
@@ -238,8 +246,12 @@ pub fn draw(g: &Game, tiles: &Tileset, settings: &Settings, post: &mut Post, tit
     }
     draw_actors(g, tiles, &view);
     draw_props_in_front(g, tiles, &view, pal);
-    draw_motes(g, &view, pal);
+    if settings.ambient {
+        ambient::in_air(g, &view);
+        draw_motes(g, &view, pal);
+    }
     draw_level_up_halo(g, &view);
+    draw_flare_burst(g, &view);
     draw_particles(g, &view);
     let tilt = if settings.tilt_shift { TILT } else { 0.0 };
     // Words and bars are drawn over the lens, at the world's tilted positions.
@@ -257,6 +269,9 @@ pub fn draw(g: &Game, tiles: &Tileset, settings: &Settings, post: &mut Post, tit
     draw_floating_text(g, &over);
     draw_vignette(pal.vignette);
     draw_hud(g, tiles, titled);
+    if !titled {
+        draw_curio_offer(g, tiles);
+    }
     draw_boss_bar(g);
     draw_banner(g, tiles);
     draw_toast(g);
@@ -273,13 +288,15 @@ pub fn draw(g: &Game, tiles: &Tileset, settings: &Settings, post: &mut Post, tit
 
 /// Torch light falloff around the player, with a little flicker. Town is lit
 /// by lanterns and windows, so it never gets as dark.
-fn light(g: &Game, p: Vec2) -> f32 {
+pub fn light(g: &Game, p: Vec2) -> f32 {
     // As the lamp fails it gutters: the same flicker, wilder.
     let gutter = 1.0 + trouble(g) * 3.0;
     let flicker = ((g.time * 7.3).sin() * 0.12 + (g.time * 12.7).sin() * 0.08) * gutter
         + trouble(g) * (g.time * 23.0).sin() * (g.time * 3.1).sin().max(0.0) * 0.5;
     let radius = g.light_radius() as f32 + 0.5 + flicker;
     let d = (p - g.player().draw).length();
+    // The flare throws the light wide for an instant.
+    let radius = radius + 2.5 * g.flare_glow / FLARE_GLOW;
     let ambient = palette(g.map.theme).ambient;
     let torch = ambient + (1.0 - ambient) * (1.0 - (d / radius).powi(2)).clamp(0.0, 1.0);
     torch.max(lantern_light(g, p, ambient))
@@ -384,7 +401,7 @@ fn tile_sprite(g: &Game, map: &Map, p: IVec2) -> usize {
 
 /// The explored tiles in view, row by row from the back, including the lens's
 /// margin, which the tilt pulls into view.
-fn tiles_in_view(g: &Game, v: &View) -> impl Iterator<Item = IVec2> {
+pub fn tiles_in_view(g: &Game, v: &View) -> impl Iterator<Item = IVec2> {
     let map = &g.map;
     let pad = vec2(screen_width(), screen_height()) * post::MARGIN;
     let x0 = (((-pad.x - v.origin.x) / v.tpx).floor() as i32).max(0);
@@ -428,6 +445,17 @@ fn draw_terrain(g: &Game, tiles: &Tileset, v: &View, pal: &Palette) {
             let face = matches!(base, ts::WALL_FACE_BRICK | ts::WALL_FACE_ROCK);
             if face && wall_rises(map, p) {
                 draw_wall_rise(tiles, base, s, v, cast(tint, pal.wall));
+            }
+            // A cracked wall shows its cracks, and more of them once it has been struck.
+            if let Some(secret) = map.secret_at(p).filter(|_| face) {
+                tiles.draw(
+                    if secret.hits == 0 { ts::WALL_CRACK } else { ts::WALL_CRACKED },
+                    s.x,
+                    s.y,
+                    v.zoom,
+                    tint,
+                    false,
+                );
             }
             if let Form::Hanging { sprite } = map.decor[i].def().form
                 && face
@@ -497,7 +525,15 @@ fn draw_town_below(g: &Game, town: &Map, npcs: &[Npc], walkers: &[Walker], tiles
     let tpx = above.tpx * BELOW;
     // Line the tower up under the belfry's middle, then scale out from there.
     let hub = above.origin + belfry * above.tpx;
-    let v = View { origin: hub - tower * tpx, tpx, zoom: above.zoom * BELOW, tilt: 0.0, glow: Glow::none(), cool: 0.0 };
+    let v = View {
+        origin: hub - tower * tpx,
+        tpx,
+        zoom: above.zoom * BELOW,
+        tilt: 0.0,
+        glow: Glow::none(),
+        cool: 0.0,
+        outlines: false,
+    };
     let moon = Color::new(0.68, 0.72, 0.86, 1.0);
 
     let pad = vec2(screen_width(), screen_height()) * post::MARGIN;
@@ -910,8 +946,7 @@ fn draw_motes(g: &Game, v: &View, pal: &Palette) {
     let corner = g.camera - window / 2.0;
     let count = match pal.motes {
         Motes::Embers => 70,
-        Motes::Drips => 40,
-        _ => 55,
+        _ => 160,
     };
     for k in 0..count {
         let h = hash(ivec2(k, 7), 0x5EED);
@@ -920,7 +955,6 @@ fn draw_motes(g: &Game, v: &View, pal: &Palette) {
         let t = g.time;
         let drift = match pal.motes {
             Motes::Dust => vec2(0.25 * speed * t + (t * 0.7 + k as f32).sin() * 0.4, (t * 0.5 + k as f32).cos() * 0.3),
-            Motes::Drips => vec2(0.0, 6.0 * speed * t),
             Motes::Embers => vec2((t * 0.9 + k as f32).sin() * 0.6, -0.8 * speed * t),
             Motes::None => Vec2::ZERO,
         };
@@ -937,15 +971,17 @@ fn draw_motes(g: &Game, v: &View, pal: &Palette) {
         let s = v.at(pos);
         let near = light(g, pos) - pal.ambient;
         let (color, size) = match pal.motes {
-            Motes::Dust => (Color::new(0.85, 0.8, 0.7, near * 0.5), v.zoom * 0.5),
-            Motes::Drips => (Color::new(0.6, 0.75, 0.85, near * 0.7), v.zoom * 0.5),
+            Motes::Dust => {
+                // Each speck glints now and then as it turns in the light.
+                let glint = ((t * 1.3 + k as f32 * 2.3).sin() * 0.5 + 0.5).powf(1.5);
+                (Color::new(1.0, 0.93, 0.78, near.max(0.0).sqrt() * (0.15 + 0.85 * glint)), v.zoom * 0.6)
+            }
             _ => {
                 let flick = 0.6 + 0.4 * (t * 5.0 + k as f32 * 1.7).sin();
                 (Color::new(1.0, 0.45, 0.15, if seen { 0.8 } else { 0.35 } * flick), v.zoom * 0.6)
             }
         };
-        let tall = if pal.motes == Motes::Drips { size * 3.0 } else { size };
-        draw_rectangle(s.x, s.y, size.max(1.0), tall.max(1.0), color);
+        draw_rectangle(s.x, s.y, size.max(1.0), size.max(1.0), color);
     }
 }
 
@@ -1034,6 +1070,10 @@ fn draw_items(g: &Game, tiles: &Tileset, v: &View) {
         let sprite = match it.kind {
             ItemKind::Potion => ts::POTION,
             ItemKind::Gold(_) => ts::GOLD,
+            ItemKind::Curio(id) => {
+                draw_curio_gleam(g, s, phase, v);
+                id.curio().sprite
+            }
             ItemKind::Relic => {
                 draw_relic_gleam(g, s, phase, v);
                 QUEST.relic.sprite
@@ -1045,6 +1085,13 @@ fn draw_items(g: &Game, tiles: &Tileset, v: &View) {
         };
         tiles.draw(sprite, s.x, s.y, v.zoom, v.torch(light(g, it.pos.as_vec2()), it.pos.as_vec2()), false);
     }
+}
+
+/// A faint violet shimmer under a curio, so a rare find stands out from the gold.
+fn draw_curio_gleam(g: &Game, s: Vec2, phase: f32, v: &View) {
+    let c = s + v.tpx * 0.5;
+    let pulse = 0.5 + 0.5 * (g.time * 2.0 + phase).sin();
+    draw_circle(c.x, c.y, v.tpx * (0.5 + 0.08 * pulse), Color::new(0.75, 0.5, 1.0, 0.08 + 0.05 * pulse));
 }
 
 /// A torn page lying on the floor: a slanted scrap of parchment with a few lines
@@ -1255,6 +1302,7 @@ fn draw_townsfolk(g: &Game, tiles: &Tileset, v: &View) {
         let sprite = pose(sprite, stride_frame(stride, draw, pos));
         let s = v.at(draw);
         draw_shadow(g, tiles, sprite, draw, flip, false, v);
+        outline(tiles, v, sprite, s.x, s.y, v.zoom, flip);
         tiles.draw(sprite, s.x, s.y, v.zoom, v.torch(light(g, draw).max(0.7), draw), flip);
     }
 }
@@ -1330,6 +1378,10 @@ fn draw_actors(g: &Game, tiles: &Tileset, v: &View) {
             Color::new(1.0, 1.0 - 0.3 * windup, 0.55 - 0.4 * windup, 1.0)
         } else if i == 0 && g.dead {
             Color::new(0.45, 0.1, 0.1, 1.0)
+        } else if a.slowed > 0.0 {
+            // Sodden: slowed by a shove into water.
+            let lit = v.torch(light(g, a.draw).max(0.6), a.draw);
+            Color::new(lit.r * 0.6, lit.g * 0.8, lit.b, 1.0)
         } else {
             v.torch(light(g, a.draw).max(0.6), a.draw)
         };
@@ -1337,9 +1389,11 @@ fn draw_actors(g: &Game, tiles: &Tileset, v: &View) {
             // A boss looms larger than its tile, standing on its own tile.
             let k = stats.scale;
             let (x, y) = (s.x - v.tpx * (k - 1.0) * 0.5, s.y - v.tpx * (k - 1.0));
+            outline(tiles, v, sprite, x, y, v.zoom * k, a.flip);
             tiles.draw(sprite, x, y, v.zoom * k, tint, a.flip);
             continue; // Its health shows in the boss bar instead.
         }
+        outline(tiles, v, sprite, s.x, s.y, v.zoom, a.flip);
         tiles.draw(sprite, s.x, s.y, v.zoom, tint, a.flip);
         if i == 0 && !g.dead {
             draw_lantern_glow(g, s, a.flip, v);
@@ -1350,6 +1404,23 @@ fn draw_actors(g: &Game, tiles: &Tileset, v: &View) {
                 draw_kneeling(g, s, at, t, v);
             }
         }
+    }
+}
+
+/// A one-pixel dark outline round a figure, drawn under it when the Outlines
+/// option is on: the sprite laid in dark ink one pixel of its art out in every
+/// direction. It keeps a figure's shape clear against busy floors such as the
+/// Ossuary's bones. `scale` is the sprite's, and the pixel is half of it.
+fn outline(tiles: &Tileset, v: &View, sprite: usize, x: f32, y: f32, scale: f32, flip: bool) {
+    if !v.outlines {
+        return;
+    }
+    let d = (scale * 0.5).round().max(1.0);
+    let ink = Color::new(0.02, 0.015, 0.03, 0.92);
+    for (dx, dy) in
+        [(-1.0, 0.0), (1.0, 0.0), (0.0, -1.0), (0.0, 1.0), (-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)]
+    {
+        tiles.draw(sprite, x + dx * d, y + dy * d, scale, ink, flip);
     }
 }
 
@@ -1555,6 +1626,18 @@ fn draw_level_up_halo(g: &Game, v: &View) {
     }
 }
 
+/// The lamp flare's burst: a white-gold flash and a ring racing out to the tiles it reaches.
+fn draw_flare_burst(g: &Game, v: &View) {
+    let left = g.flare_glow / FLARE_GLOW;
+    if left <= 0.0 {
+        return;
+    }
+    let c = v.at(g.player().draw + 0.5);
+    let grow = 1.0 - left;
+    draw_circle(c.x, c.y, v.tpx * (0.8 + grow * 1.6), Color::new(1.0, 0.95, 0.7, left * 0.3));
+    draw_circle_lines(c.x, c.y, v.tpx * (0.5 + grow.sqrt() * 2.2), 4.0 * left + 1.0, Color::new(1.0, 0.92, 0.6, left));
+}
+
 /// Blends from `a` to `b` as `t` goes from 0 to 1.
 fn mix(a: Color, b: Color, t: f32) -> Color {
     Color::new(a.r + (b.r - a.r) * t, a.g + (b.g - a.g) * t, a.b + (b.b - a.b) * t, a.a + (b.a - a.a) * t)
@@ -1628,6 +1711,9 @@ fn draw_hud(g: &Game, tiles: &Tileset, titled: bool) {
         shadow_text(&line, 24.0, y, 18.0, color);
     }
 
+    // Below the lamp flare's ring, which hangs under the stat panel in the dungeon.
+    draw_curios(g, tiles, 12.0 + panel_h + if g.depth > 0 { 46.0 } else { 6.0 });
+
     let hp_frac = p.hp.max(0) as f32 / p.max_hp as f32;
     bar(24.0, 24.0, 256.0, 20.0, hp_frac, Color::from_rgba(200, 50, 60, 255));
     shadow_text(&format!("HP {}/{}", p.hp.max(0), p.max_hp), 32.0, 39.0, 20.0, WHITE);
@@ -1653,6 +1739,10 @@ fn draw_hud(g: &Game, tiles: &Tileset, titled: bool) {
         // The line with the level flashes from gold back to grey.
         let color = if k == 1 { mix(LIGHTGRAY, GOLD, glow) } else { LIGHTGRAY };
         shadow_text(line, 24.0, 80.0 + k as f32 * 24.0, 22.0, color);
+    }
+
+    if g.depth > 0 {
+        draw_flare_ring(g, 36.0, 12.0 + panel_h + 26.0);
     }
 
     // Message log, newest at the bottom, fading out with age. Long messages wrap, so the
@@ -1685,12 +1775,81 @@ fn draw_hud(g: &Game, tiles: &Tileset, titled: bool) {
         )
     } else {
         gamepad::hint(
-            "WASD/Arrows: move & attack   Q: potion   Space: stairs / climb   Esc: menu & help",
-            "Stick: move & attack   X: potion   A: stairs / climb   Start: menu & help",
+            "WASD/Arrows: move & attack   Q: potion   F: flare   Space: stairs / climb   Esc: menu & help",
+            "Stick: move & attack   X: potion   Y: flare   A: stairs / climb   Start: menu & help",
         )
     };
     let dim = measure_text(help, None, 16, 1.0);
     draw_text(help, screen_width() - dim.width - 12.0, h - 10.0, 16.0, Color::new(1.0, 1.0, 1.0, 0.4));
+}
+
+/// The curios carried, one to a line under the stat panel starting at `top`.
+fn draw_curios(g: &Game, tiles: &Tileset, top: f32) {
+    if g.curios.is_empty() {
+        return;
+    }
+    let row = 30.0;
+    draw_rectangle(12.0, top, 280.0, g.curios.len() as f32 * row + 6.0, Color::new(0.0, 0.0, 0.0, 0.6));
+    for (k, id) in g.curios.iter().enumerate() {
+        let (c, y) = (id.curio(), top + 3.0 + k as f32 * row);
+        // The fleece shows as spent once it has spared the lamplighter on this level.
+        let spent = *id == CurioId::PellsFleece && !g.fleece_ready();
+        let tint = if spent { Color::new(1.0, 1.0, 1.0, 0.4) } else { WHITE };
+        tiles.draw(c.sprite, 18.0, y, 26.0 / TILE, tint, false);
+        let label = if spent { format!("{} (spent)", c.name) } else { c.name.to_string() };
+        shadow_text(&label, 50.0, y + 20.0, 20.0, if spent { GRAY } else { VIOLET });
+    }
+}
+
+/// The choice offered by a curio underfoot with the pouch full: which carried
+/// curio to leave behind for it. Walking away declines.
+fn draw_curio_offer(g: &Game, tiles: &Tileset) {
+    let Some(new) = g.offer else { return };
+    let (w, h) = (620.0, 36.0 * (g.curios.len() as f32 + 3.0));
+    let (x, y) = (screen_width() - w - 12.0, screen_height() - h - 36.0);
+    draw_rectangle(x, y, w, h, Color::new(0.0, 0.0, 0.0, 0.78));
+    draw_rectangle_lines(x, y, w, h, 2.0, Color::new(0.75, 0.5, 1.0, 0.8));
+    let new = new.curio();
+    tiles.draw(new.sprite, x + 12.0, y + 8.0, 32.0 / TILE, WHITE, false);
+    shadow_text(new.name, x + 56.0, y + 28.0, 26.0, VIOLET);
+    for (n, line) in menu::wrap(new.blurb, w - 72.0, 20.0).iter().enumerate() {
+        shadow_text(line, x + 56.0, y + 54.0 + n as f32 * 22.0, 20.0, LIGHTGRAY);
+    }
+    let top = y + 36.0 * 2.0;
+    shadow_text("Pouch full: press a number to leave one behind, or step away.", x + 12.0, top + 18.0, 18.0, WHITE);
+    for (k, id) in g.curios.iter().enumerate() {
+        let c = id.curio();
+        let row = top + 28.0 + k as f32 * 36.0;
+        tiles.draw(c.sprite, x + 12.0, row - 4.0, 28.0 / TILE, WHITE, false);
+        shadow_text(&format!("[{}] {}", k + 1, c.name), x + 50.0, row + 18.0, 22.0, VIOLET);
+    }
+}
+
+/// The lamp flare's readout: a ring that fills as the lamp recovers, and glows gold
+/// with the key to press once the flare is ready.
+fn draw_flare_ring(g: &Game, x: f32, y: f32) {
+    let (r, left) = (14.0, g.flare_cooldown());
+    let ready = left <= 0.0;
+    let pulse = 0.5 + 0.5 * (g.time * 4.0).sin();
+    draw_circle(x, y, r, Color::new(0.0, 0.0, 0.0, 0.6));
+    if ready {
+        draw_circle(x, y, r + 3.0, Color::new(1.0, 0.8, 0.35, 0.1 + 0.12 * pulse));
+    }
+    draw_circle_lines(x, y, r, 3.0, Color::new(1.0, 1.0, 1.0, 0.15));
+    // The ring fills clockwise from the top.
+    let (filled, tint) = (1.0 - left, if ready { GOLD } else { Color::new(0.75, 0.62, 0.3, 0.9) });
+    let segments = 48;
+    let lit = (segments as f32 * filled).round() as i32;
+    for k in 0..lit {
+        let at = |k: i32| k as f32 / segments as f32 * TAU - FRAC_PI_2;
+        let (a0, a1) = (at(k), at(k + 1));
+        draw_line(x + r * a0.cos(), y + r * a0.sin(), x + r * a1.cos(), y + r * a1.sin(), 3.0, tint);
+    }
+    let (key, size) = ("F", 20.0);
+    let dim = measure_text(key, None, size as u16, 1.0);
+    shadow_text(key, x - dim.width * 0.5, y + 6.0, size, if ready { WHITE } else { GRAY });
+    let label = if ready { "Lamp flare".to_string() } else { format!("Lamp flare  {:.0}s", g.flare_ready.ceil()) };
+    shadow_text(&label, x + r + 10.0, y + 6.0, 18.0, if ready { GOLD } else { GRAY });
 }
 
 /// How long a story banner stays up, in seconds, including its fades.

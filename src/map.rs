@@ -103,6 +103,21 @@ pub struct Doorway {
     pub closing: f32,
 }
 
+/// A cracked stretch of crypt wall. It is a plain `Tile::Wall` until it has taken
+/// `SECRET_BLOWS` blows, then it crumbles and opens on the little cache behind it.
+/// Floor lies just south of it, so its face shows the cracks (see `render.rs`).
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+pub struct Secret {
+    pub pos: IVec2,
+    /// Blows it has taken so far.
+    pub hits: u8,
+    /// The cache chamber behind the wall: one or two tiles, hidden in solid rock.
+    pub cache: Vec<IVec2>,
+}
+
+/// Blows it takes to break a cracked wall.
+pub const SECRET_BLOWS: u8 = 3;
+
 #[derive(Serialize, Deserialize)]
 pub struct Map {
     pub w: i32,
@@ -149,6 +164,9 @@ pub struct Map {
     /// Dungeon levels only: where the braziers stand, lit or cold (the decor says which).
     #[serde(default)]
     pub braziers: Vec<IVec2>,
+    /// Crypt levels only: cracked walls that break open onto a small cache.
+    #[serde(default)]
+    pub secrets: Vec<Secret>,
     /// Areas furnished as a creature's haunt, as (min corner, size, whose):
     /// themed rooms in the crypts, lairs in the caves, and dressed closets.
     /// Saves from before haunts existed load with none.
@@ -187,6 +205,7 @@ impl Map {
             doors: Vec::new(),
             decor: vec![Decor::None; n],
             braziers: Vec::new(),
+            secrets: Vec::new(),
             haunts: Vec::new(),
         }
     }
@@ -222,6 +241,11 @@ impl Map {
     /// Whether `p` lies in a monster closet.
     pub fn in_closet(&self, p: IVec2) -> bool {
         self.closets.iter().any(|&(min, size)| p.cmpge(min).all() && p.cmplt(min + size).all())
+    }
+
+    /// The cracked wall at `p`, if there is one.
+    pub fn secret_at(&self, p: IVec2) -> Option<&Secret> {
+        self.secrets.iter().find(|s| s.pos == p)
     }
 
     /// Whose haunt `p` lies in, if anyone's.
@@ -528,8 +552,21 @@ pub fn generate(depth: i32, rng: &mut Rng) -> Map {
     for v in map.variant.iter_mut() {
         *v = rng.range(0, 4) as u8;
     }
-    if let Layout::Rooms(RoomsSpec { doors: Some(doors), .. }) = &theme.def().layout {
-        hang_doors(&mut map, rng, doors);
+    if let Layout::Rooms(RoomsSpec { doors, secrets, .. }) = &theme.def().layout {
+        if let Some(doors) = doors {
+            hang_doors(&mut map, rng, doors);
+        }
+        if let Some(chance) = *secrets {
+            // Seeded from the layout rather than drawn from `rng`, so adding secrets
+            // leaves everything else rolled from the run's stream where it was.
+            let seed = [map.start, map.exit].iter().fold(depth as u64, |h, p| {
+                h.wrapping_mul(0x9E37_79B9_7F4A_7C15).wrapping_add((p.x * MAP_H + p.y) as u64)
+            });
+            let mut rng = Rng::new(seed);
+            if rng.chance(chance) {
+                secret_wall(&mut map, &mut rng, &dist);
+            }
+        }
     }
     // Last, so that a brazier never stands in a doorway or crowds a door.
     braziers(&mut map, rng);
@@ -979,6 +1016,49 @@ fn closet(m: &mut Map, rng: &mut Rng, dist: &[i32]) {
         }
         m.set(mouth, Tile::Floor);
         m.closets.push((min, size));
+        return;
+    }
+}
+
+/// Cracks a stretch of wall beside open floor and hollows out a cache of one or
+/// two tiles behind it, in solid rock all round: the wall's tile, its neighbours
+/// and the chamber's ring must all be bare wall. The cracked wall faces south, so
+/// its face (where the cracks show) can be seen. Gives up quietly if nothing fits.
+fn secret_wall(m: &mut Map, rng: &mut Rng, dist: &[i32]) {
+    for _ in 0..600 {
+        let Some(at) = m.random_tile(rng, |t| t == Tile::Wall) else {
+            return;
+        };
+        let below = at + ivec2(0, 1);
+        if m.tile(below) != Tile::Floor || dist[m.idx(below)] == i32::MAX || m.decor(at) != Decor::None {
+            continue;
+        }
+        if m.in_hall(below) || m.in_closet(below) || m.secret_at(at).is_some() {
+            continue;
+        }
+        // Two tiles side by side, or two deep, or just one.
+        let (wide, deep) = match rng.range(0, 3) {
+            0 => (2, 1),
+            1 => (1, 2),
+            _ => (1, 1),
+        };
+        let side = if rng.chance(0.5) { 1 } else { -1 };
+        let cache: Vec<IVec2> =
+            (0..deep).flat_map(|y| (0..wide).map(move |x| ivec2(at.x + x * side, at.y - 1 - y))).collect();
+        let (lo, hi) = (cache.iter().fold(at, |a, &p| a.min(p)), cache.iter().fold(at, |a, &p| a.max(p)));
+        let solid = (lo.y - 1..=hi.y).all(|y| {
+            (lo.x - 1..=hi.x + 1).all(|x| {
+                let q = ivec2(x, y);
+                q.x > 0 && q.y > 0 && q.x < m.w - 1 && q.y < m.h - 1 && m.tile(q) == Tile::Wall
+            })
+        });
+        if !solid {
+            continue;
+        }
+        for &p in &cache {
+            m.set(p, Tile::Floor);
+        }
+        m.secrets.push(Secret { pos: at, hits: 0, cache });
         return;
     }
 }
@@ -1584,9 +1664,10 @@ mod tests {
                 let dist = m.distances(m.start);
                 let stairs = m.tiles.iter().position(|&t| t == Tile::Stairs).expect("stairs placed");
                 assert!(dist[stairs] >= 10, "seed {seed} depth {depth}: stairs too close");
+                let sealed = |p: IVec2| m.secrets.iter().any(|s| s.cache.contains(&p));
                 for (i, t) in m.tiles.iter().enumerate() {
                     assert!(
-                        !t.walkable() || m.decor[i].blocks() || dist[i] != i32::MAX,
+                        !t.walkable() || m.decor[i].blocks() || dist[i] != i32::MAX || sealed(m.pos(i)),
                         "seed {seed} depth {depth}: unreachable tile at {:?}",
                         m.pos(i)
                     );
@@ -1649,7 +1730,8 @@ mod tests {
                 }
                 // Putting them in cuts nothing off: every floor tile is still reachable.
                 for (i, tile) in m.tiles.iter().enumerate() {
-                    if tile.walkable() && !m.decor[i].blocks() {
+                    let sealed = m.secrets.iter().any(|s| s.cache.contains(&m.pos(i)));
+                    if tile.walkable() && !m.decor[i].blocks() && !sealed {
                         assert_ne!(dist[i], i32::MAX, "seed {seed} depth {depth}: {} cut off", m.pos(i));
                     }
                 }
