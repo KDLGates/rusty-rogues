@@ -119,6 +119,28 @@ pub struct ThemeDef {
     pub litter: Option<Litter>,
     /// Cracks glow from below in one bare floor tile in this many.
     pub cracks: Option<u32>,
+    /// Cosmetic movement in the place (see `ambient`).
+    pub motion: AmbientMotion,
+}
+
+/// The ambient motion a theme has, drawn by `ambient`: purely cosmetic.
+#[derive(Clone, Copy)]
+pub struct AmbientMotion {
+    /// Water drips from the walls and rings the floor.
+    pub drips: bool,
+    /// A bat now and then crosses the edge of the lamp's light.
+    pub bats: bool,
+    /// House chimneys smoke.
+    pub chimneys: bool,
+    /// Moths flutter round the lights.
+    pub moths: bool,
+}
+
+impl AmbientMotion {
+    pub const STILL: AmbientMotion = AmbientMotion { drips: false, bats: false, chimneys: false, moths: false };
+    pub const BATS: AmbientMotion = AmbientMotion { bats: true, ..AmbientMotion::STILL };
+    pub const DRIPS: AmbientMotion = AmbientMotion { drips: true, bats: true, ..AmbientMotion::STILL };
+    pub const VILLAGE: AmbientMotion = AmbientMotion { chimneys: true, moths: true, ..AmbientMotion::STILL };
 }
 
 pub struct Litter {
@@ -262,8 +284,6 @@ pub enum Motes {
     None,
     /// Dust drifting slowly sideways, seen only by torchlight.
     Dust,
-    /// Drips falling from the ceiling, seen only by torchlight.
-    Drips,
     /// Embers rising from the deep that glow on their own.
     Embers,
 }
@@ -300,6 +320,7 @@ pub static THEMES: [ThemeDef; 7] = [
         signs: Signs { fixed: Some(lore::SIGN_TOWN), first: None },
         litter: None,
         cracks: None,
+        motion: AmbientMotion::VILLAGE,
     },
     // Warm sandstone cellars, still close to the world above.
     ThemeDef {
@@ -332,6 +353,7 @@ pub static THEMES: [ThemeDef; 7] = [
         signs: Signs { fixed: Some(lore::SIGN_UNDERCROFT), first: None },
         litter: None,
         cracks: None,
+        motion: AmbientMotion::BATS,
     },
     ThemeDef {
         id: "crypt",
@@ -362,6 +384,7 @@ pub static THEMES: [ThemeDef; 7] = [
         signs: Signs { fixed: None, first: Some(lore::HINT_CRYPT) },
         litter: Some(Litter { odds: 40, props: BONES }),
         cracks: None,
+        motion: AmbientMotion::BATS,
     },
     // Bone-pale floors between cold, greenish walls.
     ThemeDef {
@@ -395,6 +418,7 @@ pub static THEMES: [ThemeDef; 7] = [
         signs: Signs { fixed: None, first: Some(lore::HINT_OSSUARY) },
         litter: Some(Litter { odds: 5, props: BONES }),
         cracks: None,
+        motion: AmbientMotion::BATS,
     },
     ThemeDef {
         id: "caverns",
@@ -417,13 +441,14 @@ pub static THEMES: [ThemeDef; 7] = [
         palette: Palette {
             background: rgb(10, 9, 12), ambient: 0.16, torch: [1.0, 0.92, 0.8],
             remembered: Color::new(0.18, 0.16, 0.22, 1.0), edge: rgb(128, 102, 82),
-            floor: PLAIN, wall: PLAIN, moss: PLAIN, water: PLAIN, vignette: 0.3, motes: Motes::Drips,
+            floor: PLAIN, wall: PLAIN, moss: PLAIN, water: PLAIN, vignette: 0.3, motes: Motes::None,
         },
         ambience: Ambience::Caverns,
         water_layer: 1.0,
         signs: Signs { fixed: None, first: Some(lore::HINT_CAVERNS) },
         litter: None,
         cracks: None,
+        motion: AmbientMotion::DRIPS,
     },
     // Cold silt and murky water.
     ThemeDef {
@@ -448,13 +473,14 @@ pub static THEMES: [ThemeDef; 7] = [
             background: rgb(4, 9, 12), ambient: 0.12, torch: [0.95, 0.92, 0.82],
             remembered: Color::new(0.09, 0.15, 0.19, 1.0), edge: rgb(82, 112, 118),
             floor: [0.74, 0.94, 1.0], wall: [0.68, 0.88, 1.0], moss: [0.7, 1.0, 0.95], water: [0.55, 0.8, 0.7],
-            vignette: 0.45, motes: Motes::Drips,
+            vignette: 0.45, motes: Motes::None,
         },
         ambience: Ambience::DrownedCaves,
         water_layer: 0.5,
         signs: Signs { fixed: None, first: Some(lore::HINT_DROWNED) },
         litter: None,
         cracks: None,
+        motion: AmbientMotion::DRIPS,
     },
     // Near-black red rock, pale fungus and black water. The torch barely holds.
     ThemeDef {
@@ -487,5 +513,6 @@ pub static THEMES: [ThemeDef; 7] = [
         signs: Signs { fixed: None, first: Some(lore::HINT_HOLLOWS) },
         litter: None,
         cracks: Some(11),
+        motion: AmbientMotion::STILL,
     },
 ];

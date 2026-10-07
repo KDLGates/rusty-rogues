@@ -1,5 +1,6 @@
 //! Drawing: world (terrain, items, actors, effects) and the HUD.
 
+use crate::ambient;
 use crate::bounty::Stage;
 use crate::content::monsters::Motion;
 use crate::content::props::{Decor, Form};
@@ -22,17 +23,19 @@ use macroquad::prelude::*;
 use std::f32::consts::{FRAC_PI_2, TAU};
 
 /// Maps world positions (tile units) to screen pixels.
-struct View {
+pub struct View {
     origin: Vec2,
-    tpx: f32,
-    zoom: f32,
+    pub tpx: f32,
+    pub zoom: f32,
     /// The lens's ground tilt, for things drawn over the lens that must line up
     /// with the tilted world; the world itself is drawn flat and tilted after.
     tilt: f32,
+    /// Whether figures get a dark outline (see `outline`).
+    outlines: bool,
 }
 
 impl View {
-    fn at(&self, p: Vec2) -> Vec2 {
+    pub fn at(&self, p: Vec2) -> Vec2 {
         let flat = self.origin + p * self.tpx;
         if self.tilt == 0.0 {
             flat.round()
@@ -71,7 +74,7 @@ fn cast(c: Color, k: [f32; 3]) -> Color {
 }
 
 /// Cheap per-tile hash for scattering decorations.
-fn hash(p: IVec2, salt: u32) -> u32 {
+pub fn hash(p: IVec2, salt: u32) -> u32 {
     let mut h = (p.x as u32).wrapping_mul(0x9E37_79B1) ^ (p.y as u32).wrapping_mul(0x85EB_CA77) ^ salt;
     h ^= h >> 15;
     h = h.wrapping_mul(0x2C1B_3C6D);
@@ -90,7 +93,7 @@ pub fn draw(g: &Game, tiles: &Tileset, settings: &Settings, post: &mut Post, tit
         Vec2::ZERO
     };
     let origin = (screen * 0.5 - (g.camera + 0.5) * tpx + shake).round();
-    let view = View { origin, tpx, zoom: settings.zoom, tilt: 0.0 };
+    let view = View { origin, tpx, zoom: settings.zoom, tilt: 0.0, outlines: settings.outlines };
 
     // From the belfry, the town far below goes down first, onto its own layer.
     let below = g.town_below();
@@ -112,6 +115,9 @@ pub fn draw(g: &Game, tiles: &Tileset, settings: &Settings, post: &mut Post, tit
     draw_props(g, tiles, &view, pal);
     draw_trees(g, tiles, &view, pal);
     draw_items(g, tiles, &view);
+    if settings.ambient {
+        ambient::on_ground(g, &view);
+    }
     draw_townsfolk(g, tiles, &view);
     draw_chains(g, &view);
     draw_cleaves(g, &view);
@@ -121,7 +127,10 @@ pub fn draw(g: &Game, tiles: &Tileset, settings: &Settings, post: &mut Post, tit
     }
     draw_actors(g, tiles, &view);
     draw_props_in_front(g, tiles, &view, pal);
-    draw_motes(g, &view, pal);
+    if settings.ambient {
+        ambient::in_air(g, &view);
+        draw_motes(g, &view, pal);
+    }
     draw_level_up_halo(g, &view);
     draw_flare_burst(g, &view);
     draw_particles(g, &view);
@@ -160,7 +169,7 @@ pub fn draw(g: &Game, tiles: &Tileset, settings: &Settings, post: &mut Post, tit
 
 /// Torch light falloff around the player, with a little flicker. Town is lit
 /// by lanterns and windows, so it never gets as dark.
-fn light(g: &Game, p: Vec2) -> f32 {
+pub fn light(g: &Game, p: Vec2) -> f32 {
     let flicker = (g.time * 7.3).sin() * 0.12 + (g.time * 12.7).sin() * 0.08;
     let radius = g.light_radius() as f32 + 0.5 + flicker;
     let d = (p - g.player().draw).length();
@@ -266,7 +275,7 @@ fn tile_sprite(g: &Game, map: &Map, p: IVec2) -> usize {
 
 /// The explored tiles in view, row by row from the back, including the lens's
 /// margin, which the tilt pulls into view.
-fn tiles_in_view(g: &Game, v: &View) -> impl Iterator<Item = IVec2> {
+pub fn tiles_in_view(g: &Game, v: &View) -> impl Iterator<Item = IVec2> {
     let map = &g.map;
     let pad = vec2(screen_width(), screen_height()) * post::MARGIN;
     let x0 = (((-pad.x - v.origin.x) / v.tpx).floor() as i32).max(0);
@@ -361,7 +370,7 @@ fn draw_town_below(g: &Game, town: &Map, npcs: &[Npc], walkers: &[Walker], tiles
     let tpx = above.tpx * BELOW;
     // Line the tower up under the belfry's middle, then scale out from there.
     let hub = above.origin + belfry * above.tpx;
-    let v = View { origin: hub - tower * tpx, tpx, zoom: above.zoom * BELOW, tilt: 0.0 };
+    let v = View { origin: hub - tower * tpx, tpx, zoom: above.zoom * BELOW, tilt: 0.0, outlines: false };
     let moon = Color::new(0.68, 0.72, 0.86, 1.0);
 
     let pad = vec2(screen_width(), screen_height()) * post::MARGIN;
@@ -722,8 +731,7 @@ fn draw_motes(g: &Game, v: &View, pal: &Palette) {
     let corner = g.camera - window / 2.0;
     let count = match pal.motes {
         Motes::Embers => 70,
-        Motes::Drips => 40,
-        _ => 55,
+        _ => 160,
     };
     for k in 0..count {
         let h = hash(ivec2(k, 7), 0x5EED);
@@ -732,7 +740,6 @@ fn draw_motes(g: &Game, v: &View, pal: &Palette) {
         let t = g.time;
         let drift = match pal.motes {
             Motes::Dust => vec2(0.25 * speed * t + (t * 0.7 + k as f32).sin() * 0.4, (t * 0.5 + k as f32).cos() * 0.3),
-            Motes::Drips => vec2(0.0, 6.0 * speed * t),
             Motes::Embers => vec2((t * 0.9 + k as f32).sin() * 0.6, -0.8 * speed * t),
             Motes::None => Vec2::ZERO,
         };
@@ -749,15 +756,17 @@ fn draw_motes(g: &Game, v: &View, pal: &Palette) {
         let s = v.at(pos);
         let near = light(g, pos) - pal.ambient;
         let (color, size) = match pal.motes {
-            Motes::Dust => (Color::new(0.85, 0.8, 0.7, near * 0.5), v.zoom * 0.5),
-            Motes::Drips => (Color::new(0.6, 0.75, 0.85, near * 0.7), v.zoom * 0.5),
+            Motes::Dust => {
+                // Each speck glints now and then as it turns in the light.
+                let glint = ((t * 1.3 + k as f32 * 2.3).sin() * 0.5 + 0.5).powf(1.5);
+                (Color::new(1.0, 0.93, 0.78, near.max(0.0).sqrt() * (0.15 + 0.85 * glint)), v.zoom * 0.6)
+            }
             _ => {
                 let flick = 0.6 + 0.4 * (t * 5.0 + k as f32 * 1.7).sin();
                 (Color::new(1.0, 0.45, 0.15, if seen { 0.8 } else { 0.35 } * flick), v.zoom * 0.6)
             }
         };
-        let tall = if pal.motes == Motes::Drips { size * 3.0 } else { size };
-        draw_rectangle(s.x, s.y, size.max(1.0), tall.max(1.0), color);
+        draw_rectangle(s.x, s.y, size.max(1.0), size.max(1.0), color);
     }
 }
 
@@ -1078,6 +1087,7 @@ fn draw_townsfolk(g: &Game, tiles: &Tileset, v: &View) {
         let sprite = pose(sprite, stride_frame(stride, draw, pos));
         let s = v.at(draw);
         draw_shadow(g, tiles, sprite, draw, flip, false, v);
+        outline(tiles, v, sprite, s.x, s.y, v.zoom, flip);
         tiles.draw(sprite, s.x, s.y, v.zoom, torch(light(g, draw).max(0.7)), flip);
     }
 }
@@ -1158,9 +1168,11 @@ fn draw_actors(g: &Game, tiles: &Tileset, v: &View) {
             // A boss looms larger than its tile, standing on its own tile.
             let k = stats.scale;
             let (x, y) = (s.x - v.tpx * (k - 1.0) * 0.5, s.y - v.tpx * (k - 1.0));
+            outline(tiles, v, sprite, x, y, v.zoom * k, a.flip);
             tiles.draw(sprite, x, y, v.zoom * k, tint, a.flip);
             continue; // Its health shows in the boss bar instead.
         }
+        outline(tiles, v, sprite, s.x, s.y, v.zoom, a.flip);
         tiles.draw(sprite, s.x, s.y, v.zoom, tint, a.flip);
         if i == 0 && !g.dead {
             draw_lantern_glow(g, s, a.flip, v);
@@ -1168,6 +1180,23 @@ fn draw_actors(g: &Game, tiles: &Tileset, v: &View) {
                 draw_drinking(tiles, s, a.flip, t, tint, v);
             }
         }
+    }
+}
+
+/// A one-pixel dark outline round a figure, drawn under it when the Outlines
+/// option is on: the sprite laid in dark ink one pixel of its art out in every
+/// direction. It keeps a figure's shape clear against busy floors such as the
+/// Ossuary's bones. `scale` is the sprite's, and the pixel is half of it.
+fn outline(tiles: &Tileset, v: &View, sprite: usize, x: f32, y: f32, scale: f32, flip: bool) {
+    if !v.outlines {
+        return;
+    }
+    let d = (scale * 0.5).round().max(1.0);
+    let ink = Color::new(0.02, 0.015, 0.03, 0.92);
+    for (dx, dy) in
+        [(-1.0, 0.0), (1.0, 0.0), (0.0, -1.0), (0.0, 1.0), (-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)]
+    {
+        tiles.draw(sprite, x + dx * d, y + dy * d, scale, ink, flip);
     }
 }
 
