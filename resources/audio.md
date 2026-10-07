@@ -104,6 +104,7 @@ Every prompt below already ends with the right exclusions, so paste it as is.
 | `death_warden` | 2.5 s |  | A huge robed figure collapsing in a stone crypt: a long, hollow, rattling exhale, then heavy cloth, old bones and iron crumpling onto flagstones, and a deep settling silence. Dark and weighty. No words, no bells, no music. |
 | `warden_chain` | 1.5 s |  | A heavy rusted iron chain being whirled overhead in a stone crypt: a rising whoosh with loose links rattling and grinding, ending in a sharp metallic snap as it is cast out. No ringing, no bells, no voice, no music. |
 | `warden_cleave` | 1 s |  | A huge figure heaving a heavy rusted iron chain back and sweeping it low and wide through the air in a stone crypt: a short grinding rattle of links drawn back, then one deep, heavy whoosh. No impact, no ringing, no bells, no voice, no music. |
+| `flare` | 1 s |  | A lantern raised and flared up in a stone crypt: a sudden bright whoosh of flame bursting outward with a sharp crackling hiss, then a quick fading shimmer. No bells, no chimes, no voice, no music. |
 | `death_eel` | 1 s |  | A large eel dying in shallow cave water: a thrashing slap and splash, a wet rasping gurgle, then water lapping still. No voice, no music. |
 | `eel_charge` | 1 s |  | Electricity building under dark water in a stone cave: a low, rising electrical hum with a crackle of tiny sparks and a faint bubbling, growing tense. No voice, no ringing, no bells, no music. |
 | `eel_shock` | 1 s |  | A sudden violent electric discharge through water in a cave: one sharp, loud crackling zap with a hissing, spluttering splash, then silence. No voice, no ringing, no bells, no music. |
@@ -147,8 +148,8 @@ Every prompt below already ends with the right exclusions, so paste it as is.
 | `bell` | 6 s |  | One single toll of a huge, very old bronze abbey bell, heard from just below the tower: a deep, slightly dull strike that swells and hangs in the cold evening air, then fades slowly with a long, warm hum. One strike only, no melody, no voices, no music. |
 A sound with no files yet plays a stand-in from `Sfx::stand_in` in `src/sounds.rs`
 (currently `death_skeleton` for `death_warden`, `coin` for `clapper`, `swing` for
-`warden_chain` and `warden_cleave`, `hit` for `wall_crack`, `death_cragback` for `wall_break`, and
-`coin` for `curio`); remove the stand-in once the real files are in.
+`warden_chain` and `warden_cleave`, `level_up` for `flare`, `denied` for `door_open` and `door_close`, `hit` for `wall_crack`,
+`death_cragback` for `wall_break`, and `coin` for `curio`); remove the stand-in once the real files are in.
 
 The game trims trailing silence, so short sounds like `ui_move` can be generated at
 0.5 seconds and still play as a quick click.

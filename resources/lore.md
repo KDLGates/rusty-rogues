@@ -165,7 +165,7 @@ then (or a lucky heavy one) drives it back a pace. The Warden alone gives no gro
   their distance, unless cornered), the **Warden's ring of keys** (closet packs are slow to
   stir at the sight of the lamplighter), **Clover's collar** (monsters notice the lamplighter only
   from nearer), and **Pell's lucky fleece** (once on each level, a killing blow leaves the
-  lamplighter at 1 HP). The collar and the fleece are named for Pell's flock; how they came
+  lamplighter at 1 HP), and **wick-ash** (the lamp flare heals the lamplighter a little for each foe it drives back). The collar and the fleece are named for Pell's flock; how they came
   below is not said. The collar is worn leather with a tag and no bell.
 - **The bell clapper** is carried, not sold or used. It is the one item that matters to the
   story.

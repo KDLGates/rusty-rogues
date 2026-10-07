@@ -33,7 +33,7 @@ pub struct Curio {
     /// Its cell in the tileset: the item on the ground and the icon in the HUD.
     pub sprite: usize,
     /// Whether it can turn up yet. A curio whose rule needs a mechanic that
-    /// hasn't landed stays out of the pool: Wick-ash needs the lamp flare.
+    /// hasn't landed stays out of the pool.
     pub live: bool,
 }
 
@@ -70,9 +70,9 @@ pub const ALL: [Curio; 5] = [
     Curio {
         id: CurioId::WickAsh,
         name: "Wick-ash",
-        blurb: "The lamp flare also heals you a little for each foe it strikes.",
+        blurb: "The lamp flare also heals you a little for each foe it drives back.",
         sprite: ts::ASH,
-        live: false,
+        live: true,
     },
 ];
 
