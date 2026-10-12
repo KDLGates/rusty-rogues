@@ -79,10 +79,14 @@ pub enum Prop {
     Stalagmite,
     /// A rough boulder and a smaller stone.
     Boulder,
+    /// A cold iron brazier: a bowl on three legs, heaped with ash.
+    Brazier,
+    /// The same brazier lit, its coals aglow and flames above.
+    BrazierLit,
 }
 
 impl Prop {
-    pub const ALL: [Prop; 35] = [
+    pub const ALL: [Prop; 37] = [
         Prop::Skull,
         Prop::Bone,
         Prop::BoneSlant,
@@ -118,6 +122,8 @@ impl Prop {
         Prop::Ooze,
         Prop::Stalagmite,
         Prop::Boulder,
+        Prop::Brazier,
+        Prop::BrazierLit,
     ];
 
     pub fn model(self) -> Model {
@@ -157,6 +163,8 @@ impl Prop {
             Prop::Ooze => ooze(),
             Prop::Stalagmite => stalagmites(),
             Prop::Boulder => boulder(),
+            Prop::Brazier => brazier(false),
+            Prop::BrazierLit => brazier(true),
         }
     }
 }
@@ -448,6 +456,61 @@ fn mushrooms() -> Model {
         });
     }
     m
+}
+
+/// A brazier: an iron bowl on three splayed legs, standing in the south of its
+/// tile so that the bowl's rim stays within it. Cold, it holds ash and dead
+/// coals; lit, a heap of glowing ones with flames above.
+fn brazier(lit: bool) -> Model {
+    let mut m = Model::new();
+    let iron = rgb(70, 68, 78);
+    let rim = rgb(112, 108, 118);
+    for (foot, top) in [
+        (vec3(3.8, 14.8, 0.0), vec3(5.5, 12.5, 4.5)),
+        (vec3(12.2, 14.8, 0.0), vec3(10.5, 12.5, 4.5)),
+        (vec3(8.0, 9.2, 0.0), vec3(8.0, 10.5, 4.5)),
+    ] {
+        m.capsule(foot, top, 0.9, |p| grain(settle(iron, p.z, 5.0), p, 0.1));
+    }
+    let centre = vec2(8.0, 11.5);
+    m.each(|p, v| {
+        let (dx, dy) = ((p.x - centre.x) / 5.0, (p.y - centre.y) / 4.0);
+        let flat = dx * dx + dy * dy;
+        if p.z < 8.0 {
+            // The bowl: a half-ellipsoid, hollowed out and filled with coals.
+            let outer = flat + ((p.z - 8.0) / 4.0).powi(2);
+            let inner =
+                ((p.x - centre.x) / 4.0).powi(2) + ((p.y - centre.y) / 3.1).powi(2) + ((p.z - 8.5) / 3.6).powi(2);
+            if outer > 1.0 {
+                return;
+            }
+            *v = if inner > 1.0 {
+                Some(grain(settle(iron, p.z, 8.0), p, 0.12))
+            } else if p.z < 7.0 || (flat < 0.3 && p.z < 7.8) {
+                Some(coal(lit, p))
+            } else {
+                None
+            };
+        } else if p.z < 9.0 && (0.55..=1.0).contains(&flat) {
+            *v = Some(grain(rim, p, 0.1));
+        }
+    });
+    if lit {
+        m.flames.extend([vec3(8.0, 11.5, 8.0), vec3(6.2, 12.2, 8.0), vec3(9.8, 10.8, 8.0)]);
+    }
+    m
+}
+
+/// A coal in a brazier's bowl: ash and char when cold, orange embers when lit.
+fn coal(lit: bool, p: Vec3) -> Color {
+    let spot = (p.x as u32 * 7 + p.y as u32 * 13 + p.z as u32 * 5) % 5;
+    match (lit, spot) {
+        (false, 0) => grain(rgb(44, 40, 42), p, 0.2),
+        (false, _) => grain(rgb(96, 92, 90), p, 0.2),
+        (true, 0) => grain(rgb(190, 70, 24), p, 0.2),
+        (true, 1) => grain(rgb(255, 214, 96), p, 0.15),
+        (true, _) => grain(rgb(246, 128, 40), p, 0.2),
+    }
 }
 
 /// A grave slab on a low plinth, a cross and a line of letters cut in its lid.
@@ -1193,6 +1256,19 @@ mod tests {
             let wick = m.get(f.x as usize, f.y as usize, f.z as usize - 1);
             assert!(wick.is_some(), "no wick under the flame at {f}");
             assert!(m.get(f.x as usize, f.y as usize, f.z as usize).is_none(), "flame at {f} is inside wax");
+        }
+    }
+
+    /// A cold brazier holds ash and no flames; lit, its flames burn on the
+    /// coals, not inside the bowl's iron.
+    #[test]
+    fn a_lit_brazier_burns_above_its_coals() {
+        assert!(Prop::Brazier.model().flames.is_empty());
+        let m = Prop::BrazierLit.model();
+        assert!(!m.flames.is_empty());
+        for f in &m.flames {
+            assert!(m.get(f.x as usize, f.y as usize, f.z as usize - 1).is_some(), "no coal under the flame at {f}");
+            assert!(m.get(f.x as usize, f.y as usize, f.z as usize).is_none(), "flame at {f} is inside the coals");
         }
     }
 

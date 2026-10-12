@@ -75,6 +75,9 @@ that is not yet decided, so don't write about other callings as canon. The class
   - **The Black Hollows** (8 and every depth below): vast open dark of red-black
     rock where only pale fungus grows. Embers drift up out of cracks in the floor from
     somewhere deeper still. No map reaches this far. (Open: what burns below.)
+- **Cracked walls**: now and then a stretch of crypt wall, from the Undercroft to the
+  Ossuary, is cracked through. Struck three times it crumbles, opening on a small hollow
+  behind it that holds old gold and, sometimes, a curio. Nobody says who left them there.
 - **The ropes**: every landing below has a ladder up to the landing above, and beside it a
   rope that climbs straight back to town. Nobody has explained who keeps them hung. (Open.)
 
@@ -156,6 +159,14 @@ then (or a lucky heavy one) drives it back a pace. The Warden alone gives no gro
 
 - **Gold** is found below and spent in town, on Mara's wares or given to Brother Edric for
   Hollowmere's restoration (below). The lamplighter starts with 35.
+- **Curios** are small trinkets found in monster closets and behind cracked walls, never
+  sold. Each bends one rule for whoever carries it, and the lamplighter can carry three: finding
+  a fourth means leaving one behind. Established so far: the **rat-bone charm** (rats keep
+  their distance, unless cornered), the **Warden's ring of keys** (closet packs are slow to
+  stir at the sight of the lamplighter), **Clover's collar** (monsters notice the lamplighter only
+  from nearer), and **Pell's lucky fleece** (once on each level, a killing blow leaves the
+  lamplighter at 1 HP), and **wick-ash** (the lamp flare heals the lamplighter a little for each foe it drives back). The collar and the fleece are named for Pell's flock; how they came
+  below is not said. The collar is worn leather with a tag and no bell.
 - **The bell clapper** is carried, not sold or used. It is the one item that matters to the
   story.
 - **Healing potions** restore 40% of health.

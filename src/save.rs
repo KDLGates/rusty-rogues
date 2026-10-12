@@ -127,7 +127,9 @@ pub mod color {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::curio::CurioId;
     use crate::game::Input;
+    use crate::map::Secret;
     use macroquad::prelude::ivec2;
 
     /// A run some way in: a few levels deep, having been back up one, with
@@ -156,11 +158,16 @@ mod tests {
 
     #[test]
     fn doors_and_patrols_survive_a_save() {
-        let mut g = Game::new(5);
-        for _ in 0..3 {
-            g.descend();
-        }
-        assert!(!g.map.doors.is_empty() && g.actors.iter().any(|a| a.patrol), "nothing to keep");
+        let mut g = (5..60)
+            .map(|seed| {
+                let mut g = Game::new(seed);
+                for _ in 0..3 {
+                    g.descend();
+                }
+                g
+            })
+            .find(|g| !g.map.doors.is_empty() && g.actors.iter().any(|a| a.patrol))
+            .expect("a level with doors and a patroller to keep");
         // Mid-patrol, with a door opened by the player and another about to be shut.
         for _ in 0..600 {
             g.update(1.0 / 60.0, &Input::default());
@@ -172,6 +179,34 @@ mod tests {
         assert_eq!(loaded.map.tiles, g.map.tiles);
         assert!(loaded.actors.iter().filter(|a| a.patrol).count() == g.actors.iter().filter(|a| a.patrol).count());
         assert_eq!(to_json(&loaded), to_json(&g));
+    }
+
+    #[test]
+    fn curios_and_cracked_walls_survive_a_save_and_old_saves_lack_them() {
+        let mut g = Game::new(5);
+        for _ in 0..3 {
+            g.descend();
+        }
+        g.curios = vec![CurioId::PellsFleece, CurioId::CloversCollar];
+        g.fleece_spent.push(g.depth);
+        g.map.secrets.push(Secret { pos: ivec2(3, 3), hits: 2, cache: vec![ivec2(3, 2)] });
+        g.items.push(crate::game::Item { kind: crate::game::ItemKind::Curio(CurioId::WardensKeys), pos: g.map.start });
+        let json = to_json(&g);
+        let loaded = from_json(&json).expect("loads");
+        assert_eq!(loaded.curios, g.curios);
+        assert_eq!(loaded.map.secrets, g.map.secrets);
+        assert!(!loaded.fleece_ready() && loaded.has_curio(CurioId::CloversCollar));
+        assert_eq!(to_json(&loaded), json);
+
+        // A save from before curios has none of these fields, and still loads.
+        let mut v: serde_json::Value = serde_json::from_str(&json).unwrap();
+        let game = v["game"].as_object_mut().unwrap();
+        for key in ["curios", "curios_found", "fleece_spent"] {
+            assert!(game.remove(key).is_some(), "no {key} saved");
+        }
+        game["map"].as_object_mut().unwrap().remove("secrets");
+        let old = from_json(&v.to_string()).expect("an older save loads");
+        assert!(old.curios.is_empty() && old.map.secrets.is_empty());
     }
 
     #[test]

@@ -22,6 +22,8 @@ use std::collections::{BinaryHeap, VecDeque};
 pub const MAP_W: i32 = 72;
 /// The deepest level of worked stone; every level below it is natural cave.
 pub const LAST_CRYPT: i32 = 5;
+/// The first level of the Black Hollows.
+pub const HOLLOWS_DEPTH: i32 = 8;
 pub const MAP_H: i32 = 48;
 
 /// Cardinal directions first, then diagonals.
@@ -101,6 +103,21 @@ pub struct Doorway {
     pub closing: f32,
 }
 
+/// A cracked stretch of crypt wall. It is a plain `Tile::Wall` until it has taken
+/// `SECRET_BLOWS` blows, then it crumbles and opens on the little cache behind it.
+/// Floor lies just south of it, so its face shows the cracks (see `render.rs`).
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+pub struct Secret {
+    pub pos: IVec2,
+    /// Blows it has taken so far.
+    pub hits: u8,
+    /// The cache chamber behind the wall: one or two tiles, hidden in solid rock.
+    pub cache: Vec<IVec2>,
+}
+
+/// Blows it takes to break a cracked wall.
+pub const SECRET_BLOWS: u8 = 3;
+
 #[derive(Serialize, Deserialize)]
 pub struct Map {
     pub w: i32,
@@ -144,6 +161,12 @@ pub struct Map {
     /// Worked-stone levels only: the doors hung in some rooms' doorways.
     pub doors: Vec<Doorway>,
     pub decor: Vec<Decor>,
+    /// Dungeon levels only: where the braziers stand, lit or cold (the decor says which).
+    #[serde(default)]
+    pub braziers: Vec<IVec2>,
+    /// Crypt levels only: cracked walls that break open onto a small cache.
+    #[serde(default)]
+    pub secrets: Vec<Secret>,
     /// Areas furnished as a creature's haunt, as (min corner, size, whose):
     /// themed rooms in the crypts, lairs in the caves, and dressed closets.
     /// Saves from before haunts existed load with none.
@@ -181,6 +204,8 @@ impl Map {
             closets: Vec::new(),
             doors: Vec::new(),
             decor: vec![Decor::None; n],
+            braziers: Vec::new(),
+            secrets: Vec::new(),
             haunts: Vec::new(),
         }
     }
@@ -218,6 +243,11 @@ impl Map {
         self.closets.iter().any(|&(min, size)| p.cmpge(min).all() && p.cmplt(min + size).all())
     }
 
+    /// The cracked wall at `p`, if there is one.
+    pub fn secret_at(&self, p: IVec2) -> Option<&Secret> {
+        self.secrets.iter().find(|s| s.pos == p)
+    }
+
     /// Whose haunt `p` lies in, if anyone's.
     pub fn haunt(&self, p: IVec2) -> Option<Haunt> {
         self.haunts.iter().find(|&&(min, size, _)| p.cmpge(min).all() && p.cmplt(min + size).all()).map(|h| h.2)
@@ -237,8 +267,35 @@ impl Map {
         if self.in_bounds(p) { self.decor[self.idx(p)] } else { Decor::None }
     }
 
+    /// Puts `d` on the tile at `p`, in place of what stood there.
+    pub fn set_decor(&mut self, p: IVec2, d: Decor) {
+        if self.in_bounds(p) {
+            let i = self.idx(p);
+            self.decor[i] = d;
+        }
+    }
+
     pub fn is_visible(&self, p: IVec2) -> bool {
         self.in_bounds(p) && self.visible[self.idx(p)]
+    }
+
+    /// How many braziers are lit and how many there are in all.
+    pub fn braziers_lit(&self) -> (usize, usize) {
+        let lit = self.braziers.iter().filter(|&&b| self.decor(b) == Decor::BrazierLit).count();
+        (lit, self.braziers.len())
+    }
+
+    /// A cold brazier within arm's reach of `p`, if there is one.
+    pub fn cold_brazier_near(&self, p: IVec2) -> Option<IVec2> {
+        self.braziers.iter().copied().find(|&b| self.decor(b) == Decor::BrazierCold && (b - p).abs().max_element() <= 1)
+    }
+
+    /// Whether `p` stands in the light of a lit brazier: close enough, and in
+    /// its sight.
+    pub fn brazier_light(&self, p: IVec2) -> bool {
+        self.braziers.iter().any(|&b| {
+            self.decor(b) == Decor::BrazierLit && (b - p).as_vec2().length() <= BRAZIER_REACH && self.clear_line(b, p)
+        })
     }
 
     /// Terrain-only movement check. Diagonal steps may not cut wall corners,
@@ -398,6 +455,53 @@ impl Map {
     }
 }
 
+/// How far a lit brazier's light carries, in tiles: the reach of what it does
+/// to the skeletons standing in it.
+pub const BRAZIER_REACH: f32 = 3.5;
+
+/// How an ember crack in the Black Hollows stands at some moment. Each crack
+/// runs through the same cycle, glowing dully, then brightening and blinking as
+/// a warning, then flaring and burning whoever stands on it. The cracks are in
+/// three groups, a third of a cycle apart, so the flares run in a rhythm.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Ember {
+    Dormant,
+    /// About to flare; 0 as the warning begins, rising to 1 as the flare comes.
+    Warning(f32),
+    Flaring,
+}
+
+/// Length of an ember crack's cycle, in seconds.
+pub const EMBER_PERIOD: f32 = 4.5;
+/// Seconds into a cycle at which the warning starts, and at which the flare does.
+const EMBER_WARN: f32 = 2.9;
+const EMBER_FLARE: f32 = 3.8;
+
+/// Which third of the rhythm the crack at `p` keeps to, as a delay in seconds.
+fn ember_delay(p: IVec2) -> f32 {
+    let h = (p.x as u32).wrapping_mul(0x9E37_79B1) ^ (p.y as u32).wrapping_mul(0x85EB_CA77);
+    ((h >> 13) % 3) as f32 * EMBER_PERIOD / 3.0
+}
+
+/// The state of the ember crack at `p` at `time` seconds into the run.
+pub fn ember_phase(p: IVec2, time: f32) -> Ember {
+    let t = (time + ember_delay(p)).rem_euclid(EMBER_PERIOD);
+    if t >= EMBER_FLARE {
+        Ember::Flaring
+    } else if t >= EMBER_WARN {
+        Ember::Warning((t - EMBER_WARN) / (EMBER_FLARE - EMBER_WARN))
+    } else {
+        Ember::Dormant
+    }
+}
+
+/// Whether the crack at `p` began to flare between `from` (exclusive) and `to`.
+pub fn ember_flared(p: IVec2, from: f32, to: f32) -> bool {
+    let delay = ember_delay(p);
+    let cycle = ((to + delay - EMBER_FLARE) / EMBER_PERIOD).floor();
+    cycle * EMBER_PERIOD + EMBER_FLARE - delay > from
+}
+
 pub fn generate(depth: i32, rng: &mut Rng) -> Map {
     if depth <= 0 {
         return town(rng);
@@ -448,9 +552,24 @@ pub fn generate(depth: i32, rng: &mut Rng) -> Map {
     for v in map.variant.iter_mut() {
         *v = rng.range(0, 4) as u8;
     }
-    if let Layout::Rooms(RoomsSpec { doors: Some(doors), .. }) = &theme.def().layout {
-        hang_doors(&mut map, rng, doors);
+    if let Layout::Rooms(RoomsSpec { doors, secrets, .. }) = &theme.def().layout {
+        if let Some(doors) = doors {
+            hang_doors(&mut map, rng, doors);
+        }
+        if let Some(chance) = *secrets {
+            // Seeded from the layout rather than drawn from `rng`, so adding secrets
+            // leaves everything else rolled from the run's stream where it was.
+            let seed = [map.start, map.exit].iter().fold(depth as u64, |h, p| {
+                h.wrapping_mul(0x9E37_79B9_7F4A_7C15).wrapping_add((p.x * MAP_H + p.y) as u64)
+            });
+            let mut rng = Rng::new(seed);
+            if rng.chance(chance) {
+                secret_wall(&mut map, &mut rng, &dist);
+            }
+        }
     }
+    // Last, so that a brazier never stands in a doorway or crowds a door.
+    braziers(&mut map, rng);
     map
 }
 
@@ -476,6 +595,15 @@ fn rope_spot(map: &Map, dist: &[i32]) -> IVec2 {
         .or_else(|| {
             (1..=4).find_map(|step| {
                 (0..dist.len()).find(|&i| dist[i] == step && map.tiles[i] == Tile::Floor).map(|i| map.pos(i))
+            })
+        })
+        // A ladder that comes out in the shallows has no dry floor close by: the rope then goes on
+        // the nearest wading ground, never on the ladder itself.
+        .or_else(|| {
+            (1..=4).find_map(|step| {
+                (0..dist.len())
+                    .find(|&i| dist[i] == step && matches!(map.tiles[i], Tile::Water | Tile::Grass))
+                    .map(|i| map.pos(i))
             })
         })
         .unwrap_or(map.start)
@@ -892,6 +1020,49 @@ fn closet(m: &mut Map, rng: &mut Rng, dist: &[i32]) {
     }
 }
 
+/// Cracks a stretch of wall beside open floor and hollows out a cache of one or
+/// two tiles behind it, in solid rock all round: the wall's tile, its neighbours
+/// and the chamber's ring must all be bare wall. The cracked wall faces south, so
+/// its face (where the cracks show) can be seen. Gives up quietly if nothing fits.
+fn secret_wall(m: &mut Map, rng: &mut Rng, dist: &[i32]) {
+    for _ in 0..600 {
+        let Some(at) = m.random_tile(rng, |t| t == Tile::Wall) else {
+            return;
+        };
+        let below = at + ivec2(0, 1);
+        if m.tile(below) != Tile::Floor || dist[m.idx(below)] == i32::MAX || m.decor(at) != Decor::None {
+            continue;
+        }
+        if m.in_hall(below) || m.in_closet(below) || m.secret_at(at).is_some() {
+            continue;
+        }
+        // Two tiles side by side, or two deep, or just one.
+        let (wide, deep) = match rng.range(0, 3) {
+            0 => (2, 1),
+            1 => (1, 2),
+            _ => (1, 1),
+        };
+        let side = if rng.chance(0.5) { 1 } else { -1 };
+        let cache: Vec<IVec2> =
+            (0..deep).flat_map(|y| (0..wide).map(move |x| ivec2(at.x + x * side, at.y - 1 - y))).collect();
+        let (lo, hi) = (cache.iter().fold(at, |a, &p| a.min(p)), cache.iter().fold(at, |a, &p| a.max(p)));
+        let solid = (lo.y - 1..=hi.y).all(|y| {
+            (lo.x - 1..=hi.x + 1).all(|x| {
+                let q = ivec2(x, y);
+                q.x > 0 && q.y > 0 && q.x < m.w - 1 && q.y < m.h - 1 && m.tile(q) == Tile::Wall
+            })
+        });
+        if !solid {
+            continue;
+        }
+        for &p in &cache {
+            m.set(p, Tile::Floor);
+        }
+        m.secrets.push(Secret { pos: at, hits: 0, cache });
+        return;
+    }
+}
+
 /// Hangs doors in the doorways of some rooms. A room only gets them if every
 /// way in is a plain one-tile gap in its wall, so a room with doors can only be
 /// entered through them; one with a wider breach, or whose doorway would lead
@@ -942,6 +1113,90 @@ fn hang_doors(m: &mut Map, rng: &mut Rng, doors: &Doors) {
     }
 }
 
+/// How many braziers a level has, least and most.
+const BRAZIERS: (i32, i32) = (2, 4);
+/// Braziers stand at least this many tiles (each way) from the stairs and the
+/// rope, and from each other.
+const BRAZIER_ROOM: i32 = 4;
+const BRAZIER_APART: i32 = 6;
+/// Tiles either side of the straight way from the ladder to the stair that
+/// count as on the way: a brazier there is no side trip.
+const BRAZIER_OFF_ROUTE: i32 = 3;
+
+/// Stands two to four cold braziers against the walls, mostly well off the
+/// straight way from the ladder to the stair so that divers pass them by. Each
+/// goes in a room on worked-stone levels, or a nook in the caves, and never
+/// where it would cut the level in two. Skips quietly where nothing fits.
+fn braziers(m: &mut Map, rng: &mut Rng) {
+    let dist = m.distances(m.start);
+    // The way a diver takes: from the stair back down the distance field.
+    let mut route = Vec::new();
+    let mut at = m.exit;
+    while at != m.start && dist[m.idx(at)] != i32::MAX {
+        route.push(at);
+        let here = dist[m.idx(at)];
+        match DIRS8.into_iter().find(|&d| m.can_path(at, d) && dist[m.idx(at + d)] == here - 1) {
+            Some(d) => at += d,
+            None => break,
+        }
+    }
+    let off_route = |p: IVec2| route.iter().all(|&r| (r - p).abs().max_element() > BRAZIER_OFF_ROUTE);
+    let want = rng.range(BRAZIERS.0, BRAZIERS.1 + 1);
+    for n in 0..want {
+        // What can be reached before this one goes in, which it must leave reachable.
+        let dist = m.distances(m.start);
+        // The first two are always a side trip if one can be had; the rest are as likely not.
+        let side = n < 2 || rng.chance(0.5);
+        // Failing that, anywhere that fits.
+        'placed: for strict in [side, false] {
+            for _ in 0..400 {
+                let Some(p) = m.random_tile(rng, |t| t == Tile::Floor) else { break };
+                let near = |q: IVec2, k: i32| (q - p).abs().max_element() < k;
+                let in_room = |&(min, size): &(IVec2, IVec2)| p.cmpge(min).all() && p.cmplt(min + size).all();
+                let spot = dist[m.idx(p)] != i32::MAX
+                    && m.decor(p) == Decor::None
+                    && !matches!(m.decor(p - ivec2(0, 1)), Decor::Banner | Decor::Shelf)
+                    && !m.in_hall(p)
+                    && !m.in_closet(p)
+                    && (m.theme.is_cave() || m.rooms.iter().any(in_room))
+                    && !near(m.start, BRAZIER_ROOM)
+                    && !near(m.exit, BRAZIER_ROOM)
+                    && !near(m.rope, BRAZIER_ROOM)
+                    && !m.braziers.iter().any(|&b| near(b, BRAZIER_APART))
+                    && DIRS8.iter().filter(|&&d| m.tile(p + d) == Tile::Wall).count() >= 3
+                    && DIRS8.iter().all(|&d| !matches!(m.tile(p + d), Tile::Door | Tile::OpenDoor));
+                if !spot || (strict && !off_route(p)) {
+                    continue;
+                }
+                let i = m.idx(p);
+                m.decor[i] = Decor::BrazierCold;
+                // It must not close off any room, passage or stretch of cave.
+                let after = m.distances(m.start);
+                if (0..dist.len()).any(|i| dist[i] != i32::MAX && i != m.idx(p) && after[i] == i32::MAX) {
+                    m.decor[i] = Decor::None;
+                    continue;
+                }
+                m.braziers.push(p);
+                break 'placed;
+            }
+        }
+    }
+}
+
+/// Ember cracks keep at least this far (each way) from the stairs and the rope.
+const EMBER_CLEAR: i32 = 5;
+
+/// Cuts ember cracks into `share` of the floor, a theme's `embers`.
+fn cracks(m: &mut Map, rng: &mut Rng, share: f32) {
+    for i in 0..m.tiles.len() {
+        let p = m.pos(i);
+        let clear = [m.start, m.exit, m.rope].iter().all(|&q| (q - p).abs().max_element() >= EMBER_CLEAR);
+        if m.tiles[i] == Tile::Floor && m.decor[i] == Decor::None && clear && rng.chance(share) {
+            m.decor[i] = Decor::Embers;
+        }
+    }
+}
+
 /// Picks one of `options` by weight; the weights needn't sum to anything.
 fn weighted<T: Copy>(rng: &mut Rng, options: &[(T, i32)]) -> T {
     let total: i32 = options.iter().map(|o| o.1).sum();
@@ -960,6 +1215,9 @@ fn weighted<T: Copy>(rng: &mut Rng, options: &[(T, i32)]) -> T {
 /// haunts of what lives down here, and scatters a little growth and fallen rock
 /// through the caves, with a few lairs among it. Purely for show.
 fn furnish(m: &mut Map, rng: &mut Rng) {
+    if let Some(share) = m.theme.def().embers {
+        cracks(m, rng, share);
+    }
     match m.theme.def().furnish {
         Furnish::Nothing => {}
         Furnish::Ground { min_walls, scatter, ref lairs } => {
@@ -1406,9 +1664,10 @@ mod tests {
                 let dist = m.distances(m.start);
                 let stairs = m.tiles.iter().position(|&t| t == Tile::Stairs).expect("stairs placed");
                 assert!(dist[stairs] >= 10, "seed {seed} depth {depth}: stairs too close");
+                let sealed = |p: IVec2| m.secrets.iter().any(|s| s.cache.contains(&p));
                 for (i, t) in m.tiles.iter().enumerate() {
                     assert!(
-                        !t.walkable() || dist[i] != i32::MAX,
+                        !t.walkable() || m.decor[i].blocks() || dist[i] != i32::MAX || sealed(m.pos(i)),
                         "seed {seed} depth {depth}: unreachable tile at {:?}",
                         m.pos(i)
                     );
@@ -1435,6 +1694,87 @@ mod tests {
         let share = across as f32 / total as f32;
         assert!(share > 0.75, "only {share:.2} of levels put the stairs across the map");
         assert!(share < 0.97, "{share:.2} of levels put the stairs across the map: none keep the old placement");
+    }
+
+    #[test]
+    fn levels_hold_a_few_braziers_mostly_off_the_straight_way() {
+        let (mut total, mut off) = (0, 0);
+        for seed in 0..25 {
+            let mut rng = Rng::new(seed);
+            for depth in 1..=12 {
+                let m = generate(depth, &mut rng);
+                let n = m.braziers.len();
+                assert!((2..=4).contains(&n), "seed {seed} depth {depth}: {n} braziers");
+                assert_eq!(m.braziers_lit(), (0, n), "braziers start cold");
+                let dist = m.distances(m.start);
+                // The straight way, as a diver would walk it.
+                let mut route = Vec::new();
+                let mut at = m.exit;
+                while at != m.start {
+                    route.push(at);
+                    let here = dist[m.idx(at)];
+                    at += DIRS8.into_iter().find(|&d| m.can_path(at, d) && dist[m.idx(at + d)] == here - 1).unwrap();
+                }
+                for &b in &m.braziers {
+                    assert_eq!(m.decor(b), Decor::BrazierCold);
+                    assert!(!m.open(b), "a brazier is in the way");
+                    assert!(
+                        !m.in_hall(b) && !m.in_closet(b),
+                        "seed {seed} depth {depth}: brazier at {b} in a hall or closet"
+                    );
+                    for q in [m.start, m.exit, m.rope] {
+                        assert!((q - b).abs().max_element() >= BRAZIER_ROOM, "brazier {b} crowds the stairs");
+                    }
+                    total += 1;
+                    off += route.iter().all(|&r| (r - b).abs().max_element() > BRAZIER_OFF_ROUTE) as i32;
+                }
+                // Putting them in cuts nothing off: every floor tile is still reachable.
+                for (i, tile) in m.tiles.iter().enumerate() {
+                    let sealed = m.secrets.iter().any(|s| s.cache.contains(&m.pos(i)));
+                    if tile.walkable() && !m.decor[i].blocks() && !sealed {
+                        assert_ne!(dist[i], i32::MAX, "seed {seed} depth {depth}: {} cut off", m.pos(i));
+                    }
+                }
+            }
+        }
+        assert!(off * 10 >= total * 7, "only {off} of {total} braziers are off the straight way");
+    }
+
+    #[test]
+    fn only_the_hollows_have_ember_cracks_and_they_keep_a_rhythm() {
+        for depth in 1..=10 {
+            let m = generate(depth, &mut Rng::new(3));
+            let cracks = m.decor.iter().filter(|&&d| d == Decor::Embers).count();
+            assert_eq!(cracks > 0, m.theme.def().embers.is_some(), "depth {depth}: {cracks} cracks");
+            for i in 0..m.tiles.len() {
+                if m.decor[i] == Decor::Embers {
+                    assert_eq!(m.tiles[i], Tile::Floor);
+                    for q in [m.start, m.exit, m.rope] {
+                        assert!((q - m.pos(i)).abs().max_element() >= EMBER_CLEAR, "a crack by the stairs");
+                    }
+                }
+            }
+        }
+        // Each crack runs dormant, then warns, then flares, once every period.
+        for p in [ivec2(3, 4), ivec2(10, 7), ivec2(20, 20)] {
+            let (mut flares, mut t) = (0, 0.0);
+            let mut seen = Vec::new();
+            while t < EMBER_PERIOD * 4.0 {
+                let next = t + 0.01;
+                flares += ember_flared(p, t, next) as i32;
+                let phase = std::mem::discriminant(&ember_phase(p, next));
+                if seen.last() != Some(&phase) {
+                    seen.push(phase);
+                }
+                if let Ember::Warning(k) = ember_phase(p, next) {
+                    assert!((0.0..=1.0).contains(&k));
+                }
+                t = next;
+            }
+            assert_eq!(flares, 4, "one flare a period at {p}");
+            assert!(seen.len() >= 12, "dormant, warning and flaring in turn, four times over");
+            assert_eq!(seen[1], std::mem::discriminant(&Ember::Warning(0.0)), "a warning comes before every flare");
+        }
     }
 
     #[test]
@@ -1637,8 +1977,15 @@ mod tests {
                 assert_eq!(m.tile(m.start), Tile::StairsUp);
                 assert_eq!(m.tile(m.exit), Tile::Stairs);
                 assert_eq!(m.tile(m.rope), Tile::Rope, "seed {seed} depth {depth}: no rope");
-                let steps = m.distances(m.start)[m.idx(m.rope)];
-                assert!((1..=2).contains(&steps), "seed {seed} depth {depth}: rope {steps} steps from the ladder");
+                let dist = m.distances(m.start);
+                let steps = dist[m.idx(m.rope)];
+                // A ladder that comes out in the shallows has no dry floor to hang the rope
+                // on close by, and the rope goes on the nearest there is.
+                let dry_near = (0..dist.len()).any(|i| dist[i] <= 2 && m.tiles[i] == Tile::Floor);
+                assert!(
+                    (1..=2).contains(&steps) || !dry_near,
+                    "seed {seed} depth {depth}: rope {steps} steps from the ladder"
+                );
             }
         }
     }

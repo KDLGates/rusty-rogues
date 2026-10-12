@@ -1,0 +1,80 @@
+{
+  "_note": "Numbers, titles and draft flags are the PRs that were open on 2026-10-06 (38, 44, 45, 46, 47). Each is one commit behind main, and CI and mergeable are simulated, with #45 carrying auto-merge as #41 once did.",
+  "prs": [
+    {
+      "number": 38,
+      "title": "Make the ladder up and the rope to town voxel props",
+      "draft": false,
+      "fork": false,
+      "labels": [],
+      "head_sha": "0000000000000000000000000000000000000026",
+      "head_ref": "pr-38",
+      "node_id": "PR_38",
+      "mergeable": true,
+      "behind_by": 1,
+      "auto_merge": false,
+      "ci": "none",
+      "ci_url": null
+    },
+    {
+      "number": 44,
+      "title": "Furnished town interiors and the tavern The Hollow Mere",
+      "draft": false,
+      "fork": false,
+      "labels": [],
+      "head_sha": "000000000000000000000000000000000000002c",
+      "head_ref": "pr-44",
+      "node_id": "PR_44",
+      "mergeable": true,
+      "behind_by": 1,
+      "auto_merge": false,
+      "ci": "none",
+      "ci_url": null
+    },
+    {
+      "number": 45,
+      "title": "Themed haunts: decor and monsters lean towards each other",
+      "draft": false,
+      "fork": false,
+      "labels": [],
+      "head_sha": "000000000000000000000000000000000000002d",
+      "head_ref": "pr-45",
+      "node_id": "PR_45",
+      "mergeable": true,
+      "behind_by": 1,
+      "auto_merge": true,
+      "ci": "green",
+      "ci_url": null
+    },
+    {
+      "number": 46,
+      "title": "Generate the Warden chain and cleave sounds",
+      "draft": false,
+      "fork": false,
+      "labels": [],
+      "head_sha": "000000000000000000000000000000000000002e",
+      "head_ref": "pr-46",
+      "node_id": "PR_46",
+      "mergeable": true,
+      "behind_by": 1,
+      "auto_merge": false,
+      "ci": "green",
+      "ci_url": null
+    },
+    {
+      "number": 47,
+      "title": "Modular content: creatures, themes, props, quest and town as data",
+      "draft": true,
+      "fork": false,
+      "labels": [],
+      "head_sha": "000000000000000000000000000000000000002f",
+      "head_ref": "pr-47",
+      "node_id": "PR_47",
+      "mergeable": true,
+      "behind_by": 1,
+      "auto_merge": false,
+      "ci": "none",
+      "ci_url": null
+    }
+  ]
+}
