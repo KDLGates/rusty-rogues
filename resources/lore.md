@@ -97,7 +97,7 @@ that is not yet decided, so don't write about other callings as canon. The class
 | --- | --- | --- |
 | Mara | Provisioner, runs Hollowmere Provisions | Brisk, practical, warm under a mercantile shell; jokes about prices. Sells potions and tiered weapons and armor. |
 | Brother Edric | Last monk of the abbey | Grave, formal, kind. The lore-keeper: speaks of bells, wardens, records. Keeps a book of what the lamplighter learns below (see Edric's records) and the fund for restoring Hollowmere. |
-| Captain Hask | Retired watch captain | Gruff and fatherly; gives tactical advice in soldier's idiom. Posts one bounty at a time for the next trip below (clear a closet, or go down and back without a potion) and pays in gold on the lamplighter's return, with a curio from the old watch's stores for the hard ones. |
+| Captain Hask | Retired watch captain | Gruff and fatherly; gives tactical advice in soldier's idiom. Posts one bounty at a time for the next trip below (clear a closet, light a level's braziers, or go down and back without a potion) and pays in gold on the lamplighter's return, with a curio from the old watch's stores for the hard ones. |
 | Pell | Farmer | Rambling and comic, but notices real omens (green lights, the well humming, iron-tasting water). Lost a sheep named Clover. |
 | Wren | Village child | Eager and fearless. Wants "something shiny"; believes rats hoard gold. |
 | Bram | Keeper of The Hollow Mere | Genial and unhurried; a good listener who hears every rumour in the village and keeps his own counsel. Stays behind his bar. Humour is dry and warm. |

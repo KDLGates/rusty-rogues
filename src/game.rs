@@ -2689,13 +2689,18 @@ impl Game {
     /// still in it on a level already been to, or a trip without potions if there is
     /// one to be tempted by.
     fn roll_bounty(&mut self) -> Option<Bounty> {
-        let closets: Vec<Task> = self
+        let mut closets: Vec<Task> = self
             .levels
             .iter()
             .flat_map(|(&depth, level)| (0..level.map.closets.len() as u8).map(move |closet| (depth, closet)))
             .filter(|&(depth, closet)| self.closet_stirs(depth, closet))
             .map(|(depth, closet)| Task::ClearCloset { depth, closet })
             .collect();
+        // Braziers left cold on levels already been to.
+        closets.extend(self.levels.iter().filter_map(|(&depth, level)| {
+            let (lit, all) = level.map.braziers_lit();
+            (lit < all).then_some(Task::LightBraziers { depth })
+        }));
         let dry = (self.potions > 0).then_some(Task::NoDrink { depth: (self.deepest + 1).clamp(2, QUEST.boss.depth) });
         let task = match (closets.is_empty(), dry) {
             (true, dry) => dry,
@@ -2765,6 +2770,13 @@ impl Game {
             Task::ClearCloset { depth, closet } if depth == self.depth && !self.closet_stirs(depth, closet) => {
                 b.stage = Stage::Done;
                 self.log("The closet is quiet. Captain Hask will want to hear of it.", SKYBLUE);
+                self.sound(Sfx::Coin);
+            }
+            Task::LightBraziers { depth }
+                if depth == self.depth && self.map.braziers_lit().0 == self.map.braziers.len() =>
+            {
+                b.stage = Stage::Done;
+                self.log("Every brazier burns. Captain Hask will want to hear of it.", SKYBLUE);
                 self.sound(Sfx::Coin);
             }
             Task::NoDrink { depth } if self.depth >= depth && !b.reached => {
@@ -7307,6 +7319,10 @@ mod tests {
         let mut g = town_after_a_closet();
         g.potions = 0;
         g.levels.get_mut(&1).unwrap().monsters.retain(|a| a.closet.is_none());
+        let level = g.levels.get_mut(&1).unwrap();
+        for b in level.map.braziers.clone() {
+            level.map.set_decor(b, map::Decor::BrazierLit);
+        }
         let said = ask_hask(&mut g);
         assert!(said.contains("Nothing to post"), "{said}");
         assert!(g.bounty.is_none());
@@ -8389,5 +8405,37 @@ mod tests {
             serde_json::from_str(r#"{"task":{"NoDrink":{"depth":5}},"reward":105,"stage":"Done","reached":true}"#)
                 .expect("loads");
         assert!(!b.curio);
+    }
+
+    /// Every level has two to four braziers, so depth 1 always has something to light.
+    #[test]
+    fn hask_posts_braziers_left_cold_and_pays_when_they_are_all_lit() {
+        let mut g = Game::new(8);
+        g.descend();
+        let spots = g.map.braziers.clone();
+        let all = spots.len();
+        g.ascend();
+        g.potions = 0;
+        // Put the closets out of the way so braziers are all there is to post.
+        g.levels.get_mut(&1).unwrap().monsters.retain(|a| a.closet.is_none());
+        let said = ask_hask(&mut g);
+        assert!(said.contains("braziers") && said.contains("depth 1"), "{said}");
+        assert_eq!(g.bounty.unwrap().task, Task::LightBraziers { depth: 1 });
+        g.talk_choose(0); // "I'll take it."
+        let gold = g.gold;
+        g.descend();
+        // Lit one by one; the last is what counts.
+        for &b in &spots[..all - 1] {
+            g.map.set_decor(b, map::Decor::BrazierLit);
+        }
+        g.update(DT, &Input::default());
+        assert_eq!(g.bounty.unwrap().stage, Stage::Taken);
+        g.map.set_decor(spots[all - 1], map::Decor::BrazierLit);
+        g.update(DT, &Input::default());
+        assert_eq!(g.bounty.unwrap().stage, Stage::Done);
+        g.ascend();
+        ask_hask(&mut g);
+        g.talk_choose(0);
+        assert_eq!(g.gold, gold + Task::LightBraziers { depth: 1 }.reward());
     }
 }
