@@ -17,6 +17,12 @@ pub enum Task {
     LightBraziers { depth: i32 },
     /// Go down to `depth`, then come back to Hollowmere without drinking a potion.
     NoDrink { depth: i32 },
+    /// Go down to `depth`, then come back to Hollowmere, and tell Hask what the
+    /// lanterns' light shows of it. Posted once the north-road lanterns are lit.
+    Scout { depth: i32 },
+    /// Go down to `depth`, then come back to Hollowmere without taking a blow.
+    /// Posted once the bell tower's stair is mended.
+    Unscathed { depth: i32 },
 }
 
 impl Task {
@@ -26,6 +32,8 @@ impl Task {
             Task::ClearCloset { depth, .. } => 20 + 12 * depth,
             Task::LightBraziers { depth } => 30 + 12 * depth,
             Task::NoDrink { depth } => 30 + 15 * depth,
+            Task::Scout { depth } => 15 + 10 * depth,
+            Task::Unscathed { depth } => 40 + 20 * depth,
         }
     }
 
@@ -44,6 +52,14 @@ impl Task {
                 "A test of nerve, then. Go down to depth {depth} and come back up without touching a potion. \
                  Pride is the only medicine I trust."
             ),
+            Task::Scout { depth } => format!(
+                "The road lanterns burn again and I can see further for it. Go down to depth {depth} and come back \
+                 and tell me what's there."
+            ),
+            Task::Unscathed { depth } => format!(
+                "The tower stair is sound, and a watchman should be too. Go down to depth {depth} and come back up \
+                 without a mark on you."
+            ),
         }
     }
 
@@ -59,6 +75,10 @@ impl Task {
             Task::NoDrink { depth } => {
                 format!("Depth {depth} and back, and not a drop of potion on the way. Don't make a liar of yourself.")
             }
+            Task::Scout { depth } => format!("Depth {depth} and back, and tell me what you saw. Keep your eyes open."),
+            Task::Unscathed { depth } => {
+                format!("Depth {depth} and back with your hide whole. One blow and the job's off.")
+            }
         }
     }
 
@@ -68,6 +88,8 @@ impl Task {
             Task::ClearCloset { depth, .. } => format!("Clear the closet on depth {depth}"),
             Task::LightBraziers { depth } => format!("Light every brazier on depth {depth}"),
             Task::NoDrink { depth } => format!("Depth {depth} and back, no potions"),
+            Task::Scout { depth } => format!("Scout depth {depth} and back"),
+            Task::Unscathed { depth } => format!("Depth {depth} and back, unhurt"),
         }
     }
 }
@@ -78,6 +100,8 @@ impl Task {
         match self {
             Task::ClearCloset { depth, .. } | Task::LightBraziers { depth } => depth >= 3,
             Task::NoDrink { depth } => depth >= 4,
+            Task::Scout { .. } => false,
+            Task::Unscathed { depth } => depth >= 3,
         }
     }
 
@@ -87,6 +111,8 @@ impl Task {
             Task::ClearCloset { depth, .. } => format!("clear closet, depth {depth}"),
             Task::LightBraziers { depth } => format!("light braziers, depth {depth}"),
             Task::NoDrink { depth } => format!("no potions to depth {depth}"),
+            Task::Scout { depth } => format!("scout depth {depth}"),
+            Task::Unscathed { depth } => format!("unhurt to depth {depth}"),
         }
     }
 }
@@ -107,9 +133,12 @@ pub struct Bounty {
     pub task: Task,
     pub reward: i32,
     pub stage: Stage,
-    /// For `Task::NoDrink`: whether the lamplighter has got down to the depth asked.
+    /// For the trips (`NoDrink`, `Scout`, `Unscathed`): whether the lamplighter has got down to the depth asked.
     #[serde(default)]
     pub reached: bool,
+    /// For `Task::Unscathed`: `Game::hits_taken` when it was taken up; any more is a blow.
+    #[serde(default)]
+    pub hits: u32,
     /// Whether a curio is owed besides the gold, from the old watch's stores.
     #[serde(default)]
     pub curio: bool,
@@ -117,7 +146,7 @@ pub struct Bounty {
 
 impl Bounty {
     pub fn offer(task: Task) -> Self {
-        Self { task, reward: task.reward(), stage: Stage::Offered, reached: false, curio: task.earns_curio() }
+        Self { task, reward: task.reward(), stage: Stage::Offered, reached: false, hits: 0, curio: task.earns_curio() }
     }
 }
 
@@ -174,11 +203,17 @@ pub fn accepted(bounty: &Bounty) -> Talk {
 mod tests {
     use super::*;
 
+    const ALL_TASKS: [Task; 5] = [
+        Task::ClearCloset { depth: 3, closet: 0 },
+        Task::LightBraziers { depth: 2 },
+        Task::NoDrink { depth: 2 },
+        Task::Scout { depth: 2 },
+        Task::Unscathed { depth: 2 },
+    ];
+
     #[test]
     fn every_stage_has_something_to_say_and_a_way_out() {
-        for task in
-            [Task::ClearCloset { depth: 3, closet: 0 }, Task::LightBraziers { depth: 2 }, Task::NoDrink { depth: 2 }]
-        {
+        for task in ALL_TASKS {
             for stage in [Stage::Offered, Stage::Taken, Stage::Done] {
                 let t = talk(&Bounty { stage, ..Bounty::offer(task) });
                 assert!(!t.text.is_empty() && !t.choices.is_empty());
@@ -189,11 +224,14 @@ mod tests {
 
     #[test]
     fn deeper_pays_more() {
-        for task in [
+        let kinds: [fn(i32) -> Task; 5] = [
             |depth| Task::ClearCloset { depth, closet: 0 },
             |depth| Task::LightBraziers { depth },
             |depth| Task::NoDrink { depth },
-        ] {
+            |depth| Task::Scout { depth },
+            |depth| Task::Unscathed { depth },
+        ];
+        for task in kinds {
             assert!(task(4).reward() > task(1).reward());
         }
     }

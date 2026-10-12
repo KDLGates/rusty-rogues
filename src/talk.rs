@@ -283,7 +283,8 @@ fn fund(g: &mut Game) {
     let sw = screen_width();
     let w = (sw - 32.0).min(720.0);
     let row_h = 52.0;
-    let blurb_lines = wrap(restore::ALL[selected].blurb, w - 2.0 * PAD, 18.0);
+    let about = format!("{} {}", restore::ALL[selected].blurb, restore::ALL[selected].unlocks.line());
+    let blurb_lines = wrap(&about, w - 2.0 * PAD, 18.0);
     let h = 132.0 + count as f32 * row_h + 28.0 + blurb_lines.len() as f32 * 22.0 + 92.0;
     let (x, y) = panel(w, h);
     centered("HOLLOWMERE'S RESTORATION", x, w, y + 46.0, 30.0, GOLD_TEXT);

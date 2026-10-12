@@ -15,12 +15,14 @@ A small real-time roguelike prototype built on [macroquad](https://macroquad.rs)
   climbs straight back to town.
 - **Hask's bounties**: ask Captain Hask for work and he posts one job for the next trip down:
   clear the pack out of a closet or light every brazier on a level you've been to, or reach a new depth and
-  come back without drinking a potion. He pays in gold when you're back and have told him, and the hard jobs (a closet on depth 3 or deeper, a dry trip to depth 4 or deeper) come with a curio from the old watch's stores.
+  come back without drinking a potion. He pays in gold when you're back and have told him, and the hard jobs (a closet on depth 3 or deeper, a dry trip to depth 4 or deeper) come with a curio from the old watch's stores. Mending the
+  road lanterns and the tower stair adds a scouting trip and a trip back unhurt to his board.
 - **Relight Hollowmere**: the town starts in ruin, and Brother Edric keeps a fund for mending it.
   Give gold, a little at a time, to relight the lanterns along the north road, mend the well's winch,
   rehang the abbey's banners and repair the bell tower's stair; each shows in the town as soon as
   it is paid for. What is given is kept in the profile, so it outlives the run: dying costs the gold
-  you carry, never what Hollowmere has been given. Restorations unlock variety (new finds for
+  you carry, never what Hollowmere has been given. Restorations unlock variety (a new curio from the winch
+  and from the banners, a new bounty from the lanterns and from the stair; new finds for
   later runs and new things for the villagers to say), never power.
 - **Generated levels**: rooms-and-corridors crypts down to depth 5 (corridors join or cross
   rather than run side by side, and rooms are furnished by theme: grave slabs, shrines,

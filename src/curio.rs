@@ -8,6 +8,7 @@
 //! `game.rs`). Other systems that hand out curios (bounties, the town's
 //! restorations) draw from the same pool through `Game::roll_curio`.
 
+use crate::restore::Restoration;
 use crate::tileset as ts;
 use serde::{Deserialize, Serialize};
 
@@ -23,6 +24,8 @@ pub enum CurioId {
     CloversCollar,
     PellsFleece,
     WickAsh,
+    WellBucket,
+    NaveRibbon,
 }
 
 pub struct Curio {
@@ -35,16 +38,21 @@ pub struct Curio {
     /// Whether it can turn up yet. A curio whose rule needs a mechanic that
     /// hasn't landed stays out of the pool.
     pub live: bool,
+    /// The restoration of Hollowmere that lets it turn up, if any: a curio of the
+    /// town's, found in the dungeon only once the town has been given to. A daily
+    /// descent leaves these out, so everyone's dungeon holds the same finds.
+    pub unlocked_by: Option<Restoration>,
 }
 
 #[rustfmt::skip]
-pub const ALL: [Curio; 5] = [
+pub const ALL: [Curio; 7] = [
     Curio {
         id: CurioId::RatBoneCharm,
         name: "Rat-bone charm",
         blurb: "Rats want no part of you, and keep their distance unless cornered.",
         sprite: ts::CHARM,
         live: true,
+        unlocked_by: None,
     },
     Curio {
         id: CurioId::WardensKeys,
@@ -52,6 +60,7 @@ pub const ALL: [Curio; 5] = [
         blurb: "Packs lying in wait in closets are slow to wake when they see you.",
         sprite: ts::KEYS,
         live: true,
+        unlocked_by: None,
     },
     Curio {
         id: CurioId::CloversCollar,
@@ -59,6 +68,7 @@ pub const ALL: [Curio; 5] = [
         blurb: "Monsters notice you only from two tiles nearer than usual.",
         sprite: ts::COLLAR,
         live: true,
+        unlocked_by: None,
     },
     Curio {
         id: CurioId::PellsFleece,
@@ -66,6 +76,7 @@ pub const ALL: [Curio; 5] = [
         blurb: "Once on each level, a killing blow leaves you at 1 HP instead.",
         sprite: ts::FLEECE,
         live: true,
+        unlocked_by: None,
     },
     Curio {
         id: CurioId::WickAsh,
@@ -73,6 +84,23 @@ pub const ALL: [Curio; 5] = [
         blurb: "The lamp flare also heals you a little for each foe it drives back.",
         sprite: ts::ASH,
         live: true,
+        unlocked_by: None,
+    },
+    Curio {
+        id: CurioId::WellBucket,
+        name: "Well-bucket",
+        blurb: "Potions go down twice as fast, and heal a quarter less.",
+        sprite: ts::BUCKET,
+        live: true,
+        unlocked_by: Some(Restoration::Winch),
+    },
+    Curio {
+        id: CurioId::NaveRibbon,
+        name: "Nave ribbon",
+        blurb: "Patrollers never grow wary of doors you leave open.",
+        sprite: ts::RIBBON,
+        live: true,
+        unlocked_by: Some(Restoration::Banners),
     },
 ];
 
