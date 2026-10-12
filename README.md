@@ -7,12 +7,15 @@ A small real-time roguelike prototype built on [macroquad](https://macroquad.rs)
 - **Real-time, grid-based**: every creature acts on its own cooldown; nothing waits for your turn.
 - **Hollowmere**: the starting town, with six townsfolk whose dialogue changes as you
   progress (they keep to their spots, so they're easy to find), passers-by and Pell's sheep
-  going about their business, and Mara's shop with tiered weapons and armor (15% off once the Warden falls).
+  going about their business, and Mara's shop with tiered weapons and armor (15% off once the Warden falls); what you buy shows on the lamplighter, a sword slung at the back and a jerkin, mail or plate over the cloak, in the walk cycle, while drinking and on the class screen.
   The buildings have furnished interiors: shelves and a counter in the shop, a hearth, tables and a bar
   with Bram behind it in the tavern, The Hollow Mere, beds and hearths in the homes, and pews and an altar
   in the abbey's nave. Furniture is made of voxels and stops you walking through it. The ruined abbey's stair leads
   down. On every dungeon level a ladder climbs to the level above, and a rope beside it
   climbs straight back to town.
+- **Hask's bounties**: ask Captain Hask for work and he posts one job for the next trip down:
+  clear the pack out of a closet you left on a level you've been to, or reach a new depth and
+  come back without drinking a potion. He pays in gold when you're back and have told him.
 - **Relight Hollowmere**: the town starts in ruin, and Brother Edric keeps a fund for mending it.
   Give gold, a little at a time, to relight the lanterns along the north road, mend the well's winch,
   rehang the abbey's banners and repair the bell tower's stair; each shows in the town as soon as
@@ -21,8 +24,11 @@ A small real-time roguelike prototype built on [macroquad](https://macroquad.rs)
   later runs and new things for the villagers to say), never power.
 - **Generated levels**: rooms-and-corridors crypts down to depth 5 (corridors join or cross
   rather than run side by side, and rooms are furnished by theme: grave slabs, shrines,
-  cobwebs, skull shelves), then cellular-automata caves below. Now and then a pack lies in
-  wait in a monster closet. Some crypt rooms are shut behind doors, which block the way and
+  cobwebs, skull shelves), then cellular-automata caves below. Rooms and cave lairs are dressed as
+  the haunts of the things that live there (nests and sacks for rats, ooze and urns for slimes,
+  chests and coin for goblins, headstones and bone heaps for the dead, stalagmites for bats,
+  boulders for crawlers), and their keepers turn up there more often than not, but not always.
+  Now and then a pack lies in wait in a monster closet, often with its own dressing, and now and then a cracked wall hides a small cache: three blows break it open onto gold, or a curio. Some crypt rooms are shut behind doors, which block the way and
   the view until opened; about one monster in five is a patroller that walks the halls,
   opens doors and shuts them behind it, and grows wary of any door you leave standing open. Each band of depths has its own layout and palette, getting darker and less
   welcoming on the way down: the pillared Undercroft (1), Crypt (2-3), Ossuary (4-5), Caverns
@@ -32,13 +38,31 @@ A small real-time roguelike prototype built on [macroquad](https://macroquad.rs)
 - **Persistent levels**: each level is generated once per run and kept, so going back finds
   it as you left it: the same layout, the dead still dead, wounds unhealed and loot where it
   fell. Only the Warden recovers, returning to its post while you're away.
+- **Blows you can feel**: every hit holds the game still for a few frames (50 ms, 90 on a crit,
+  120 on a kill), flashes the struck figure white and then red, lunges the attacker and squashes
+  the target, and kills burst apart by kind (bone shards, ichor, fur, grit). What died leaves
+  marks on the floor that stay with the level. Hitstop and the slow death follow the Screen
+  shake option. Monsters draw back, brighten and glint before every strike, so it can be read
+  and sidestepped. When the lamplighter dies the world slows for half a second and the lamp
+  gutters out before the death card.
 - **Tileset graphics**: a 16x16 pixel-art sheet generated on first run and cached.
 - **Miniature look**: a tilt-shift lens keeps a band around you sharp and blurs towards the top
   and bottom of the screen, the ground tilts slightly away as if seen from an angle, bright
   light glows, and figures, trees and walls cast shadows, so the dungeon reads like a model on
-  a table. Candles, bones, grave slabs, rubble and mushrooms are small voxel models that stand
-  up off the floor and show a side as you walk past, while the figures stay flat sprites.
+  a table. Candles, bones, headstones, chests, nests, stalagmites and the like are small voxel models that stand
+  up off the floor and show a side as you walk past, while the figures stay flat sprites. Walls
+  of the dungeon stand a tile and a half tall, so the rooms read as rooms.
   Turn the lens off in Esc → Options → Tilt-shift.
+- **Ambient motion**: dust glints in the lamp's light, caverns drip and ring the floor, a bat
+  now and then crosses the edge of the light, chimneys smoke in Hollowmere and moths circle its
+  lights. It is all cosmetic; Esc → Options → Ambient motion turns it off. Esc → Options →
+  Outlines adds a dark one-pixel outline round creatures and people, for busy floors.
+- **Lamp flare and knockback**: press F to raise the lamp in a burst of light that throws
+  everything next to you back a step, staggers it and breaks any blow it was winding up (14 s
+  to recover, shown as a ring on the HUD). Every shove, from the flare or a crit or a punished
+  whiff, has consequences where it lands: a wall costs the monster 2 damage and a longer
+  stagger, another monster is staggered along with it, and water slows it for 2 s. The Warden
+  gives no ground, and the flare dazzles its chain cast away but not its cleave.
 - **The Warden**: a boss standing over the stair at depth 5, the last of the crypts. It casts its
   chain to drag you in from afar and, up close, heaves it back to cleave the three tiles in front
   of it; step out of the reddened tiles to dodge either. Lay it to rest to go deeper and recover
@@ -64,6 +88,16 @@ A small real-time roguelike prototype built on [macroquad](https://macroquad.rs)
 - **Vows**: once the great bell has been rung, the class screen offers vows, optional handicaps
   sworn before a run: *Dry Flask* (Mara's shop sells no potions) and *Waking Chain* (the Warden
   is roused the moment you reach its floor). A run's history line shows the vows it was played under.
+- **Braziers**: two to four cold braziers stand against the walls of each level's rooms or nooks,
+  mostly off the straight way to the stair. Stand beside one and press Space to kneel and light it;
+  a blow breaks the kneel. Lit braziers stay lit, glow on the minimap and light their room, and
+  skeletons in their light take one more damage from every blow. Light every one on a level and the
+  stair down shows on the map and you recover a little health.
+- **Light you can see**: shrine candles, lit braziers, pale mushrooms and the Hollows' ember cracks
+  cast coloured pools of their own, and as health runs low the lamp gutters and cools towards blue.
+- **Ember cracks**: in the Black Hollows, some cracks in the floor glow dully, brighten and blink as a
+  warning, then flare and burn whoever stands on them, you and the monsters alike. The flares keep a
+  rhythm you can learn; monsters will not step onto a crack about to flare.
 - **Edric's records**: a bestiary in Brother Edric's voice, kept across runs in the profile and
   reached from the title screen or Esc menu. A creature's first kill adds its entry, ten kills
   write down its numbers, and a hundred add a further line (the wardens' own note where they
@@ -75,8 +109,8 @@ A small real-time roguelike prototype built on [macroquad](https://macroquad.rs)
   appears, once, ever. The title screen's Feats lists three: ring the great bell without buying
   armour, clear a monster closet without being struck, and reach depth 10 without drinking a
   potion. Hints seen and feats earned live in the profile.
-- Shadowcast field of view with torch lighting, monsters that notice and chase you, potions,
-  gold, XP and levels, a minimap, and an Esc menu with help, controls and options.
+- Shadowcast field of view with torch lighting, monsters that notice and chase you (and lose the trail at their own pace: rats fast, skeletons slowly), potions (carry up to five),
+  gold, XP and levels, curios (rare trinkets from closets and cracked walls, three carried at a time), a minimap, and an Esc menu with help, controls and options.
 
 ## Run
 
@@ -88,7 +122,9 @@ cargo run --release
 | --- | --- |
 | WASD / arrows / numpad | Move; walk into a monster to attack, or into a person to talk |
 | Q | Drink a healing potion |
-| Space / Enter / E | Use stairs, ladder or rope |
+| 1 / 2 / 3 | With a full pouch of curios, leave that one behind for the curio underfoot |
+| F | Lamp flare: knocks back and staggers everything adjacent (14 s wait) |
+| Space / Enter / E | Use stairs, ladder or rope; kneel to light a brazier beside you |
 | + / - or mouse wheel | Zoom |
 | M / Tab | Toggle minimap |
 | F11 | Toggle fullscreen |
@@ -112,13 +148,13 @@ Y is held for the lamp flare. On Linux, building needs the udev headers (`libude
 
 Command-line flags: `--seed <n>` (seeds a new run), `--save <file>` (keep the save there instead
 of the per-user data directory), `--profile <file>` (likewise for the profile; screenshots only read it), `--depth <n>` (start n levels down),
-`--flat` (start with the tilt-shift lens off), `--export-tileset`, and for development,
+`--flat` (start with the tilt-shift lens off), `--outline` (start with figure outlines on), `--export-tileset`, and for development,
 `--screenshot <file.png>` (render briefly, save a frame, exit), `--warden` (stand in the Warden's
 hall), `--fall <secs>` (lay the Warden to rest and hold the frame that many seconds into its fall;
-add `--take` to then pick up the clapper), `--closet` (stand in the mouth of the first monster closet below), `--page` (stand near the first torn page lying in a shrine), `--lake` (stand by the first lake with an eel; add `--shock` to wade in and hold the eel half way through a charge), `--at <x>,<y>` (stand
-on that tile), `--belfry` (climb the bell tower), `--menu <title|resume|class|daily|vows|history|feats|journal|main|records|pages|help|controls|options|dev>` (`title` as at launch, `resume` with the
+add `--take` to then pick up the clapper), `--closet` (stand in the mouth of the first monster closet below), `--flare` (surround yourself and raise the lamp flare), `--haunt <n>` (stand in the middle of the nth haunt on the level), `--page` (stand near the first torn page lying in a shrine), `--slag <secs>` and `--brood <secs>` (face a slagspitter or hollow-mother in the open, that many seconds after its first lob or egg-sac), `--lake` (stand by the first lake with an eel; add `--shock` to wade in and hold the eel half way through a charge), `--secret [hits]` (stand before the first cracked wall below, struck that many times), `--curios` (carry a full pouch of curios, with another underfoot), `--brazier [lit]` (stand beside the first brazier; `lit` lights them all, `--far` stands a few tiles off), `--embers` (stand by an ember crack in the Black Hollows), `--at <x>,<y>` (stand
+on that tile), `--belfry` (climb the bell tower), `--time <secs>` (set the clock, to catch a moment of the ambient motion), `--gear <weapon>,<armor>` (wear those shop tiers, 0 to 3), `--drink` (hold a moment into drinking a potion), `--menu <title|resume|class|daily|vows|history|feats|journal|main|records|pages|help|controls|options|dev>` (`title` as at launch, `resume` with the
 run suspended beneath it, `class` for the class screen, `daily` for its daily-descent version; `vows` shows once the
-profile has rung the bell), `--die` (end the run where it stands), `--talk <n>`, `--shop` and `--fund` (Edric's window for giving to the restoration; `--restored <names|all>`, with `lanterns`, `winch`, `banners`, `stair`, shows the town restored that far, for screenshots).
+profile has rung the bell), `--die` (end the run where it stands), `--dying <secs>` (hold the death scene that long), `--clash <kind>:<stage>` (a monster beside you at a stage of a fight: hit, kill, windup, glint or remains), `--talk <n>`, `--shop` and `--fund` (Edric's window for giving to the restoration; `--restored <names|all>`, with `lanterns`, `winch`, `banners`, `stair`, shows the town restored that far, for screenshots).
 These scene flags, and `--screenshot`, start straight in a new run instead of at the title screen
 and leave any saved run alone.
 
@@ -169,17 +205,27 @@ without restarting.
 phenomena, open mysteries, and tone rules. Read it before adding dialogue, monsters or items,
 and update it when the canon changes.
 
+Creatures, themes, props, the quest and the town are definitions in
+[src/content/](src/content/mod.rs), not code: the simulation, generators and renderer read them through
+handles and never name a particular creature or theme. A new creature is a row in
+`content::monsters::MONSTERS`; a new theme is a row in `content::themes::THEMES` (its layout, how it's furnished,
+palette, ambience and signs) plus a place in `BANDS`; a new prop or room dressing is a row in `content::props`; a new haunt is a row in `content::haunts` kept by a creature's `haunt` field and given to rooms or lairs in a theme's `furnish`.
+`cargo test content` checks the tables against each other and the rest of the game.
+
 ## Layout
 
 | File | Contents |
 | --- | --- |
 | `src/game.rs` | Game state, real-time simulation, combat, monster AI, town, shop logic |
-| `src/map.rs` | Tiles, the town layout, and the two dungeon generators |
+| `src/map.rs` | Tiles, and the generators that build the town, rooms-and-corridors levels and caves from the definitions |
+| `src/content/` | The content as data: creatures (`monsters`), themes and which depths use them (`themes`), props and room dressings (`props`), the creatures' haunts (`haunts`), the quest (`quest`) and the town layout (`town`) |
+| `src/bounty.rs` | Captain Hask's bounties: the tasks, their rewards and his words |
 | `src/townsfolk.rs` | Townsfolk, progress-keyed dialogue topics, shop stock |
 | `src/lore.rs` | How to Play text, control legend, level signs, Edric's bestiary entries and the torn pages |
 | `src/talk.rs` | Dialogue and shop windows |
 | `src/gamepad.rs` | Gamepad input through gilrs: sticks, D-pad and buttons, merged into `Input` and the menu keys |
 | `src/menu.rs` | Title screen, Esc menu and view settings |
+| `src/curio.rs` | Curios as data: rare trinkets that each bend one rule, carried three at a time |
 | `src/class.rs` | Player classes as data (the lamplighter): overview, starting template and level-up growth |
 | `src/save.rs` | Saving and loading a run, and where the save lives |
 | `src/profile.rs` | The profile kept across runs (history, best depth, vows unlocked), the daily seed and date helpers |
@@ -188,6 +234,7 @@ and update it when the canon changes.
 | `src/journal.rs` | The journal page's contents: the objective and how the run stands |
 | `src/vow.rs` | Vows as data: the handicaps offered once the bell has been rung |
 | `src/render.rs` | World and HUD drawing |
+| `src/ambient.rs` | Cosmetic ambient motion drawn over the world: cavern drips, a passing bat, chimney smoke, moths |
 | `src/post.rs` | Tilt-shift lens: blur, tilt, glow and colour applied to the drawn world |
 | `src/fov.rs` | Recursive shadowcasting |
 | `src/tileset.rs` | Procedural tileset and its cache |

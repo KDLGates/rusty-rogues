@@ -16,7 +16,8 @@ pub const TILE: f32 = 8.0;
 /// Starting zoom, so a tile is 48 screen pixels.
 pub const DEFAULT_ZOOM: f32 = 6.0;
 /// Size of a cell in the sheet, in pixels.
-const T: u32 = 16;
+pub const SIZE: u32 = 16;
+const T: u32 = SIZE;
 
 pub const FLOOR_STONE: usize = 0; // 4 variants
 pub const FLOOR_DIRT: usize = 4; // 4 variants
@@ -81,9 +82,34 @@ pub const EEL: usize = 62; // Drawn over water.
 // The tavern: its sign, and the keeper who stands behind the bar.
 pub const TAVERN_SIGN: usize = 63;
 pub const KEEPER: usize = 64;
+// Curios (see `curio::ALL`): the item on the ground and the icon in the HUD.
+pub const CHARM: usize = 65;
+pub const KEYS: usize = 66;
+pub const COLLAR: usize = 67;
+pub const FLEECE: usize = 68;
+pub const ASH: usize = 69;
+// Cracks drawn over a wall face (see `map::Secret`): a hairline, then once struck.
+pub const WALL_CRACK: usize = 70;
+pub const WALL_CRACKED: usize = 71;
+// The deep Black Hollows: a slag-lobber, the crawler that lays egg-sacs, and what hatches from them.
+pub const SLAGSPITTER: usize = 72;
+pub const HOLLOW_MOTHER: usize = 73;
+pub const EGG_SAC: usize = 74;
+pub const MITE: usize = 75;
 // Walk frames: two cells for each mover in `WALK`, in its order, from here on.
-const WALK_CELLS: usize = 65;
-const COUNT: usize = WALK_CELLS + 2 * WALK.len();
+const WALK_CELLS: usize = 76;
+// Then the lamplighter in each combination of gear (see `geared`), after the walk frames
+// so that cells added above shift them along.
+const GEAR_CELLS: usize = WALK_CELLS + 2 * WALK.len();
+pub const COUNT: usize = GEAR_CELLS + GEAR_SPRITES;
+
+/// Gear tiers a figure can be drawn wearing: the starting kit and each tier in Mara's shop.
+pub const GEAR_TIERS: usize = 4;
+/// Standing, and each of the two strides.
+const POSES: usize = 3;
+/// Cells for the lamplighter in every combination of weapon and armour tier but the bare kit,
+/// which is the plain sprite.
+const GEAR_SPRITES: usize = (GEAR_TIERS * GEAR_TIERS - 1) * POSES;
 
 pub const CUSTOM_PATH: &str = "assets/tileset.png";
 pub const CACHE_DIR: &str = "cache";
@@ -102,6 +128,9 @@ pub enum Source {
 
 pub struct Tileset {
     pub texture: Texture2D,
+    /// The same sheet with every visible pixel white, drawn over a figure for a
+    /// flash (see `Pose::white`).
+    silhouette: Texture2D,
     pub image: Image,
     pub source: Source,
     /// The voxel props that stand on the floor, sliced for stacking.
@@ -140,7 +169,13 @@ impl Tileset {
     fn from_image(image: Image, source: Source) -> Self {
         let texture = Texture2D::from_image(&image);
         texture.set_filter(FilterMode::Nearest);
-        Self { texture, image, source, props: crate::voxel::Sheet::new() }
+        let mut white = image.clone();
+        for i in (0..white.bytes.len()).step_by(4) {
+            white.bytes[i..i + 3].fill(255);
+        }
+        let silhouette = Texture2D::from_image(&white);
+        silhouette.set_filter(FilterMode::Nearest);
+        Self { texture, silhouette, image, source, props: crate::voxel::Sheet::new() }
     }
 
     pub fn describe(&self) -> &'static str {
@@ -160,6 +195,17 @@ impl Tileset {
         self.draw_turned(idx, x, y, scale, tint, flip_x, 0.0);
     }
 
+    /// Draws `rows` sheet pixel rows of a sprite, starting `from` rows down, with
+    /// their bottom left corner at `at`: a strip standing on top of a sprite drawn there.
+    pub fn draw_strip(&self, idx: usize, at: Vec2, scale: f32, tint: Color, from: u32, rows: u32) {
+        let mut source = self.source(idx);
+        source.y = from as f32;
+        source.h = rows as f32;
+        let size = vec2(TILE * scale, rows as f32 * TILE * scale / T as f32);
+        let params = DrawTextureParams { dest_size: Some(size), source: Some(source), ..Default::default() };
+        draw_texture_ex(&self.texture, at.x, (at.y - size.y).round(), tint, params);
+    }
+
     /// Draws a sprite turned clockwise by `rotation` radians about its centre.
     #[allow(clippy::too_many_arguments)]
     pub fn draw_turned(&self, idx: usize, x: f32, y: f32, scale: f32, tint: Color, flip_x: bool, rotation: f32) {
@@ -176,6 +222,42 @@ impl Tileset {
                 ..Default::default()
             },
         );
+    }
+}
+
+/// How a figure is drawn out of its resting shape: squashed by a blow, or
+/// washed with white by a hit or a wind-up.
+#[derive(Clone, Copy, Default)]
+pub struct Pose {
+    /// Sheet pixels added to the sprite's width and height; it stays planted on its feet.
+    pub stretch: Vec2,
+    /// How strongly a white silhouette is laid over it, from 0 to 1.
+    pub white: f32,
+}
+
+impl Tileset {
+    /// Draws a sprite in `pose`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_posed(&self, idx: usize, x: f32, y: f32, scale: f32, tint: Color, flip_x: bool, pose: Pose) {
+        let stretch = pose.stretch * (TILE / T as f32) * scale;
+        let size = vec2(TILE, TILE) * scale + stretch;
+        // Feet stay put and the sprite stays centred over them.
+        let at = vec2(x - stretch.x * 0.5, y - stretch.y);
+        let sheets = [(&self.texture, tint), (&self.silhouette, Color::new(1.0, 1.0, 1.0, pose.white))];
+        for (texture, color) in sheets.into_iter().take(if pose.white > 0.0 { 2 } else { 1 }) {
+            draw_texture_ex(
+                texture,
+                at.x.round(),
+                at.y.round(),
+                color,
+                DrawTextureParams {
+                    dest_size: Some(size.round()),
+                    source: Some(self.source(idx)),
+                    flip_x,
+                    ..Default::default()
+                },
+            );
+        }
     }
 }
 
@@ -254,11 +336,60 @@ fn draw_sprites(img: &mut Image) {
             sprite(img, WALK_CELLS + 2 * i + f, &walk_rows(*cell, rows), hi_palette);
         }
     }
+    for weapon in 0..GEAR_TIERS {
+        for armor in 0..GEAR_TIERS {
+            for pose in 0..POSES {
+                if let Some(cell) = gear_cell(PLAYER, weapon, armor, pose) {
+                    let rows = geared_rows(weapon, armor, pose);
+                    sprite(img, cell, &rows.iter().map(String::as_str).collect::<Vec<_>>(), hi_palette);
+                }
+            }
+        }
+    }
 }
 
 /// One of a mover's two walk frames, or the sprite itself if it has none.
 pub fn walk_frame(sprite: usize, frame: usize) -> usize {
     WALK.iter().position(|(cell, _)| *cell == sprite).map_or(sprite, |i| WALK_CELLS + 2 * i + frame % 2)
+}
+
+/// A figure's cell for a standing pose (`frame` None) or a stride, wearing the weapon and
+/// armour tiers given. Only the lamplighter shows gear, so everyone else is just posed.
+pub fn geared(sprite: usize, weapon: u8, armor: u8, frame: Option<usize>) -> usize {
+    let pose = frame.map_or(0, |f| 1 + f % 2);
+    gear_cell(sprite, weapon as usize, armor as usize, pose).unwrap_or_else(|| match frame {
+        Some(f) => walk_frame(sprite, f),
+        None => sprite,
+    })
+}
+
+/// Where the lamplighter wearing this gear in this pose (0 standing, 1 and 2 the strides) is
+/// on the sheet. None for the bare kit and for anyone else.
+fn gear_cell(sprite: usize, weapon: usize, armor: usize, pose: usize) -> Option<usize> {
+    let combo = weapon.min(GEAR_TIERS - 1) * GEAR_TIERS + armor.min(GEAR_TIERS - 1);
+    (sprite == PLAYER && combo > 0).then(|| GEAR_CELLS + (combo - 1) * POSES + pose)
+}
+
+/// The lamplighter in one pose, with the weapon and armour of those tiers drawn over.
+fn geared_rows(weapon: usize, armor: usize, pose: usize) -> Vec<String> {
+    let base = HI.iter().find(|(c, _)| *c == PLAYER).map(|(_, rows)| rows).expect("the lamplighter is in HI");
+    let mut rows: Vec<String> = match pose {
+        0 => base.iter().map(|r| r.to_string()).collect(),
+        _ => {
+            let (_, frames) = WALK.iter().find(|(c, _)| *c == PLAYER).expect("the lamplighter walks");
+            walk_rows(PLAYER, frames[pose - 1]).iter().map(|r| r.to_string()).collect()
+        }
+    };
+    let worn = [
+        armor.checked_sub(1).map(|t| &ARMOR_ART[t.min(GEAR_TIERS - 2)]),
+        weapon.checked_sub(1).map(|t| &WEAPON_ART[t.min(GEAR_TIERS - 2)]),
+    ];
+    for art in worn.into_iter().flatten() {
+        for (row, over) in rows.iter_mut().zip(art) {
+            *row = row.chars().zip(over.chars()).map(|(under, over)| if over == '.' { under } else { over }).collect();
+        }
+    }
+    rows
 }
 
 /// A walk frame in full: the mover's sprite with its bottom rows swapped out.
@@ -287,7 +418,7 @@ const ART: [(usize, [&str; 8]); 0] = [];
 /// The 16x16 sprites, drawn in `hi_palette` with dark outlines. Creatures and
 /// people face right.
 #[rustfmt::skip]
-const HI: [(usize, [&str; 16]); 48] = [
+const HI: [(usize, [&str; 16]); 59] = [
     // Steps down into the dark.
     (STAIRS, [
         "dddddddddddddddd",
@@ -567,6 +698,82 @@ const HI: [(usize, [&str; 16]); 48] = [
         "kk2kk...........",
         ".kkk............",
         "................",
+        "................",
+    ]),
+    // A squat, heat-cracked rock creature with a glowing slag-filled maw.
+    (SLAGSPITTER, [
+        "................",
+        "................",
+        "................",
+        "................",
+        "......k.........",
+        "...kkkKkkk......",
+        "..kKGcGGGGkkkk..",
+        ".kGGGxGGKGGGGGk.",
+        "kGKGGGxGGGGyGGGk",
+        "kGGGKGGGxGGGGxyy",
+        "kGGxGGGKGGGGGxcx",
+        ".kdddddddddddxxk",
+        "..kdddddddkdddk.",
+        "...kkkdkkk.kkk..",
+        "...kk.kk.kk.....",
+        "................",
+    ]),
+    // A swollen pale crawler with egg-clusters bulging on its back.
+    (HOLLOW_MOTHER, [
+        "................",
+        "................",
+        ".....kkk........",
+        "..kkkwwwk.......",
+        ".kwwwwwwkkk.....",
+        ".kwwweeewwwk....",
+        ".keewwweeeek....",
+        ".keeeeeeeeeek...",
+        "keeeeeeeeeeeBkk.",
+        "keeeBeeBeeBeUUUk",
+        "keeeBeeBeeBUUrrZ",
+        ".kBBBBBBBBBUUUUZ",
+        "..kBBBBBBBBkZZkk",
+        "..kkkBBBBkkkkkkk",
+        "..k..kkkk..k....",
+        ".k..k..k..k.....",
+    ]),
+    // A leathery egg-sac with something stirring inside.
+    (EGG_SAC, [
+        "................",
+        "................",
+        "................",
+        "................",
+        "................",
+        "......kkkk......",
+        ".....keeeek.....",
+        "....keeeeewk....",
+        "...keZZeeeewk...",
+        "...keZeeveeBk...",
+        "..keweeVVVeBBk..",
+        "...keeeeeZZBk...",
+        "...kBBZBBZBBk...",
+        "....kBBBBBBk....",
+        ".....kBBBBk.....",
+        "......kkkk......",
+    ]),
+    // A fast little pale mite, hatched from a sac.
+    (MITE, [
+        "................",
+        "................",
+        "................",
+        "................",
+        "................",
+        "................",
+        "................",
+        "................",
+        "................",
+        "......kkkk......",
+        "....kkuuuukk....",
+        "..k.kuuGGuurk.k.",
+        "..k.kGuuuuGk.k..",
+        ".k..k.kkkk.k..k.",
+        "k...k......k...k",
         "................",
     ]),
     // A hulking jailer gone bad: a brimmed iron helm with pale eyes in its
@@ -1197,6 +1404,139 @@ const HI: [(usize, [&str; 16]); 48] = [
         ".kkeeeBkkkeeBkk.",
         ".kkkkkkkkkkkkkk.",
     ]),
+    // Rat-bone charm: a small bone hung on a cord.
+    (CHARM, [
+        "................",
+        "......kkkk......",
+        ".....kttttk.....",
+        "....kt....tk....",
+        "....kt....tk....",
+        ".....kt..tk.....",
+        "......kttk......",
+        "....kkkttkkk....",
+        "...keeekkeeek...",
+        "...keeeeeeeek...",
+        "....kkkeBkkk....",
+        ".....keeBek.....",
+        ".....keeBek.....",
+        "....kkkeBkkk....",
+        "...keeBeeeBeek..",
+        "...kkkkkkkkkkk..",
+    ]),
+    // The Warden's ring of keys, rust-eaten iron.
+    (KEYS, [
+        "................",
+        ".....kkkkkk.....",
+        "....kIIIIIIk....",
+        "...kIkkkkkkIk...",
+        "...kIk....kIk...",
+        "...kIk....kIk...",
+        "...kJIk..kIJk...",
+        "....kkIkkIkk....",
+        "..kkk.kIIk.kkk..",
+        ".kIIIk.kJk.kIIk.",
+        ".kIkIk.kIk.kIkk.",
+        ".kIIIk.kIk.kIIk.",
+        "..kkk..kIIk.kIk.",
+        ".......kIk..kIk.",
+        ".......kJIk.kJk.",
+        "........kkk..kk.",
+    ]),
+    // Clover's collar: a worn leather strap with a brass buckle and tag.
+    (COLLAR, [
+        "................",
+        "................",
+        "................",
+        "....kkkkkkkk....",
+        "..kkMMMMMMMMkk..",
+        ".kMMnnnnnnnnMMk.",
+        ".kMnkkkkkkkknMk.",
+        ".kMnk......knMk.",
+        ".kMnk......knMk.",
+        ".kMnkk.yy.kknMk.",
+        "..kMnkkkykknMk..",
+        "...kMMnkYkMMk...",
+        "....kkkkYYkk....",
+        ".........Yk.....",
+        "..........k.....",
+        "................",
+    ]),
+    // Pell's lucky fleece: a tuft of wool tied with red thread.
+    (FLEECE, [
+        "................",
+        "................",
+        "......kkkk......",
+        "....kkWwwWkk....",
+        "...kWwwwwwwWk...",
+        "..kWwwWwwwwwWk..",
+        "..kwwwwwwWwwwk..",
+        "..kWwWwrrwwwWk..",
+        "..kwwwwrRwwWwk..",
+        "..kWwwWwrwwwwk..",
+        "...kWwwwwwWwk...",
+        "...kWwWwwwwWk...",
+        "....kgWwwWgk....",
+        ".....kkgGkk.....",
+        ".......kk.......",
+        "................",
+    ]),
+    // Wick-ash: a little heap of ash around a burnt wick, one ember still glowing.
+    (ASH, [
+        "................",
+        "................",
+        "................",
+        ".........kk.....",
+        "........kxLk....",
+        ".......kkxxk....",
+        "........kNk.....",
+        "........kNk.....",
+        ".....kkkkNkkk...",
+        "....kgWggNgGGk..",
+        "...kgWWgGgGGGdk.",
+        "..kWWgGGgGGdGdk.",
+        "..kgGGdGgGdGddk.",
+        "...kddGdGddddk..",
+        "....kkkkkkkkk...",
+        "................",
+    ]),
+    // Cracks running through a wall face, over the brick.
+    (WALL_CRACK, [
+        "................",
+        "................",
+        "...........k....",
+        "..........kd....",
+        ".........kd.....",
+        "........kd......",
+        "........kk......",
+        ".......kd.......",
+        "......kdk.......",
+        "......kk........",
+        ".....kd.........",
+        "....kdk.........",
+        "....kk..........",
+        "................",
+        "................",
+        "................",
+    ]),
+    // The same wall once it has been struck: wider cracks, chips and fallen grit.
+    (WALL_CRACKED, [
+        "................",
+        "......k....k....",
+        "....k.kk..kk....",
+        "....kk.kkkdk.k..",
+        ".....kkkkkd.kk..",
+        "...k..kkdkkk....",
+        "...kkkkkdkk.....",
+        "....kddkkd.k....",
+        "..k.kkdkkk.kk...",
+        "..kkkkkdkk.kd...",
+        "...kdkkk.k.k....",
+        "..kkdkd.kkkk....",
+        "...kkkk..kdk....",
+        "....k..k..k.....",
+        "......G..g.G....",
+        ".....gGgG.gGg...",
+    ]),
 ];
 
 fn wood_floor(img: &mut Image, cell: usize, rng: &mut Rng) {
@@ -1657,6 +1997,105 @@ const WALK: [(usize, [&[&str]; 2]); 17] = [
     ]]),
 ];
 
+/// Armour worn over the lamplighter's torso, tiers 1 to 3 (leather, mail, plate). Drawn onto the
+/// sprite; `.` lets what is under it show, which keeps the scarf and the belt line.
+#[rustfmt::skip]
+const ARMOR_ART: [[&str; 16]; GEAR_TIERS - 1] = [
+    [
+        "................", "................", "................", "................",
+        "................", "................", "................", "................",
+        "................",
+        "....nn..nnM.....",
+        "...nnnn.nnn.....",
+        "...NNNyNNNN.....",
+        "...MnnnnnnM.....",
+        "...NNNNNNNN.....",
+        "................", "................",
+    ],
+    [
+        "................", "................", "................", "................",
+        "................", "................", "................", "................",
+        "................",
+        "....Wg..gWG.....",
+        "...gGgG.gGg.....",
+        "......y.........",
+        "...GgGgGgGg.....",
+        "...dGdGdGdG.....",
+        "................", "................",
+    ],
+    [
+        "................", "................", "................", "................",
+        "................", "................", "................", "................",
+        "................",
+        "...yGw..wGyy....",
+        "...GdwG.GwG.....",
+        "...yYyYyYyY.....",
+        "...GGdGGdGG.....",
+        "...dGdGdGdG.....",
+        "................", "................",
+    ],
+];
+
+/// The sword slung at the lamplighter's back, tiers 1 to 3 (iron, steel, silvered): hilt low at
+/// the hip and the blade rising behind the hood, longer and brighter with each tier.
+#[rustfmt::skip]
+const WEAPON_ART: [[&str; 16]; GEAR_TIERS - 1] = [
+    [
+        "................",
+        "................",
+        "................",
+        "................",
+        "................",
+        "d...............",
+        "g...............",
+        "g...............",
+        "g...............",
+        "G...............",
+        "gG..............",
+        "ddd.............",
+        ".N..............",
+        ".N..............",
+        ".d..............",
+        "................",
+    ],
+    [
+        "................",
+        "................",
+        "................",
+        "w...............",
+        "w...............",
+        "W...............",
+        "W...............",
+        "W...............",
+        "W...............",
+        "W...............",
+        "wW..............",
+        "yYy.............",
+        ".N..............",
+        ".N..............",
+        ".y..............",
+        "................",
+    ],
+    [
+        "................",
+        "z...............",
+        "w...............",
+        "w...............",
+        "i...............",
+        "w...............",
+        "w...............",
+        "i...............",
+        "w...............",
+        "w...............",
+        "wi..............",
+        "yXy.............",
+        ".N..............",
+        ".N..............",
+        ".yy.............",
+        "................",
+    ],
+];
+
 /// Clears a cell and draws square ASCII art over it, doubling each pixel of
 /// 8-row art.
 fn sprite(img: &mut Image, cell: usize, rows: &[&str], palette: fn(char) -> Option<Color>) {
@@ -1704,6 +2143,75 @@ mod tests {
             assert_eq!(walk_frame(*cell, 1), WALK_CELLS + 2 * i + 1);
         }
         assert_eq!(walk_frame(POTION, 0), POTION);
+    }
+
+    #[test]
+    fn every_gear_tier_in_the_shop_has_art() {
+        let best = crate::townsfolk::GEAR.iter().map(|g| g.tier).max().unwrap();
+        assert_eq!(GEAR_TIERS, best as usize + 1, "a gear tier without art, or art without a tier");
+        for g in &crate::townsfolk::GEAR {
+            let (weapon, armor) = if g.slot == crate::townsfolk::Slot::Weapon { (g.tier, 0) } else { (0, g.tier) };
+            assert_ne!(geared(PLAYER, weapon, armor, None), PLAYER, "{} shows nowhere", g.name);
+        }
+    }
+
+    #[test]
+    fn the_lamplighter_looks_different_in_every_set_of_gear_and_pose() {
+        let mut seen: Vec<(Vec<String>, usize)> = Vec::new();
+        for weapon in 0..GEAR_TIERS as u8 {
+            for armor in 0..GEAR_TIERS as u8 {
+                for frame in [None, Some(0), Some(1)] {
+                    let cell = geared(PLAYER, weapon, armor, frame);
+                    assert!(cell < COUNT, "cell {cell} is off the sheet");
+                    let pose = frame.map_or(0, |f| 1 + f);
+                    let rows = geared_rows(weapon as usize, armor as usize, pose);
+                    for row in &rows {
+                        assert_eq!(row.chars().count(), 16);
+                        assert!(row.chars().all(|c| c == '.' || hi_palette(c).is_some()), "unknown colour in {row:?}");
+                    }
+                    if let Some((_, other)) = seen.iter().find(|(r, _)| *r == rows) {
+                        panic!("gear {weapon},{armor} frame {frame:?} looks like cell {other}");
+                    }
+                    seen.push((rows, cell));
+                }
+            }
+        }
+        // Bare kit, any stride: just the plain walk frames.
+        assert_eq!(geared(PLAYER, 0, 0, None), PLAYER);
+        assert_eq!(geared(PLAYER, 0, 0, Some(1)), walk_frame(PLAYER, 1));
+        // Cells are all different, too.
+        let mut cells: Vec<usize> = seen.iter().map(|(_, c)| *c).collect();
+        cells.sort_unstable();
+        cells.dedup();
+        assert_eq!(cells.len(), seen.len(), "two looks share a cell");
+    }
+
+    #[test]
+    fn gear_only_dresses_the_lamplighter() {
+        assert_eq!(geared(RAT, 3, 3, None), RAT);
+        assert_eq!(geared(RAT, 3, 3, Some(1)), walk_frame(RAT, 1));
+        // A save from a build with more tiers still draws something sensible.
+        assert_eq!(geared(PLAYER, 9, 9, None), geared(PLAYER, 3, 3, None));
+    }
+
+    #[test]
+    fn gear_changes_the_sheet_pixels_where_it_is_worn() {
+        let img = build_image(3);
+        let px = |cell: usize| -> Vec<u8> {
+            let mut bytes = Vec::new();
+            for y in 0..T {
+                for x in 0..T {
+                    let c = img.get_pixel(cell as u32 * T + x, y);
+                    bytes.extend([c.r, c.g, c.b, c.a].map(|v| (v * 255.0) as u8));
+                }
+            }
+            bytes
+        };
+        let bare = px(PLAYER);
+        for tier in 1..GEAR_TIERS as u8 {
+            assert_ne!(px(geared(PLAYER, tier, 0, None)), bare, "weapon {tier}");
+            assert_ne!(px(geared(PLAYER, 0, tier, None)), bare, "armor {tier}");
+        }
     }
 
     #[test]

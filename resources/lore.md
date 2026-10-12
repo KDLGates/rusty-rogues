@@ -75,6 +75,9 @@ that is not yet decided, so don't write about other callings as canon. The class
   - **The Black Hollows** (8 and every depth below): vast open dark of red-black
     rock where only pale fungus grows. Embers drift up out of cracks in the floor from
     somewhere deeper still. No map reaches this far. (Open: what burns below.)
+- **Cracked walls**: now and then a stretch of crypt wall, from the Undercroft to the
+  Ossuary, is cracked through. Struck three times it crumbles, opening on a small hollow
+  behind it that holds old gold and, sometimes, a curio. Nobody says who left them there.
 - **The ropes**: every landing below has a ladder up to the landing above, and beside it a
   rope that climbs straight back to town. Nobody has explained who keeps them hung. (Open.)
 
@@ -94,7 +97,7 @@ that is not yet decided, so don't write about other callings as canon. The class
 | --- | --- | --- |
 | Mara | Provisioner, runs Hollowmere Provisions | Brisk, practical, warm under a mercantile shell; jokes about prices. Sells potions and tiered weapons and armor. |
 | Brother Edric | Last monk of the abbey | Grave, formal, kind. The lore-keeper: speaks of bells, wardens, records. Keeps a book of what the lamplighter learns below (see Edric's records) and the fund for restoring Hollowmere. |
-| Captain Hask | Retired watch captain | Gruff and fatherly; gives tactical advice in soldier's idiom. |
+| Captain Hask | Retired watch captain | Gruff and fatherly; gives tactical advice in soldier's idiom. Posts one bounty at a time for the next trip below (clear a closet, or go down and back without a potion) and pays in gold on the lamplighter's return. |
 | Pell | Farmer | Rambling and comic, but notices real omens (green lights, the well humming, iron-tasting water). Lost a sheep named Clover. |
 | Wren | Village child | Eager and fearless. Wants "something shiny"; believes rats hoard gold. |
 | Bram | Keeper of The Hollow Mere | Genial and unhurried; a good listener who hears every rumour in the village and keeps his own counsel. Stays behind his bar. Humour is dry and warm. |
@@ -119,6 +122,13 @@ below), **deepest depth reached** (2, 5, 8 so far), then **story milestones**.
 | Cragback | Appears from depth 8. A slow, hulking crawler of the deep caverns whose stony shell turns 2 damage from every blow. Hits very hard. |
 | Eel | Appears in lakes from depth 6: nearly every lake in the caverns (6 to 8) holds one, and below that about one lake in five. A long, dark-backed eel with a pale belly and a flicker of blue light along it, never found out of the water. It patrols submerged and unseen, stalks anyone at the water's edge, and bursts out when they wade in or come close. It bites at the water's edge. Every few seconds it gathers a charge in the water, lighting it for about a second: the whole of a small lake, or the stretch around the eel in a big one, then jolts whoever is still wading in it, a harder blow than a bite that staggers them. Dry ground is never shocked, and a shock that finds no one leaves the eel stunned and open. If the lamplighter slips away it sinks back under and patrols again. |
 | The Warden | Stands beside the stair down at depth 5, the last of the crypts, in the Warden's hall: the one wide, open room in the Ossuary, held up by four pillars, where a few of the dead keep watch with it. It looks like a jailer gone bad: a hulking figure in a brimmed iron helm with pale eyes in its shadow, a sickly grey scowl, rust-eaten pauldrons over mail, a faded red tabard, a ring of keys at its belt, and a length of chain ending in a shackle. It swings the chain overhead and casts it down a straight line; whoever is still on that line when it lands is struck and dragged to the Warden's feet, while a cast that misses leaves it hauling the chain back, open to blows. Walls and pillars stop the chain. Up close it heaves the chain back and sweeps it low across the ground before it and to either side, a heavier blow than any other that throws the lamplighter back a pace; only stepping clear of the sweep avoids it, and a sweep that finds no one leaves it open. It holds its post until roused, then never loses the trail, though if the lamplighter leaves its floor it returns to its post, its wounds closed. While it stands, it will not let the lamplighter take the stair. Struck down, it reels and topples, and as it hits the floor the clapper of the great bell falls from its robes; the body crumbles to dust while a pale shade rises from it and fades. Laid to rest, it does not rise again. (Open: what it was, why it held the clapper, and what lies beyond the door it kept.) |
+
+Creatures keep haunts, and furnish them to suit. Rats make nests of straw and rags and
+drag burst grain sacks against the wall; slimes pool in puddles of ooze beside cracked
+urns; goblins hoard what they scavenge in chests, heaps of coin and gilt cups; the
+risen dead lie among headstones, grave slabs and heaps of bones; gloamwings roost among
+stalagmites; cragbacks den among boulders. A haunt only leans one way: its own kind is
+likelier there than elsewhere, and other creatures wander in all the same.
 
 Monsters grow tougher with depth, and some always keep watch near the stairs down. About
 one in five of the rest are **patrollers**: they walk a round of the level's halls, stopping
@@ -149,6 +159,14 @@ then (or a lucky heavy one) drives it back a pace. The Warden alone gives no gro
 
 - **Gold** is found below and spent in town, on Mara's wares or given to Brother Edric for
   Hollowmere's restoration (below). The lamplighter starts with 35.
+- **Curios** are small trinkets found in monster closets and behind cracked walls, never
+  sold. Each bends one rule for whoever carries it, and the lamplighter can carry three: finding
+  a fourth means leaving one behind. Established so far: the **rat-bone charm** (rats keep
+  their distance, unless cornered), the **Warden's ring of keys** (closet packs are slow to
+  stir at the sight of the lamplighter), **Clover's collar** (monsters notice the lamplighter only
+  from nearer), and **Pell's lucky fleece** (once on each level, a killing blow leaves the
+  lamplighter at 1 HP), and **wick-ash** (the lamp flare heals the lamplighter a little for each foe it drives back). The collar and the fleece are named for Pell's flock; how they came
+  below is not said. The collar is worn leather with a tag and no bell.
 - **The bell clapper** is carried, not sold or used. It is the one item that matters to the
   story.
 - **Healing potions** restore 40% of health.

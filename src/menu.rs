@@ -14,7 +14,7 @@ use crate::profile::{self, Profile};
 use crate::records;
 use crate::render::shadow_text;
 use crate::sounds::Sfx;
-use crate::tileset::Tileset;
+use crate::tileset::{self as ts, TILE, Tileset};
 use crate::vow::{self, Vow};
 use macroquad::prelude::*;
 
@@ -28,6 +28,10 @@ pub struct Settings {
     pub screen_shake: bool,
     /// The miniature lens: tilt-shift blur, glow and richer colour.
     pub tilt_shift: bool,
+    /// A one-pixel dark outline round creatures and people.
+    pub outlines: bool,
+    /// Drifting dust, drips, a passing bat, chimney smoke and moths.
+    pub ambient: bool,
     pub fullscreen: bool,
     /// Volumes from 0 to 1, in steps of 0.1.
     pub master: f32,
@@ -42,6 +46,8 @@ impl Default for Settings {
             minimap: true,
             screen_shake: true,
             tilt_shift: true,
+            outlines: false,
+            ambient: true,
             fullscreen: false,
             master: 0.8,
             effects: 0.8,
@@ -599,7 +605,18 @@ impl Menu {
         }
         // The class's figure beside its overview.
         let scale = 6.0;
-        tiles.draw(class.sprite, x + PAD + 4.0, top + size * 4.4, scale, WHITE, false);
+        let sprite = ts::geared(class.sprite, class.start.weapon, class.start.armor, None);
+        let (fx, fy) = (x + PAD + 4.0, top + size * 4.4);
+        tiles.draw(sprite, fx, fy, scale, WHITE, false);
+        // Below it, the figure as Mara's gear is bought, a tier at a time (if it has art for gear).
+        let ladder: Vec<usize> = (1..ts::GEAR_TIERS as u8).map(|t| ts::geared(class.sprite, t, t, None)).collect();
+        if ladder.iter().all(|&cell| cell != class.sprite) {
+            let below = fy + TILE * scale;
+            shadow_text("In Mara's gear", fx - 2.0, below + size * 1.1, size * 0.75, DIM_TEXT);
+            for (i, &cell) in ladder.iter().enumerate() {
+                tiles.draw(cell, fx - 2.0 + i as f32 * 33.0, below + size * 1.4, 4.0, WHITE, false);
+            }
+        }
 
         if self.daily {
             let day = profile::today();
@@ -774,7 +791,7 @@ impl Menu {
             self.back_to_main();
             return Action::None;
         }
-        const BACK: usize = 8;
+        const BACK: usize = 10;
         self.navigate(keys, BACK + 1);
 
         let on_off = |b: bool| Some(if b { "On" } else { "Off" }.to_string());
@@ -787,6 +804,8 @@ impl Menu {
             ("Minimap".to_string(), on_off(s.minimap)),
             ("Screen shake".to_string(), on_off(s.screen_shake)),
             ("Tilt-shift".to_string(), on_off(s.tilt_shift)),
+            ("Outlines".to_string(), on_off(s.outlines)),
+            ("Ambient motion".to_string(), on_off(s.ambient)),
             ("Fullscreen".to_string(), on_off(s.fullscreen)),
             ("Back".to_string(), None),
         ];
@@ -822,10 +841,12 @@ impl Menu {
                 let next = if step != 0 { *volume + step as f32 * 0.1 } else { (*volume + 0.1) % 1.05 };
                 *volume = (next.clamp(0.0, 1.0) * 10.0).round() / 10.0;
             }
-            4..=7 if step != 0 || activated.is_some() => match self.selected {
+            4..=9 if step != 0 || activated.is_some() => match self.selected {
                 4 => s.minimap = !s.minimap,
                 5 => s.screen_shake = !s.screen_shake,
                 6 => s.tilt_shift = !s.tilt_shift,
+                7 => s.outlines = !s.outlines,
+                8 => s.ambient = !s.ambient,
                 _ => s.toggle_fullscreen(),
             },
             BACK if activated.is_some() => self.back_to_main(),

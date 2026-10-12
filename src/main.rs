@@ -1,5 +1,9 @@
+mod ambient;
 mod audio;
+mod bounty;
 mod class;
+mod content;
+mod curio;
 mod fov;
 mod game;
 mod gamepad;
@@ -44,9 +48,28 @@ fn arg_value(flag: &str) -> Option<String> {
 
 /// Flags that set up a particular scene. They start straight in a new run rather
 /// than at the title screen with any saved run.
-const SCENE_FLAGS: [&str; 14] = [
-    "--depth", "--warden", "--fall", "--closet", "--lake", "--shock", "--at", "--belfry", "--talk", "--shop", "--fund",
-    "--menu", "--die", "--page",
+const SCENE_FLAGS: [&str; 21] = [
+    "--depth",
+    "--warden",
+    "--fall",
+    "--closet",
+    "--lake",
+    "--shock",
+    "--at",
+    "--belfry",
+    "--talk",
+    "--shop",
+    "--fund",
+    "--menu",
+    "--die",
+    "--page",
+    "--flare",
+    "--secret",
+    "--curios",
+    "--slag",
+    "--brood",
+    "--brazier",
+    "--embers",
 ];
 
 fn save_screenshot(path: &str) {
@@ -110,28 +133,66 @@ async fn main() {
     }
     // `--warden`: stand in the Warden's hall, a few paces from the Warden.
     if std::env::args().any(|a| a == "--warden") {
-        game.meet_warden();
+        game.meet_boss();
     }
     // `--fall <secs>`: lay the Warden to rest and hold the scene that many seconds later.
     // With `--take`, then step onto the clapper and hold that moment instead.
     let fall: Option<f32> = arg_value("--fall").and_then(|s| s.parse().ok());
     if let Some(secs) = fall {
-        game.meet_warden();
-        game.lay_warden_to_rest();
+        game.meet_boss();
+        game.lay_boss_to_rest();
         let step = 1.0 / 60.0;
         for _ in 0..(secs / step).round() as u32 {
             game.update(step, &game::Input::default());
         }
         if std::env::args().any(|a| a == "--take") {
-            game.take_clapper_for_screenshot();
+            game.take_relic_for_screenshot();
             for _ in 0..20 {
                 game.update(step, &game::Input::default());
             }
         }
     }
+    // `--slag <secs>` / `--brood <secs>`: face a slagspitter or a hollow-mother 5 paces off
+    // and hold the scene that many seconds after its first lob or sac.
+    let deep: Option<(game::Kind, f32)> = [("--slag", game::Kind::Slagspitter), ("--brood", game::Kind::HollowMother)]
+        .into_iter()
+        .find_map(|(flag, kind)| arg_value(flag).and_then(|s| s.parse().ok()).map(|secs| (kind, secs)));
+    if let Some((kind, secs)) = deep {
+        game.face_deep_monster(kind);
+        let step = 1.0 / 60.0;
+        for _ in 0..(secs / step).round() as u32 {
+            game.update(step, &game::Input::default());
+        }
+    }
     // `--closet`: stand in the mouth of the first monster closet below.
     if std::env::args().any(|a| a == "--closet") {
         game.peek_into_closet();
+    }
+    // `--brazier [lit] [--far]`: stand beside the first brazier below (or `--far`, in its sight a few
+    // tiles off), cold or with every one on the level lit.
+    if std::env::args().any(|a| a == "--brazier") {
+        game.peek_at_brazier(arg_value("--brazier").as_deref() == Some("lit"), std::env::args().any(|a| a == "--far"));
+    }
+    // `--embers`: stand beside the Black Hollows' nearest ember crack.
+    if std::env::args().any(|a| a == "--embers") {
+        game.peek_at_embers();
+    }
+    // `--flare`: surround the lamplighter with monsters, raise the lamp flare and hold the burst.
+    let flare = std::env::args().any(|a| a == "--flare");
+    if flare {
+        game.stage_flare();
+    }
+    // `--secret [hits]`: stand before the first cracked wall below, struck that many times.
+    if std::env::args().any(|a| a == "--secret") {
+        game.peek_at_secret(arg_value("--secret").and_then(|s| s.parse().ok()).unwrap_or(0));
+    }
+    // `--curios`: carry a full pouch of curios, with another lying underfoot.
+    if std::env::args().any(|a| a == "--curios") {
+        game.show_curios();
+    }
+    // `--haunt <n>`: stand in the middle of the nth creature's haunt on this level.
+    if let Some(n) = arg_value("--haunt").and_then(|s| s.parse().ok()) {
+        game.visit_haunt(n);
     }
     // `--page`: stand near the first torn page lying in a shrine below.
     if std::env::args().any(|a| a == "--page") {
@@ -165,15 +226,50 @@ async fn main() {
     if std::env::args().any(|a| a == "--shop") {
         game.open_talk(0, true);
     }
+    // `--clash <kind>:<stage>`: a monster beside you, at a stage of a fight (see `Game::stage_clash`).
+    if let Some(clash) = arg_value("--clash")
+        && let Some((kind, stage)) = clash.split_once(':')
+    {
+        game.stage_clash(kind, stage);
+    }
+    // `--gear <weapon>,<armor>`: wear those tiers from Mara's shop (0 is the starting kit).
+    if let Some((w, a)) = arg_value("--gear").as_deref().and_then(|s| s.split_once(','))
+        && let (Ok(w), Ok(a)) = (w.parse(), a.parse())
+    {
+        game.weapon = w;
+        game.armor = a;
+    }
+    // `--drink`: hold the player a moment into drinking a potion.
+    let drinking = std::env::args().any(|a| a == "--drink");
+    if drinking {
+        game.drink_for_screenshot();
+        for _ in 0..24 {
+            game.update(1.0 / 60.0, &game::Input::default());
+        }
+    }
     // `--fund`: open the window for giving to Hollowmere's restoration.
     if std::env::args().any(|a| a == "--fund") {
         game.open_fund();
     }
-    // `--flat`: start with the miniature lens off.
-    let mut settings = menu::Settings { tilt_shift: !std::env::args().any(|a| a == "--flat"), ..Default::default() };
+    // `--flat`: start with the miniature lens off. `--outline`: draw figures with their dark
+    // outline, as the Outlines option does.
+    let mut settings = menu::Settings {
+        tilt_shift: !std::env::args().any(|a| a == "--flat"),
+        outlines: std::env::args().any(|a| a == "--outline"),
+        ..Default::default()
+    };
+    // `--time <secs>`: set the clock, to catch a moment of the ambient motion on a screenshot.
+    if let Some(secs) = arg_value("--time").and_then(|s| s.parse().ok()) {
+        game.time = secs;
+    }
     let mut post = post::Post::new();
-    // `--die`: end the run where it stands.
+    // `--die`: end the run where it stands, with the death card up. `--dying <secs>` holds
+    // the death scene that long after the blow instead (slow motion, then the lamp guttering).
+    let mut dying_at = arg_value("--dying").and_then(|s| s.parse::<f32>().ok());
     if std::env::args().any(|a| a == "--die") {
+        dying_at = dying_at.or(Some(f32::MAX));
+    }
+    if dying_at.is_some() {
         game.die();
     }
     let mut menu = menu::Menu::new();
@@ -293,9 +389,13 @@ async fn main() {
                     menu.show(menu::Page::Main);
                 }
                 menu.sounds.push(sounds::Sfx::MenuConfirm);
-            } else if fall.is_none() && !lake_shot {
+            } else if fall.is_none() && deep.is_none() && !lake_shot && !drinking && !flare {
                 settings.hotkeys();
+                game.hit_feel = settings.screen_shake;
                 game.update(dt, &game::Input::read());
+            }
+            if let Some(age) = dying_at {
+                game.hold_dying(age);
             }
             render::draw(&game, &tiles, &settings, &mut post, false);
         }

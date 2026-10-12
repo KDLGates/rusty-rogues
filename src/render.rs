@@ -1,32 +1,45 @@
 //! Drawing: world (terrain, items, actors, effects) and the HUD.
 
+use crate::ambient;
+use crate::bounty::Stage;
+use crate::content::monsters::{Bit, Motion, Stain};
+use crate::content::props::{Decor, Form};
+use crate::content::quest::{Milestone, QUEST};
+use crate::content::themes::{Motes, PLAIN, Palette, Theme};
+use crate::content::town::{BELFRY, TOWN};
+use crate::curio::CurioId;
 use crate::game::{
-    CHAIN_WINDUP, CLEAVE_WINDUP, FALL_DROP, FALL_END, FALL_TOPPLE, Fall, Game, ItemKind, Kind, Npc, SHOCK_WINDUP,
-    SIGN_BODY, SIGN_BODY_LINE, SIGN_TITLE, SIGN_TITLE_LINE, TEXT_LIFE, Walker, stride_frame,
+    Actor, FALL_DROP, FALL_END, FALL_TOPPLE, FLARE_GLOW, FLASH_RED, Fall, GHOST_LIFE, Game, ItemKind, Npc, SIGN_BODY,
+    SIGN_BODY_LINE, SIGN_TITLE, SIGN_TITLE_LINE, TEXT_LIFE, Walker, stride_frame,
 };
 use crate::gamepad;
-use crate::lore;
-use crate::map::{self, Decor, Map, Theme, Tile};
+use crate::map::{self, Map, Tile};
 use crate::menu::{self, Settings};
 use crate::post::{self, Lens, Post};
-use crate::restore::Restoration;
-use crate::tileset::{self as ts, TILE, Tileset};
-use crate::townsfolk::{Milestone, Slot};
+use crate::tileset::{self as ts, Pose, TILE, Tileset};
+use crate::townsfolk::Slot;
 use crate::voxel::{self, Prop};
 use macroquad::prelude::*;
+use std::f32::consts::{FRAC_PI_2, TAU};
 
 /// Maps world positions (tile units) to screen pixels.
-struct View {
+pub struct View {
     origin: Vec2,
-    tpx: f32,
-    zoom: f32,
+    pub tpx: f32,
+    pub zoom: f32,
     /// The lens's ground tilt, for things drawn over the lens that must line up
     /// with the tilted world; the world itself is drawn flat and tilted after.
     tilt: f32,
+    /// Light from sources other than the lamp, tile by tile.
+    glow: Glow,
+    /// How far the lamp has cooled towards blue, from 0 to 1 (see `trouble`).
+    cool: f32,
+    /// Whether figures get a dark outline (see `outline`).
+    outlines: bool,
 }
 
 impl View {
-    fn at(&self, p: Vec2) -> Vec2 {
+    pub fn at(&self, p: Vec2) -> Vec2 {
         let flat = self.origin + p * self.tpx;
         if self.tilt == 0.0 {
             flat.round()
@@ -36,6 +49,8 @@ impl View {
     }
 }
 
+/// Seconds before it hatches that an egg-sac starts to quiver.
+const HATCH_WOBBLE: f32 = 1.5;
 /// How far the ground leans away from the camera under the lens.
 const TILT: f32 = 0.22;
 
@@ -44,93 +59,120 @@ const TILT: f32 = 0.22;
 /// so props show the side facing the middle and turn as the player walks past.
 const LEAN: f32 = 0.3;
 
-/// How a theme looks: the colour cast of its materials, how dark it is beyond
-/// the torch, and what hangs in the air. The deeper themes are darker, colder
-/// or redder, and close in from the screen edges.
-struct Palette {
-    background: Color,
-    /// Light level at the edge of the torch's reach.
-    ambient: f32,
-    /// The torch's colour.
-    torch: [f32; 3],
-    /// Explored tiles out of sight.
-    remembered: Color,
-    /// Highlight on wall sides that border open ground.
-    edge: Color,
-    /// Colour casts multiplied into the tileset's floors, walls, moss and water.
-    /// Tints are clamped at 1, so casts can only darken: keep every channel <= 1
-    /// or the hue shifts as the torch brightens a tile.
-    floor: [f32; 3],
-    wall: [f32; 3],
-    moss: [f32; 3],
-    water: [f32; 3],
-    /// How strongly the screen edges are darkened.
-    vignette: f32,
-    motes: Motes,
+/// Light from the dungeon itself: shrine candles, lit braziers, ember cracks
+/// and pale fungus each cast a small coloured pool into the dark, beyond the
+/// lamp's own. `of` works out how much of each colour falls on every tile, which
+/// is added to the lamp's light wherever that tile is drawn.
+struct Glow {
+    w: i32,
+    light: Vec<[f32; 3]>,
 }
 
-/// Specks drifting in the air, drawn in world space.
-#[derive(Clone, Copy, PartialEq)]
-enum Motes {
-    None,
-    /// Dust drifting slowly sideways, seen only by torchlight.
-    Dust,
-    /// Drips falling from the ceiling, seen only by torchlight.
-    Drips,
-    /// Embers rising from the deep that glow on their own.
-    Embers,
+/// One pool of light: where it comes from, its colour, how far it reaches (in
+/// tiles) and how bright it is at its heart.
+struct Source {
+    at: IVec2,
+    colour: [f32; 3],
+    reach: f32,
+    power: f32,
 }
 
-const PLAIN: [f32; 3] = [1.0, 1.0, 1.0];
-
-#[rustfmt::skip]
-fn palette(theme: Theme) -> Palette {
-    let rgb = |r, g, b| Color::from_rgba(r, g, b, 255);
-    match theme {
-        Theme::Town => Palette {
-            background: rgb(10, 9, 14), ambient: 0.6, torch: [1.0, 0.92, 0.8],
-            remembered: Color::new(0.38, 0.4, 0.55, 1.0), edge: rgb(118, 108, 130),
-            floor: PLAIN, wall: PLAIN, moss: PLAIN, water: PLAIN, vignette: 0.0, motes: Motes::None,
-        },
-        // Warm sandstone cellars, still close to the world above.
-        Theme::Undercroft => Palette {
-            background: rgb(14, 11, 10), ambient: 0.32, torch: [1.0, 0.9, 0.72],
-            remembered: Color::new(0.22, 0.19, 0.2, 1.0), edge: rgb(158, 134, 106),
-            floor: [1.0, 0.8, 0.6], wall: [1.0, 0.84, 0.66], moss: PLAIN, water: PLAIN,
-            vignette: 0.1, motes: Motes::Dust,
-        },
-        Theme::Crypt => Palette {
-            background: rgb(10, 9, 14), ambient: 0.25, torch: [1.0, 0.92, 0.8],
-            remembered: Color::new(0.16, 0.17, 0.26, 1.0), edge: rgb(118, 108, 130),
-            floor: PLAIN, wall: PLAIN, moss: PLAIN, water: PLAIN, vignette: 0.25, motes: Motes::Dust,
-        },
-        Theme::Caverns => Palette {
-            background: rgb(10, 9, 12), ambient: 0.16, torch: [1.0, 0.92, 0.8],
-            remembered: Color::new(0.18, 0.16, 0.22, 1.0), edge: rgb(128, 102, 82),
-            floor: PLAIN, wall: PLAIN, moss: PLAIN, water: PLAIN, vignette: 0.3, motes: Motes::Drips,
-        },
-        // Cold silt and murky water.
-        Theme::DrownedCaves => Palette {
-            background: rgb(4, 9, 12), ambient: 0.12, torch: [0.95, 0.92, 0.82],
-            remembered: Color::new(0.09, 0.15, 0.19, 1.0), edge: rgb(82, 112, 118),
-            floor: [0.74, 0.94, 1.0], wall: [0.68, 0.88, 1.0], moss: [0.7, 1.0, 0.95], water: [0.55, 0.8, 0.7],
-            vignette: 0.45, motes: Motes::Drips,
-        },
-        // Bone-pale floors between cold, greenish walls.
-        Theme::Ossuary => Palette {
-            background: rgb(5, 8, 7), ambient: 0.19, torch: [0.95, 0.92, 0.84],
-            remembered: Color::new(0.11, 0.15, 0.13, 1.0), edge: rgb(122, 138, 122),
-            floor: [1.0, 0.98, 0.84], wall: [0.66, 0.82, 0.74], moss: PLAIN, water: [0.7, 0.9, 0.8],
-            vignette: 0.55, motes: Motes::Dust,
-        },
-        // Near-black red rock, pale fungus and black water. The torch barely holds.
-        Theme::BlackHollows => Palette {
-            background: rgb(6, 2, 3), ambient: 0.07, torch: [1.0, 0.82, 0.64],
-            remembered: Color::new(0.13, 0.06, 0.07, 1.0), edge: rgb(116, 58, 48),
-            floor: [0.78, 0.58, 0.56], wall: [0.82, 0.54, 0.5], moss: [0.9, 0.62, 1.0], water: [0.45, 0.4, 0.55],
-            vignette: 0.7, motes: Motes::Embers,
-        },
+impl Glow {
+    fn none() -> Self {
+        Self { w: 0, light: Vec::new() }
     }
+
+    /// The light the dungeon's own sources throw on the explored tiles of the
+    /// level, each pool stopping at walls.
+    fn of(g: &Game) -> Self {
+        let map = &g.map;
+        if g.depth == 0 || g.in_belfry() {
+            return Self::none();
+        }
+        let mut sources = Vec::new();
+        for i in 0..map.tiles.len() {
+            if !map.explored[i] {
+                continue;
+            }
+            let at = map.pos(i);
+            let h = hash(at, 0x0DD5);
+            let flicker = 0.88 + 0.12 * (g.time * 9.0 + (h % 31) as f32).sin();
+            let def = map.decor[i].def();
+            let (colour, reach, power) = match def.light {
+                Some(light) if map.tiles[i] == Tile::Floor => {
+                    let power = if def.burns {
+                        match map::ember_phase(at, g.time) {
+                            map::Ember::Dormant => 0.22,
+                            map::Ember::Warning(k) => 0.3 + 0.3 * k,
+                            map::Ember::Flaring => 1.0,
+                        }
+                    } else if def.glows {
+                        light.power * flicker
+                    } else {
+                        light.power
+                    };
+                    (light.colour, light.reach, power)
+                }
+                _ => match map.theme.def().glimmer {
+                    Some((odds, light)) if map.tiles[i] == Tile::Grass && h.is_multiple_of(odds) => {
+                        (light.colour, light.reach, light.power)
+                    }
+                    _ => continue,
+                },
+            };
+            sources.push(Source { at, colour, reach, power });
+        }
+        let mut light = vec![[0.0; 3]; map.tiles.len()];
+        for s in &sources {
+            let r = s.reach.ceil() as i32;
+            for dy in -r..=r {
+                for dx in -r..=r {
+                    let q = s.at + ivec2(dx, dy);
+                    let d = ivec2(dx, dy).as_vec2().length();
+                    if d > s.reach || !map.in_bounds(q) || !map.explored[map.idx(q)] || !map.clear_line(s.at, q) {
+                        continue;
+                    }
+                    let k = s.power * (1.0 - d / s.reach).powf(1.5);
+                    let cell = &mut light[map.idx(q)];
+                    for (c, m) in cell.iter_mut().zip(s.colour) {
+                        *c += k * m;
+                    }
+                }
+            }
+        }
+        Self { w: map.w, light }
+    }
+
+    /// The light thrown on tile `p`.
+    fn at(&self, p: IVec2) -> [f32; 3] {
+        if p.x < 0 || p.y < 0 || p.x >= self.w {
+            return [0.0; 3];
+        }
+        self.light.get((p.y * self.w + p.x) as usize).copied().unwrap_or([0.0; 3])
+    }
+}
+
+/// `c` with `light` added, as bright as a tint can be.
+fn lit_by(c: Color, light: [f32; 3]) -> Color {
+    Color::new((c.r + light[0]).min(1.0), (c.g + light[1]).min(1.0), (c.b + light[2]).min(1.0), c.a)
+}
+
+/// How much trouble the lamp is in, from 0 at half health or better to 1 near
+/// death: it gutters and cools towards blue. Cosmetic: nothing else follows it.
+fn trouble(g: &Game) -> f32 {
+    let p = g.player();
+    if g.dead { 1.0 } else { (1.0 - 2.0 * p.hp as f32 / p.max_hp as f32).clamp(0.0, 1.0) }
+}
+
+/// A torch colour cooled by `trouble`: amber towards a pale, cold blue.
+fn cooled(torch: [f32; 3], trouble: f32) -> [f32; 3] {
+    let cold = [0.62, 0.8, 1.0];
+    std::array::from_fn(|i| torch[i] + (cold[i] - torch[i]) * trouble * 0.85)
+}
+
+/// How the theme looks (see `content::themes`).
+fn palette(theme: Theme) -> &'static Palette {
+    &theme.def().palette
 }
 
 /// What a tile is made of, for choosing its colour cast.
@@ -149,7 +191,7 @@ fn cast(c: Color, k: [f32; 3]) -> Color {
 }
 
 /// Cheap per-tile hash for scattering decorations.
-fn hash(p: IVec2, salt: u32) -> u32 {
+pub fn hash(p: IVec2, salt: u32) -> u32 {
     let mut h = (p.x as u32).wrapping_mul(0x9E37_79B1) ^ (p.y as u32).wrapping_mul(0x85EB_CA77) ^ salt;
     h ^= h >> 15;
     h = h.wrapping_mul(0x2C1B_3C6D);
@@ -168,7 +210,10 @@ pub fn draw(g: &Game, tiles: &Tileset, settings: &Settings, post: &mut Post, tit
         Vec2::ZERO
     };
     let origin = (screen * 0.5 - (g.camera + 0.5) * tpx + shake).round();
-    let view = View { origin, tpx, zoom: settings.zoom, tilt: 0.0 };
+    let cool = trouble(g);
+    let pal = &Palette { torch: cooled(pal.torch, cool), ..*pal };
+    let glow = Glow::of(g);
+    let view = View { origin, tpx, zoom: settings.zoom, tilt: 0.0, glow, cool, outlines: settings.outlines };
 
     // From the belfry, the town far below goes down first, onto its own layer.
     let below = g.town_below();
@@ -186,21 +231,33 @@ pub fn draw(g: &Game, tiles: &Tileset, settings: &Settings, post: &mut Post, tit
         post.draw_soft();
     }
 
-    draw_terrain(g, tiles, &view, &pal);
-    draw_props(g, tiles, &view, &pal);
-    draw_trees(g, tiles, &view, &pal);
+    draw_terrain(g, tiles, &view, pal);
+    draw_remains(g, &view, pal);
+    draw_pools(g, &view);
+    draw_props(g, tiles, &view, pal);
+    draw_trees(g, tiles, &view, pal);
     draw_items(g, tiles, &view);
+    if settings.ambient {
+        ambient::on_ground(g, &view);
+    }
     draw_townsfolk(g, tiles, &view);
     draw_chains(g, &view);
     draw_cleaves(g, &view);
     draw_shocks(g, &view);
+    draw_slag_landings(g, &view);
+    draw_egg_sites(g, &view);
     if let Some(f) = &g.fall {
         draw_fall(g, f, tiles, &view);
     }
     draw_actors(g, tiles, &view);
-    draw_props_in_front(g, tiles, &view, &pal);
-    draw_motes(g, &view, &pal);
+    draw_slag_globs(g, &view);
+    draw_props_in_front(g, tiles, &view, pal);
+    if settings.ambient {
+        ambient::in_air(g, &view);
+        draw_motes(g, &view, pal);
+    }
     draw_level_up_halo(g, &view);
+    draw_flare_burst(g, &view);
     draw_particles(g, &view);
     let tilt = if settings.tilt_shift { TILT } else { 0.0 };
     // Words and bars are drawn over the lens, at the world's tilted positions.
@@ -217,7 +274,13 @@ pub fn draw(g: &Game, tiles: &Tileset, settings: &Settings, post: &mut Post, tit
     draw_health_bars(g, &over);
     draw_floating_text(g, &over);
     draw_vignette(pal.vignette);
+    if !titled {
+        draw_blackout(g);
+    }
     draw_hud(g, tiles, titled);
+    if !titled {
+        draw_curio_offer(g, tiles);
+    }
     draw_boss_bar(g);
     draw_banner(g, tiles);
     draw_toast(g);
@@ -234,10 +297,15 @@ pub fn draw(g: &Game, tiles: &Tileset, settings: &Settings, post: &mut Post, tit
 
 /// Torch light falloff around the player, with a little flicker. Town is lit
 /// by lanterns and windows, so it never gets as dark.
-fn light(g: &Game, p: Vec2) -> f32 {
-    let flicker = (g.time * 7.3).sin() * 0.12 + (g.time * 12.7).sin() * 0.08;
-    let radius = g.light_radius() as f32 + 0.5 + flicker;
+pub fn light(g: &Game, p: Vec2) -> f32 {
+    // As the lamp fails it gutters: the same flicker, wilder.
+    let gutter = 1.0 + trouble(g) * 3.0;
+    let flicker = ((g.time * 7.3).sin() * 0.12 + (g.time * 12.7).sin() * 0.08) * gutter
+        + trouble(g) * (g.time * 23.0).sin() * (g.time * 3.1).sin().max(0.0) * 0.5;
+    let radius = ((g.light_radius() as f32 + 0.5 + flicker) * lamp_level(g)).max(0.05);
     let d = (p - g.player().draw).length();
+    // The flare throws the light wide for an instant.
+    let radius = radius + 2.5 * g.flare_glow / FLARE_GLOW;
     let ambient = palette(g.map.theme).ambient;
     let torch = ambient + (1.0 - ambient) * (1.0 - (d / radius).powi(2)).clamp(0.0, 1.0);
     torch.max(lantern_light(g, p, ambient))
@@ -246,14 +314,18 @@ fn light(g: &Game, p: Vec2) -> f32 {
 /// How far a relit lantern's light reaches, in tiles.
 const LANTERN_REACH: f32 = 5.5;
 
-/// Light from the lanterns along the north road, once relit: the town brightens
-/// in pools around each post, as bright as the torch is close by.
+/// Light from the town's lamps once their restoration is paid for (the lanterns along
+/// the north road): the town brightens in pools around each post, as bright as the torch
+/// is close by.
 fn lantern_light(g: &Game, p: Vec2, ambient: f32) -> f32 {
-    if g.depth != 0 || g.in_belfry() || !g.restored(Restoration::Lanterns) {
+    if g.depth != 0 || g.in_belfry() {
         return 0.0;
     }
     let flicker = (g.time * 6.1).sin() * 0.03;
-    map::lantern_posts()
+    TOWN.fixtures
+        .iter()
+        .filter(|f| f.done.def().halo && g.restored(f.by))
+        .flat_map(|f| f.at)
         .map(|post| {
             let d = (p - (post.as_vec2() + vec2(0.5, 0.5))).length();
             ambient + (1.0 - ambient + flicker) * (1.0 - (d / LANTERN_REACH).powi(2)).clamp(0.0, 1.0)
@@ -261,14 +333,29 @@ fn lantern_light(g: &Game, p: Vec2, ambient: f32) -> f32 {
         .fold(0.0, f32::max)
 }
 
+/// How much of its light the lamp still gives: all of it, until the lamplighter
+/// dies and it gutters out, stuttering as it goes.
+fn lamp_level(g: &Game) -> f32 {
+    let out = g.gutter();
+    if out <= 0.0 {
+        return 1.0;
+    }
+    let stutter = 0.6 + 0.4 * (g.time * 26.0).sin().abs();
+    (1.0 - out).powf(1.3) * stutter
+}
+
 /// Torchlight of strength `l`, in the current theme's torch colour.
 fn torch_in(pal: &Palette, l: f32) -> Color {
     Color::new(l * pal.torch[0], l * pal.torch[1], l * pal.torch[2], 1.0)
 }
 
-/// Torchlight on creatures and items: always the torch's own warm colour.
-fn torch(l: f32) -> Color {
-    Color::new(l, l * 0.92, l * 0.8, 1.0)
+impl View {
+    /// Torchlight on creatures and items: always the torch's own warm colour
+    /// (cooled when the lamp is failing), with any glow falling on the tile at `at`.
+    fn torch(&self, l: f32, at: Vec2) -> Color {
+        let [r, g, b] = cooled([1.0, 0.92, 0.8], self.cool);
+        lit_by(Color::new(l * r, l * g, l * b, 1.0), self.glow.at(at.round().as_ivec2()))
+    }
 }
 
 /// The sprite for a tile of `map`, plus an optional overlay drawn on top of it.
@@ -334,7 +421,7 @@ fn tile_sprite(g: &Game, map: &Map, p: IVec2) -> usize {
 
 /// The explored tiles in view, row by row from the back, including the lens's
 /// margin, which the tilt pulls into view.
-fn tiles_in_view(g: &Game, v: &View) -> impl Iterator<Item = IVec2> {
+pub fn tiles_in_view(g: &Game, v: &View) -> impl Iterator<Item = IVec2> {
     let map = &g.map;
     let pad = vec2(screen_width(), screen_height()) * post::MARGIN;
     let x0 = (((-pad.x - v.origin.x) / v.tpx).floor() as i32).max(0);
@@ -345,15 +432,21 @@ fn tiles_in_view(g: &Game, v: &View) -> impl Iterator<Item = IVec2> {
 }
 
 /// How a tile is lit: by the torch while in sight, else as remembered.
-fn tile_tint(g: &Game, p: IVec2, pal: &Palette) -> Color {
-    if g.map.is_visible(p) { torch_in(pal, light(g, p.as_vec2())) } else { pal.remembered }
+fn tile_tint(g: &Game, p: IVec2, pal: &Palette, v: &View) -> Color {
+    let glow = v.glow.at(p);
+    if g.map.is_visible(p) {
+        lit_by(torch_in(pal, light(g, p.as_vec2())), glow)
+    } else {
+        // A pool of light out of sight still shows, dimmer, on what is remembered.
+        lit_by(pal.remembered, glow.map(|c| c * 0.5))
+    }
 }
 
 fn draw_terrain(g: &Game, tiles: &Tileset, v: &View, pal: &Palette) {
     let map = &g.map;
     for p in tiles_in_view(g, v) {
         let i = map.idx(p);
-        let tint = tile_tint(g, p, pal);
+        let tint = tile_tint(g, p, pal, v);
         let s = v.at(p.as_vec2());
         let (base, overlay) = tile_sprites(g, map, p);
         tiles.draw(base, s.x, s.y, v.zoom, cast(tint, material(map.tiles[i])(pal)), false);
@@ -370,16 +463,32 @@ fn draw_terrain(g: &Game, tiles: &Tileset, v: &View, pal: &Palette) {
                 draw_town_sign(map, p, s, v.zoom, tint, tiles);
             }
             let face = matches!(base, ts::WALL_FACE_BRICK | ts::WALL_FACE_ROCK);
-            match map.decor[i] {
-                Decor::Banner if face => tiles.draw(ts::BANNER, s.x, s.y, v.zoom, tint, false),
-                Decor::Shelf if face => tiles.draw(ts::SHELF, s.x, s.y, v.zoom, tint, false),
-                _ => {}
+            if face && wall_rises(map, p) {
+                draw_wall_rise(tiles, base, s, v, cast(tint, pal.wall));
+            }
+            // A cracked wall shows its cracks, and more of them once it has been struck.
+            if let Some(secret) = map.secret_at(p).filter(|_| face) {
+                tiles.draw(
+                    if secret.hits == 0 { ts::WALL_CRACK } else { ts::WALL_CRACKED },
+                    s.x,
+                    s.y,
+                    v.zoom,
+                    tint,
+                    false,
+                );
+            }
+            if let Form::Hanging { sprite } = map.decor[i].def().form
+                && face
+            {
+                tiles.draw(sprite, s.x, s.y, v.zoom, tint, false);
             }
         } else {
             let floor = map.tiles[i] == Tile::Floor;
-            // Rugs lie flat, so wall shadows fall across them.
-            if matches!(map.tiles[i], Tile::Floor | Tile::Wood) && map.decor[i] == Decor::Rug {
-                tiles.draw(ts::RUG, s.x, s.y, v.zoom, tint, false);
+            // Some things lie flat, so wall shadows fall across them.
+            if matches!(map.tiles[i], Tile::Floor | Tile::Wood)
+                && let Form::Flat { sprite, mirrored, under_shade: true } = map.decor[i].def().form
+            {
+                tiles.draw(sprite, s.x, s.y, v.zoom, tint, mirrored);
             }
             draw_wall_shade(map, p, s, v);
             if floor {
@@ -389,16 +498,34 @@ fn draw_terrain(g: &Game, tiles: &Tileset, v: &View, pal: &Palette) {
     }
 }
 
+/// Washes each pool of light's colour over the ground it falls on. Tinting
+/// alone can only keep a dark floor from darkening; this is what lets a pool
+/// read as coloured light.
+fn draw_pools(g: &Game, v: &View) {
+    for p in tiles_in_view(g, v) {
+        let light = v.glow.at(p);
+        let strength = light[0].max(light[1]).max(light[2]);
+        if strength < 0.04 {
+            continue;
+        }
+        let seen = if g.map.is_visible(p) { 1.0 } else { 0.5 };
+        let alpha = (strength * 0.34).min(0.4) * seen;
+        let s = v.at(p.as_vec2());
+        draw_rectangle(
+            s.x,
+            s.y,
+            v.tpx,
+            v.tpx,
+            Color::new(light[0] / strength, light[1] / strength, light[2] / strength, alpha),
+        );
+    }
+}
+
 /// The shop's or the tavern's sign, if `p` is the wall it hangs from.
 fn draw_town_sign(town: &Map, p: IVec2, s: Vec2, zoom: f32, tint: Color, tiles: &Tileset) {
-    let sign = if p == town.shop_sign {
-        ts::SHOP_SIGN
-    } else if p == town.tavern_sign {
-        ts::TAVERN_SIGN
-    } else {
-        return;
-    };
-    tiles.draw(sign, s.x, s.y, zoom, tint, false);
+    if let Some(&(_, sprite)) = town.signs.iter().find(|&&(at, _)| at == p) {
+        tiles.draw(sprite, s.x, s.y, zoom, tint, false);
+    }
 }
 
 /// How much smaller the town looks from up in the belfry. It is that much
@@ -413,13 +540,20 @@ const BELOW_SOFTEN: f32 = 2.5;
 /// still going about their day. The forest goes on past the edge of the map.
 fn draw_town_below(g: &Game, town: &Map, npcs: &[Npc], walkers: &[Walker], tiles: &Tileset, above: &View) {
     clear_background(palette(Theme::Town).background);
-    let [min, max] = map::TOWER;
-    let tower = (min + max + 1).as_vec2() * 0.5;
-    let belfry = vec2(map::BELFRY_W as f32, map::BELFRY_H as f32) * 0.5;
+    let tower = (TOWN.tower.min + TOWN.tower.max + 1).as_vec2() * 0.5;
+    let belfry = BELFRY.size.as_vec2() * 0.5;
     let tpx = above.tpx * BELOW;
     // Line the tower up under the belfry's middle, then scale out from there.
     let hub = above.origin + belfry * above.tpx;
-    let v = View { origin: hub - tower * tpx, tpx, zoom: above.zoom * BELOW, tilt: 0.0 };
+    let v = View {
+        origin: hub - tower * tpx,
+        tpx,
+        zoom: above.zoom * BELOW,
+        tilt: 0.0,
+        glow: Glow::none(),
+        cool: 0.0,
+        outlines: false,
+    };
     let moon = Color::new(0.68, 0.72, 0.86, 1.0);
 
     let pad = vec2(screen_width(), screen_height()) * post::MARGIN;
@@ -471,7 +605,7 @@ fn draw_town_below(g: &Game, town: &Map, npcs: &[Npc], walkers: &[Walker], tiles
     draw_rectangle(-pad.x, -pad.y, w, h, Color::new(0.16, 0.18, 0.3, 0.3));
     // The belfry's shadow falls across the rooftops, away from the moon.
     let corner = above.origin + vec2(0.4, 0.7) * above.tpx;
-    let size = vec2(map::BELFRY_W as f32, map::BELFRY_H as f32) * above.tpx;
+    let size = BELFRY.size.as_vec2() * above.tpx;
     for k in 0..6 {
         let grow = k as f32 * above.tpx * 0.25;
         let c = Color::new(0.0, 0.0, 0.0, 0.12);
@@ -496,10 +630,36 @@ fn draw_trees(g: &Game, tiles: &Tileset, v: &View, pal: &Palette) {
         draw_shadow(g, tiles, ts::TREE, p.as_vec2(), false, false, v);
     }
     for &p in &trees {
-        let i = map.idx(p);
-        let tint = if map.visible[i] { torch_in(pal, light(g, p.as_vec2())) } else { pal.remembered };
+        let tint = tile_tint(g, p, pal, v);
         let s = v.at(p.as_vec2());
         tiles.draw(ts::TREE, s.x, s.y, v.zoom, tint, false);
+    }
+}
+
+/// How much taller than a tile a wall face stands, in sheet pixels.
+const WALL_RISE: u32 = 8;
+
+/// Whether the face of the wall at `p` stands a half tile taller: only where the
+/// wall behind it is more wall, so the face never covers floor that someone may
+/// be standing on.
+fn wall_rises(map: &Map, p: IVec2) -> bool {
+    map.tile(p - ivec2(0, 1)) == Tile::Wall
+}
+
+/// Walls stand a tile and a half tall: the face carries on up over the lower
+/// half of the wall top behind it.
+fn draw_wall_rise(tiles: &Tileset, face: usize, s: Vec2, v: &View, tint: Color) {
+    if face == ts::WALL_FACE_BRICK {
+        // Brick courses repeat every eight rows, so the face's lower half
+        // carries on from its top.
+        tiles.draw_strip(face, s, v.zoom, tint, ts::SIZE - WALL_RISE, WALL_RISE);
+    } else {
+        // Rock has a lit lip along its top and a dark footing: cap the middle of
+        // the face with the lip.
+        let lip = 2;
+        let body = WALL_RISE - lip;
+        tiles.draw_strip(face, s, v.zoom, tint, 4, body);
+        tiles.draw_strip(face, s - vec2(0.0, body as f32 * v.zoom * TILE / ts::SIZE as f32), v.zoom, tint, 0, lip);
     }
 }
 
@@ -543,21 +703,72 @@ fn draw_wall_shade(map: &Map, p: IVec2, s: Vec2, v: &View) {
     }
 }
 
-/// Flat things on the floor: cobwebs in room corners, and in the Black
-/// Hollows, cracks that glow from below whether or not the torch is near.
-/// Everything that stands up off the floor is a prop (see `draw_props`).
+/// Flat things on the floor that lie over the walls' shadows, such as cobwebs in
+/// room corners, and where a theme has them, cracks that glow from below whether
+/// or not the torch is near. Everything that stands up off the floor is a prop
+/// (see `draw_props`).
 fn draw_decor(g: &Game, p: IVec2, s: Vec2, v: &View, tiles: &Tileset, tint: Color, visible: bool) {
     let h = hash(p, 0x0DD5);
-    if let Decor::Cobweb { right } = g.map.decor(p) {
-        tiles.draw(ts::COBWEB, s.x, s.y, v.zoom, tint, right);
+    if let Form::Flat { sprite, mirrored, under_shade: false } = g.map.decor(p).def().form {
+        tiles.draw(sprite, s.x, s.y, v.zoom, tint, mirrored);
         return;
     }
-    if g.map.decor(p) == Decor::None && g.map.theme == Theme::BlackHollows && h.is_multiple_of(11) {
-        // The cracks light themselves, pulsing slowly.
-        let pulse = 0.55 + 0.45 * (g.time * 1.3 + (h % 97) as f32).sin();
+    if g.map.decor(p).def().burns {
+        draw_ember(g, p, s, v, tiles, visible);
+        return;
+    }
+    let cracks = g.map.theme.def().cracks;
+    if g.map.decor(p) == Decor::None && cracks.is_some_and(|odds| h.is_multiple_of(odds)) {
+        // Idle cracks light themselves, pulsing slowly: duller than the ember
+        // cracks, which flare and burn.
+        let pulse = 0.4 * (0.55 + 0.45 * (g.time * 1.3 + (h % 97) as f32).sin());
         let a = if visible { pulse } else { pulse * 0.4 };
         let (x, y) = (s.x + nudge(h, 8) * v.zoom * 0.5, s.y + nudge(h, 11) * v.zoom * 0.5);
         tiles.draw(ts::CRACK, x, y, v.zoom, Color::new(1.0, 1.0, 1.0, a), (h >> 6).is_multiple_of(2));
+    }
+}
+
+/// An ember crack: dully aglow between flares, brightening and blinking an
+/// orange frame round its tile as the warning, then flaring white-hot with
+/// flames, the whole tile alight, while it burns whoever stands on it.
+fn draw_ember(g: &Game, p: IVec2, s: Vec2, v: &View, tiles: &Tileset, visible: bool) {
+    let h = hash(p, 0x0DD5);
+    let seen = if visible { 1.0 } else { 0.45 };
+    let (x, y) = (s.x + nudge(h, 8) * v.zoom * 0.5, s.y + nudge(h, 11) * v.zoom * 0.5);
+    let flip = (h >> 6).is_multiple_of(2);
+    let inset = v.tpx * 0.06;
+    let tile = |c: Color| draw_rectangle(s.x + inset, s.y + inset, v.tpx - inset * 2.0, v.tpx - inset * 2.0, c);
+    match map::ember_phase(p, g.time) {
+        map::Ember::Dormant => {
+            let pulse = 0.55 + 0.45 * (g.time * 1.3 + (h % 97) as f32).sin();
+            tiles.draw(ts::CRACK, x, y, v.zoom, Color::new(1.0, 1.0, 1.0, 0.45 * seen + 0.2 * pulse * seen), flip);
+        }
+        map::Ember::Warning(k) => {
+            // Blinks faster as the flare nears.
+            let on = (g.time * (7.0 + 14.0 * k)).sin() > -0.2;
+            tile(Color::new(1.0, 0.4, 0.1, (0.1 + 0.3 * k) * seen));
+            tiles.draw(ts::CRACK, x, y, v.zoom, Color::new(1.0, 1.0, 1.0, (0.7 + 0.3 * k) * seen), flip);
+            if on {
+                let t = (v.zoom * 1.2).max(2.0);
+                draw_rectangle_lines(
+                    s.x + inset,
+                    s.y + inset,
+                    v.tpx - inset * 2.0,
+                    v.tpx - inset * 2.0,
+                    t,
+                    Color::new(1.0, 0.55, 0.15, (0.5 + 0.4 * k) * seen),
+                );
+            }
+        }
+        map::Ember::Flaring => {
+            tile(Color::new(1.0, 0.3, 0.05, 0.55 * seen));
+            tiles.draw(ts::CRACK, x, y, v.zoom, Color::new(1.0, 1.0, 1.0, seen), flip);
+            // Tongues of flame licking up out of the crack.
+            let px = v.tpx / voxel::SIDE as f32;
+            for (k, dx) in [4.0, 8.0, 11.5].into_iter().enumerate() {
+                draw_flame(g, vec2(s.x + dx * px, s.y + v.tpx * 0.85), px, h.wrapping_add(k as u32 * 7), visible, 1.5);
+            }
+        }
     }
 }
 
@@ -568,84 +779,65 @@ fn nudge(h: u32, bits: u32) -> f32 {
 }
 
 /// A prop as placed on its tile: which, how far it is nudged off centre (in
-/// tiles) and whether it is mirrored.
+/// tiles), whether it is mirrored and whether it glows or haloes.
 struct Placed {
     prop: Prop,
     offset: Vec2,
     flip: bool,
+    glows: bool,
+    /// Throws a halo and a pool of light about it.
+    halo: bool,
+    /// How big its flames burn.
+    flame: f32,
 }
 
-/// What stands on the floor at `p`: the ladder up and the rope to town, a
-/// room's furnishings (see `map::Decor`), otherwise scattered bones in the
-/// crypts, heaped in the ossuary.
+/// What stands on the floor at `p`: the ladder up and the rope to town, a room's
+/// furnishings (see `Map::decor`), otherwise whatever the theme litters its bare
+/// floors with.
 fn prop_at(g: &Game, p: IVec2) -> Option<Placed> {
-    // The town's restorations stand on grass as readily as on flagstones.
-    let fixture = match g.map.decor(p) {
-        Decor::Lantern { lit } => Some(if lit { Prop::LanternLit } else { Prop::LanternCold }),
-        Decor::Winch { mended } => Some(if mended { Prop::WinchMended } else { Prop::WinchBroken }),
-        Decor::Steps => Some(Prop::Steps),
-        _ => None,
-    };
-    if let Some(prop) = fixture {
-        return Some(Placed { prop, offset: Vec2::ZERO, flip: false });
-    }
-    let hanging = |prop| Some(Placed { prop, offset: Vec2::ZERO, flip: false });
+    let hanging = |prop| Some(Placed { prop, offset: Vec2::ZERO, flip: false, glows: false, halo: false, flame: 1.0 });
+    let def = g.map.decor(p).def();
     match g.map.tile(p) {
         Tile::StairsUp | Tile::TowerLadder => return hanging(Prop::Ladder),
         Tile::Rope => return hanging(Prop::Rope),
         Tile::Floor | Tile::Wood => {}
+        // The town's restorations stand on grass as readily as on flagstones.
+        _ if def.anywhere => {}
         _ => return None,
     }
     let h = hash(p, 0x0DD5);
     let loose = vec2(nudge(h, 8), nudge(h, 11)) / voxel::SIDE as f32;
     let flip = (h >> 6).is_multiple_of(2);
-    let (prop, offset) = match g.map.decor(p) {
-        Decor::Candles => (Prop::Candles, Vec2::ZERO),
-        Decor::Slab => return Some(Placed { prop: Prop::Slab, offset: Vec2::ZERO, flip: false }),
-        Decor::Rubble => (Prop::Rubble, loose),
-        Decor::Mushrooms => (Prop::Mushrooms, loose),
-        Decor::Table => (Prop::Table, Vec2::ZERO),
-        Decor::Stool => (Prop::Stool, loose),
-        Decor::Bed => (Prop::Bed, Vec2::ZERO),
-        Decor::Barrel => (Prop::Barrel, Vec2::ZERO),
-        Decor::Crate => (Prop::Crate, Vec2::ZERO),
-        Decor::Hearth => (Prop::Hearth, Vec2::ZERO),
-        Decor::Counter => (Prop::Counter, Vec2::ZERO),
-        Decor::Rack => (Prop::Rack, Vec2::ZERO),
-        Decor::Pew => (Prop::Pew, Vec2::ZERO),
-        Decor::Altar => (Prop::Altar, Vec2::ZERO),
-        Decor::None => {
-            let odds = match g.map.theme {
-                Theme::Crypt => 40,
-                Theme::Ossuary => 5,
-                _ => return None,
-            };
-            if !h.is_multiple_of(odds) {
+    match def.form {
+        Form::Standing { model, loose: is_loose, mirror } => Some(Placed {
+            prop: model,
+            offset: if is_loose { loose } else { Vec2::ZERO },
+            flip: mirror && flip,
+            glows: def.glows,
+            halo: def.halo,
+            flame: def.flame,
+        }),
+        Form::Strewn { models } => {
+            let prop = models[(h >> 4) as usize % models.len()];
+            Some(Placed { prop, offset: loose, flip, glows: def.glows, halo: def.halo, flame: def.flame })
+        }
+        Form::Nothing => {
+            let litter = g.map.theme.def().litter.as_ref()?;
+            if !h.is_multiple_of(litter.odds) {
                 return None;
             }
-            let bone = match (h >> 4) % 3 {
-                0 => Prop::Skull,
-                1 => Prop::Bone,
-                _ => Prop::BoneSlant,
-            };
-            (bone, loose)
+            let prop = litter.props[(h >> 4) as usize % litter.props.len()];
+            Some(Placed { prop, offset: loose, flip, glows: false, halo: false, flame: 1.0 })
         }
-        Decor::Rug
-        | Decor::Cobweb { .. }
-        | Decor::Banner
-        | Decor::Shelf
-        | Decor::Lantern { .. }
-        | Decor::Winch { .. }
-        | Decor::Steps => return None,
-    };
-    Some(Placed { prop, offset, flip })
+        Form::Flat { .. } | Form::Hanging { .. } => None,
+    }
 }
 
-/// How a prop at `p` is lit. Candlelight shows even beyond the torch,
+/// How a prop at `p` is lit. Props that glow show even beyond the torch,
 /// flickering a little.
-fn prop_tint(g: &Game, p: IVec2, prop: Prop, pal: &Palette) -> Color {
-    let tint = tile_tint(g, p, pal);
-    if !matches!(prop, Prop::Candles | Prop::Hearth | Prop::LanternLit) {
+fn prop_tint(g: &Game, p: IVec2, placed: &Placed, pal: &Palette, v: &View) -> Color {
+    let tint = tile_tint(g, p, pal, v);
+    if !placed.glows {
         return tint;
     }
     let f = 0.85 + 0.15 * (g.time * 9.0 + (hash(p, 0x0DD5) % 31) as f32).sin();
@@ -678,11 +870,12 @@ fn draw_prop(g: &Game, tiles: &Tileset, p: IVec2, placed: &Placed, v: &View, pal
     let s = v.at(p.as_vec2() + placed.offset);
     let px = v.tpx / voxel::SIDE as f32;
     let lean = lean_at(s, v);
-    let tint = prop_tint(g, p, placed.prop, pal);
+    let tint = prop_tint(g, p, placed, pal, v);
     tiles.props.draw(placed.prop, s, px, lean, tint, placed.flip);
+    // A brazier's fire is bigger than a candle's.
     for f in tiles.props.flames(placed.prop, px, lean, placed.flip) {
-        draw_flame(g, s + f, px, hash(p, f.x.to_bits()), g.map.is_visible(p));
-        if placed.prop == Prop::LanternLit {
+        draw_flame(g, s + f, px, hash(p, f.x.to_bits()), g.map.is_visible(p), placed.flame);
+        if placed.halo {
             // A halo round the lamp, which the lens lets bloom.
             let flicker = 0.85 + 0.15 * (g.time * 8.0 + (hash(p, 0x1A4E) % 29) as f32).sin();
             let c = s + f - vec2(0.0, px);
@@ -700,21 +893,21 @@ fn draw_prop(g: &Game, tiles: &Tileset, p: IVec2, placed: &Placed, v: &View, pal
 
 /// A candle flame: a flickering teardrop, white at the heart, that the lens
 /// lets glow.
-fn draw_flame(g: &Game, base: Vec2, px: f32, h: u32, visible: bool) {
+fn draw_flame(g: &Game, base: Vec2, px: f32, h: u32, visible: bool, size: f32) {
     let flicker = 0.8 + 0.2 * (g.time * 11.0 + (h % 61) as f32).sin();
     let a = if visible { 1.0 } else { 0.6 };
-    let tall = (px * 2.6 * flicker).round();
-    let x = (base.x - px * 0.5).round();
-    let sway = ((g.time * 5.0 + (h % 17) as f32).sin() * px * 0.3).round();
-    draw_rectangle(x + sway, base.y - tall, px, tall, Color::new(1.0, 0.8, 0.35, a));
+    let (w, tall) = ((px * size).round().max(1.0), (px * 2.6 * size * flicker).round());
+    let x = (base.x - w * 0.5).round();
+    let sway = ((g.time * 5.0 + (h % 17) as f32).sin() * px * 0.3 * size).round();
+    draw_rectangle(x + sway, base.y - tall, w, tall, Color::new(1.0, 0.8, 0.35, a));
     draw_rectangle(
-        x - px * 0.5 + sway * 0.5,
-        base.y - px * 1.2,
-        px * 2.0,
-        px * 1.2,
+        x - w * 0.5 + sway * 0.5,
+        base.y - px * 1.2 * size,
+        w * 2.0,
+        px * 1.2 * size,
         Color::new(1.0, 0.62, 0.2, 0.55 * a),
     );
-    draw_rectangle(x + sway, base.y - px * 1.6, px, px, Color::new(1.0, 0.98, 0.86, a));
+    draw_rectangle(x + sway, base.y - px * 1.6 * size, w, px * size, Color::new(1.0, 0.98, 0.86, a));
 }
 
 /// A prop's shadow, cast away from the light like a figure's.
@@ -773,8 +966,7 @@ fn draw_motes(g: &Game, v: &View, pal: &Palette) {
     let corner = g.camera - window / 2.0;
     let count = match pal.motes {
         Motes::Embers => 70,
-        Motes::Drips => 40,
-        _ => 55,
+        _ => 160,
     };
     for k in 0..count {
         let h = hash(ivec2(k, 7), 0x5EED);
@@ -783,7 +975,6 @@ fn draw_motes(g: &Game, v: &View, pal: &Palette) {
         let t = g.time;
         let drift = match pal.motes {
             Motes::Dust => vec2(0.25 * speed * t + (t * 0.7 + k as f32).sin() * 0.4, (t * 0.5 + k as f32).cos() * 0.3),
-            Motes::Drips => vec2(0.0, 6.0 * speed * t),
             Motes::Embers => vec2((t * 0.9 + k as f32).sin() * 0.6, -0.8 * speed * t),
             Motes::None => Vec2::ZERO,
         };
@@ -800,15 +991,17 @@ fn draw_motes(g: &Game, v: &View, pal: &Palette) {
         let s = v.at(pos);
         let near = light(g, pos) - pal.ambient;
         let (color, size) = match pal.motes {
-            Motes::Dust => (Color::new(0.85, 0.8, 0.7, near * 0.5), v.zoom * 0.5),
-            Motes::Drips => (Color::new(0.6, 0.75, 0.85, near * 0.7), v.zoom * 0.5),
+            Motes::Dust => {
+                // Each speck glints now and then as it turns in the light.
+                let glint = ((t * 1.3 + k as f32 * 2.3).sin() * 0.5 + 0.5).powf(1.5);
+                (Color::new(1.0, 0.93, 0.78, near.max(0.0).sqrt() * (0.15 + 0.85 * glint)), v.zoom * 0.6)
+            }
             _ => {
                 let flick = 0.6 + 0.4 * (t * 5.0 + k as f32 * 1.7).sin();
                 (Color::new(1.0, 0.45, 0.15, if seen { 0.8 } else { 0.35 } * flick), v.zoom * 0.6)
             }
         };
-        let tall = if pal.motes == Motes::Drips { size * 3.0 } else { size };
-        draw_rectangle(s.x, s.y, size.max(1.0), tall.max(1.0), color);
+        draw_rectangle(s.x, s.y, size.max(1.0), size.max(1.0), color);
     }
 }
 
@@ -888,7 +1081,7 @@ fn draw_items(g: &Game, tiles: &Tileset, v: &View) {
         }
         let phase = g.time * 3.0 + (it.pos.x * 7 + it.pos.y) as f32;
         let mut bob = (phase.sin() * 0.5).round() / TILE; // One texel up/down.
-        // What falls from the Warden's robes hits the floor and hops twice.
+        // What falls from a boss's robes hits the floor and hops twice.
         if let Some(f) = g.fall.as_ref().filter(|f| f.pos == it.pos && f.age >= FALL_DROP) {
             let t = ((f.age - FALL_DROP) / 0.5).min(1.0);
             bob -= (t * std::f32::consts::PI * 2.0).sin().abs() * (1.0 - t) * 0.35;
@@ -897,17 +1090,28 @@ fn draw_items(g: &Game, tiles: &Tileset, v: &View) {
         let sprite = match it.kind {
             ItemKind::Potion => ts::POTION,
             ItemKind::Gold(_) => ts::GOLD,
-            ItemKind::Clapper => {
-                draw_clapper_gleam(g, s, phase, v);
-                ts::CLAPPER
+            ItemKind::Curio(id) => {
+                draw_curio_gleam(g, s, phase, v);
+                id.curio().sprite
+            }
+            ItemKind::Relic => {
+                draw_relic_gleam(g, s, phase, v);
+                QUEST.relic.sprite
             }
             ItemKind::Page => {
-                draw_page(s, torch(light(g, it.pos.as_vec2())), phase, v);
+                draw_page(s, v.torch(light(g, it.pos.as_vec2()), it.pos.as_vec2()), phase, v);
                 continue;
             }
         };
-        tiles.draw(sprite, s.x, s.y, v.zoom, torch(light(g, it.pos.as_vec2())), false);
+        tiles.draw(sprite, s.x, s.y, v.zoom, v.torch(light(g, it.pos.as_vec2()), it.pos.as_vec2()), false);
     }
+}
+
+/// A faint violet shimmer under a curio, so a rare find stands out from the gold.
+fn draw_curio_gleam(g: &Game, s: Vec2, phase: f32, v: &View) {
+    let c = s + v.tpx * 0.5;
+    let pulse = 0.5 + 0.5 * (g.time * 2.0 + phase).sin();
+    draw_circle(c.x, c.y, v.tpx * (0.5 + 0.08 * pulse), Color::new(0.75, 0.5, 1.0, 0.08 + 0.05 * pulse));
 }
 
 /// A torn page lying on the floor: a slanted scrap of parchment with a few lines
@@ -936,9 +1140,9 @@ fn draw_page(s: Vec2, tint: Color, phase: f32, v: &View) {
     }
 }
 
-/// A warm pulse of light under the clapper, and a glint now and then, so the
+/// A warm pulse of light under the relic, and a glint now and then, so the
 /// one item that matters is hard to miss lying in the dark.
-fn draw_clapper_gleam(g: &Game, s: Vec2, phase: f32, v: &View) {
+fn draw_relic_gleam(g: &Game, s: Vec2, phase: f32, v: &View) {
     let c = s + v.tpx * 0.5;
     let pulse = 0.5 + 0.5 * (g.time * 2.5).sin();
     draw_circle(c.x, c.y, v.tpx * (0.7 + 0.1 * pulse), Color::new(1.0, 0.8, 0.35, 0.1 + 0.06 * pulse));
@@ -965,7 +1169,8 @@ fn draw_fall(g: &Game, f: &Fall, tiles: &Tileset, v: &View) {
     }
     use std::f32::consts::PI;
     let age = f.age;
-    let k = 1.5; // Drawn half again as large, as in life.
+    let stats = f.kind.stats();
+    let (sprite, k) = (stats.sprite, stats.scale); // Drawn as large as in life.
     let size = v.tpx * k;
     let s = v.at(f.draw);
     let texel = v.tpx / 16.0;
@@ -989,7 +1194,7 @@ fn draw_fall(g: &Game, f: &Fall, tiles: &Tileset, v: &View) {
         (Vec2::ZERO, away * (1.45 - settle), 1.0 - crumble, 0.5 + crumble * 0.5)
     };
     if age < FALL_TOPPLE {
-        draw_shadow(g, tiles, ts::WARDEN, f.draw, f.flip, false, v);
+        draw_shadow(g, tiles, sprite, f.draw, f.flip, false, v);
     }
     let shade = lit * (1.0 - ash * 0.55);
     let tint =
@@ -1002,7 +1207,7 @@ fn draw_fall(g: &Game, f: &Fall, tiles: &Tileset, v: &View) {
         tint,
         DrawTextureParams {
             dest_size: Some(vec2(size, size)),
-            source: Some(tiles.source(ts::WARDEN)),
+            source: Some(tiles.source(sprite)),
             rotation: angle,
             pivot: Some(pivot),
             flip_x: f.flip,
@@ -1046,7 +1251,7 @@ fn draw_fall(g: &Game, f: &Fall, tiles: &Tileset, v: &View) {
         let lift = u * v.tpx * 1.8;
         let sway = (age * 3.0).sin() * texel * 1.5;
         let ghost = Color::new(0.7, 0.85, 1.0, 0.5 * a);
-        tiles.draw(ts::WARDEN, feet.x - sz * 0.5 + sway, feet.y - sz - lift, grow * v.zoom, ghost, f.flip);
+        tiles.draw(sprite, feet.x - sz * 0.5 + sway, feet.y - sz - lift, grow * v.zoom, ghost, f.flip);
     }
 }
 
@@ -1117,7 +1322,8 @@ fn draw_townsfolk(g: &Game, tiles: &Tileset, v: &View) {
         let sprite = pose(sprite, stride_frame(stride, draw, pos));
         let s = v.at(draw);
         draw_shadow(g, tiles, sprite, draw, flip, false, v);
-        tiles.draw(sprite, s.x, s.y, v.zoom, torch(light(g, draw).max(0.7)), flip);
+        outline(tiles, v, sprite, s.x, s.y, v.zoom, flip);
+        tiles.draw(sprite, s.x, s.y, v.zoom, v.torch(light(g, draw).max(0.7), draw), flip);
     }
 }
 
@@ -1146,58 +1352,122 @@ fn draw_name_tags(g: &Game, v: &View) {
 }
 
 fn draw_actors(g: &Game, tiles: &Tileset, v: &View) {
+    // The slain, caught in white for the length of the blow that killed them.
+    for ghost in g.ghosts.iter().filter(|x| g.map.is_visible(x.draw.round().as_ivec2())) {
+        let s = v.at(ghost.draw);
+        let fade = (ghost.life / GHOST_LIFE).clamp(0.0, 1.0);
+        let tint = Color::new(1.0, 1.0, 1.0, fade);
+        tiles.draw_posed(
+            ghost.kind.stats().sprite,
+            s.x,
+            s.y,
+            v.zoom,
+            tint,
+            ghost.flip,
+            Pose { white: fade, ..Pose::default() },
+        );
+    }
     // Reverse so the player (index 0) is drawn on top.
     for (i, a) in g.actors.iter().enumerate().rev() {
         if i != 0 && !g.map.is_visible(a.pos) {
             continue;
         }
-        // A winding-up monster draws back from its target and glows hotter until it strikes.
+        // A winding-up monster draws back from its target and brightens until it strikes.
         if a.submerged {
             draw_ripples(g, a.draw, v);
             continue;
         }
-        let (windup, aim) = windup_of(a);
-        let at = a.draw + a.bump - aim * 0.2 * windup;
-        let s = v.at(at);
-        let frame = if a.kind == Kind::Gloamwing {
-            // Always on the wing: base, wings up, base, wings down.
-            let beat = (g.time * 14.0) as usize;
-            beat.is_multiple_of(2).then_some(beat / 2 % 2)
-        } else {
-            stride_frame(a.stride, a.draw, a.pos)
+        let tell = tell(a);
+        let mut at = a.draw + a.bump + tell.back;
+        if a.kind.stats().traits.hatch.is_some() && a.hatch < HATCH_WOBBLE {
+            // About to split: it quivers harder as the last moments run out.
+            let shake = 1.0 - a.hatch / HATCH_WOBBLE;
+            at.x += (g.time * 40.0).sin() * 0.06 * shake;
+        }
+        let kneel = if i == 0 { g.kneel_progress() } else { None };
+        // Kneeling, the lamplighter sinks a little towards the brazier.
+        let sink = kneel.map_or(Vec2::ZERO, |t| {
+            let toward = g.kneeling_at().map_or(Vec2::ZERO, |b| (b.as_vec2() - a.draw).normalize_or_zero());
+            vec2(toward.x * 0.08, 0.14 + toward.y * 0.04) * (t * 8.0).min(1.0)
+        });
+        let s = v.at(at + sink);
+        let stats = a.kind.stats();
+        let frame = match stats.motion {
+            Motion::Wingbeat => {
+                // Always on the wing: base, wings up, base, wings down.
+                let beat = (g.time * 14.0) as usize;
+                beat.is_multiple_of(2).then_some(beat / 2 % 2)
+            }
+            Motion::Walk => stride_frame(a.stride, a.draw, a.pos),
         };
-        let sprite = pose(a.kind.stats().sprite, frame);
-        if a.kind != Kind::Eel {
+        // The lamplighter shows the gear bought for it; everyone else is just posed.
+        let sprite =
+            if i == 0 { ts::geared(stats.sprite, g.weapon, g.armor, frame) } else { pose(stats.sprite, frame) };
+        // Something swimming has no shadow on the ground.
+        if !a.kind.swims() {
             draw_shadow(g, tiles, sprite, at, a.flip, i == 0, v);
         }
+        // A blow shows white for a moment, then red; a wind-up warms and brightens.
+        let mut pose = Pose { stretch: squash_stretch(a.squash), white: tell.white };
         let tint = if a.flash > 0.0 {
+            if a.flash > FLASH_RED {
+                pose.white = 1.0;
+            }
             Color::new(1.0, 0.25, 0.25, 1.0)
         } else if a.shock > 0.0 {
             // Charging: it crackles brighter and flickers faster until it lets go.
-            let t = 1.0 - a.shock / SHOCK_WINDUP;
+            let t = 1.0 - a.shock / a.kind.stats().traits.shock.map_or(1.0, |c| c.windup);
             let flicker = 0.5 + 0.5 * (g.time * (20.0 + 30.0 * t)).sin();
             Color::new(0.6 + 0.4 * flicker * t, 0.9 + 0.1 * flicker, 1.0, 1.0)
-        } else if windup > 0.0 {
-            Color::new(1.0, 1.0 - 0.3 * windup, 0.55 - 0.4 * windup, 1.0)
+        } else if tell.windup > 0.0 {
+            Color::new(1.0, 1.0 - 0.3 * tell.windup, 0.55 - 0.4 * tell.windup, 1.0)
         } else if i == 0 && g.dead {
             Color::new(0.45, 0.1, 0.1, 1.0)
+        } else if a.slowed > 0.0 {
+            // Sodden: slowed by a shove into water.
+            let lit = v.torch(light(g, a.draw).max(0.6), a.draw);
+            Color::new(lit.r * 0.6, lit.g * 0.8, lit.b, 1.0)
         } else {
-            torch(light(g, a.draw).max(0.6))
+            v.torch(light(g, a.draw).max(0.6), a.draw)
         };
-        if a.kind == Kind::Warden {
-            // The Warden looms half again as large, standing on its own tile.
-            let k = 1.5;
+        if stats.boss.is_some() {
+            // A boss looms larger than its tile, standing on its own tile.
+            let k = stats.scale;
             let (x, y) = (s.x - v.tpx * (k - 1.0) * 0.5, s.y - v.tpx * (k - 1.0));
-            tiles.draw(sprite, x, y, v.zoom * k, tint, a.flip);
+            outline(tiles, v, sprite, x, y, v.zoom * k, a.flip);
+            tiles.draw_posed(sprite, x, y, v.zoom * k, tint, a.flip, pose);
+            draw_glint(&tell, s + vec2(0.0, -v.tpx * 0.25), v);
             continue; // Its health shows in the boss bar instead.
         }
-        tiles.draw(sprite, s.x, s.y, v.zoom, tint, a.flip);
+        outline(tiles, v, sprite, s.x, s.y, v.zoom, a.flip);
+        tiles.draw_posed(sprite, s.x, s.y, v.zoom, tint, a.flip, pose);
+        draw_glint(&tell, s, v);
         if i == 0 && !g.dead {
             draw_lantern_glow(g, s, a.flip, v);
             if let Some(t) = g.drink_progress() {
                 draw_drinking(tiles, s, a.flip, t, tint, v);
             }
+            if let (Some(t), Some(at)) = (kneel, g.kneeling_at()) {
+                draw_kneeling(g, s, at, t, v);
+            }
         }
+    }
+}
+
+/// A one-pixel dark outline round a figure, drawn under it when the Outlines
+/// option is on: the sprite laid in dark ink one pixel of its art out in every
+/// direction. It keeps a figure's shape clear against busy floors such as the
+/// Ossuary's bones. `scale` is the sprite's, and the pixel is half of it.
+fn outline(tiles: &Tileset, v: &View, sprite: usize, x: f32, y: f32, scale: f32, flip: bool) {
+    if !v.outlines {
+        return;
+    }
+    let d = (scale * 0.5).round().max(1.0);
+    let ink = Color::new(0.02, 0.015, 0.03, 0.92);
+    for (dx, dy) in
+        [(-1.0, 0.0), (1.0, 0.0), (0.0, -1.0), (0.0, 1.0), (-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)]
+    {
+        tiles.draw(sprite, x + dx * d, y + dy * d, scale, ink, flip);
     }
 }
 
@@ -1206,31 +1476,91 @@ fn pose(sprite: usize, frame: Option<usize>) -> usize {
     frame.map_or(sprite, |f| ts::walk_frame(sprite, f))
 }
 
+/// How far a figure draws back from the blow it is winding up, in tiles.
+const DRAW_BACK: f32 = 3.0 / 16.0;
+/// The share of a wind-up, at its end, that is shown as a glint.
+const GLINT_AT: f32 = 0.88;
+
+/// What a wind-up looks like at this moment: the figure leans back, brightens, and
+/// glints just before the blow lands, so a strike can be read and sidestepped.
+struct Tell {
+    /// Progress through the wind-up, from 0 (not winding up) to 1.
+    windup: f32,
+    /// Where the figure sits relative to where it stands.
+    back: Vec2,
+    /// The way the blow will fall.
+    aim: Vec2,
+    /// How strongly white is washed over the figure.
+    white: f32,
+    glint: bool,
+}
+
+fn tell(a: &Actor) -> Tell {
+    let (windup, aim) = windup_of(a);
+    let aim = aim.normalize_or_zero();
+    // It draws back quickly, then holds, rather than creeping.
+    let lean = 1.0 - (1.0 - windup) * (1.0 - windup);
+    let glint = windup >= GLINT_AT;
+    Tell { windup, back: -aim * DRAW_BACK * lean, aim, white: if glint { 0.8 } else { windup * 0.4 }, glint }
+}
+
+/// A figure squashed by a blow: narrower and a touch taller when hit from the
+/// side, shorter and a touch wider when hit from above or below. Whole sheet
+/// pixels, so it stays crisp: up to 2 pixels at the moment of contact.
+fn squash_stretch(squash: Vec2) -> Vec2 {
+    let n = (squash.length() * 2.0).round();
+    let give = (n * 0.5).round();
+    if squash.x.abs() >= squash.y.abs() { vec2(-n, give) } else { vec2(give, -n) }
+}
+
+/// A small four-pointed spark off the blade at the end of a wind-up.
+fn draw_glint(tell: &Tell, s: Vec2, v: &View) {
+    if !tell.glint || tell.aim == Vec2::ZERO {
+        return;
+    }
+    let texel = v.tpx / 16.0;
+    let c = s + v.tpx * 0.5 + tell.aim * v.tpx * 0.42 - vec2(0.0, texel * 2.0);
+    let white = Color::new(1.0, 1.0, 0.9, 0.95);
+    for (dx, dy, len) in [(1.0, 0.0, 3.0), (0.0, 1.0, 3.0), (0.7, 0.7, 1.6), (0.7, -0.7, 1.6)] {
+        let d = vec2(dx, dy) * texel * len;
+        draw_line(c.x - d.x, c.y - d.y, c.x + d.x, c.y + d.y, texel.max(1.0), white);
+    }
+}
+
 /// How far through its wind-up a monster is, from 0 to 1.
-fn windup_of(a: &crate::game::Actor) -> (f32, Vec2) {
+fn windup_of(a: &Actor) -> (f32, Vec2) {
     if a.windup > 0.0 {
         (1.0 - a.windup / a.kind.stats().windup, a.windup_dir.as_vec2())
     } else if a.chain > 0.0 {
         // Swinging a chain: it draws back from the line it is about to cast along.
         let aim = a.chain_path.first().map_or(Vec2::ZERO, |p| (*p - a.pos).as_vec2());
-        (1.0 - a.chain / CHAIN_WINDUP, aim)
+        (1.0 - a.chain / a.kind.stats().traits.chain.map_or(1.0, |c| c.windup), aim)
+    } else if a.lob > 0.0 {
+        // Hawking up slag: it rears back from where the glob will land.
+        let windup = a.kind.stats().traits.lob.map_or(1.0, |l| l.windup);
+        (1.0 - a.lob / windup, (a.lob_at - a.pos).as_vec2().normalize_or_zero())
+    } else if a.lay > 0.0 {
+        // Straining to lay: it swells and glows until the sac is out.
+        (1.0 - a.lay / a.kind.stats().traits.lay.map_or(1.0, |l| l.time), Vec2::ZERO)
     } else if a.cleave > 0.0 {
         // Heaving for a cleave: it draws back from the middle of the arc.
         let aim = a.cleave_arc.iter().fold(Vec2::ZERO, |sum, p| sum + (*p - a.pos).as_vec2());
-        (1.0 - a.cleave / CLEAVE_WINDUP, aim.normalize_or_zero())
+        (1.0 - a.cleave / a.kind.stats().traits.cleave.map_or(1.0, |c| c.windup), aim.normalize_or_zero())
+    } else if a.shock > 0.0 {
+        // Charging a shock through the water: nowhere to draw back from, so it only brightens.
+        (1.0 - a.shock / a.kind.stats().traits.shock.map_or(1.0, |c| c.windup), Vec2::ZERO)
     } else {
         (0.0, Vec2::ZERO)
     }
 }
 
-/// Health bars over wounded monsters (the Warden's is the boss bar).
+/// Health bars over wounded monsters (a boss's is the boss bar).
 fn draw_health_bars(g: &Game, v: &View) {
     for a in g.actors.iter().skip(1) {
-        if !g.map.is_visible(a.pos) || a.kind == Kind::Warden || a.submerged || a.hp >= a.max_hp {
+        if !g.map.is_visible(a.pos) || a.kind.stats().boss.is_some() || a.submerged || a.hp >= a.max_hp {
             continue;
         }
-        let (windup, aim) = windup_of(a);
-        let s = v.at(a.draw + a.bump - aim * 0.2 * windup);
+        let s = v.at(a.draw + a.bump + tell(a).back);
         let w = v.tpx * 0.75;
         let h = v.zoom.max(2.0);
         let (x, y) = (s.x + (v.tpx - w) * 0.5, s.y - h * 1.5);
@@ -1243,7 +1573,7 @@ fn draw_health_bars(g: &Game, v: &View) {
 /// the chain itself whirling over the caster's head.
 fn draw_chains(g: &Game, v: &View) {
     for a in g.actors.iter().filter(|a| a.chain > 0.0 && g.map.is_visible(a.pos)) {
-        let t = 1.0 - a.chain / CHAIN_WINDUP;
+        let t = 1.0 - a.chain / a.kind.stats().traits.chain.map_or(1.0, |c| c.windup);
         let pulse = 0.5 + 0.5 * (g.time * 18.0).sin();
         for p in &a.chain_path {
             let s = v.at(p.as_vec2());
@@ -1267,7 +1597,7 @@ fn draw_chains(g: &Game, v: &View) {
 /// chain hauled back in a curve behind the caster.
 fn draw_cleaves(g: &Game, v: &View) {
     for a in g.actors.iter().filter(|a| a.cleave > 0.0 && g.map.is_visible(a.pos)) {
-        let t = 1.0 - a.cleave / CLEAVE_WINDUP;
+        let t = 1.0 - a.cleave / a.kind.stats().traits.cleave.map_or(1.0, |c| c.windup);
         let pulse = 0.5 + 0.5 * (g.time * 18.0).sin();
         for p in &a.cleave_arc {
             let s = v.at(p.as_vec2());
@@ -1289,6 +1619,55 @@ fn draw_cleaves(g: &Game, v: &View) {
     }
 }
 
+/// The tiles a glob of slag will splash, brightening as it comes down, with a
+/// ring closing on the one it lands on.
+fn draw_slag_landings(g: &Game, v: &View) {
+    for a in g.actors.iter().filter(|a| a.lob > 0.0 && g.map.is_visible(a.lob_at)) {
+        let t = 1.0 - a.lob / a.kind.stats().traits.lob.map_or(1.0, |l| l.windup);
+        let pulse = 0.5 + 0.5 * (g.time * 16.0).sin();
+        for p in g.slag_tiles(a.lob_at) {
+            let s = v.at(p.as_vec2());
+            let inset = v.tpx * 0.08;
+            let heat = if p == a.lob_at { 0.3 } else { 0.14 };
+            let c = Color::new(1.0, 0.55 - 0.25 * t, 0.08, heat + 0.3 * t + 0.1 * pulse);
+            draw_rectangle(s.x + inset, s.y + inset, v.tpx - inset * 2.0, v.tpx - inset * 2.0, c);
+        }
+        let mid = v.at(a.lob_at.as_vec2()) + vec2(v.tpx, v.tpx) * 0.5;
+        let radius = v.tpx * (1.1 - 0.65 * t);
+        draw_circle_lines(mid.x, mid.y, radius, v.zoom.max(2.0), Color::new(1.0, 0.8, 0.3, 0.5 + 0.4 * t));
+    }
+}
+
+/// A glob of slag arcing through the air from the slagspitter to where it will land.
+fn draw_slag_globs(g: &Game, v: &View) {
+    for a in g.actors.iter().filter(|a| a.lob > 0.0 && (g.map.is_visible(a.pos) || g.map.is_visible(a.lob_at))) {
+        let t = 1.0 - a.lob / a.kind.stats().traits.lob.map_or(1.0, |l| l.windup);
+        let from = a.draw + vec2(0.5, 0.35);
+        let to = a.lob_at.as_vec2() + vec2(0.5, 0.5);
+        let ground = from.lerp(to, t);
+        // Higher the further it flies, peaking mid-way.
+        let height = (to - from).length().max(2.0) * 0.35 * (t * std::f32::consts::PI).sin();
+        let at = v.at(ground - vec2(0.0, height));
+        let shadow = v.at(ground);
+        let size = v.tpx * 0.16;
+        draw_circle(shadow.x, shadow.y + v.tpx * 0.1, size * 0.8, Color::new(0.0, 0.0, 0.0, 0.3));
+        draw_circle(at.x, at.y, size * 1.5, Color::new(1.0, 0.45, 0.1, 0.35));
+        draw_circle(at.x, at.y, size, Color::new(1.0, 0.6, 0.15, 1.0));
+        draw_circle(at.x - size * 0.2, at.y - size * 0.2, size * 0.5, Color::new(1.0, 0.92, 0.5, 1.0));
+    }
+}
+
+/// The tile a hollow-mother is straining to lay a sac on, filling in as it comes.
+fn draw_egg_sites(g: &Game, v: &View) {
+    for a in g.actors.iter().filter(|a| a.lay > 0.0 && g.map.is_visible(a.lay_at)) {
+        let t = 1.0 - a.lay / a.kind.stats().traits.lay.map_or(1.0, |l| l.time);
+        let s = v.at(a.lay_at.as_vec2());
+        let inset = v.tpx * (0.3 - 0.2 * t);
+        let c = Color::new(0.85, 0.8, 0.5, 0.2 + 0.4 * t);
+        draw_rectangle(s.x + inset, s.y + inset, v.tpx - inset * 2.0, v.tpx - inset * 2.0, c);
+    }
+}
+
 /// Rings spreading on the water where a submerged eel swims: all that shows of it.
 fn draw_ripples(g: &Game, at: Vec2, v: &View) {
     let s = v.at(at) + vec2(v.tpx * 0.5, v.tpx * 0.6);
@@ -1303,7 +1682,7 @@ fn draw_ripples(g: &Game, at: Vec2, v: &View) {
 /// flickering faster and brighter until the shock lets go.
 fn draw_shocks(g: &Game, v: &View) {
     for a in g.actors.iter().filter(|a| a.shock > 0.0 && g.map.is_visible(a.pos)) {
-        let t = 1.0 - a.shock / SHOCK_WINDUP;
+        let t = 1.0 - a.shock / a.kind.stats().traits.shock.map_or(1.0, |c| c.windup);
         let pulse = 0.5 + 0.5 * (g.time * (14.0 + 26.0 * t)).sin();
         for p in &a.shock_area {
             let s = v.at(p.as_vec2());
@@ -1327,14 +1706,42 @@ fn draw_shocks(g: &Game, v: &View) {
 
 /// A warm halo around the lantern hanging from the lamplighter's hook.
 fn draw_lantern_glow(g: &Game, s: Vec2, flip: bool, v: &View) {
+    let lamp = lamp_level(g);
+    if lamp <= 0.0 {
+        return;
+    }
     // The lantern's glass is around (14.5, 6) in the 16x16 sprite.
     let x = if flip { 1.5 } else { 14.5 };
     let texel = v.tpx / 16.0;
     let (cx, cy) = (s.x + x * texel, s.y + 6.0 * texel);
-    let flicker = 1.0 + (g.time * 9.1).sin() * 0.08 + (g.time * 15.3).sin() * 0.05;
+    let flicker =
+        (1.0 + ((g.time * 9.1).sin() * 0.08 + (g.time * 15.3).sin() * 0.05) * (1.0 + trouble(g) * 3.0)) * lamp;
+    let [r, gr, b] = cooled([1.0, 0.8, 0.4], trouble(g));
     for (radius, alpha) in [(6.0, 0.1), (3.5, 0.16)] {
-        draw_circle(cx, cy, radius * texel * flicker, Color::new(1.0, 0.8, 0.4, alpha));
+        draw_circle(cx, cy, radius * texel * flicker, Color::new(r, gr, b, alpha * lamp));
     }
+}
+
+/// The lamplighter lighting a brazier: the lamp held to its coals, which warm
+/// and swell with light as the kneel goes on, with a bar showing how long the
+/// lamplighter is tied up, and how little a blow would take to break it.
+fn draw_kneeling(g: &Game, s: Vec2, brazier: IVec2, t: f32, v: &View) {
+    let c = v.at(brazier.as_vec2()) + vec2(v.tpx * 0.5, v.tpx * 0.55);
+    let swell = 0.5 + t;
+    for (radius, alpha) in [(0.9, 0.06), (0.55, 0.1), (0.3, 0.16)] {
+        draw_circle(c.x, c.y, v.tpx * radius * swell, Color::new(1.0, 0.6, 0.2, alpha * (0.4 + t)));
+    }
+    // A few sparks lifting off the coals as they catch.
+    for k in 0..4 {
+        let rise = (g.time * 1.6 + k as f32 * 0.37).fract();
+        let x = c.x + ((g.time * 3.0 + k as f32 * 2.1).sin() * 0.25) * v.tpx;
+        draw_rectangle(x, c.y - rise * v.tpx * 0.7, v.zoom, v.zoom, Color::new(1.0, 0.8, 0.4, (1.0 - rise) * t));
+    }
+    let w = v.tpx * 0.75;
+    let h = v.zoom.max(2.0);
+    let (x, y) = (s.x + (v.tpx - w) * 0.5, s.y - h * 1.5);
+    draw_rectangle(x, y, w, h, Color::new(0.1, 0.04, 0.0, 0.8));
+    draw_rectangle(x, y, w * t, h, Color::new(1.0, 0.6, 0.2, 1.0));
 }
 
 /// The potion being drunk: raised to the hood, tipped back as it goes down,
@@ -1380,6 +1787,18 @@ fn draw_level_up_halo(g: &Game, v: &View) {
     }
 }
 
+/// The lamp flare's burst: a white-gold flash and a ring racing out to the tiles it reaches.
+fn draw_flare_burst(g: &Game, v: &View) {
+    let left = g.flare_glow / FLARE_GLOW;
+    if left <= 0.0 {
+        return;
+    }
+    let c = v.at(g.player().draw + 0.5);
+    let grow = 1.0 - left;
+    draw_circle(c.x, c.y, v.tpx * (0.8 + grow * 1.6), Color::new(1.0, 0.95, 0.7, left * 0.3));
+    draw_circle_lines(c.x, c.y, v.tpx * (0.5 + grow.sqrt() * 2.2), 4.0 * left + 1.0, Color::new(1.0, 0.92, 0.6, left));
+}
+
 /// Blends from `a` to `b` as `t` goes from 0 to 1.
 fn mix(a: Color, b: Color, t: f32) -> Color {
     Color::new(a.r + (b.r - a.r) * t, a.g + (b.g - a.g) * t, a.b + (b.b - a.b) * t, a.a + (b.a - a.a) * t)
@@ -1388,9 +1807,138 @@ fn mix(a: Color, b: Color, t: f32) -> Color {
 fn draw_particles(g: &Game, v: &View) {
     for p in &g.particles {
         let s = v.at(p.pos);
+        let size = p.size * v.zoom;
         let mut c = p.color;
         c.a = (p.life / 0.3).min(1.0);
-        draw_rectangle(s.x, s.y, v.zoom, v.zoom, c);
+        match p.bit {
+            Bit::Dot => draw_rectangle(s.x, s.y, size, size, c),
+            Bit::Shard => {
+                let d = p.vel.normalize_or_zero() * size;
+                draw_line(s.x, s.y, s.x + d.x, s.y + d.y, v.zoom, c);
+            }
+            Bit::Blob => draw_circle(s.x, s.y, size * 0.5, c),
+            Bit::Puff => {
+                // Swells as it thins.
+                let left = (p.life / p.span).clamp(0.0, 1.0);
+                c.a *= 0.6 * left.sqrt();
+                draw_circle(s.x, s.y, size * 0.5 * (2.0 - left), c);
+            }
+        }
+    }
+}
+
+/// Marks on the floor where things died, lit like the floor they lie on.
+fn draw_remains(g: &Game, v: &View, pal: &Palette) {
+    let texel = v.tpx / 16.0;
+    let (w, h) = (screen_width(), screen_height());
+    for r in &g.remains {
+        if !g.map.in_bounds(r.pos) || !g.map.explored[g.map.idx(r.pos)] {
+            continue;
+        }
+        let s = v.at(r.pos.as_vec2());
+        if s.x < -v.tpx || s.y < -v.tpx || s.x > w || s.y > h {
+            continue;
+        }
+        let lit = tile_tint(g, r.pos, pal, v);
+        let Some(stain) = r.kind.stats().stain else { continue };
+        remains_marks(stain, hash(r.pos, 0xDEAD), |x, y, mw, mh, c| {
+            let c = Color::new(c.r * lit.r, c.g * lit.g, c.b * lit.b, c.a);
+            draw_rectangle(s.x + x * texel, s.y + y * texel, mw * texel, mh * texel, c);
+        });
+    }
+}
+
+/// The marks a kill leaves, as rectangles `(x, y, w, h, colour)` in sheet pixels
+/// within the 16x16 tile, scattered by `h` so no two look alike.
+fn remains_marks(stain: Stain, h: u32, mut mark: impl FnMut(f32, f32, f32, f32, Color)) {
+    let rgba = |r: u8, g: u8, b: u8, a: f32| Color::new(r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0, a);
+    let roll = |i: u32, n: u32| -> f32 {
+        let mut x = h ^ i.wrapping_mul(0x9E37_79B1);
+        x ^= x >> 15;
+        x = x.wrapping_mul(0x2C1B_3C6D);
+        x ^= x >> 12;
+        (x % n) as f32
+    };
+    // A scatter of bone, `n` bits across the middle of the tile.
+    let bones = |n: u32, salt: u32, mark: &mut dyn FnMut(f32, f32, f32, f32, Color)| {
+        for i in 0..n {
+            let (x, y) = (3.0 + roll(salt + i * 3, 8), 4.0 + roll(salt + i * 3 + 1, 8));
+            let (bw, bh) = if roll(salt + i * 3 + 2, 2) == 0.0 { (3.0, 1.0) } else { (1.0, 3.0) };
+            mark(x, y + 1.0, bw, bh, rgba(120, 112, 96, 0.6));
+            mark(x, y, bw, bh, rgba(226, 218, 192, 1.0));
+        }
+    };
+    match stain {
+        Stain::Bones => {
+            bones(6, 0, &mut mark);
+            // The skull.
+            let (x, y) = (6.0 + roll(40, 3), 7.0 + roll(41, 3));
+            mark(x, y, 3.0, 2.0, rgba(232, 226, 204, 1.0));
+            mark(x, y + 2.0, 2.0, 1.0, rgba(190, 182, 160, 1.0));
+            mark(x + 1.0, y + 1.0, 1.0, 1.0, rgba(40, 36, 34, 1.0));
+        }
+        Stain::Boneyard => {
+            mark(3.0, 6.0, 10.0, 5.0, rgba(40, 34, 32, 0.65));
+            bones(10, 0, &mut mark);
+        }
+        Stain::Puddle => {
+            let green = rgba(76, 168, 78, 0.65);
+            for (x, y, w, h) in [(5.0, 7.0, 6.0, 1.0), (4.0, 8.0, 8.0, 3.0), (5.0, 11.0, 6.0, 1.0)] {
+                mark(x, y, w, h, green);
+            }
+            mark(6.0 + roll(0, 3), 8.0, 2.0, 1.0, rgba(150, 224, 130, 0.8));
+            for i in 1..3 {
+                mark(2.0 + roll(i, 12), 4.0 + roll(i + 9, 8), 1.0, 1.0, green);
+            }
+        }
+        Stain::Fur => {
+            mark(5.0 + roll(0, 3), 8.0 + roll(1, 2), 4.0, 2.0, rgba(112, 24, 30, 0.8));
+            for i in 0..3 {
+                mark(4.0 + roll(2 + i, 8), 6.0 + roll(5 + i, 5), 1.0 + roll(8 + i, 2), 1.0, rgba(132, 108, 84, 1.0));
+            }
+            mark(9.0, 10.0, 3.0, 1.0, rgba(176, 134, 134, 1.0));
+        }
+        Stain::Splat => {
+            let blood = rgba(72, 16, 22, 0.85);
+            for (x, y, w, h) in [(5.0, 8.0, 5.0, 2.0), (7.0, 7.0, 3.0, 1.0), (6.0, 10.0, 4.0, 1.0)] {
+                mark(x, y, w, h, blood);
+            }
+            mark(9.0 + roll(0, 2), 9.0, 2.0, 2.0, rgba(90, 72, 50, 1.0));
+            mark(4.0, 10.0, 2.0, 1.0, rgba(70, 112, 60, 1.0));
+        }
+        Stain::Feathers => {
+            for i in 0..4 {
+                let (x, y) = (3.0 + roll(i, 7), 4.0 + roll(i + 4, 6));
+                for k in 0..3 {
+                    let tip = k == 2;
+                    mark(
+                        x + k as f32,
+                        y + k as f32,
+                        1.0,
+                        1.0,
+                        if tip { rgba(98, 78, 122, 1.0) } else { rgba(60, 44, 82, 1.0) },
+                    );
+                }
+            }
+            mark(7.0, 9.0, 2.0, 1.0, rgba(120, 28, 36, 0.8));
+        }
+        Stain::Rubble => {
+            mark(4.0, 8.0, 8.0, 3.0, rgba(96, 90, 80, 0.45));
+            for i in 0..4 {
+                let (x, y) = (3.0 + roll(i, 9), 5.0 + roll(i + 4, 7));
+                let w = 2.0 + roll(i + 8, 2);
+                mark(x, y, w, 2.0, rgba(118, 110, 96, 1.0));
+                mark(x, y, w, 1.0, rgba(172, 164, 148, 1.0));
+            }
+        }
+    }
+}
+
+/// The dark that falls as the lamp goes out, over the world but under the words.
+fn draw_blackout(g: &Game) {
+    let out = g.gutter();
+    if out > 0.0 {
+        draw_rectangle(0.0, 0.0, screen_width(), screen_height(), Color::new(0.0, 0.0, 0.0, out.powf(1.6)));
     }
 }
 
@@ -1424,23 +1972,37 @@ const LOG_ROWS: usize = 6;
 
 fn draw_hud(g: &Game, tiles: &Tileset, titled: bool) {
     let p = g.player();
-    // While the clapper is carried, the panel grows a line to say so.
-    let carrying = g.carrying_clapper();
-    let panel_h = if carrying { 164.0 } else { 132.0 };
-    draw_rectangle(12.0, 12.0, 280.0, panel_h, Color::new(0.0, 0.0, 0.0, 0.6));
+    // While the relic is carried, the panel grows a line to say so.
+    let carrying = g.carrying_relic();
+    // Likewise a bounty under way, from Captain Hask.
+    let bounty = g.bounty.filter(|b| b.stage != Stage::Offered);
+    let panel_h = 132.0 + if carrying { 32.0 } else { 0.0 } + if bounty.is_some() { 28.0 } else { 0.0 };
+    draw_rectangle(12.0, 12.0, 296.0, panel_h, Color::new(0.0, 0.0, 0.0, 0.6));
     // The panel glows gold for a moment after a level-up.
     let glow = g.level_up_glow();
     if glow > 0.0 {
-        draw_rectangle(12.0, 12.0, 280.0, panel_h, Color::new(1.0, 0.8, 0.3, glow * 0.12));
-        draw_rectangle_lines(12.0, 12.0, 280.0, panel_h, 2.0, Color::new(1.0, 0.85, 0.4, glow));
+        draw_rectangle(12.0, 12.0, 296.0, panel_h, Color::new(1.0, 0.8, 0.3, glow * 0.12));
+        draw_rectangle_lines(12.0, 12.0, 296.0, panel_h, 2.0, Color::new(1.0, 0.85, 0.4, glow));
     }
     if carrying {
         let y = 80.0 + 3.0 * 24.0;
         let pulse = 0.5 + 0.5 * (g.time * 2.5).sin();
         draw_circle(38.0, y - 7.0, 15.0, Color::new(1.0, 0.8, 0.35, 0.14 + 0.1 * pulse));
-        tiles.draw(ts::CLAPPER, 24.0, y - 21.0, 28.0 / TILE, WHITE, false);
-        shadow_text(lore::CLAPPER_CARRIED, 56.0, y, 22.0, GOLD);
+        tiles.draw(QUEST.relic.sprite, 24.0, y - 21.0, 28.0 / TILE, WHITE, false);
+        shadow_text(QUEST.relic.carried, 56.0, y, 22.0, GOLD);
     }
+
+    if let Some(b) = bounty {
+        let y = 80.0 + 3.0 * 24.0 + if carrying { 32.0 } else { 0.0 };
+        let (line, color) = match b.stage {
+            Stage::Done => ("Bounty done: see Hask".to_string(), GOLD),
+            _ => (format!("Bounty: {}", b.task.brief()), SKYBLUE),
+        };
+        shadow_text(&line, 24.0, y, 18.0, color);
+    }
+
+    // Below the lamp flare's ring, which hangs under the stat panel in the dungeon.
+    draw_curios(g, tiles, 12.0 + panel_h + if g.depth > 0 { 46.0 } else { 6.0 });
 
     let hp_frac = p.hp.max(0) as f32 / p.max_hp as f32;
     bar(24.0, 24.0, 256.0, 20.0, hp_frac, Color::from_rgba(200, 50, 60, 255));
@@ -1460,13 +2022,17 @@ fn draw_hud(g: &Game, tiles: &Tileset, titled: bool) {
     let bonus = g.gear_bonus(Slot::Weapon);
     let lines = [
         place,
-        format!("Lv {}   Gold {}   Potions {}", g.level, g.gold, g.potions),
+        format!("Lv {}  Gold {}  Potions {}/{}", g.level, g.gold, g.potions, g.potion_cap()),
         format!("Atk {}-{}   Def {}", p.atk.0 + bonus, p.atk.1 + bonus, g.gear_bonus(Slot::Armor)),
     ];
     for (k, line) in lines.iter().enumerate() {
         // The line with the level flashes from gold back to grey.
         let color = if k == 1 { mix(LIGHTGRAY, GOLD, glow) } else { LIGHTGRAY };
         shadow_text(line, 24.0, 80.0 + k as f32 * 24.0, 22.0, color);
+    }
+
+    if g.depth > 0 {
+        draw_flare_ring(g, 36.0, 12.0 + panel_h + 26.0);
     }
 
     // Message log, newest at the bottom, fading out with age. Long messages wrap, so the
@@ -1499,12 +2065,81 @@ fn draw_hud(g: &Game, tiles: &Tileset, titled: bool) {
         )
     } else {
         gamepad::hint(
-            "WASD/Arrows: move & attack   Q: potion   Space: stairs / climb   Esc: menu & help",
-            "Stick: move & attack   X: potion   A: stairs / climb   Start: menu & help",
+            "WASD/Arrows: move & attack   Q: potion   F: flare   Space: stairs / climb   Esc: menu & help",
+            "Stick: move & attack   X: potion   Y: flare   A: stairs / climb   Start: menu & help",
         )
     };
     let dim = measure_text(help, None, 16, 1.0);
     draw_text(help, screen_width() - dim.width - 12.0, h - 10.0, 16.0, Color::new(1.0, 1.0, 1.0, 0.4));
+}
+
+/// The curios carried, one to a line under the stat panel starting at `top`.
+fn draw_curios(g: &Game, tiles: &Tileset, top: f32) {
+    if g.curios.is_empty() {
+        return;
+    }
+    let row = 30.0;
+    draw_rectangle(12.0, top, 280.0, g.curios.len() as f32 * row + 6.0, Color::new(0.0, 0.0, 0.0, 0.6));
+    for (k, id) in g.curios.iter().enumerate() {
+        let (c, y) = (id.curio(), top + 3.0 + k as f32 * row);
+        // The fleece shows as spent once it has spared the lamplighter on this level.
+        let spent = *id == CurioId::PellsFleece && !g.fleece_ready();
+        let tint = if spent { Color::new(1.0, 1.0, 1.0, 0.4) } else { WHITE };
+        tiles.draw(c.sprite, 18.0, y, 26.0 / TILE, tint, false);
+        let label = if spent { format!("{} (spent)", c.name) } else { c.name.to_string() };
+        shadow_text(&label, 50.0, y + 20.0, 20.0, if spent { GRAY } else { VIOLET });
+    }
+}
+
+/// The choice offered by a curio underfoot with the pouch full: which carried
+/// curio to leave behind for it. Walking away declines.
+fn draw_curio_offer(g: &Game, tiles: &Tileset) {
+    let Some(new) = g.offer else { return };
+    let (w, h) = (620.0, 36.0 * (g.curios.len() as f32 + 3.0));
+    let (x, y) = (screen_width() - w - 12.0, screen_height() - h - 36.0);
+    draw_rectangle(x, y, w, h, Color::new(0.0, 0.0, 0.0, 0.78));
+    draw_rectangle_lines(x, y, w, h, 2.0, Color::new(0.75, 0.5, 1.0, 0.8));
+    let new = new.curio();
+    tiles.draw(new.sprite, x + 12.0, y + 8.0, 32.0 / TILE, WHITE, false);
+    shadow_text(new.name, x + 56.0, y + 28.0, 26.0, VIOLET);
+    for (n, line) in menu::wrap(new.blurb, w - 72.0, 20.0).iter().enumerate() {
+        shadow_text(line, x + 56.0, y + 54.0 + n as f32 * 22.0, 20.0, LIGHTGRAY);
+    }
+    let top = y + 36.0 * 2.0;
+    shadow_text("Pouch full: press a number to leave one behind, or step away.", x + 12.0, top + 18.0, 18.0, WHITE);
+    for (k, id) in g.curios.iter().enumerate() {
+        let c = id.curio();
+        let row = top + 28.0 + k as f32 * 36.0;
+        tiles.draw(c.sprite, x + 12.0, row - 4.0, 28.0 / TILE, WHITE, false);
+        shadow_text(&format!("[{}] {}", k + 1, c.name), x + 50.0, row + 18.0, 22.0, VIOLET);
+    }
+}
+
+/// The lamp flare's readout: a ring that fills as the lamp recovers, and glows gold
+/// with the key to press once the flare is ready.
+fn draw_flare_ring(g: &Game, x: f32, y: f32) {
+    let (r, left) = (14.0, g.flare_cooldown());
+    let ready = left <= 0.0;
+    let pulse = 0.5 + 0.5 * (g.time * 4.0).sin();
+    draw_circle(x, y, r, Color::new(0.0, 0.0, 0.0, 0.6));
+    if ready {
+        draw_circle(x, y, r + 3.0, Color::new(1.0, 0.8, 0.35, 0.1 + 0.12 * pulse));
+    }
+    draw_circle_lines(x, y, r, 3.0, Color::new(1.0, 1.0, 1.0, 0.15));
+    // The ring fills clockwise from the top.
+    let (filled, tint) = (1.0 - left, if ready { GOLD } else { Color::new(0.75, 0.62, 0.3, 0.9) });
+    let segments = 48;
+    let lit = (segments as f32 * filled).round() as i32;
+    for k in 0..lit {
+        let at = |k: i32| k as f32 / segments as f32 * TAU - FRAC_PI_2;
+        let (a0, a1) = (at(k), at(k + 1));
+        draw_line(x + r * a0.cos(), y + r * a0.sin(), x + r * a1.cos(), y + r * a1.sin(), 3.0, tint);
+    }
+    let (key, size) = ("F", 20.0);
+    let dim = measure_text(key, None, size as u16, 1.0);
+    shadow_text(key, x - dim.width * 0.5, y + 6.0, size, if ready { WHITE } else { GRAY });
+    let label = if ready { "Lamp flare".to_string() } else { format!("Lamp flare  {:.0}s", g.flare_ready.ceil()) };
+    shadow_text(&label, x + r + 10.0, y + 6.0, 18.0, if ready { GOLD } else { GRAY });
 }
 
 /// How long a story banner stays up, in seconds, including its fades.
@@ -1597,13 +2232,16 @@ fn draw_toast(g: &Game) {
     }
 }
 
-/// A health bar across the top of the screen once the Warden is roused.
+/// A health bar across the top of the screen once a boss is roused.
 fn draw_boss_bar(g: &Game) {
-    let Some(w) = g.actors.iter().find(|a| a.alive && a.kind == Kind::Warden && a.alert) else { return };
+    let Some((w, title)) =
+        g.actors.iter().find_map(|a| a.kind.stats().boss.filter(|_| a.alive && a.alert).map(|t| (a, t)))
+    else {
+        return;
+    };
     let width = 420.0_f32.min(screen_width() * 0.4);
     let x = (screen_width() - width) * 0.5;
     bar(x, 30.0, width, 12.0, w.hp.max(0) as f32 / w.max_hp as f32, Color::from_rgba(170, 160, 190, 255));
-    let title = "THE WARDEN";
     let dim = measure_text(title, None, 22, 1.0);
     shadow_text(title, (screen_width() - dim.width) * 0.5, 24.0, 22.0, Color::new(0.93, 0.76, 0.45, 1.0));
 }
@@ -1634,6 +2272,11 @@ fn draw_minimap(g: &Game) {
             Tile::Tree => Color::from_rgba(28, 52, 30, 255),
             Tile::Wood | Tile::Door | Tile::OpenDoor => Color::from_rgba(96, 70, 48, 255),
         };
+        match map.decor[i] {
+            Decor::BrazierCold => c = Color::from_rgba(150, 96, 70, 255),
+            Decor::BrazierLit => c = Color::from_rgba(255, 150, 40, 255),
+            _ => {}
+        }
         if !map.visible[i] {
             c = Color::new(c.r * 0.6, c.g * 0.6, c.b * 0.6, 1.0);
         }
@@ -1668,8 +2311,8 @@ fn draw_ending(g: &Game, t: f32) {
     draw_rectangle(0.0, 0.0, w, h, Color::new(0.04, 0.03, 0.02, 0.6 * fade));
     let stats = format!("Deepest {}  -  Level {}  -  {} kills", g.deepest, g.level, g.kills);
     let gold = Color::new(0.93, 0.76, 0.45, fade);
-    let mut lines = vec![(lore::ENDING[0], 64.0, gold)];
-    lines.extend(lore::ENDING[1..].iter().map(|l| (*l, 26.0, Color::new(0.85, 0.82, 0.78, fade))));
+    let mut lines = vec![(QUEST.finale.ending[0], 64.0, gold)];
+    lines.extend(QUEST.finale.ending[1..].iter().map(|l| (*l, 26.0, Color::new(0.85, 0.82, 0.78, fade))));
     lines.push((&stats, 22.0, Color::new(0.6, 0.6, 0.6, fade)));
     let mut y = h * 0.38;
     for (text, size, color) in lines {
@@ -1680,8 +2323,13 @@ fn draw_ending(g: &Game, t: f32) {
 }
 
 fn draw_death(g: &Game) {
+    // Nothing until the lamp is out, then the card comes up out of the dark.
+    let fade = g.death_card();
+    if fade <= 0.0 {
+        return;
+    }
     let (w, h) = (screen_width(), screen_height());
-    draw_rectangle(0.0, 0.0, w, h, Color::new(0.05, 0.0, 0.0, 0.65));
+    draw_rectangle(0.0, 0.0, w, h, Color::new(0.05, 0.0, 0.0, 0.65 * fade));
     let lines = [
         ("YOU DIED", 72.0, RED),
         (
@@ -1694,7 +2342,7 @@ fn draw_death(g: &Game) {
     let mut y = h * 0.42;
     for (text, size, color) in lines {
         let dim = measure_text(text, None, size as u16, 1.0);
-        shadow_text(text, (w - dim.width) * 0.5, y, size, color);
+        shadow_text(text, (w - dim.width) * 0.5, y, size, Color { a: fade, ..color });
         y += size + 18.0;
     }
 }
@@ -1702,6 +2350,7 @@ fn draw_death(g: &Game) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::content::monsters::Kind;
 
     /// A wall only shows its front face once the open ground below it has been
     /// seen, so unexplored space can't be read from the walls around it.
@@ -1723,8 +2372,96 @@ mod tests {
         assert!(face == ts::WALL_FACE_BRICK || face == ts::WALL_FACE_ROCK, "no face over seen ground");
     }
 
+    /// Faces stand taller only over more wall: a thin wall keeps its face to a
+    /// tile, since the half tile above it would cover floor.
+    #[test]
+    fn only_thick_walls_rise() {
+        let (mut thick, mut thin) = (0, 0);
+        for seed in 1..6 {
+            let mut g = Game::new(seed);
+            g.descend();
+            let map = &g.map;
+            for p in (0..map.tiles.len()).map(|i| map.pos(i)) {
+                if map.tile(p) != Tile::Wall || !map.tile(p + ivec2(0, 1)).walkable() {
+                    continue;
+                }
+                let above = map.tile(p - ivec2(0, 1));
+                assert_eq!(wall_rises(map, p), above == Tile::Wall, "a face over {above:?}");
+                if above == Tile::Wall {
+                    thick += 1;
+                } else if above.walkable() {
+                    thin += 1;
+                }
+            }
+        }
+        assert!(thick > 0 && thin > 0, "levels have both thick walls ({thick}) and thin ones ({thin})");
+    }
+
     /// A candle hides the feet of someone standing on the tile behind it, but
     /// not of someone standing on its own tile or two tiles back.
+    /// A monster of the first kind on a level, winding up a blow to the east.
+    fn winding_up(progress: f32) -> Game {
+        let mut g = Game::new(7);
+        g.descend();
+        let a = &mut g.actors[1];
+        a.windup = a.kind.stats().windup * (1.0 - progress);
+        a.windup_dir = ivec2(1, 0);
+        g
+    }
+
+    #[test]
+    fn a_wind_up_leans_back_brightens_and_glints_at_its_end() {
+        let mut last = (0.0, 0.0);
+        for k in 1..=17 {
+            let g = winding_up(k as f32 / 20.0);
+            let t = tell(&g.actors[1]);
+            assert!(t.back.x < 0.0 && t.back.y == 0.0, "it draws back from where it will strike");
+            assert!(t.back.length() <= DRAW_BACK + 1e-4, "by no more than 3 pixels");
+            assert!(t.white >= last.0 && t.back.length() >= last.1, "and only more so as it goes");
+            assert_eq!(t.glint, t.windup >= GLINT_AT);
+            last = (t.white, t.back.length());
+        }
+        let calm = tell(&winding_up(0.0).actors[1]);
+        assert!(!calm.glint && calm.white == 0.0);
+        let glint = tell(&winding_up(0.95).actors[1]);
+        assert!(glint.glint && glint.white > last.0, "the glint is the brightest it gets");
+    }
+
+    #[test]
+    fn a_squashed_figure_stays_planted_and_within_two_pixels() {
+        assert_eq!(squash_stretch(Vec2::ZERO), Vec2::ZERO);
+        for (dir, narrower) in [(vec2(1.0, 0.0), true), (vec2(-1.0, 0.0), true), (vec2(0.0, 1.0), false)] {
+            let stretch = squash_stretch(dir);
+            let (along, across) = if narrower { (stretch.x, stretch.y) } else { (stretch.y, stretch.x) };
+            assert_eq!((along, across), (-2.0, 1.0), "squashed along the blow, a touch fuller across it");
+            // Fading out: a pixel, then nothing.
+            assert_eq!(squash_stretch(dir * 0.5).abs().max_element(), 1.0);
+            assert_eq!(squash_stretch(dir * 0.1), Vec2::ZERO);
+        }
+    }
+
+    #[test]
+    fn remains_stay_inside_their_tile() {
+        let stains: Vec<_> = Kind::all().filter_map(|k| k.stats().stain).collect();
+        assert!(stains.len() >= 6, "the land creatures leave something");
+        for stain in stains {
+            for h in (0..500u32).map(|n| n.wrapping_mul(0x9E37_79B1)) {
+                let mut marks = 0;
+                remains_marks(stain, h, |x, y, w, hh, c| {
+                    marks += 1;
+                    assert!(
+                        x >= 0.0 && y >= 0.0 && x + w <= 16.0 && y + hh <= 16.0,
+                        "{stain:?} mark at {x},{y} ({w}x{hh})"
+                    );
+                    assert!(c.a > 0.0);
+                });
+                assert!(marks > 0, "{stain:?} leaves something");
+            }
+        }
+        // The lamplighter and the eel (which dies in the water) leave nothing.
+        assert!(Kind::Player.stats().stain.is_none() && Kind::Eel.stats().stain.is_none());
+    }
+
     #[test]
     fn props_stand_in_front_of_figures_behind_them() {
         let m = Prop::Candles.model();
@@ -1772,5 +2509,79 @@ mod tests {
                 seen.push(theme);
             }
         }
+    }
+
+    /// A lit brazier throws amber light on the floor round it, stopping at walls,
+    /// and a cold one throws none.
+    #[test]
+    fn lit_braziers_cast_pools_that_stop_at_walls() {
+        let mut g = Game::new(7);
+        g.peek_at_brazier(false, false);
+        let b = g.map.braziers[0];
+        // Nothing else in the level casts light: only the braziers are under test.
+        for i in 0..g.map.decor.len() {
+            if g.map.decor[i].def().light.is_some() {
+                g.map.decor[i] = Decor::None;
+            }
+        }
+        for &q in &g.map.braziers.clone() {
+            g.map.set_decor(q, Decor::BrazierCold);
+        }
+        let cold = Glow::of(&g);
+        assert!(cold.at(b) == [0.0; 3] && cold.at(b + ivec2(1, 0)) == [0.0; 3], "cold braziers cast nothing");
+        for &q in &g.map.braziers.clone() {
+            g.map.set_decor(q, Decor::BrazierLit);
+        }
+        let glow = Glow::of(&g);
+        let amber = |p: IVec2| {
+            let [r, gr, bl] = glow.at(p);
+            r > gr && gr > bl
+        };
+        let beside = [ivec2(1, 0), ivec2(-1, 0), ivec2(0, 1), ivec2(0, -1)]
+            .into_iter()
+            .map(|d| b + d)
+            .find(|&p| g.map.tile(p).walkable() && g.map.explored[g.map.idx(p)])
+            .expect("a floor tile beside it");
+        assert!(amber(beside), "warm light beside the brazier: {:?}", glow.at(beside));
+        // Unseen ground is left alone, and no light passes through rock.
+        for i in 0..g.map.tiles.len() {
+            let p = g.map.pos(i);
+            let near = (p - b).as_vec2().length() < 6.0;
+            if near && !g.map.clear_line(b, p) && glow.at(p) != [0.0; 3] {
+                assert!(
+                    g.map
+                        .braziers
+                        .iter()
+                        .any(|&o| o != b && (o - p).as_vec2().length() < 6.0 && g.map.clear_line(o, p)),
+                    "light reaches {p} through a wall"
+                );
+            }
+            if !g.map.explored[i] {
+                assert_eq!(glow.at(p), [0.0; 3], "light on unexplored ground at {p}");
+            }
+        }
+    }
+
+    /// The lamp gutters only once health is low, cooling towards blue as it
+    /// falls, and the colour it cools to stays within what a tint can do.
+    #[test]
+    fn the_lamp_cools_towards_blue_as_health_falls() {
+        let mut g = Game::new(7);
+        assert_eq!(trouble(&g), 0.0);
+        let max = g.actors[0].max_hp;
+        g.actors[0].hp = max / 2;
+        assert_eq!(trouble(&g), 0.0, "half health is still fine");
+        let mut prev = 0.0;
+        for hp in (1..max / 2).rev() {
+            g.actors[0].hp = hp;
+            let t = trouble(&g);
+            assert!(t >= prev && t <= 1.0, "trouble rises as health falls");
+            prev = t;
+        }
+        let warm = [1.0, 0.92, 0.8];
+        let cold = cooled(warm, prev);
+        assert!(cold[2] > warm[2] && cold[0] < warm[0], "cooler: {cold:?}");
+        assert!(cold.iter().all(|c| (0.0..=1.0).contains(c)));
+        assert_eq!(cooled(warm, 0.0), warm, "no change while healthy");
     }
 }

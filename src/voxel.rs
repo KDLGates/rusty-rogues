@@ -1,5 +1,7 @@
 //! Small voxel models for the things that stand on the floor: candles, bones,
-//! grave slabs, rubble and mushrooms. Each model is cut into horizontal slices,
+//! grave slabs, rubble and mushrooms, the furnishings of creatures' haunts (headstones, a
+//! goblin's chest and coin, rats' nests, slime, stalagmites, boulders) and the town's
+//! furniture. Each model is cut into horizontal slices,
 //! one 16x16 cell per layer, and drawn as a stack: every slice is laid down a
 //! screen pixel higher than the last, darker for the sides and lit for the top,
 //! so the props read as solid under the tilted camera. Figures stay flat sprites.
@@ -55,10 +57,36 @@ pub enum Prop {
     WinchMended,
     /// New timber steps, three of them, rising towards the back of the tile.
     Steps,
+    /// An upright headstone, round-topped, a cross cut in its face.
+    Headstone,
+    /// A heap of bones with a skull on top.
+    BonePile,
+    /// An iron-bound chest with a gilt lock.
+    Chest,
+    /// A heap of coin, a few strays rolled away from it.
+    Coins,
+    /// A gilt cup standing, another tipped over in a spill of wine.
+    Goblets,
+    /// A grain sack gnawed open, its grain spilled.
+    Sack,
+    /// A ring of straw and rags.
+    Nest,
+    /// A clay urn with a broken lip, slime dribbling down it.
+    Urn,
+    /// Puddles of slime.
+    Ooze,
+    /// Stalagmites, one tall and two small.
+    Stalagmite,
+    /// A rough boulder and a smaller stone.
+    Boulder,
+    /// A cold iron brazier: a bowl on three legs, heaped with ash.
+    Brazier,
+    /// The same brazier lit, its coals aglow and flames above.
+    BrazierLit,
 }
 
 impl Prop {
-    pub const ALL: [Prop; 24] = [
+    pub const ALL: [Prop; 37] = [
         Prop::Skull,
         Prop::Bone,
         Prop::BoneSlant,
@@ -83,6 +111,19 @@ impl Prop {
         Prop::WinchBroken,
         Prop::WinchMended,
         Prop::Steps,
+        Prop::Headstone,
+        Prop::BonePile,
+        Prop::Chest,
+        Prop::Coins,
+        Prop::Goblets,
+        Prop::Sack,
+        Prop::Nest,
+        Prop::Urn,
+        Prop::Ooze,
+        Prop::Stalagmite,
+        Prop::Boulder,
+        Prop::Brazier,
+        Prop::BrazierLit,
     ];
 
     pub fn model(self) -> Model {
@@ -111,6 +152,19 @@ impl Prop {
             Prop::WinchBroken => winch(false),
             Prop::WinchMended => winch(true),
             Prop::Steps => steps(),
+            Prop::Headstone => headstone(),
+            Prop::BonePile => bone_pile(),
+            Prop::Chest => chest(),
+            Prop::Coins => coins(),
+            Prop::Goblets => goblets(),
+            Prop::Sack => sack(),
+            Prop::Nest => nest(),
+            Prop::Urn => urn(),
+            Prop::Ooze => ooze(),
+            Prop::Stalagmite => stalagmites(),
+            Prop::Boulder => boulder(),
+            Prop::Brazier => brazier(false),
+            Prop::BrazierLit => brazier(true),
         }
     }
 }
@@ -238,15 +292,20 @@ fn rgb(r: u8, g: u8, b: u8) -> Color {
     Color::from_rgba(r, g, b, 255)
 }
 
-/// A little per-voxel grain so faces aren't flat colour.
-fn grain(c: Color, p: Vec3, amount: f32) -> Color {
+/// A steady pseudo-random number in 0..1 for the voxel at `p`.
+fn noise(p: Vec3) -> f32 {
     let mut h = (p.x as u32).wrapping_mul(0x9E37_79B1)
         ^ (p.y as u32).wrapping_mul(0x85EB_CA77)
         ^ (p.z as u32).wrapping_mul(0xC2B2_AE3D);
     h ^= h >> 15;
     h = h.wrapping_mul(0x2C1B_3C6D);
     h ^= h >> 12;
-    let k = 1.0 + ((h % 1000) as f32 / 1000.0 - 0.5) * amount;
+    (h % 1000) as f32 / 1000.0
+}
+
+/// A little per-voxel grain so faces aren't flat colour.
+fn grain(c: Color, p: Vec3, amount: f32) -> Color {
+    let k = 1.0 + (noise(p) - 0.5) * amount;
     Color::new((c.r * k).min(1.0), (c.g * k).min(1.0), (c.b * k).min(1.0), 1.0)
 }
 
@@ -397,6 +456,61 @@ fn mushrooms() -> Model {
         });
     }
     m
+}
+
+/// A brazier: an iron bowl on three splayed legs, standing in the south of its
+/// tile so that the bowl's rim stays within it. Cold, it holds ash and dead
+/// coals; lit, a heap of glowing ones with flames above.
+fn brazier(lit: bool) -> Model {
+    let mut m = Model::new();
+    let iron = rgb(70, 68, 78);
+    let rim = rgb(112, 108, 118);
+    for (foot, top) in [
+        (vec3(3.8, 14.8, 0.0), vec3(5.5, 12.5, 4.5)),
+        (vec3(12.2, 14.8, 0.0), vec3(10.5, 12.5, 4.5)),
+        (vec3(8.0, 9.2, 0.0), vec3(8.0, 10.5, 4.5)),
+    ] {
+        m.capsule(foot, top, 0.9, |p| grain(settle(iron, p.z, 5.0), p, 0.1));
+    }
+    let centre = vec2(8.0, 11.5);
+    m.each(|p, v| {
+        let (dx, dy) = ((p.x - centre.x) / 5.0, (p.y - centre.y) / 4.0);
+        let flat = dx * dx + dy * dy;
+        if p.z < 8.0 {
+            // The bowl: a half-ellipsoid, hollowed out and filled with coals.
+            let outer = flat + ((p.z - 8.0) / 4.0).powi(2);
+            let inner =
+                ((p.x - centre.x) / 4.0).powi(2) + ((p.y - centre.y) / 3.1).powi(2) + ((p.z - 8.5) / 3.6).powi(2);
+            if outer > 1.0 {
+                return;
+            }
+            *v = if inner > 1.0 {
+                Some(grain(settle(iron, p.z, 8.0), p, 0.12))
+            } else if p.z < 7.0 || (flat < 0.3 && p.z < 7.8) {
+                Some(coal(lit, p))
+            } else {
+                None
+            };
+        } else if p.z < 9.0 && (0.55..=1.0).contains(&flat) {
+            *v = Some(grain(rim, p, 0.1));
+        }
+    });
+    if lit {
+        m.flames.extend([vec3(8.0, 11.5, 8.0), vec3(6.2, 12.2, 8.0), vec3(9.8, 10.8, 8.0)]);
+    }
+    m
+}
+
+/// A coal in a brazier's bowl: ash and char when cold, orange embers when lit.
+fn coal(lit: bool, p: Vec3) -> Color {
+    let spot = (p.x as u32 * 7 + p.y as u32 * 13 + p.z as u32 * 5) % 5;
+    match (lit, spot) {
+        (false, 0) => grain(rgb(44, 40, 42), p, 0.2),
+        (false, _) => grain(rgb(96, 92, 90), p, 0.2),
+        (true, 0) => grain(rgb(190, 70, 24), p, 0.2),
+        (true, 1) => grain(rgb(255, 214, 96), p, 0.15),
+        (true, _) => grain(rgb(246, 128, 40), p, 0.2),
+    }
 }
 
 /// A grave slab on a low plinth, a cross and a line of letters cut in its lid.
@@ -740,6 +854,254 @@ fn steps() -> Model {
     m
 }
 
+const STONE: (u8, u8, u8) = (150, 152, 162);
+const GOLD: (u8, u8, u8) = (226, 184, 76);
+const SLIME: (u8, u8, u8) = (100, 200, 90);
+
+fn gold_paint(p: Vec3) -> Color {
+    grain(settle(rgb(GOLD.0, GOLD.1, GOLD.2), p.z, 3.0), p, 0.22)
+}
+
+/// An upright headstone on a low footing, its rounded top worn, a cross cut
+/// into the face it turns to the camera.
+fn headstone() -> Model {
+    let mut m = Model::new();
+    let stone = rgb(STONE.0, STONE.1, STONE.2);
+    let lichen = rgb(128, 140, 112);
+    let cut = rgb(84, 84, 96);
+    m.cuboid(vec3(3.0, 9.0, 0.0), vec3(13.0, 15.0, 1.0), |p| grain(settle(stone, p.z, 3.0), p, 0.12));
+    let (top, shoulder) = (11.0, 8.0);
+    m.each(|p, v| {
+        let rounded = ((p.x - 8.0) / 4.0).powi(2) + ((p.z - shoulder).max(0.0) / (top - shoulder)).powi(2) <= 1.0;
+        if p.y > 10.0 && p.y < 13.0 && p.z >= 1.0 && p.z < top && p.x > 4.0 && p.x < 12.0 && rounded {
+            let low = p.z < 3.0 && noise(p) < 0.5;
+            *v = Some(grain(settle(if low { lichen } else { stone }, p.z, 6.0), p, 0.12));
+        }
+    });
+    // The cross, on the front face.
+    for z in 3..9 {
+        m.voxels[Model::index(7, 12, z)] = Some(cut);
+        m.voxels[Model::index(8, 12, z)] = Some(cut);
+    }
+    for x in 6..10 {
+        m.voxels[Model::index(x, 12, 6)] = Some(cut);
+    }
+    m
+}
+
+/// A small skull, face to the camera, centred on `c`.
+fn little_skull(m: &mut Model, c: Vec3) {
+    let r = vec3(2.4, 2.2, 2.0);
+    m.ellipsoid(c, r, bone_paint);
+    let dark = rgb(SOCKET.0, SOCKET.1, SOCKET.2);
+    // Sockets and nose on the frontmost voxel of their columns.
+    let (cx, cz) = (c.x.floor() as usize, c.z.floor() as usize);
+    for (x, z) in [(cx - 1, cz), (cx + 1, cz), (cx, cz - 1)] {
+        if let Some(y) = (0..SIDE).rev().find(|&y| m.get(x, y, z).is_some()) {
+            m.voxels[Model::index(x, y, z)] = Some(dark);
+        }
+    }
+}
+
+/// Bones heaped up, a skull on top.
+fn bone_pile() -> Model {
+    let mut m = Model::new();
+    for (a, b) in [
+        (vec3(3.0, 8.0, 0.9), vec3(13.0, 12.0, 0.9)),
+        (vec3(4.0, 13.0, 0.9), vec3(12.0, 6.5, 0.9)),
+        (vec3(5.0, 10.0, 2.4), vec3(12.0, 10.5, 2.0)),
+        (vec3(6.0, 7.0, 2.0), vec3(9.5, 13.0, 2.8)),
+    ] {
+        m.capsule(a, b, 0.95, bone_paint);
+        for end in [a, b] {
+            m.ellipsoid(end, Vec3::splat(1.3), bone_paint);
+        }
+    }
+    little_skull(&mut m, vec3(8.5, 10.5, 5.0));
+    m
+}
+
+/// A wooden chest bound with iron, a gilt lock on its front.
+fn chest() -> Model {
+    let mut m = Model::new();
+    let wood = rgb(128, 82, 46);
+    let dark = rgb(92, 58, 34);
+    let iron = rgb(74, 74, 84);
+    let paint = |p: Vec3| {
+        let band = (5.0..6.0).contains(&p.x) || (10.0..11.0).contains(&p.x);
+        let seam = p.z > 4.0 && p.z < 5.0;
+        let plank = if (p.z as i32) % 2 == 0 { wood } else { dark };
+        grain(if band || seam { iron } else { plank }, p, 0.12)
+    };
+    m.cuboid(vec3(3.0, 6.0, 0.0), vec3(13.0, 13.0, 6.0), paint);
+    m.cuboid(vec3(3.0, 7.0, 6.0), vec3(13.0, 12.0, 7.0), paint);
+    for z in 2..5 {
+        for x in 7..9 {
+            m.voxels[Model::index(x, 12, z)] = Some(rgb(GOLD.0, GOLD.1, GOLD.2));
+        }
+    }
+    m.voxels[Model::index(7, 12, 3)] = Some(rgb(SOCKET.0, SOCKET.1, SOCKET.2));
+    m
+}
+
+/// A heap of coin, and a few strays.
+fn coins() -> Model {
+    let mut m = Model::new();
+    m.ellipsoid(vec3(8.0, 10.0, 0.0), vec3(4.5, 3.5, 2.8), gold_paint);
+    for (x, y) in [(2.5, 13.5), (12.5, 14.0), (13.0, 6.5), (4.0, 6.0)] {
+        m.cylinder(vec2(x, y), 1.0, 0.0, 1.0, gold_paint);
+    }
+    m
+}
+
+/// A gilt cup on its foot, a red stone set in it, and another fallen in a
+/// spill of wine.
+fn goblets() -> Model {
+    let mut m = Model::new();
+    let wine = rgb(110, 26, 40);
+    m.ellipsoid(vec3(11.5, 13.0, 0.0), vec3(3.2, 1.8, 0.6), |p| grain(wine, p, 0.1));
+    let c = vec2(6.5, 10.5);
+    m.cylinder(c, 2.0, 0.0, 1.0, gold_paint);
+    m.cylinder(c, 0.7, 1.0, 4.0, gold_paint);
+    m.cylinder(c, 2.1, 4.0, 8.0, gold_paint);
+    m.cylinder(c, 1.2, 6.0, 8.0, |_| rgb(70, 52, 24));
+    m.voxels[Model::index(6, 12, 5)] = Some(rgb(200, 30, 40));
+    // The fallen one, its mouth to the spill.
+    m.capsule(vec3(13.0, 9.0, 1.2), vec3(10.0, 12.0, 1.4), 1.3, gold_paint);
+    m.ellipsoid(vec3(13.6, 8.4, 1.4), vec3(0.8, 1.8, 1.8), gold_paint);
+    m
+}
+
+/// A burlap sack slumped against the wall, gnawed open, grain spilling out.
+fn sack() -> Model {
+    let mut m = Model::new();
+    let burlap = rgb(176, 150, 104);
+    let grain_c = rgb(224, 204, 142);
+    let c = vec2(7.0, 10.5);
+    m.ellipsoid(c.extend(3.2), vec3(3.6, 3.0, 3.4), |p| grain(settle(burlap, p.z, 5.0), p, 0.18));
+    m.cylinder(c, 1.0, 6.0, 8.0, |p| grain(burlap, p, 0.18));
+    m.cylinder(c, 1.4, 6.0, 7.0, |_| rgb(96, 78, 52));
+    m.each(|p, v| {
+        let spill = ((p.xy() - vec2(11.0, 12.0)) / vec2(3.5, 2.5)).length_squared();
+        if p.z < 1.0 && v.is_none() && spill < 1.0 && noise(p) < 0.8 - spill * 0.5 {
+            *v = Some(grain(grain_c, p, 0.2));
+        }
+    });
+    m
+}
+
+/// A rats' nest: a ring of straw around a hollow lined with rags.
+fn nest() -> Model {
+    let mut m = Model::new();
+    let straw = [rgb(196, 166, 96), rgb(156, 124, 64)];
+    let rags = rgb(104, 92, 96);
+    let c = vec2(8.0, 10.0);
+    m.cylinder(c, 3.0, 0.0, 1.0, |p| grain(rags, p, 0.2));
+    m.each(|p, v| {
+        let ring = (p.xy() - c) / vec2(1.0, 0.85);
+        let tube = vec2(ring.length() - 3.8, p.z - 1.0);
+        if tube.length() <= 1.5 + noise(p) * 0.5 {
+            *v = Some(grain(straw[(noise(p + 7.0) * 2.0) as usize % 2], p, 0.2));
+        }
+    });
+    for (a, b) in [(vec3(2.0, 12.0, 1.0), vec3(5.0, 11.0, 2.0)), (vec3(12.0, 7.5, 1.5), vec3(14.5, 6.5, 0.6))] {
+        m.capsule(a, b, 0.5, |p| grain(straw[0], p, 0.2));
+    }
+    m
+}
+
+/// How wide the urn is at height `z`.
+fn urn_radius(z: f32) -> f32 {
+    match z {
+        z if z < 1.0 => 2.0,
+        z if z < 8.0 => 1.6 + 2.0 * (1.0 - ((z - 4.0) / 4.0).powi(2)),
+        _ => 2.2,
+    }
+}
+
+/// A clay burial urn with a broken lip, slime dribbling down its front into a
+/// puddle at its foot.
+fn urn() -> Model {
+    let mut m = Model::new();
+    let clay = rgb(170, 98, 64);
+    let band = rgb(118, 66, 44);
+    let slime = rgb(SLIME.0, SLIME.1, SLIME.2);
+    m.ellipsoid(vec3(8.5, 13.5, 0.0), vec3(2.6, 1.6, 0.8), |p| grain(slime, p, 0.15));
+    let c = vec2(8.0, 10.5);
+    m.each(|p, v| {
+        let r = (p.xy() - c).length();
+        let broken = p.z > 7.0 && p.x > 9.0;
+        if p.z < 10.0 && r <= urn_radius(p.z) && !broken {
+            let hollow = p.z > 7.0 && r <= urn_radius(p.z) - 1.0;
+            let colour = if hollow {
+                rgb(40, 52, 32)
+            } else if (p.z as i32) == 5 {
+                band
+            } else {
+                clay
+            };
+            *v = Some(grain(settle(colour, p.z, 6.0), p, 0.1));
+        }
+    });
+    // The dribble, on the frontmost voxels below the lip.
+    for z in 2..9 {
+        let x = 7 + (z % 2);
+        if let Some(y) = (0..SIDE).rev().find(|&y| m.get(x, y, z).is_some()) {
+            m.voxels[Model::index(x, y, z)] = Some(slime);
+        }
+    }
+    m
+}
+
+/// Puddles of slime, glossy on top, with a bubble or two.
+fn ooze() -> Model {
+    let mut m = Model::new();
+    let deep = rgb(60, 140, 62);
+    let slime = rgb(SLIME.0, SLIME.1, SLIME.2);
+    let gloss = rgb(206, 255, 196);
+    let paint = |p: Vec3| grain(if p.z < 1.0 { deep } else { slime }, p, 0.12);
+    m.ellipsoid(vec3(7.0, 9.0, 0.0), vec3(4.2, 3.2, 1.8), paint);
+    m.ellipsoid(vec3(11.5, 12.5, 0.0), vec3(2.6, 2.0, 1.2), paint);
+    m.ellipsoid(vec3(3.5, 13.5, 0.0), vec3(1.6, 1.2, 0.8), paint);
+    m.ellipsoid(vec3(9.0, 8.0, 2.0), Vec3::splat(0.8), |_| slime);
+    for (x, y, z) in [(6, 8, 1), (5, 9, 1), (11, 12, 0)] {
+        m.voxels[Model::index(x, y, z)] = Some(gloss);
+    }
+    m
+}
+
+/// Stalagmites of wet rock, paler towards their tips.
+fn stalagmites() -> Model {
+    let mut m = Model::new();
+    let rock = rgb(132, 124, 114);
+    let tip = rgb(186, 178, 164);
+    for (c, base, tall) in [(vec2(8.5, 11.5), 3.8, 11.0), (vec2(3.8, 8.0), 2.6, 6.0), (vec2(12.5, 7.5), 2.0, 4.0)] {
+        m.each(|p, v| {
+            let r = base * (1.0 - p.z / tall);
+            if p.z < tall && (p.xy() - c).length() <= r.max(0.5) {
+                let colour = if p.z > tall * 0.6 { tip } else { rock };
+                *v = Some(grain(settle(colour, p.z, tall), p, 0.14));
+            }
+        });
+    }
+    m
+}
+
+/// A rough boulder of dark rock and a smaller stone beside it.
+fn boulder() -> Model {
+    let mut m = Model::new();
+    let rock = rgb(120, 112, 96);
+    let paint = |p: Vec3| grain(settle(rock, p.z, 7.0), p, 0.2);
+    for (c, r) in [(vec3(7.5, 9.5, 3.3), vec3(5.2, 4.4, 4.0)), (vec3(12.8, 13.2, 0.6), vec3(1.8, 1.6, 1.6))] {
+        m.each(|p, v| {
+            if ((p - c) / r).length_squared() <= 0.85 + noise(p * 0.5) * 0.3 {
+                *v = Some(paint(p));
+            }
+        });
+    }
+    m
+}
+
 /// All the models as a texture: one row per prop, one cell per layer and a
 /// last cell holding the silhouette.
 pub struct Sheet {
@@ -894,6 +1256,19 @@ mod tests {
             let wick = m.get(f.x as usize, f.y as usize, f.z as usize - 1);
             assert!(wick.is_some(), "no wick under the flame at {f}");
             assert!(m.get(f.x as usize, f.y as usize, f.z as usize).is_none(), "flame at {f} is inside wax");
+        }
+    }
+
+    /// A cold brazier holds ash and no flames; lit, its flames burn on the
+    /// coals, not inside the bowl's iron.
+    #[test]
+    fn a_lit_brazier_burns_above_its_coals() {
+        assert!(Prop::Brazier.model().flames.is_empty());
+        let m = Prop::BrazierLit.model();
+        assert!(!m.flames.is_empty());
+        for f in &m.flames {
+            assert!(m.get(f.x as usize, f.y as usize, f.z as usize - 1).is_some(), "no coal under the flame at {f}");
+            assert!(m.get(f.x as usize, f.y as usize, f.z as usize).is_none(), "flame at {f} is inside the coals");
         }
     }
 

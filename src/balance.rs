@@ -42,10 +42,12 @@ struct Policy {
     disengage_below: f32,
     /// When two or more monsters are in reach, step to where fewer can reach.
     back_off: bool,
+    /// Raise the lamp flare when crowded, or when hurt enough to want a potion with a foe at hand.
+    flare: bool,
 }
 
 const TUNED: Policy =
-    Policy { quaff_below: 0.57, clear_share: 0.75, loot_range: 7, disengage_below: 0.48, back_off: false };
+    Policy { quaff_below: 0.57, clear_share: 0.75, loot_range: 7, disengage_below: 0.48, back_off: false, flare: true };
 
 impl Policy {
     fn for_style(self, style: Style) -> Self {
@@ -88,7 +90,7 @@ fn play(seed: u64, style: Style, policy: Policy) -> Outcome {
     while g.time < RUN_TIME && !g.dead && g.depth < GOAL {
         if g.depth != level_depth {
             level_depth = g.depth;
-            if g.depth == WARDEN_DEPTH && at_warden.is_none() {
+            if g.depth == QUEST.boss.depth && at_warden.is_none() {
                 at_warden = Some(g.potions);
             }
             level_monsters = g.actors.len() - 1;
@@ -97,6 +99,9 @@ fn play(seed: u64, style: Style, policy: Policy) -> Outcome {
         let p = g.actors[0].pos;
         let mut input = Input::default();
         let health = g.actors[0].hp as f32 / g.actors[0].max_hp as f32;
+        let (pressed, hurt) = (in_reach(&g, p), health < policy.quaff_below);
+        input.flare =
+            policy.flare && (pressed >= 2 || (hurt && pressed >= 1)) && g.flare_ready <= 0.0 && g.drinking <= 0.0;
         input.quaff = health < policy.quaff_below && g.potions > 0 && g.actors[0].cooldown <= 0.0 && g.drinking <= 0.0;
 
         let remaining = g.actors.len() - 1;
@@ -121,9 +126,9 @@ fn play(seed: u64, style: Style, policy: Policy) -> Outcome {
         // would have reacted, step out of them.
         let marked = |at: IVec2| {
             g.actors[1..].iter().any(|a| {
-                (a.chain > 0.0 && a.chain < CHAIN_WINDUP - REACTION && a.chain_path.contains(&at))
-                    || (a.cleave > 0.0 && a.cleave < CLEAVE_WINDUP - REACTION && a.cleave_arc.contains(&at))
-                    || (a.shock > 0.0 && a.shock < SHOCK_WINDUP - REACTION && a.shock_area.contains(&at))
+                (a.chain > 0.0 && a.chain < warden_chain().windup - REACTION && a.chain_path.contains(&at))
+                    || (a.cleave > 0.0 && a.cleave < warden_cleave().windup - REACTION && a.cleave_arc.contains(&at))
+                    || (a.shock > 0.0 && a.shock < eel_shock().windup - REACTION && a.shock_area.contains(&at))
             })
         };
         let sidestep = marked(p)
@@ -142,6 +147,8 @@ fn play(seed: u64, style: Style, policy: Policy) -> Outcome {
             let loot = g
                 .items
                 .iter()
+                // A full pack leaves potions where they lie.
+                .filter(|it| it.kind != ItemKind::Potion || g.potions < g.potion_cap())
                 // Torn pages are for the records, not the run: the bot has no use for them.
                 .filter(|it| it.kind != ItemKind::Page)
                 .map(|it| it.pos)
@@ -285,6 +292,7 @@ fn tune_bot() {
             loot_range: rng.range(0, 25),
             disengage_below: rng.f32() * 0.6,
             back_off: rng.chance(0.5),
+            flare: true,
         };
         let s = score(candidate);
         if s > best.0 {
