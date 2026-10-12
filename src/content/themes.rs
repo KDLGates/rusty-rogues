@@ -7,7 +7,7 @@
 //! Which themes make up the dungeon, and at what depths, is `BANDS`.
 
 use super::haunts::Haunt;
-use super::props::{BARE, BONES, Decor, Dressing, RUNNER, SHRINE, WEBBED};
+use super::props::{BARE, BONES, Decor, Dressing, HOLLOW_FUNGUS_LIGHT, Light, RUNNER, SHRINE, WEBBED};
 use crate::lore;
 use crate::sounds::Ambience;
 use crate::voxel::Prop;
@@ -119,6 +119,11 @@ pub struct ThemeDef {
     pub litter: Option<Litter>,
     /// Cracks glow from below in one bare floor tile in this many.
     pub cracks: Option<u32>,
+    /// A share of the bare floor, clear of the stairs, is cut with ember cracks that flare
+    /// and burn (see `Decor::Embers`).
+    pub embers: Option<f32>,
+    /// A fungus glimmers on one tile of grass in this many, in the given light.
+    pub glimmer: Option<(u32, Light)>,
     /// Cosmetic movement in the place (see `ambient`).
     pub motion: AmbientMotion,
 }
@@ -256,6 +261,7 @@ pub struct Signs {
 /// How a theme looks: the colour cast of its materials, how dark it is beyond
 /// the torch, and what hangs in the air. The deeper themes are darker, colder
 /// or redder, and close in from the screen edges.
+#[derive(Clone, Copy)]
 pub struct Palette {
     pub background: Color,
     /// Light level at the edge of the torch's reach.
@@ -320,6 +326,8 @@ pub static THEMES: [ThemeDef; 7] = [
         signs: Signs { fixed: Some(lore::SIGN_TOWN), first: None },
         litter: None,
         cracks: None,
+        embers: None,
+        glimmer: None,
         motion: AmbientMotion::VILLAGE,
     },
     // Warm sandstone cellars, still close to the world above.
@@ -353,6 +361,8 @@ pub static THEMES: [ThemeDef; 7] = [
         signs: Signs { fixed: Some(lore::SIGN_UNDERCROFT), first: None },
         litter: None,
         cracks: None,
+        embers: None,
+        glimmer: None,
         motion: AmbientMotion::BATS,
     },
     ThemeDef {
@@ -384,6 +394,8 @@ pub static THEMES: [ThemeDef; 7] = [
         signs: Signs { fixed: None, first: Some(lore::HINT_CRYPT) },
         litter: Some(Litter { odds: 40, props: BONES }),
         cracks: None,
+        embers: None,
+        glimmer: None,
         motion: AmbientMotion::BATS,
     },
     // Bone-pale floors between cold, greenish walls.
@@ -418,6 +430,8 @@ pub static THEMES: [ThemeDef; 7] = [
         signs: Signs { fixed: None, first: Some(lore::HINT_OSSUARY) },
         litter: Some(Litter { odds: 5, props: BONES }),
         cracks: None,
+        embers: None,
+        glimmer: None,
         motion: AmbientMotion::BATS,
     },
     ThemeDef {
@@ -448,6 +462,8 @@ pub static THEMES: [ThemeDef; 7] = [
         signs: Signs { fixed: None, first: Some(lore::HINT_CAVERNS) },
         litter: None,
         cracks: None,
+        embers: None,
+        glimmer: None,
         motion: AmbientMotion::DRIPS,
     },
     // Cold silt and murky water.
@@ -480,6 +496,8 @@ pub static THEMES: [ThemeDef; 7] = [
         signs: Signs { fixed: None, first: Some(lore::HINT_DROWNED) },
         litter: None,
         cracks: None,
+        embers: None,
+        glimmer: None,
         motion: AmbientMotion::DRIPS,
     },
     // Near-black red rock, pale fungus and black water. The torch barely holds.
@@ -513,6 +531,8 @@ pub static THEMES: [ThemeDef; 7] = [
         signs: Signs { fixed: None, first: Some(lore::HINT_HOLLOWS) },
         litter: None,
         cracks: Some(11),
+        embers: Some(0.03),
+        glimmer: Some((4, HOLLOW_FUNGUS_LIGHT)),
         motion: AmbientMotion::STILL,
     },
 ];

@@ -14,8 +14,8 @@ A small real-time roguelike prototype built on [macroquad](https://macroquad.rs)
   down. On every dungeon level a ladder climbs to the level above, and a rope beside it
   climbs straight back to town.
 - **Hask's bounties**: ask Captain Hask for work and he posts one job for the next trip down:
-  clear the pack out of a closet you left on a level you've been to, or reach a new depth and
-  come back without drinking a potion. He pays in gold when you're back and have told him. Mending the
+  clear the pack out of a closet or light every brazier on a level you've been to, or reach a new depth and
+  come back without drinking a potion. He pays in gold when you're back and have told him, and the hard jobs (a closet on depth 3 or deeper, a dry trip to depth 4 or deeper) come with a curio from the old watch's stores. Mending the
   road lanterns and the tower stair adds a scouting trip and a trip back unhurt to his board.
 - **Relight Hollowmere**: the town starts in ruin, and Brother Edric keeps a fund for mending it.
   Give gold, a little at a time, to relight the lanterns along the north road, mend the well's winch,
@@ -40,6 +40,13 @@ A small real-time roguelike prototype built on [macroquad](https://macroquad.rs)
 - **Persistent levels**: each level is generated once per run and kept, so going back finds
   it as you left it: the same layout, the dead still dead, wounds unhealed and loot where it
   fell. Only the Warden recovers, returning to its post while you're away.
+- **Blows you can feel**: every hit holds the game still for a few frames (50 ms, 90 on a crit,
+  120 on a kill), flashes the struck figure white and then red, lunges the attacker and squashes
+  the target, and kills burst apart by kind (bone shards, ichor, fur, grit). What died leaves
+  marks on the floor that stay with the level. Hitstop and the slow death follow the Screen
+  shake option. Monsters draw back, brighten and glint before every strike, so it can be read
+  and sidestepped. When the lamplighter dies the world slows for half a second and the lamp
+  gutters out before the death card.
 - **Tileset graphics**: a 16x16 pixel-art sheet generated on first run and cached.
 - **Miniature look**: a tilt-shift lens keeps a band around you sharp and blurs towards the top
   and bottom of the screen, the ground tilts slightly away as if seen from an angle, bright
@@ -83,6 +90,16 @@ A small real-time roguelike prototype built on [macroquad](https://macroquad.rs)
 - **Vows**: once the great bell has been rung, the class screen offers vows, optional handicaps
   sworn before a run: *Dry Flask* (Mara's shop sells no potions) and *Waking Chain* (the Warden
   is roused the moment you reach its floor). A run's history line shows the vows it was played under.
+- **Braziers**: two to four cold braziers stand against the walls of each level's rooms or nooks,
+  mostly off the straight way to the stair. Stand beside one and press Space to kneel and light it;
+  a blow breaks the kneel. Lit braziers stay lit, glow on the minimap and light their room, and
+  skeletons in their light take one more damage from every blow. Light every one on a level and the
+  stair down shows on the map and you recover a little health.
+- **Light you can see**: shrine candles, lit braziers, pale mushrooms and the Hollows' ember cracks
+  cast coloured pools of their own, and as health runs low the lamp gutters and cools towards blue.
+- **Ember cracks**: in the Black Hollows, some cracks in the floor glow dully, brighten and blink as a
+  warning, then flare and burn whoever stands on them, you and the monsters alike. The flares keep a
+  rhythm you can learn; monsters will not step onto a crack about to flare.
 - **Edric's records**: a bestiary in Brother Edric's voice, kept across runs in the profile and
   reached from the title screen or Esc menu. A creature's first kill adds its entry, ten kills
   write down its numbers, and a hundred add a further line (the wardens' own note where they
@@ -109,7 +126,7 @@ cargo run --release
 | Q | Drink a healing potion |
 | 1 / 2 / 3 | With a full pouch of curios, leave that one behind for the curio underfoot |
 | F | Lamp flare: knocks back and staggers everything adjacent (14 s wait) |
-| Space / Enter / E | Use stairs, ladder or rope |
+| Space / Enter / E | Use stairs, ladder or rope; kneel to light a brazier beside you |
 | + / - or mouse wheel | Zoom |
 | M / Tab | Toggle minimap |
 | F11 | Toggle fullscreen |
@@ -136,10 +153,10 @@ of the per-user data directory), `--profile <file>` (likewise for the profile; s
 `--flat` (start with the tilt-shift lens off), `--outline` (start with figure outlines on), `--export-tileset`, and for development,
 `--screenshot <file.png>` (render briefly, save a frame, exit), `--warden` (stand in the Warden's
 hall), `--fall <secs>` (lay the Warden to rest and hold the frame that many seconds into its fall;
-add `--take` to then pick up the clapper), `--closet` (stand in the mouth of the first monster closet below), `--flare` (surround yourself and raise the lamp flare), `--haunt <n>` (stand in the middle of the nth haunt on the level), `--page` (stand near the first torn page lying in a shrine), `--lake` (stand by the first lake with an eel; add `--shock` to wade in and hold the eel half way through a charge), `--secret [hits]` (stand before the first cracked wall below, struck that many times), `--curios` (carry a full pouch of curios, with another underfoot), `--at <x>,<y>` (stand
+add `--take` to then pick up the clapper), `--closet` (stand in the mouth of the first monster closet below), `--flare` (surround yourself and raise the lamp flare), `--haunt <n>` (stand in the middle of the nth haunt on the level), `--page` (stand near the first torn page lying in a shrine), `--slag <secs>` and `--brood <secs>` (face a slagspitter or hollow-mother in the open, that many seconds after its first lob or egg-sac), `--lake` (stand by the first lake with an eel; add `--shock` to wade in and hold the eel half way through a charge), `--secret [hits]` (stand before the first cracked wall below, struck that many times), `--curios` (carry a full pouch of curios, with another underfoot), `--brazier [lit]` (stand beside the first brazier; `lit` lights them all, `--far` stands a few tiles off), `--embers` (stand by an ember crack in the Black Hollows), `--at <x>,<y>` (stand
 on that tile), `--belfry` (climb the bell tower), `--time <secs>` (set the clock, to catch a moment of the ambient motion), `--gear <weapon>,<armor>` (wear those shop tiers, 0 to 3), `--drink` (hold a moment into drinking a potion), `--menu <title|resume|class|daily|vows|history|feats|journal|main|records|pages|help|controls|options|dev>` (`title` as at launch, `resume` with the
 run suspended beneath it, `class` for the class screen, `daily` for its daily-descent version; `vows` shows once the
-profile has rung the bell), `--die` (end the run where it stands), `--talk <n>`, `--shop` and `--fund` (Edric's window for giving to the restoration; `--restored <names|all>`, with `lanterns`, `winch`, `banners`, `stair`, shows the town restored that far, for screenshots).
+profile has rung the bell), `--die` (end the run where it stands), `--dying <secs>` (hold the death scene that long), `--clash <kind>:<stage>` (a monster beside you at a stage of a fight: hit, kill, windup, glint or remains), `--talk <n>`, `--shop` and `--fund` (Edric's window for giving to the restoration; `--restored <names|all>`, with `lanterns`, `winch`, `banners`, `stair`, shows the town restored that far, for screenshots).
 These scene flags, and `--screenshot`, start straight in a new run instead of at the title screen
 and leave any saved run alone.
 

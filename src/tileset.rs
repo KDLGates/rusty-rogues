@@ -91,11 +91,16 @@ pub const ASH: usize = 69;
 // Cracks drawn over a wall face (see `map::Secret`): a hairline, then once struck.
 pub const WALL_CRACK: usize = 70;
 pub const WALL_CRACKED: usize = 71;
+// The deep Black Hollows: a slag-lobber, the crawler that lays egg-sacs, and what hatches from them.
+pub const SLAGSPITTER: usize = 72;
+pub const HOLLOW_MOTHER: usize = 73;
+pub const EGG_SAC: usize = 74;
+pub const MITE: usize = 75;
 // Curios that Hollowmere's restorations bring to the dungeon.
-pub const BUCKET: usize = 72;
-pub const RIBBON: usize = 73;
+pub const BUCKET: usize = 76;
+pub const RIBBON: usize = 77;
 // Walk frames: two cells for each mover in `WALK`, in its order, from here on.
-const WALK_CELLS: usize = 74;
+const WALK_CELLS: usize = 78;
 // Then the lamplighter in each combination of gear (see `geared`), after the walk frames
 // so that cells added above shift them along.
 const GEAR_CELLS: usize = WALK_CELLS + 2 * WALK.len();
@@ -126,6 +131,9 @@ pub enum Source {
 
 pub struct Tileset {
     pub texture: Texture2D,
+    /// The same sheet with every visible pixel white, drawn over a figure for a
+    /// flash (see `Pose::white`).
+    silhouette: Texture2D,
     pub image: Image,
     pub source: Source,
     /// The voxel props that stand on the floor, sliced for stacking.
@@ -164,7 +172,13 @@ impl Tileset {
     fn from_image(image: Image, source: Source) -> Self {
         let texture = Texture2D::from_image(&image);
         texture.set_filter(FilterMode::Nearest);
-        Self { texture, image, source, props: crate::voxel::Sheet::new() }
+        let mut white = image.clone();
+        for i in (0..white.bytes.len()).step_by(4) {
+            white.bytes[i..i + 3].fill(255);
+        }
+        let silhouette = Texture2D::from_image(&white);
+        silhouette.set_filter(FilterMode::Nearest);
+        Self { texture, silhouette, image, source, props: crate::voxel::Sheet::new() }
     }
 
     pub fn describe(&self) -> &'static str {
@@ -211,6 +225,42 @@ impl Tileset {
                 ..Default::default()
             },
         );
+    }
+}
+
+/// How a figure is drawn out of its resting shape: squashed by a blow, or
+/// washed with white by a hit or a wind-up.
+#[derive(Clone, Copy, Default)]
+pub struct Pose {
+    /// Sheet pixels added to the sprite's width and height; it stays planted on its feet.
+    pub stretch: Vec2,
+    /// How strongly a white silhouette is laid over it, from 0 to 1.
+    pub white: f32,
+}
+
+impl Tileset {
+    /// Draws a sprite in `pose`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_posed(&self, idx: usize, x: f32, y: f32, scale: f32, tint: Color, flip_x: bool, pose: Pose) {
+        let stretch = pose.stretch * (TILE / T as f32) * scale;
+        let size = vec2(TILE, TILE) * scale + stretch;
+        // Feet stay put and the sprite stays centred over them.
+        let at = vec2(x - stretch.x * 0.5, y - stretch.y);
+        let sheets = [(&self.texture, tint), (&self.silhouette, Color::new(1.0, 1.0, 1.0, pose.white))];
+        for (texture, color) in sheets.into_iter().take(if pose.white > 0.0 { 2 } else { 1 }) {
+            draw_texture_ex(
+                texture,
+                at.x.round(),
+                at.y.round(),
+                color,
+                DrawTextureParams {
+                    dest_size: Some(size.round()),
+                    source: Some(self.source(idx)),
+                    flip_x,
+                    ..Default::default()
+                },
+            );
+        }
     }
 }
 
@@ -371,7 +421,7 @@ const ART: [(usize, [&str; 8]); 0] = [];
 /// The 16x16 sprites, drawn in `hi_palette` with dark outlines. Creatures and
 /// people face right.
 #[rustfmt::skip]
-const HI: [(usize, [&str; 16]); 57] = [
+const HI: [(usize, [&str; 16]); 61] = [
     // Steps down into the dark.
     (STAIRS, [
         "dddddddddddddddd",
@@ -651,6 +701,82 @@ const HI: [(usize, [&str; 16]); 57] = [
         "kk2kk...........",
         ".kkk............",
         "................",
+        "................",
+    ]),
+    // A squat, heat-cracked rock creature with a glowing slag-filled maw.
+    (SLAGSPITTER, [
+        "................",
+        "................",
+        "................",
+        "................",
+        "......k.........",
+        "...kkkKkkk......",
+        "..kKGcGGGGkkkk..",
+        ".kGGGxGGKGGGGGk.",
+        "kGKGGGxGGGGyGGGk",
+        "kGGGKGGGxGGGGxyy",
+        "kGGxGGGKGGGGGxcx",
+        ".kdddddddddddxxk",
+        "..kdddddddkdddk.",
+        "...kkkdkkk.kkk..",
+        "...kk.kk.kk.....",
+        "................",
+    ]),
+    // A swollen pale crawler with egg-clusters bulging on its back.
+    (HOLLOW_MOTHER, [
+        "................",
+        "................",
+        ".....kkk........",
+        "..kkkwwwk.......",
+        ".kwwwwwwkkk.....",
+        ".kwwweeewwwk....",
+        ".keewwweeeek....",
+        ".keeeeeeeeeek...",
+        "keeeeeeeeeeeBkk.",
+        "keeeBeeBeeBeUUUk",
+        "keeeBeeBeeBUUrrZ",
+        ".kBBBBBBBBBUUUUZ",
+        "..kBBBBBBBBkZZkk",
+        "..kkkBBBBkkkkkkk",
+        "..k..kkkk..k....",
+        ".k..k..k..k.....",
+    ]),
+    // A leathery egg-sac with something stirring inside.
+    (EGG_SAC, [
+        "................",
+        "................",
+        "................",
+        "................",
+        "................",
+        "......kkkk......",
+        ".....keeeek.....",
+        "....keeeeewk....",
+        "...keZZeeeewk...",
+        "...keZeeveeBk...",
+        "..keweeVVVeBBk..",
+        "...keeeeeZZBk...",
+        "...kBBZBBZBBk...",
+        "....kBBBBBBk....",
+        ".....kBBBBk.....",
+        "......kkkk......",
+    ]),
+    // A fast little pale mite, hatched from a sac.
+    (MITE, [
+        "................",
+        "................",
+        "................",
+        "................",
+        "................",
+        "................",
+        "................",
+        "................",
+        "................",
+        "......kkkk......",
+        "....kkuuuukk....",
+        "..k.kuuGGuurk.k.",
+        "..k.kGuuuuGk.k..",
+        ".k..k.kkkk.k..k.",
+        "k...k......k...k",
         "................",
     ]),
     // A hulking jailer gone bad: a brimmed iron helm with pale eyes in its

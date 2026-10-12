@@ -34,6 +34,14 @@ impl Kind {
     pub const Eel: Kind = Kind(7);
     /// The boss of the deep crypt. Never spawned at random: see `content::quest`.
     pub const Warden: Kind = Kind(8);
+    /// From depth 10: a squat thing of the heat that lobs molten slag in an arc.
+    pub const Slagspitter: Kind = Kind(9);
+    /// From depth 12: lays egg-sacs that hatch into mites unless broken first.
+    pub const HollowMother: Kind = Kind(10);
+    /// Laid by a hollow-mother. Never spawned at random; hatches into mites.
+    pub const EggSac: Kind = Kind(11);
+    /// Hatches from an egg-sac. Never spawned at random.
+    pub const Mite: Kind = Kind(12);
 }
 
 impl fmt::Debug for Kind {
@@ -113,6 +121,21 @@ impl Kind {
     /// Charges the water it swims in and shocks everything wading there.
     pub fn shocks(self) -> bool {
         self.stats().traits.shock.is_some()
+    }
+
+    /// Lobs molten slag at a distant foe (see `Game::start_lob`).
+    pub fn lobs(self) -> bool {
+        self.stats().traits.lob.is_some()
+    }
+
+    /// Lays egg-sacs while its foe is in sight (see `Game::start_lay`).
+    pub fn lays_eggs(self) -> bool {
+        self.stats().traits.lay.is_some()
+    }
+
+    /// Part of a brood: worth nothing to slay, so whatever lays it can't be farmed.
+    pub fn is_brood(self) -> bool {
+        self.stats().traits.brood
     }
 
     /// Darts back out of reach after each bite, so it has to be caught as it comes in.
@@ -223,6 +246,66 @@ pub struct ShockSpec {
     pub discharge: Sfx,
 }
 
+/// A lob: the creature throws a glob of slag at a foe in view, `range` tiles away at
+/// most and not next to it. The glob takes `windup` seconds in the air, the landing
+/// tiles glowing for all of it, then hits the tile it was aimed at for `damage`
+/// (numerator, denominator) of a normal blow and spatters the four tiles beside it
+/// for `spatter`. It holds its ground while it has a shot, so the foe must come to it.
+#[derive(Clone, Copy)]
+pub struct LobSpec {
+    pub windup: f32,
+    pub range: i32,
+    pub cooldown: f32,
+    pub damage: (i32, i32),
+    pub spatter: (i32, i32),
+    /// Seconds after spawning before the first lob.
+    pub first: f32,
+    /// What the log says when it hurts someone.
+    pub catch: &'static str,
+    /// Heard as the glob is thrown, and as it lands.
+    pub throw: Sfx,
+    pub impact: Sfx,
+}
+
+/// Laying: the creature spends `time` seconds straining, then sets down a `sac` on a
+/// free tile beside it nearest the foe, unless it already has `brood_max` of them
+/// within `brood_range` tiles. Then it waits `cooldown` seconds to lay another.
+#[derive(Clone, Copy)]
+pub struct LaySpec {
+    pub time: f32,
+    pub cooldown: f32,
+    pub brood_max: usize,
+    pub brood_range: i32,
+    pub first: f32,
+    pub sac: Kind,
+    /// What the log says when one is laid in view.
+    pub laid: &'static str,
+    pub sound: Sfx,
+}
+
+/// Hatching: left alone for `after` seconds, the creature splits open and `count`
+/// of `brood` pour out, alert: one onto its tile, the rest into free tiles beside it.
+#[derive(Clone, Copy)]
+pub struct HatchSpec {
+    pub after: f32,
+    pub brood: Kind,
+    pub count: usize,
+    /// What the log says when it splits in view.
+    pub split: &'static str,
+    pub sound: Sfx,
+}
+
+/// A creature that is set about the level on top of its usual monsters rather than
+/// drawn from the general pool, so it never displaces what would have been there:
+/// from `min_depth` down, each level holds `base` of them, and one more for every
+/// `step` levels below that.
+#[derive(Clone, Copy)]
+pub struct Deep {
+    pub min_depth: i32,
+    pub base: i32,
+    pub step: i32,
+}
+
 /// Where a creature is set at random when a level is populated, apart from the
 /// general pool: in the bodies of water. A lake of at least `min_water` tiles
 /// holds one, and another for every `per_tiles` tiles, up to `1 + more` in all;
@@ -256,6 +339,11 @@ pub struct Traits {
     pub cleave: Option<CleaveSpec>,
     pub swims: Option<Swim>,
     pub shock: Option<ShockSpec>,
+    pub lob: Option<LobSpec>,
+    pub lay: Option<LaySpec>,
+    pub hatch: Option<HatchSpec>,
+    /// Part of a brood: slaying it earns nothing (no kill, XP or loot).
+    pub brood: bool,
 }
 
 const PLAIN: Traits = Traits {
@@ -268,7 +356,58 @@ const PLAIN: Traits = Traits {
     cleave: None,
     swims: None,
     shock: None,
+    lob: None,
+    lay: None,
+    hatch: None,
+    brood: false,
 };
+
+/// What a particle is drawn as.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Bit {
+    /// A square speck.
+    Dot,
+    /// A sliver, long along its flight: bone, feather or scrap.
+    Shard,
+    /// A round drop that stays a drop.
+    Blob,
+    /// A soft cloud that swells and thins as it fades: fur, dust.
+    Puff,
+}
+
+/// A burst of one sort of bit flung out as a creature dies, on top of the spray
+/// of its blood: `count` bits in any of `colors`, at speeds from `speed.0` to
+/// `speed.1`, living about `life` seconds, `size` across (in zoom units) and
+/// shedding speed at `drag` per second. See `Game::death_flair`.
+#[derive(Clone, Copy)]
+pub struct Spray {
+    pub count: usize,
+    pub bit: Bit,
+    pub colors: &'static [Color],
+    pub speed: (f32, f32),
+    pub life: f32,
+    pub size: f32,
+    pub drag: f32,
+}
+
+/// The marks a kill leaves on the floor, drawn by `render::remains_marks`.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Stain {
+    /// A few bones and a skull.
+    Bones,
+    /// A great dark stain strewn with bones.
+    Boneyard,
+    /// A green puddle.
+    Puddle,
+    /// A red smear, tufts of fur and a bare tail.
+    Fur,
+    /// A dark splatter and a scrap of kit.
+    Splat,
+    /// Dark feathers.
+    Feathers,
+    /// Chips of stone and grit.
+    Rubble,
+}
 
 pub struct MonsterDef {
     /// Stable name, for saves and lookups.
@@ -294,9 +433,15 @@ pub struct MonsterDef {
     pub spawn: Option<Spawn>,
     /// Where it is set in the water instead.
     pub lair: Option<Lair>,
+    /// Where it is set on top of the level's usual monsters.
+    pub deep: Option<Deep>,
     /// The kind of haunt it keeps (see `haunts`), where the dungeon is furnished as its home.
     pub haunt: Option<Haunt>,
     pub blood: Color,
+    /// How it comes apart when killed, beyond its blood.
+    pub gore: &'static [Spray],
+    /// What it leaves where it dies, if anything.
+    pub stain: Option<Stain>,
     pub death: Sfx,
     pub motion: Motion,
     /// Drawn this many times its tile.
@@ -309,9 +454,9 @@ pub struct MonsterDef {
 
 impl MonsterDef {
     /// The depth below which it grows tougher with every level: where it first
-    /// turns up, in the general pool or in the water.
+    /// turns up, in the general pool, in the water or deep down.
     pub fn native_depth(&self) -> Option<i32> {
-        self.spawn.map(|s| s.min_depth).or(self.lair.map(|l| l.min_depth))
+        self.spawn.map(|s| s.min_depth).or(self.lair.map(|l| l.min_depth)).or(self.deep.map(|d| d.min_depth))
     }
 }
 
@@ -319,7 +464,35 @@ const fn red() -> Color {
     Color::from_rgba(190, 30, 40, 255)
 }
 
-pub static MONSTERS: [MonsterDef; 9] = [
+const fn rgb(r: u8, g: u8, b: u8) -> Color {
+    Color::from_rgba(r, g, b, 255)
+}
+
+const BONE: &[Color] = &[rgb(232, 226, 204), rgb(200, 192, 168), rgb(150, 144, 128)];
+
+/// Bone shards and a puff of dust, for the dead.
+const BONES: &[Spray] = &[
+    Spray { count: 11, bit: Bit::Shard, colors: BONE, speed: (2.0, 5.5), life: 0.8, size: 3.0, drag: 4.0 },
+    Spray {
+        count: 5,
+        bit: Bit::Puff,
+        colors: &[rgb(120, 116, 108)],
+        speed: (0.6, 1.8),
+        life: 0.7,
+        size: 3.0,
+        drag: 5.0,
+    },
+];
+
+const ICHOR: &[Color] = &[rgb(100, 200, 90), rgb(150, 230, 120), rgb(70, 150, 70)];
+const FUR: &[Color] = &[rgb(150, 124, 98), rgb(112, 88, 66), rgb(88, 70, 56)];
+const PLUME: &[Color] = &[rgb(62, 44, 84), rgb(96, 76, 120), rgb(40, 30, 56)];
+const GRIT: &[Color] = &[rgb(120, 112, 96), rgb(150, 142, 124), rgb(88, 82, 70)];
+const SLAG: &[Color] = &[rgb(255, 170, 60), rgb(240, 110, 30), rgb(120, 70, 50)];
+const YOLK: &[Color] = &[rgb(222, 212, 150), rgb(190, 178, 110), rgb(150, 140, 86)];
+const SPLASH: &[Color] = &[rgb(150, 206, 232), rgb(210, 240, 250), rgb(90, 150, 200)];
+
+pub static MONSTERS: [MonsterDef; 13] = [
     MonsterDef {
         id: "player",
         name: "you",
@@ -334,8 +507,11 @@ pub static MONSTERS: [MonsterDef; 9] = [
         xp: 0,
         spawn: None,
         lair: None,
+        deep: None,
         haunt: None,
         blood: red(),
+        gore: &[],
+        stain: None,
         death: Sfx::RatDeath,
         motion: Motion::Walk,
         scale: 1.0,
@@ -356,8 +532,14 @@ pub static MONSTERS: [MonsterDef; 9] = [
         xp: 1,
         spawn: Some(Spawn { min_depth: 1, weight: 4 }),
         lair: None,
+        deep: None,
         haunt: Some(Haunt::Rats),
         blood: red(),
+        gore: &[
+            Spray { count: 7, bit: Bit::Puff, colors: FUR, speed: (0.8, 2.4), life: 0.7, size: 3.0, drag: 6.0 },
+            Spray { count: 5, bit: Bit::Dot, colors: &[red()], speed: (1.5, 3.5), life: 0.4, size: 1.0, drag: 5.0 },
+        ],
+        stain: Some(Stain::Fur),
         death: Sfx::RatDeath,
         motion: Motion::Walk,
         scale: 1.0,
@@ -378,8 +560,14 @@ pub static MONSTERS: [MonsterDef; 9] = [
         xp: 2,
         spawn: Some(Spawn { min_depth: 1, weight: 3 }),
         lair: None,
+        deep: None,
         haunt: Some(Haunt::Slimes),
         blood: Color::from_rgba(100, 200, 90, 255),
+        gore: &[
+            Spray { count: 10, bit: Bit::Blob, colors: ICHOR, speed: (0.8, 3.2), life: 0.8, size: 2.0, drag: 7.0 },
+            Spray { count: 5, bit: Bit::Dot, colors: ICHOR, speed: (2.0, 4.0), life: 0.5, size: 1.0, drag: 5.0 },
+        ],
+        stain: Some(Stain::Puddle),
         death: Sfx::SlimeDeath,
         motion: Motion::Walk,
         scale: 1.0,
@@ -400,8 +588,22 @@ pub static MONSTERS: [MonsterDef; 9] = [
         xp: 3,
         spawn: Some(Spawn { min_depth: 2, weight: 3 }),
         lair: None,
+        deep: None,
         haunt: Some(Haunt::Goblins),
         blood: red(),
+        gore: &[
+            Spray { count: 10, bit: Bit::Dot, colors: &[red()], speed: (1.5, 4.5), life: 0.55, size: 1.0, drag: 5.0 },
+            Spray {
+                count: 4,
+                bit: Bit::Shard,
+                colors: &[rgb(96, 78, 52), rgb(70, 110, 60)],
+                speed: (1.5, 3.5),
+                life: 0.6,
+                size: 2.0,
+                drag: 5.0,
+            },
+        ],
+        stain: Some(Stain::Splat),
         death: Sfx::GoblinDeath,
         motion: Motion::Walk,
         scale: 1.0,
@@ -422,8 +624,11 @@ pub static MONSTERS: [MonsterDef; 9] = [
         xp: 5,
         spawn: Some(Spawn { min_depth: 3, weight: 3 }),
         lair: None,
+        deep: None,
         haunt: Some(Haunt::Dead),
         blood: Color::from_rgba(230, 230, 220, 255),
+        gore: BONES,
+        stain: Some(Stain::Bones),
         death: Sfx::SkeletonDeath,
         motion: Motion::Walk,
         scale: 1.0,
@@ -444,8 +649,14 @@ pub static MONSTERS: [MonsterDef; 9] = [
         xp: 6,
         spawn: Some(Spawn { min_depth: 6, weight: 3 }),
         lair: None,
+        deep: None,
         haunt: Some(Haunt::Bats),
         blood: red(),
+        gore: &[
+            Spray { count: 9, bit: Bit::Shard, colors: PLUME, speed: (1.0, 3.0), life: 1.0, size: 3.0, drag: 2.5 },
+            Spray { count: 4, bit: Bit::Dot, colors: &[red()], speed: (1.5, 3.0), life: 0.4, size: 1.0, drag: 5.0 },
+        ],
+        stain: Some(Stain::Feathers),
         death: Sfx::GloamwingDeath,
         motion: Motion::Wingbeat,
         scale: 1.0,
@@ -466,8 +677,14 @@ pub static MONSTERS: [MonsterDef; 9] = [
         xp: 10,
         spawn: Some(Spawn { min_depth: 8, weight: 2 }),
         lair: None,
+        deep: None,
         haunt: Some(Haunt::Crawlers),
         blood: Color::from_rgba(120, 112, 96, 255),
+        gore: &[
+            Spray { count: 14, bit: Bit::Dot, colors: GRIT, speed: (2.5, 6.0), life: 0.55, size: 1.0, drag: 6.0 },
+            Spray { count: 4, bit: Bit::Blob, colors: GRIT, speed: (1.0, 3.0), life: 0.6, size: 2.0, drag: 6.0 },
+        ],
+        stain: Some(Stain::Rubble),
         death: Sfx::CragbackDeath,
         motion: Motion::Walk,
         scale: 1.0,
@@ -497,8 +714,22 @@ pub static MONSTERS: [MonsterDef; 9] = [
             seldom: 0.2,
             away: 6,
         }),
+        deep: None,
         haunt: None,
         blood: Color::from_rgba(90, 170, 190, 255),
+        gore: &[
+            Spray { count: 10, bit: Bit::Blob, colors: SPLASH, speed: (1.5, 4.0), life: 0.6, size: 2.0, drag: 5.0 },
+            Spray {
+                count: 6,
+                bit: Bit::Dot,
+                colors: &[rgb(190, 245, 255)],
+                speed: (2.0, 5.0),
+                life: 0.35,
+                size: 1.0,
+                drag: 5.0,
+            },
+        ],
+        stain: None,
         death: Sfx::EelDeath,
         motion: Motion::Walk,
         scale: 1.0,
@@ -534,8 +765,11 @@ pub static MONSTERS: [MonsterDef; 9] = [
         xp: 40,
         spawn: None,
         lair: None,
+        deep: None,
         haunt: None,
         blood: Color::from_rgba(230, 230, 220, 255),
+        gore: BONES,
+        stain: Some(Stain::Boneyard),
         death: Sfx::WardenDeath,
         motion: Motion::Walk,
         scale: 1.5,
@@ -565,5 +799,146 @@ pub static MONSTERS: [MonsterDef; 9] = [
             }),
             ..PLAIN
         },
+    },
+    MonsterDef {
+        id: "slagspitter",
+        name: "slagspitter",
+        sprite: ts::SLAGSPITTER,
+        hp: 30,
+        atk: (9, 12),
+        move_delay: 0.5,
+        attack_delay: 1.1,
+        windup: 0.4,
+        sight: 9,
+        memory: 5.0,
+        xp: 8,
+        spawn: None,
+        lair: None,
+        deep: Some(Deep { min_depth: 10, base: 2, step: 3 }),
+        haunt: None,
+        blood: Color::from_rgba(240, 130, 40, 255),
+        gore: &[
+            Spray { count: 10, bit: Bit::Blob, colors: SLAG, speed: (1.5, 4.0), life: 0.6, size: 2.0, drag: 4.0 },
+            Spray { count: 8, bit: Bit::Shard, colors: GRIT, speed: (2.0, 5.0), life: 0.7, size: 2.0, drag: 4.0 },
+        ],
+        stain: Some(Stain::Rubble),
+        death: Sfx::SlagspitterDeath,
+        motion: Motion::Walk,
+        scale: 1.0,
+        boss: None,
+        traits: Traits {
+            lob: Some(LobSpec {
+                windup: 0.9,
+                range: 7,
+                cooldown: 3.0,
+                damage: (3, 2),
+                spatter: (1, 2),
+                first: 1.0,
+                catch: lore::SLAG_SPLASHED,
+                throw: Sfx::SlagLob,
+                impact: Sfx::SlagImpact,
+            }),
+            ..PLAIN
+        },
+    },
+    MonsterDef {
+        id: "hollow-mother",
+        name: "hollow-mother",
+        sprite: ts::HOLLOW_MOTHER,
+        hp: 56,
+        atk: (12, 16),
+        move_delay: 0.6,
+        attack_delay: 1.3,
+        windup: 0.5,
+        sight: 7,
+        memory: 6.0,
+        xp: 10,
+        spawn: None,
+        lair: None,
+        deep: Some(Deep { min_depth: 12, base: 1, step: 3 }),
+        haunt: None,
+        blood: Color::from_rgba(206, 196, 130, 255),
+        gore: &[
+            Spray { count: 12, bit: Bit::Blob, colors: YOLK, speed: (1.5, 4.0), life: 0.7, size: 3.0, drag: 4.0 },
+            Spray { count: 6, bit: Bit::Shard, colors: BONE, speed: (2.0, 4.5), life: 0.7, size: 2.0, drag: 4.0 },
+        ],
+        stain: Some(Stain::Splat),
+        death: Sfx::HollowMotherDeath,
+        motion: Motion::Walk,
+        scale: 1.0,
+        boss: None,
+        traits: Traits {
+            lay: Some(LaySpec {
+                time: 0.7,
+                cooldown: 6.0,
+                brood_max: 3,
+                brood_range: 8,
+                first: 2.0,
+                sac: Kind::EggSac,
+                laid: lore::SAC_LAID,
+                sound: Sfx::SacHatch,
+            }),
+            ..PLAIN
+        },
+    },
+    MonsterDef {
+        id: "egg-sac",
+        name: "egg-sac",
+        sprite: ts::EGG_SAC,
+        hp: 2,
+        atk: (0, 0),
+        move_delay: 1.0,
+        attack_delay: 1.0,
+        windup: 0.0,
+        sight: 0,
+        memory: 0.0,
+        xp: 0,
+        spawn: None,
+        lair: None,
+        deep: None,
+        haunt: None,
+        blood: Color::from_rgba(206, 196, 130, 255),
+        gore: &[Spray { count: 10, bit: Bit::Blob, colors: YOLK, speed: (1.0, 3.0), life: 0.6, size: 2.0, drag: 4.0 }],
+        stain: Some(Stain::Puddle),
+        death: Sfx::EggBreak,
+        motion: Motion::Walk,
+        scale: 1.0,
+        boss: None,
+        traits: Traits {
+            brood: true,
+            hatch: Some(HatchSpec {
+                after: 4.0,
+                brood: Kind::Mite,
+                count: 2,
+                split: lore::SAC_HATCHED,
+                sound: Sfx::SacHatch,
+            }),
+            ..PLAIN
+        },
+    },
+    MonsterDef {
+        id: "mite",
+        name: "mite",
+        sprite: ts::MITE,
+        hp: 2,
+        atk: (1, 2),
+        move_delay: 0.1,
+        attack_delay: 0.5,
+        windup: 0.14,
+        sight: 10,
+        memory: 4.0,
+        xp: 0,
+        spawn: None,
+        lair: None,
+        deep: None,
+        haunt: None,
+        blood: Color::from_rgba(206, 196, 130, 255),
+        gore: &[Spray { count: 6, bit: Bit::Dot, colors: YOLK, speed: (1.5, 3.5), life: 0.45, size: 1.0, drag: 5.0 }],
+        stain: Some(Stain::Splat),
+        death: Sfx::RatDeath,
+        motion: Motion::Walk,
+        scale: 1.0,
+        boss: None,
+        traits: Traits { brood: true, ..PLAIN },
     },
 ];

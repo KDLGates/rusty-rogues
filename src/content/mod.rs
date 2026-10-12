@@ -83,6 +83,10 @@ mod tests {
             (Kind::Cragback, "cragback"),
             (Kind::Eel, "eel"),
             (Kind::Warden, "warden"),
+            (Kind::Slagspitter, "slagspitter"),
+            (Kind::HollowMother, "hollow-mother"),
+            (Kind::EggSac, "egg-sac"),
+            (Kind::Mite, "mite"),
         ];
         assert_eq!(kinds.len(), MONSTERS.len());
         for (kind, id) in kinds {
@@ -141,6 +145,9 @@ mod tests {
             (Decor::WinchBroken, "winch_broken"),
             (Decor::WinchMended, "winch_mended"),
             (Decor::Steps, "steps"),
+            (Decor::Embers, "embers"),
+            (Decor::BrazierCold, "brazier_cold"),
+            (Decor::BrazierLit, "brazier_lit"),
         ];
         assert_eq!(decor.len(), PROPS.len());
         for (d, id) in decor {

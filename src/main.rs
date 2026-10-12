@@ -48,9 +48,28 @@ fn arg_value(flag: &str) -> Option<String> {
 
 /// Flags that set up a particular scene. They start straight in a new run rather
 /// than at the title screen with any saved run.
-const SCENE_FLAGS: [&str; 17] = [
-    "--depth", "--warden", "--fall", "--closet", "--lake", "--shock", "--at", "--belfry", "--talk", "--shop", "--fund",
-    "--menu", "--die", "--page", "--flare", "--secret", "--curios",
+const SCENE_FLAGS: [&str; 21] = [
+    "--depth",
+    "--warden",
+    "--fall",
+    "--closet",
+    "--lake",
+    "--shock",
+    "--at",
+    "--belfry",
+    "--talk",
+    "--shop",
+    "--fund",
+    "--menu",
+    "--die",
+    "--page",
+    "--flare",
+    "--secret",
+    "--curios",
+    "--slag",
+    "--brood",
+    "--brazier",
+    "--embers",
 ];
 
 fn save_screenshot(path: &str) {
@@ -133,9 +152,30 @@ async fn main() {
             }
         }
     }
+    // `--slag <secs>` / `--brood <secs>`: face a slagspitter or a hollow-mother 5 paces off
+    // and hold the scene that many seconds after its first lob or sac.
+    let deep: Option<(game::Kind, f32)> = [("--slag", game::Kind::Slagspitter), ("--brood", game::Kind::HollowMother)]
+        .into_iter()
+        .find_map(|(flag, kind)| arg_value(flag).and_then(|s| s.parse().ok()).map(|secs| (kind, secs)));
+    if let Some((kind, secs)) = deep {
+        game.face_deep_monster(kind);
+        let step = 1.0 / 60.0;
+        for _ in 0..(secs / step).round() as u32 {
+            game.update(step, &game::Input::default());
+        }
+    }
     // `--closet`: stand in the mouth of the first monster closet below.
     if std::env::args().any(|a| a == "--closet") {
         game.peek_into_closet();
+    }
+    // `--brazier [lit] [--far]`: stand beside the first brazier below (or `--far`, in its sight a few
+    // tiles off), cold or with every one on the level lit.
+    if std::env::args().any(|a| a == "--brazier") {
+        game.peek_at_brazier(arg_value("--brazier").as_deref() == Some("lit"), std::env::args().any(|a| a == "--far"));
+    }
+    // `--embers`: stand beside the Black Hollows' nearest ember crack.
+    if std::env::args().any(|a| a == "--embers") {
+        game.peek_at_embers();
     }
     // `--flare`: surround the lamplighter with monsters, raise the lamp flare and hold the burst.
     let flare = std::env::args().any(|a| a == "--flare");
@@ -186,6 +226,12 @@ async fn main() {
     if std::env::args().any(|a| a == "--shop") {
         game.open_talk(0, true);
     }
+    // `--clash <kind>:<stage>`: a monster beside you, at a stage of a fight (see `Game::stage_clash`).
+    if let Some(clash) = arg_value("--clash")
+        && let Some((kind, stage)) = clash.split_once(':')
+    {
+        game.stage_clash(kind, stage);
+    }
     // `--gear <weapon>,<armor>`: wear those tiers from Mara's shop (0 is the starting kit).
     if let Some((w, a)) = arg_value("--gear").as_deref().and_then(|s| s.split_once(','))
         && let (Ok(w), Ok(a)) = (w.parse(), a.parse())
@@ -217,8 +263,13 @@ async fn main() {
         game.time = secs;
     }
     let mut post = post::Post::new();
-    // `--die`: end the run where it stands.
+    // `--die`: end the run where it stands, with the death card up. `--dying <secs>` holds
+    // the death scene that long after the blow instead (slow motion, then the lamp guttering).
+    let mut dying_at = arg_value("--dying").and_then(|s| s.parse::<f32>().ok());
     if std::env::args().any(|a| a == "--die") {
+        dying_at = dying_at.or(Some(f32::MAX));
+    }
+    if dying_at.is_some() {
         game.die();
     }
     let mut menu = menu::Menu::new();
@@ -338,9 +389,13 @@ async fn main() {
                     menu.show(menu::Page::Main);
                 }
                 menu.sounds.push(sounds::Sfx::MenuConfirm);
-            } else if fall.is_none() && !lake_shot && !drinking && !flare {
+            } else if fall.is_none() && deep.is_none() && !lake_shot && !drinking && !flare {
                 settings.hotkeys();
+                game.hit_feel = settings.screen_shake;
                 game.update(dt, &game::Input::read());
+            }
+            if let Some(age) = dying_at {
+                game.hold_dying(age);
             }
             render::draw(&game, &tiles, &settings, &mut post, false);
         }

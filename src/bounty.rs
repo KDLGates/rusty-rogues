@@ -13,6 +13,8 @@ pub enum Task {
     /// Kill the whole pack in closet number `closet` (an index into the level's
     /// `Map::closets`) on `depth`.
     ClearCloset { depth: i32, closet: u8 },
+    /// Light every cold brazier on `depth`.
+    LightBraziers { depth: i32 },
     /// Go down to `depth`, then come back to Hollowmere without drinking a potion.
     NoDrink { depth: i32 },
     /// Go down to `depth`, then come back to Hollowmere, and tell Hask what the
@@ -28,6 +30,7 @@ impl Task {
     pub fn reward(self) -> i32 {
         match self {
             Task::ClearCloset { depth, .. } => 20 + 12 * depth,
+            Task::LightBraziers { depth } => 30 + 12 * depth,
             Task::NoDrink { depth } => 30 + 15 * depth,
             Task::Scout { depth } => 15 + 10 * depth,
             Task::Unscathed { depth } => 40 + 20 * depth,
@@ -40,6 +43,10 @@ impl Task {
             Task::ClearCloset { depth, .. } => format!(
                 "There's a pack bedded down in a closet on depth {depth}, and they'll not shift on their own. \
                  Clear them out, every last one."
+            ),
+            Task::LightBraziers { depth } => format!(
+                "The wardens kept braziers burning down there, and they've stood cold since the bells stopped. \
+                 Light every one on depth {depth}. You're the lamplighter; it's the work you're for."
             ),
             Task::NoDrink { depth } => format!(
                 "A test of nerve, then. Go down to depth {depth} and come back up without touching a potion. \
@@ -62,6 +69,9 @@ impl Task {
             Task::ClearCloset { depth, .. } => {
                 format!("The closet on depth {depth}. That pack's still breathing, last I heard. Go and put it right.")
             }
+            Task::LightBraziers { depth } => {
+                format!("The braziers on depth {depth}, every one. A cold one left behind is a job half done.")
+            }
             Task::NoDrink { depth } => {
                 format!("Depth {depth} and back, and not a drop of potion on the way. Don't make a liar of yourself.")
             }
@@ -76,6 +86,7 @@ impl Task {
     pub fn short(self) -> String {
         match self {
             Task::ClearCloset { depth, .. } => format!("Clear the closet on depth {depth}"),
+            Task::LightBraziers { depth } => format!("Light every brazier on depth {depth}"),
             Task::NoDrink { depth } => format!("Depth {depth} and back, no potions"),
             Task::Scout { depth } => format!("Scout depth {depth} and back"),
             Task::Unscathed { depth } => format!("Depth {depth} and back, unhurt"),
@@ -84,10 +95,21 @@ impl Task {
 }
 
 impl Task {
+    /// Whether the task is hard enough that Hask adds a curio to the gold.
+    pub fn earns_curio(self) -> bool {
+        match self {
+            Task::ClearCloset { depth, .. } | Task::LightBraziers { depth } => depth >= 3,
+            Task::NoDrink { depth } => depth >= 4,
+            Task::Scout { .. } => false,
+            Task::Unscathed { depth } => depth >= 3,
+        }
+    }
+
     /// Shorter still, for the stats panel.
     pub fn brief(self) -> String {
         match self {
             Task::ClearCloset { depth, .. } => format!("clear closet, depth {depth}"),
+            Task::LightBraziers { depth } => format!("light braziers, depth {depth}"),
             Task::NoDrink { depth } => format!("no potions to depth {depth}"),
             Task::Scout { depth } => format!("scout depth {depth}"),
             Task::Unscathed { depth } => format!("unhurt to depth {depth}"),
@@ -117,11 +139,14 @@ pub struct Bounty {
     /// For `Task::Unscathed`: `Game::hits_taken` when it was taken up; any more is a blow.
     #[serde(default)]
     pub hits: u32,
+    /// Whether a curio is owed besides the gold, from the old watch's stores.
+    #[serde(default)]
+    pub curio: bool,
 }
 
 impl Bounty {
     pub fn offer(task: Task) -> Self {
-        Self { task, reward: task.reward(), stage: Stage::Offered, reached: false, hits: 0 }
+        Self { task, reward: task.reward(), stage: Stage::Offered, reached: false, hits: 0, curio: task.earns_curio() }
     }
 }
 
@@ -145,13 +170,19 @@ pub fn talk(bounty: &Bounty) -> Talk {
     let gold = bounty.reward;
     match bounty.stage {
         Stage::Offered => {
-            Talk { text: format!("{} {gold} gold, and I pay on the day.", bounty.task.pitch()), choices: OFFER }
+            let curio =
+                if bounty.curio { " And, for a job this hard, a trinket from the old watch's stores." } else { "" };
+            let text = format!("{} {gold} gold, and I pay on the day.{curio}", bounty.task.pitch());
+            Talk { text, choices: OFFER }
         }
         Stage::Taken => Talk { text: bounty.task.reminder(), choices: LEAVE },
-        Stage::Done => Talk {
-            text: format!("Well, that's the work done, and done properly. {gold} gold, as I said."),
-            choices: COLLECT,
-        },
+        Stage::Done => {
+            let curio = if bounty.curio { " And the trinket I promised, out of the old watch's chest." } else { "" };
+            Talk {
+                text: format!("Well, that's the work done, and done properly. {gold} gold, as I said.{curio}"),
+                choices: COLLECT,
+            }
+        }
     }
 }
 
@@ -172,8 +203,9 @@ pub fn accepted(bounty: &Bounty) -> Talk {
 mod tests {
     use super::*;
 
-    const ALL_TASKS: [Task; 4] = [
+    const ALL_TASKS: [Task; 5] = [
         Task::ClearCloset { depth: 3, closet: 0 },
+        Task::LightBraziers { depth: 2 },
         Task::NoDrink { depth: 2 },
         Task::Scout { depth: 2 },
         Task::Unscathed { depth: 2 },
@@ -192,8 +224,9 @@ mod tests {
 
     #[test]
     fn deeper_pays_more() {
-        let kinds: [fn(i32) -> Task; 4] = [
+        let kinds: [fn(i32) -> Task; 5] = [
             |depth| Task::ClearCloset { depth, closet: 0 },
+            |depth| Task::LightBraziers { depth },
             |depth| Task::NoDrink { depth },
             |depth| Task::Scout { depth },
             |depth| Task::Unscathed { depth },

@@ -29,36 +29,64 @@ jobs:
         with:
           components: rustfmt, clippy
       - name: Install system libraries
-        run: sudo apt-get update && sudo apt-get install -y $LINUX_DEPS
+        # Try a plain install first; refreshing the package index is the slow part.
+        run: |
+          sudo apt-get install -y --no-install-recommends $LINUX_DEPS ||
+            { sudo apt-get update && sudo apt-get install -y --no-install-recommends $LINUX_DEPS; }
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --check
       - run: cargo clippy --all-targets --locked -- -D warnings
 
-  test:
-    name: Test (${{ matrix.name }})
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - name: Linux
-            os: ubuntu-latest
-            toolchain: stable
-          - name: Windows MSVC
-            os: windows-latest
-            toolchain: stable
-          # The toolchain that needs build.rs's libimm32 shim.
-          - name: Windows GNU
-            os: windows-latest
-            toolchain: stable-x86_64-pc-windows-gnu
-    runs-on: ${{ matrix.os }}
+  # Each platform's tests run as two parallel shards (see test.yml). The "Test (...)" jobs below
+  # only wait for them and report one result, so each platform keeps its single status check name.
+  linux:
+    name: Shards (Linux)
+    uses: ./.github/workflows/test.yml
+    with:
+      os: ubuntu-latest
+      toolchain: stable
+
+  windows-msvc:
+    name: Shards (Windows MSVC)
+    uses: ./.github/workflows/test.yml
+    with:
+      os: windows-latest
+      toolchain: stable
+
+  windows-gnu:
+    name: Shards (Windows GNU)
+    uses: ./.github/workflows/test.yml
+    with:
+      os: windows-latest
+      # The toolchain that needs build.rs's libimm32 shim.
+      toolchain: stable-x86_64-pc-windows-gnu
+
+  test-linux:
+    name: Test (Linux)
+    needs: linux
+    if: always()
+    runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@master
-        with:
-          toolchain: ${{ matrix.toolchain }}
-      - name: Install system libraries
-        if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y $LINUX_DEPS
-      - uses: Swatinem/rust-cache@v2
-      - run: cargo build --all-targets --locked
-      - run: cargo test --locked
+      - run: |
+          echo "::error::Test shards for Linux: ${{ needs.linux.result }}"
+          test "${{ needs.linux.result }}" = success
+
+  test-windows-msvc:
+    name: Test (Windows MSVC)
+    needs: windows-msvc
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          echo "::error::Test shards for Windows MSVC: ${{ needs.windows-msvc.result }}"
+          test "${{ needs.windows-msvc.result }}" = success
+
+  test-windows-gnu:
+    name: Test (Windows GNU)
+    needs: windows-gnu
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          echo "::error::Test shards for Windows GNU: ${{ needs.windows-gnu.result }}"
+          test "${{ needs.windows-gnu.result }}" = success
