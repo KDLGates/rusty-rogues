@@ -362,6 +362,53 @@ const PLAIN: Traits = Traits {
     brood: false,
 };
 
+/// What a particle is drawn as.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Bit {
+    /// A square speck.
+    Dot,
+    /// A sliver, long along its flight: bone, feather or scrap.
+    Shard,
+    /// A round drop that stays a drop.
+    Blob,
+    /// A soft cloud that swells and thins as it fades: fur, dust.
+    Puff,
+}
+
+/// A burst of one sort of bit flung out as a creature dies, on top of the spray
+/// of its blood: `count` bits in any of `colors`, at speeds from `speed.0` to
+/// `speed.1`, living about `life` seconds, `size` across (in zoom units) and
+/// shedding speed at `drag` per second. See `Game::death_flair`.
+#[derive(Clone, Copy)]
+pub struct Spray {
+    pub count: usize,
+    pub bit: Bit,
+    pub colors: &'static [Color],
+    pub speed: (f32, f32),
+    pub life: f32,
+    pub size: f32,
+    pub drag: f32,
+}
+
+/// The marks a kill leaves on the floor, drawn by `render::remains_marks`.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Stain {
+    /// A few bones and a skull.
+    Bones,
+    /// A great dark stain strewn with bones.
+    Boneyard,
+    /// A green puddle.
+    Puddle,
+    /// A red smear, tufts of fur and a bare tail.
+    Fur,
+    /// A dark splatter and a scrap of kit.
+    Splat,
+    /// Dark feathers.
+    Feathers,
+    /// Chips of stone and grit.
+    Rubble,
+}
+
 pub struct MonsterDef {
     /// Stable name, for saves and lookups.
     pub id: &'static str,
@@ -391,6 +438,10 @@ pub struct MonsterDef {
     /// The kind of haunt it keeps (see `haunts`), where the dungeon is furnished as its home.
     pub haunt: Option<Haunt>,
     pub blood: Color,
+    /// How it comes apart when killed, beyond its blood.
+    pub gore: &'static [Spray],
+    /// What it leaves where it dies, if anything.
+    pub stain: Option<Stain>,
     pub death: Sfx,
     pub motion: Motion,
     /// Drawn this many times its tile.
@@ -413,6 +464,34 @@ const fn red() -> Color {
     Color::from_rgba(190, 30, 40, 255)
 }
 
+const fn rgb(r: u8, g: u8, b: u8) -> Color {
+    Color::from_rgba(r, g, b, 255)
+}
+
+const BONE: &[Color] = &[rgb(232, 226, 204), rgb(200, 192, 168), rgb(150, 144, 128)];
+
+/// Bone shards and a puff of dust, for the dead.
+const BONES: &[Spray] = &[
+    Spray { count: 11, bit: Bit::Shard, colors: BONE, speed: (2.0, 5.5), life: 0.8, size: 3.0, drag: 4.0 },
+    Spray {
+        count: 5,
+        bit: Bit::Puff,
+        colors: &[rgb(120, 116, 108)],
+        speed: (0.6, 1.8),
+        life: 0.7,
+        size: 3.0,
+        drag: 5.0,
+    },
+];
+
+const ICHOR: &[Color] = &[rgb(100, 200, 90), rgb(150, 230, 120), rgb(70, 150, 70)];
+const FUR: &[Color] = &[rgb(150, 124, 98), rgb(112, 88, 66), rgb(88, 70, 56)];
+const PLUME: &[Color] = &[rgb(62, 44, 84), rgb(96, 76, 120), rgb(40, 30, 56)];
+const GRIT: &[Color] = &[rgb(120, 112, 96), rgb(150, 142, 124), rgb(88, 82, 70)];
+const SLAG: &[Color] = &[rgb(255, 170, 60), rgb(240, 110, 30), rgb(120, 70, 50)];
+const YOLK: &[Color] = &[rgb(222, 212, 150), rgb(190, 178, 110), rgb(150, 140, 86)];
+const SPLASH: &[Color] = &[rgb(150, 206, 232), rgb(210, 240, 250), rgb(90, 150, 200)];
+
 pub static MONSTERS: [MonsterDef; 13] = [
     MonsterDef {
         id: "player",
@@ -431,6 +510,8 @@ pub static MONSTERS: [MonsterDef; 13] = [
         deep: None,
         haunt: None,
         blood: red(),
+        gore: &[],
+        stain: None,
         death: Sfx::RatDeath,
         motion: Motion::Walk,
         scale: 1.0,
@@ -454,6 +535,11 @@ pub static MONSTERS: [MonsterDef; 13] = [
         deep: None,
         haunt: Some(Haunt::Rats),
         blood: red(),
+        gore: &[
+            Spray { count: 7, bit: Bit::Puff, colors: FUR, speed: (0.8, 2.4), life: 0.7, size: 3.0, drag: 6.0 },
+            Spray { count: 5, bit: Bit::Dot, colors: &[red()], speed: (1.5, 3.5), life: 0.4, size: 1.0, drag: 5.0 },
+        ],
+        stain: Some(Stain::Fur),
         death: Sfx::RatDeath,
         motion: Motion::Walk,
         scale: 1.0,
@@ -477,6 +563,11 @@ pub static MONSTERS: [MonsterDef; 13] = [
         deep: None,
         haunt: Some(Haunt::Slimes),
         blood: Color::from_rgba(100, 200, 90, 255),
+        gore: &[
+            Spray { count: 10, bit: Bit::Blob, colors: ICHOR, speed: (0.8, 3.2), life: 0.8, size: 2.0, drag: 7.0 },
+            Spray { count: 5, bit: Bit::Dot, colors: ICHOR, speed: (2.0, 4.0), life: 0.5, size: 1.0, drag: 5.0 },
+        ],
+        stain: Some(Stain::Puddle),
         death: Sfx::SlimeDeath,
         motion: Motion::Walk,
         scale: 1.0,
@@ -500,6 +591,19 @@ pub static MONSTERS: [MonsterDef; 13] = [
         deep: None,
         haunt: Some(Haunt::Goblins),
         blood: red(),
+        gore: &[
+            Spray { count: 10, bit: Bit::Dot, colors: &[red()], speed: (1.5, 4.5), life: 0.55, size: 1.0, drag: 5.0 },
+            Spray {
+                count: 4,
+                bit: Bit::Shard,
+                colors: &[rgb(96, 78, 52), rgb(70, 110, 60)],
+                speed: (1.5, 3.5),
+                life: 0.6,
+                size: 2.0,
+                drag: 5.0,
+            },
+        ],
+        stain: Some(Stain::Splat),
         death: Sfx::GoblinDeath,
         motion: Motion::Walk,
         scale: 1.0,
@@ -523,6 +627,8 @@ pub static MONSTERS: [MonsterDef; 13] = [
         deep: None,
         haunt: Some(Haunt::Dead),
         blood: Color::from_rgba(230, 230, 220, 255),
+        gore: BONES,
+        stain: Some(Stain::Bones),
         death: Sfx::SkeletonDeath,
         motion: Motion::Walk,
         scale: 1.0,
@@ -546,6 +652,11 @@ pub static MONSTERS: [MonsterDef; 13] = [
         deep: None,
         haunt: Some(Haunt::Bats),
         blood: red(),
+        gore: &[
+            Spray { count: 9, bit: Bit::Shard, colors: PLUME, speed: (1.0, 3.0), life: 1.0, size: 3.0, drag: 2.5 },
+            Spray { count: 4, bit: Bit::Dot, colors: &[red()], speed: (1.5, 3.0), life: 0.4, size: 1.0, drag: 5.0 },
+        ],
+        stain: Some(Stain::Feathers),
         death: Sfx::GloamwingDeath,
         motion: Motion::Wingbeat,
         scale: 1.0,
@@ -569,6 +680,11 @@ pub static MONSTERS: [MonsterDef; 13] = [
         deep: None,
         haunt: Some(Haunt::Crawlers),
         blood: Color::from_rgba(120, 112, 96, 255),
+        gore: &[
+            Spray { count: 14, bit: Bit::Dot, colors: GRIT, speed: (2.5, 6.0), life: 0.55, size: 1.0, drag: 6.0 },
+            Spray { count: 4, bit: Bit::Blob, colors: GRIT, speed: (1.0, 3.0), life: 0.6, size: 2.0, drag: 6.0 },
+        ],
+        stain: Some(Stain::Rubble),
         death: Sfx::CragbackDeath,
         motion: Motion::Walk,
         scale: 1.0,
@@ -601,6 +717,19 @@ pub static MONSTERS: [MonsterDef; 13] = [
         deep: None,
         haunt: None,
         blood: Color::from_rgba(90, 170, 190, 255),
+        gore: &[
+            Spray { count: 10, bit: Bit::Blob, colors: SPLASH, speed: (1.5, 4.0), life: 0.6, size: 2.0, drag: 5.0 },
+            Spray {
+                count: 6,
+                bit: Bit::Dot,
+                colors: &[rgb(190, 245, 255)],
+                speed: (2.0, 5.0),
+                life: 0.35,
+                size: 1.0,
+                drag: 5.0,
+            },
+        ],
+        stain: None,
         death: Sfx::EelDeath,
         motion: Motion::Walk,
         scale: 1.0,
@@ -639,6 +768,8 @@ pub static MONSTERS: [MonsterDef; 13] = [
         deep: None,
         haunt: None,
         blood: Color::from_rgba(230, 230, 220, 255),
+        gore: BONES,
+        stain: Some(Stain::Boneyard),
         death: Sfx::WardenDeath,
         motion: Motion::Walk,
         scale: 1.5,
@@ -686,6 +817,11 @@ pub static MONSTERS: [MonsterDef; 13] = [
         deep: Some(Deep { min_depth: 10, base: 2, step: 3 }),
         haunt: None,
         blood: Color::from_rgba(240, 130, 40, 255),
+        gore: &[
+            Spray { count: 10, bit: Bit::Blob, colors: SLAG, speed: (1.5, 4.0), life: 0.6, size: 2.0, drag: 4.0 },
+            Spray { count: 8, bit: Bit::Shard, colors: GRIT, speed: (2.0, 5.0), life: 0.7, size: 2.0, drag: 4.0 },
+        ],
+        stain: Some(Stain::Rubble),
         death: Sfx::SlagspitterDeath,
         motion: Motion::Walk,
         scale: 1.0,
@@ -722,6 +858,11 @@ pub static MONSTERS: [MonsterDef; 13] = [
         deep: Some(Deep { min_depth: 12, base: 1, step: 3 }),
         haunt: None,
         blood: Color::from_rgba(206, 196, 130, 255),
+        gore: &[
+            Spray { count: 12, bit: Bit::Blob, colors: YOLK, speed: (1.5, 4.0), life: 0.7, size: 3.0, drag: 4.0 },
+            Spray { count: 6, bit: Bit::Shard, colors: BONE, speed: (2.0, 4.5), life: 0.7, size: 2.0, drag: 4.0 },
+        ],
+        stain: Some(Stain::Splat),
         death: Sfx::HollowMotherDeath,
         motion: Motion::Walk,
         scale: 1.0,
@@ -757,6 +898,8 @@ pub static MONSTERS: [MonsterDef; 13] = [
         deep: None,
         haunt: None,
         blood: Color::from_rgba(206, 196, 130, 255),
+        gore: &[Spray { count: 10, bit: Bit::Blob, colors: YOLK, speed: (1.0, 3.0), life: 0.6, size: 2.0, drag: 4.0 }],
+        stain: Some(Stain::Puddle),
         death: Sfx::EggBreak,
         motion: Motion::Walk,
         scale: 1.0,
@@ -790,6 +933,8 @@ pub static MONSTERS: [MonsterDef; 13] = [
         deep: None,
         haunt: None,
         blood: Color::from_rgba(206, 196, 130, 255),
+        gore: &[Spray { count: 6, bit: Bit::Dot, colors: YOLK, speed: (1.5, 3.5), life: 0.45, size: 1.0, drag: 5.0 }],
+        stain: Some(Stain::Splat),
         death: Sfx::RatDeath,
         motion: Motion::Walk,
         scale: 1.0,

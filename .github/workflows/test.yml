@@ -1,0 +1,72 @@
+# The test jobs for one platform, split into two shards that run at the same time.
+# Called three times from ci.yml (Linux, Windows MSVC, Windows GNU); it never runs on its own.
+name: Tests
+
+on:
+  workflow_call:
+    inputs:
+      os:
+        description: Runner image, e.g. ubuntu-latest
+        type: string
+        required: true
+      toolchain:
+        description: Rust toolchain to install
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  # X11/GL and ALSA headers that miniquad and its audio link against on Linux.
+  LINUX_DEPS: libx11-dev libxi-dev libgl1-mesa-dev libasound2-dev libudev-dev
+
+jobs:
+  shard:
+    # Shows up as "<caller job name> / slow-test" and "<caller job name> / rest".
+    name: ${{ matrix.shard }}
+    runs-on: ${{ inputs.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [slow-test, rest]
+    steps:
+      - uses: actions/checkout@v7
+      - name: Select Rust toolchain
+        # The runner images ship a recent stable Rust, so only download one if it is missing.
+        # (dtolnay/rust-toolchain re-downloads on every run, 10 to 30 s.)
+        shell: bash
+        run: |
+          rustup run "$TOOLCHAIN" rustc --version >/dev/null 2>&1 ||
+            rustup toolchain install "$TOOLCHAIN" --profile minimal --no-self-update
+          rustup default "$TOOLCHAIN"
+          rustc --version
+        env:
+          TOOLCHAIN: ${{ inputs.toolchain }}
+      - name: Install system libraries
+        if: runner.os == 'Linux'
+        # The runner image already has most of these and a recent package index, so try a plain
+        # install first; refreshing the index is the slow part and is only needed if that fails.
+        run: |
+          sudo apt-get install -y --no-install-recommends $LINUX_DEPS ||
+            { sudo apt-get update && sudo apt-get install -y --no-install-recommends $LINUX_DEPS; }
+      - uses: Swatinem/rust-cache@v2
+        with:
+          # Each shard builds slightly different things, so give each its own cache.
+          key: ${{ matrix.shard }}
+
+      # One balance test (src/balance.rs) simulates whole runs across many seeds and takes about as
+      # long as every other test combined, so it gets a runner to itself. Keep the name below in
+      # step with that test. That runner also builds the game's own binary (the other shard only
+      # builds the test programs), which keeps the two shards about the same length.
+      - name: Build every target
+        if: matrix.shard == 'slow-test'
+        run: cargo build --all-targets --locked
+      - name: Slowest test
+        if: matrix.shard == 'slow-test'
+        run: cargo test --locked diving_is_hard_exploring_middling
+
+      - name: Other tests
+        if: matrix.shard == 'rest'
+        run: cargo test --locked -- --skip diving_is_hard_exploring_middling
