@@ -38,6 +38,13 @@ A small real-time roguelike prototype built on [macroquad](https://macroquad.rs)
 - **Persistent levels**: each level is generated once per run and kept, so going back finds
   it as you left it: the same layout, the dead still dead, wounds unhealed and loot where it
   fell. Only the Warden recovers, returning to its post while you're away.
+- **Blows you can feel**: every hit holds the game still for a few frames (50 ms, 90 on a crit,
+  120 on a kill), flashes the struck figure white and then red, lunges the attacker and squashes
+  the target, and kills burst apart by kind (bone shards, ichor, fur, grit). What died leaves
+  marks on the floor that stay with the level. Hitstop and the slow death follow the Screen
+  shake option. Monsters draw back, brighten and glint before every strike, so it can be read
+  and sidestepped. When the lamplighter dies the world slows for half a second and the lamp
+  gutters out before the death card.
 - **Tileset graphics**: a 16x16 pixel-art sheet generated on first run and cached.
 - **Miniature look**: a tilt-shift lens keeps a band around you sharp and blurs towards the top
   and bottom of the screen, the ground tilts slightly away as if seen from an angle, bright
@@ -147,7 +154,7 @@ hall), `--fall <secs>` (lay the Warden to rest and hold the frame that many seco
 add `--take` to then pick up the clapper), `--closet` (stand in the mouth of the first monster closet below), `--flare` (surround yourself and raise the lamp flare), `--haunt <n>` (stand in the middle of the nth haunt on the level), `--page` (stand near the first torn page lying in a shrine), `--slag <secs>` and `--brood <secs>` (face a slagspitter or hollow-mother in the open, that many seconds after its first lob or egg-sac), `--lake` (stand by the first lake with an eel; add `--shock` to wade in and hold the eel half way through a charge), `--secret [hits]` (stand before the first cracked wall below, struck that many times), `--curios` (carry a full pouch of curios, with another underfoot), `--brazier [lit]` (stand beside the first brazier; `lit` lights them all, `--far` stands a few tiles off), `--embers` (stand by an ember crack in the Black Hollows), `--at <x>,<y>` (stand
 on that tile), `--belfry` (climb the bell tower), `--time <secs>` (set the clock, to catch a moment of the ambient motion), `--gear <weapon>,<armor>` (wear those shop tiers, 0 to 3), `--drink` (hold a moment into drinking a potion), `--menu <title|resume|class|daily|vows|history|feats|journal|main|records|pages|help|controls|options|dev>` (`title` as at launch, `resume` with the
 run suspended beneath it, `class` for the class screen, `daily` for its daily-descent version; `vows` shows once the
-profile has rung the bell), `--die` (end the run where it stands), `--talk <n>`, `--shop` and `--fund` (Edric's window for giving to the restoration; `--restored <names|all>`, with `lanterns`, `winch`, `banners`, `stair`, shows the town restored that far, for screenshots).
+profile has rung the bell), `--die` (end the run where it stands), `--dying <secs>` (hold the death scene that long), `--clash <kind>:<stage>` (a monster beside you at a stage of a fight: hit, kill, windup, glint or remains), `--talk <n>`, `--shop` and `--fund` (Edric's window for giving to the restoration; `--restored <names|all>`, with `lanterns`, `winch`, `banners`, `stair`, shows the town restored that far, for screenshots).
 These scene flags, and `--screenshot`, start straight in a new run instead of at the title screen
 and leave any saved run alone.
 

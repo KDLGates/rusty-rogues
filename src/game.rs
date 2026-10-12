@@ -25,8 +25,8 @@ use macroquad::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, VecDeque};
 
-pub use crate::content::monsters::{FOV_RADIUS, Kind};
-use crate::content::monsters::{HatchSpec, LaySpec, LobSpec, ShockSpec};
+pub use crate::content::monsters::{Bit, FOV_RADIUS, Kind};
+use crate::content::monsters::{HatchSpec, LaySpec, LobSpec, ShockSpec, Spray};
 /// Sight radius in town, which is lit by lanterns and windows.
 const TOWN_LIGHT: i32 = 18;
 pub const TEXT_LIFE: f32 = 0.9;
@@ -66,6 +66,26 @@ pub const FLARE_COOLDOWN: f32 = 14.0;
 const FLARE_STAGGER: f32 = 0.9;
 const FLARE_RECOVERY: f32 = 0.3;
 pub const FLARE_GLOW: f32 = 0.45;
+/// How long the simulation freezes as a blow lands, so it has weight: on a hit, a crit and a kill.
+const HITSTOP_HIT: f32 = 0.05;
+const HITSTOP_CRIT: f32 = 0.09;
+const HITSTOP_KILL: f32 = 0.12;
+/// A struck figure shows pure white for this long, then red for `FLASH_RED`.
+pub const FLASH_WHITE: f32 = 0.03;
+pub const FLASH_RED: f32 = 0.15;
+/// How far (in tiles, a sixteenth each pixel) an attacker darts toward its target
+/// and the target is driven back from it.
+pub const LUNGE: f32 = 3.0 / 16.0;
+const RECOIL: f32 = 2.0 / 16.0;
+/// On the lamplighter's death the world runs at `DEATH_SLOWMO_SCALE` speed for
+/// `DEATH_SLOWMO` seconds, then the lamp gutters out over `DEATH_GUTTER` seconds
+/// before the death card comes up (fading in over `DEATH_CARD_FADE`).
+pub const DEATH_SLOWMO: f32 = 0.5;
+const DEATH_SLOWMO_SCALE: f32 = 0.3;
+pub const DEATH_GUTTER: f32 = 1.1;
+const DEATH_CARD_FADE: f32 = 0.5;
+/// Remains kept per level; the oldest give way.
+const REMAINS_MAX: usize = 160;
 /// Seconds it takes to drink a potion, during which the player can do nothing
 /// else. The potion heals as the last of it goes down.
 pub const DRINK_TIME: f32 = 1.0;
@@ -211,10 +231,14 @@ pub struct Actor {
     route: Vec<IVec2>,
     /// Seconds since an alert monster last saw the player.
     lost: f32,
-    /// Remaining time of the red hit flash.
+    /// Remaining time of the hit flash: white while above `FLASH_RED`, then red.
     pub flash: f32,
     /// Attack lunge offset, decays to zero.
     pub bump: Vec2,
+    /// The direction of the last blow taken, scaled by how fresh it is: the
+    /// figure is squashed along it, and relaxes back to zero.
+    #[serde(skip)]
+    pub squash: Vec2,
     pub flip: bool,
     /// Remaining wind-up of a telegraphed attack, aimed in `windup_dir`. The blow
     /// lands on that tile when it runs out, so stepping off it dodges.
@@ -298,6 +322,7 @@ impl Actor {
             lost: 0.0,
             flash: 0.0,
             bump: Vec2::ZERO,
+            squash: Vec2::ZERO,
             flip: false,
             windup: 0.0,
             windup_dir: IVec2::ZERO,
@@ -387,6 +412,38 @@ pub struct Particle {
     pub vel: Vec2,
     pub color: Color,
     pub life: f32,
+    /// What `life` started as.
+    pub span: f32,
+    pub bit: Bit,
+    /// Across, in sheet pixels.
+    pub size: f32,
+    /// How fast it sheds speed, per second.
+    pub drag: f32,
+}
+
+impl Particle {
+    fn dot(pos: Vec2, vel: Vec2, color: Color, life: f32) -> Self {
+        Self { pos, vel, color, life, span: life, bit: Bit::Dot, size: 1.0, drag: 5.0 }
+    }
+}
+
+/// How long a slain creature lingers as a white flash after the blow.
+pub const GHOST_LIFE: f32 = 0.14;
+
+/// A creature that has just been killed, held in view a beat longer as a flash
+/// of white, which fades over `GHOST_LIFE` (its clock starts when the hitstop ends).
+pub struct Ghost {
+    pub kind: Kind,
+    pub draw: Vec2,
+    pub flip: bool,
+    pub life: f32,
+}
+
+/// Where something died, left on the floor for good (as long as the level is kept).
+#[derive(Clone, Copy, Serialize, Deserialize)]
+pub struct Remains {
+    pub kind: Kind,
+    pub pos: IVec2,
 }
 
 /// Counts a glide from `before` to `after`, on the way to `pos`, into `stride`
@@ -700,6 +757,8 @@ struct Level {
     /// Its monsters (never the player).
     monsters: Vec<Actor>,
     items: Vec<Item>,
+    #[serde(default)]
+    remains: Vec<Remains>,
 }
 
 /// Where the player comes out on entering a level.
@@ -735,6 +794,26 @@ pub struct Game {
     pub texts: Vec<FloatText>,
     #[serde(skip)]
     pub particles: Vec<Particle>,
+    #[serde(skip)]
+    pub ghosts: Vec<Ghost>,
+    /// Where things died on this level, drawn as marks on the floor.
+    #[serde(default)]
+    pub remains: Vec<Remains>,
+    /// Seconds left of the freeze a blow lands with: nothing moves while it runs.
+    #[serde(skip)]
+    pub hitstop: f32,
+    /// Whether blows freeze the simulation and the lamplighter's death plays in slow
+    /// motion. Off until the main loop turns it on, as the Screen shake option
+    /// allows, so headless play (tests, the balance bot) runs without the pauses.
+    #[serde(skip)]
+    pub hit_feel: bool,
+    /// Seconds since the lamplighter died.
+    #[serde(skip)]
+    pub death_age: f32,
+    /// Drives the look of particles, apart from `rng` so that sparks and
+    /// gore never change what the run rolls.
+    #[serde(skip, default = "fx_rng")]
+    fx: Rng,
     pub messages: Vec<Message>,
     /// Distance-to-player field that monsters descend to chase the player.
     #[serde(skip)]
@@ -885,6 +964,10 @@ pub struct Setup {
     pub vows: Vec<Vow>,
 }
 
+fn fx_rng() -> Rng {
+    Rng::new(0xFEE1)
+}
+
 /// `Game::flow_origin` before any flow field has been worked out.
 fn no_flow() -> IVec2 {
     ivec2(-1, -1)
@@ -914,6 +997,12 @@ impl Game {
             items: Vec::new(),
             texts: Vec::new(),
             particles: Vec::new(),
+            ghosts: Vec::new(),
+            remains: Vec::new(),
+            hitstop: 0.0,
+            hit_feel: false,
+            death_age: 0.0,
+            fx: fx_rng(),
             messages: Vec::new(),
             flow: Vec::new(),
             flow_origin: no_flow(),
@@ -1007,7 +1096,15 @@ impl Game {
     }
 
     pub fn update(&mut self, dt: f32, input: &Input) {
+        // A blow just landed: hold everything on that frame a moment.
+        if self.hitstop > 0.0 {
+            self.hitstop = (self.hitstop - dt).max(0.0);
+            return;
+        }
         self.time += dt;
+        if self.dead {
+            self.death_age += dt;
+        }
         if self.dead && input.restart {
             self.restart();
         }
@@ -1031,7 +1128,25 @@ impl Game {
             self.check_bounty();
             self.update_fall(dt);
         }
-        self.update_effects(dt);
+        // The lamplighter's last moment plays out slowly.
+        let slow = self.dead && self.hit_feel && self.death_age < DEATH_SLOWMO;
+        self.update_effects(if slow { dt * DEATH_SLOWMO_SCALE } else { dt });
+    }
+
+    /// How far the lamp has guttered since the lamplighter died, from 0 (burning
+    /// as ever) to 1 (out, and the world black).
+    pub fn gutter(&self) -> f32 {
+        if self.dead { ((self.death_age - DEATH_SLOWMO) / DEATH_GUTTER).clamp(0.0, 1.0) } else { 0.0 }
+    }
+
+    /// How solid the death card is: 0 until the lamp is out, then fading in to 1.
+    pub fn death_card(&self) -> f32 {
+        if self.dead { ((self.death_age - DEATH_SLOWMO - DEATH_GUTTER) / DEATH_CARD_FADE).clamp(0.0, 1.0) } else { 0.0 }
+    }
+
+    /// Holds the death scene at `age` seconds in, for screenshots.
+    pub fn hold_dying(&mut self, age: f32) {
+        self.death_age = age;
     }
 
     /// Starts a fresh run, seeded from this one, under the same vows.
@@ -1212,8 +1327,10 @@ impl Game {
         if below > 0 {
             let monsters = self.actors.drain(1..).filter(|a| a.alive).collect();
             let items = std::mem::take(&mut self.items);
-            self.levels.insert(below, Level { map: left, monsters, items });
+            let remains = std::mem::take(&mut self.remains);
+            self.levels.insert(below, Level { map: left, monsters, items, remains });
         }
+        self.remains.clear();
         self.actors.truncate(1);
         self.items.clear();
         self.depth = depth;
@@ -1230,6 +1347,7 @@ impl Game {
                 Some(level) => {
                     self.map = level.map;
                     self.items = level.items;
+                    self.remains = level.remains;
                     self.actors.extend(level.monsters);
                     self.settle_returning_monsters();
                 }
@@ -1272,6 +1390,7 @@ impl Game {
         self.camera = at.as_vec2();
         self.texts.clear();
         self.particles.clear();
+        self.ghosts.clear();
         self.talk = None;
         self.flow_origin = ivec2(-1, -1);
         let lines = if self.boss_alive() {
@@ -1640,6 +1759,51 @@ impl Game {
             }
         }
         self.refresh_view();
+    }
+
+    /// Sets up a clash for screenshots: a `name` beside the player, caught at a
+    /// `stage` of it: `hit` or `kill` (the blow has just landed and the moment is
+    /// held), `windup` or `glint` (the monster is drawing back to strike), or
+    /// `remains` (it was killed a couple of seconds ago).
+    pub fn stage_clash(&mut self, name: &str, stage: &str) {
+        let Some(kind) = Kind::all().find(|k| k.stats().name == name && *k != Kind::Player) else { return };
+        let from = self.actors[0].pos;
+        let Some(d) = std::iter::once(ivec2(1, 0))
+            .chain(DIRS8)
+            .find(|&d| self.map.can_step(from, d) && self.occupant(from + d).is_none())
+        else {
+            return;
+        };
+        let mut m = Actor::new(kind, from + d, self.depth);
+        m.alert = true;
+        m.flip = d.x < 0;
+        match stage {
+            "hit" => m.hp = 99,
+            "kill" | "remains" => m.hp = 1,
+            "windup" | "glint" => {
+                let windup = kind.stats().windup;
+                m.windup = if stage == "glint" { windup * 0.06 } else { windup * 0.5 };
+                m.windup_dir = -d;
+                m.flip = d.x > 0;
+            }
+            _ => return,
+        }
+        self.actors.push(m);
+        let i = self.actors.len() - 1;
+        if matches!(stage, "hit" | "kill" | "remains") {
+            self.attack(0, i);
+            self.actors.retain(|a| a.alive);
+        }
+        if stage == "remains" {
+            // Whatever it dropped would hide them.
+            self.items.retain(|it| it.pos != from + d);
+            for _ in 0..120 {
+                self.update(1.0 / 60.0, &Input::default());
+            }
+        } else {
+            // Hold the moment.
+            self.hitstop = f32::MAX;
+        }
     }
 
     /// Goes down to the first level with braziers and stands beside the first
@@ -2245,7 +2409,7 @@ impl Game {
         for k in 0..BRAZIER_SPARKS {
             let angle = k as f32 / BRAZIER_SPARKS as f32 * std::f32::consts::TAU;
             let vel = vec2(angle.cos(), angle.sin() * 0.5) * 2.0 - vec2(0.0, 2.2);
-            self.particles.push(Particle { pos: draw + vec2(0.5, 0.4), vel, color: ORANGE, life: 0.7 });
+            self.particles.push(Particle::dot(draw + vec2(0.5, 0.4), vel, ORANGE, 0.7));
         }
         let (lit, all) = self.map.braziers_lit();
         if lit < all {
@@ -2437,6 +2601,7 @@ impl Game {
         self.stride = None;
         self.texts.clear();
         self.particles.clear();
+        self.ghosts.clear();
         self.flow_origin = ivec2(-1, -1);
         self.refresh_view();
     }
@@ -3062,8 +3227,8 @@ impl Game {
         if self.actors[t].kind == Kind::Skeleton && self.map.brazier_light(self.actors[t].pos) {
             dmg += BRAZIER_BONUS;
         }
-        let dir = (self.actors[t].pos - self.actors[a].pos).as_vec2();
-        self.actors[a].bump = dir * 0.35;
+        let dir = (self.actors[t].pos - self.actors[a].pos).as_vec2().normalize_or_zero();
+        self.actors[a].bump = dir * LUNGE;
         if a == 0 {
             self.sound(Sfx::Swing);
         }
@@ -3088,7 +3253,10 @@ impl Game {
         if saved {
             target.hp = 1;
         }
-        target.flash = 0.15;
+        target.flash = FLASH_WHITE + FLASH_RED;
+        // Driven back from the blow, and squashed along it.
+        target.bump += dir * RECOIL;
+        target.squash = dir;
         target.alert = true;
         target.lost = 0.0;
         let (at, kind, hp) = (target.draw, target.kind, target.hp);
@@ -3106,6 +3274,14 @@ impl Game {
             if hp > 0 && hp * 3 <= self.actors[0].max_hp && self.potions > 0 {
                 self.events.push(Event::Hint(Hint::Faint));
             }
+        }
+        // The blow that ends the lamplighter has its own slow ending.
+        if self.hit_feel && (hp > 0 || t != 0) {
+            self.hitstop = self.hitstop.max(match (hp <= 0, crit) {
+                (true, _) => HITSTOP_KILL,
+                (false, true) => HITSTOP_CRIT,
+                (false, false) => HITSTOP_HIT,
+            });
         }
         if saved {
             self.fleece_spent.push(self.depth);
@@ -3289,6 +3465,16 @@ impl Game {
             self.log(format!("You slay the {}.", stats.name), LIGHTGRAY);
         }
         self.burst(at, kind.blood(), 16);
+        self.death_flair(at, kind);
+        if kind != QUEST.boss.monster {
+            self.ghosts.push(Ghost { kind, draw: at, flip: self.actors[t].flip, life: GHOST_LIFE });
+        }
+        if kind.stats().stain.is_some() {
+            self.remains.push(Remains { kind, pos });
+            if self.remains.len() > REMAINS_MAX {
+                self.remains.remove(0);
+            }
+        }
 
         let roll = self.rng.f32();
         if kind == QUEST.boss.monster {
@@ -3323,7 +3509,7 @@ impl Game {
             for k in 0..LEVEL_UP_SPARKS {
                 let angle = k as f32 / LEVEL_UP_SPARKS as f32 * std::f32::consts::TAU;
                 let vel = vec2(angle.cos(), angle.sin()) * 3.0 - vec2(0.0, 1.5);
-                self.particles.push(Particle { pos: at + vec2(0.5, 0.5), vel, color: GOLD, life: 0.7 });
+                self.particles.push(Particle::dot(at + vec2(0.5, 0.5), vel, GOLD, 0.7));
             }
             self.level_up_at = Some(self.time);
             self.shake = self.shake.max(0.12);
@@ -3364,7 +3550,7 @@ impl Game {
             let angle = k as f32 / FALL_DUST as f32 * std::f32::consts::TAU;
             let vel = vec2(angle.cos() * 3.5, angle.sin() * 1.2);
             let color = Color::new(0.55, 0.52, 0.48, 1.0);
-            self.particles.push(Particle { pos: at + vec2(0.5, 0.8), vel, color, life: 0.6 });
+            self.particles.push(Particle::dot(at + vec2(0.5, 0.8), vel, color, 0.6));
         }
     }
 
@@ -3419,7 +3605,7 @@ impl Game {
         for k in 0..RELIC_SPARKS {
             let angle = k as f32 / RELIC_SPARKS as f32 * std::f32::consts::TAU;
             let vel = vec2(angle.cos(), angle.sin()) * 4.0 - vec2(0.0, 1.0);
-            self.particles.push(Particle { pos: at + vec2(0.5, 0.5), vel, color: GOLD, life: 0.8 });
+            self.particles.push(Particle::dot(at + vec2(0.5, 0.5), vel, GOLD, 0.8));
         }
         self.shake = self.shake.max(0.15);
         self.banner = Some(Banner { lines: QUEST.relic.banner, icon: Some(QUEST.relic.sprite), at: self.time });
@@ -3838,7 +4024,7 @@ impl Game {
             for _ in 0..2 {
                 let angle = self.rng.f32() * std::f32::consts::TAU;
                 let vel = vec2(angle.cos(), angle.sin()) * (1.0 + self.rng.f32() * 2.0);
-                self.particles.push(Particle { pos: at, vel, color: Color::new(0.7, 0.95, 1.0, 1.0), life: 0.3 });
+                self.particles.push(Particle::dot(at, vel, Color::new(0.7, 0.95, 1.0, 1.0), 0.3));
             }
         }
         self.sound_at(shock.discharge, from);
@@ -3964,7 +4150,7 @@ impl Game {
         let a = &mut self.actors[i];
         a.cooldown = a.kind.stats().attack_delay + WHIFF_RECOVERY;
         a.exposed = a.cooldown;
-        a.bump = d.as_vec2() * 0.35;
+        a.bump = d.as_vec2().normalize_or_zero() * LUNGE;
         self.sound_at(Sfx::Swing, at);
         self.float_text(at.as_vec2(), "miss", LIGHTGRAY);
         self.events.push(Event::Hint(Hint::Opening));
@@ -4026,7 +4212,7 @@ impl Game {
         // Iron links rattle out along the whole path either way.
         for &p in &path {
             let vel = (p - from).as_vec2().normalize_or_zero() * 2.0 - vec2(0.0, 1.0);
-            self.particles.push(Particle { pos: p.as_vec2() + 0.5, vel, color: GRAY, life: 0.4 });
+            self.particles.push(Particle::dot(p.as_vec2() + 0.5, vel, GRAY, 0.4));
         }
         let Some(&end) = path.last() else { return };
         let stats = self.actors[i].kind.stats();
@@ -4103,7 +4289,7 @@ impl Game {
                 let angle = (n * 4 + k) as f32 * 1.7;
                 let vel = vec2(angle.cos() * 2.0, angle.sin() * 1.0 - 2.2);
                 let color = if k % 2 == 0 { ORANGE } else { Color::new(1.0, 0.85, 0.3, 1.0) };
-                self.particles.push(Particle { pos: p.as_vec2() + 0.5, vel, color, life: 0.5 });
+                self.particles.push(Particle::dot(p.as_vec2() + 0.5, vel, color, 0.5));
             }
         }
         let ppos = self.actors[0].pos;
@@ -4253,7 +4439,7 @@ impl Game {
         };
         for &p in &arc {
             let vel = across * 3.0 + (p - from).as_vec2() - vec2(0.0, 0.5);
-            self.particles.push(Particle { pos: p.as_vec2() + 0.5, vel, color: GRAY, life: 0.35 });
+            self.particles.push(Particle::dot(p.as_vec2() + 0.5, vel, GRAY, 0.35));
         }
         let stats = self.actors[i].kind.stats();
         let Some(spec) = stats.traits.cleave else { return };
@@ -4362,6 +4548,7 @@ impl Game {
             }
             walk(&mut a.stride, before, a.draw, a.pos);
             a.bump *= (1.0 - dt * 14.0).max(0.0);
+            a.squash *= (1.0 - dt * 9.0).max(0.0);
             a.flash = (a.flash - dt).max(0.0);
             a.exposed = (a.exposed - dt).max(0.0);
             a.slowed = (a.slowed - dt).max(0.0);
@@ -4382,10 +4569,14 @@ impl Game {
 
         for p in &mut self.particles {
             p.pos += p.vel * dt;
-            p.vel *= (1.0 - dt * 5.0).max(0.0);
+            p.vel *= (1.0 - dt * p.drag).max(0.0);
             p.life -= dt;
         }
         self.particles.retain(|p| p.life > 0.0);
+        for g in &mut self.ghosts {
+            g.life -= dt;
+        }
+        self.ghosts.retain(|g| g.life > 0.0);
 
         for m in &mut self.messages {
             m.age += dt;
@@ -4444,12 +4635,37 @@ impl Game {
         for _ in 0..n {
             let angle = self.rng.f32() * std::f32::consts::TAU;
             let speed = 1.5 + self.rng.f32() * 3.5;
-            self.particles.push(Particle {
-                pos: at + vec2(0.5, 0.5),
-                vel: vec2(angle.cos(), angle.sin()) * speed,
+            let life = 0.3 + self.rng.f32() * 0.4;
+            self.particles.push(Particle::dot(
+                at + vec2(0.5, 0.5),
+                vec2(angle.cos(), angle.sin()) * speed,
                 color,
-                life: 0.3 + self.rng.f32() * 0.4,
-            });
+                life,
+            ));
+        }
+    }
+
+    /// What flies from a creature as it dies, on top of the burst of its blood: its
+    /// `gore` sprays (see `content::monsters`). It rolls on `fx`, so it never
+    /// changes the run.
+    fn death_flair(&mut self, at: Vec2, kind: Kind) {
+        for &Spray { count, bit, colors, speed: (lo, hi), life, size, drag } in kind.stats().gore {
+            for _ in 0..count {
+                let angle = self.fx.f32() * std::f32::consts::TAU;
+                let speed = lo + self.fx.f32() * (hi - lo);
+                let color = colors[self.fx.range(0, colors.len() as i32) as usize];
+                let life = life * (0.7 + self.fx.f32() * 0.6);
+                self.particles.push(Particle {
+                    pos: at + vec2(0.5, 0.5),
+                    vel: vec2(angle.cos(), angle.sin()) * speed,
+                    color,
+                    life,
+                    span: life,
+                    bit,
+                    size,
+                    drag,
+                });
+            }
         }
     }
 }
@@ -5153,6 +5369,190 @@ mod tests {
         g.update(DT, &Input { dir, ..Default::default() });
         assert_eq!(g.actors.len(), 1);
         assert_eq!((g.kills, g.xp), (1, 1));
+    }
+
+    /// A rat standing next to the player with `hp` left, held passive, and the
+    /// direction from the player to it.
+    fn sparring(kind: Kind, hp: i32) -> (Game, IVec2) {
+        let mut g = duel(kind, 1);
+        g.actors[1].cooldown = 100.0;
+        (g.actors[1].hp, g.actors[1].max_hp) = (hp, hp);
+        g.hit_feel = true;
+        let d = g.actors[1].pos - g.actors[0].pos;
+        (g, d)
+    }
+
+    #[test]
+    fn a_blow_holds_the_game_still_for_a_beat() {
+        let (mut g, _) = sparring(Kind::Slime, 1000);
+        g.attack(0, 1);
+        let held = g.hitstop;
+        assert!((HITSTOP_HIT..=HITSTOP_CRIT).contains(&held), "a hit holds {held}");
+        // Nothing moves while it runs, then the game carries on.
+        let time = g.time;
+        g.update(DT, &Input::default());
+        assert_eq!(g.time, time, "time stands still");
+        assert!(g.hitstop < held);
+        for _ in 0..20 {
+            g.update(DT, &Input::default());
+        }
+        assert!(g.time > time, "and starts again");
+
+        // A kill is held the longest; the lamplighter's own death is not held at all.
+        let (mut g, _) = sparring(Kind::Rat, 1);
+        g.attack(0, 1);
+        assert_eq!(g.hitstop, HITSTOP_KILL);
+        let (mut g, _) = sparring(Kind::Rat, 1);
+        g.actors[0].hp = 1;
+        g.attack(1, 0);
+        assert!(g.dead);
+        assert_eq!(g.hitstop, 0.0);
+
+        // Switched off (the Screen shake option), blows hold nothing.
+        let (mut g, _) = sparring(Kind::Slime, 1000);
+        g.hit_feel = false;
+        g.attack(0, 1);
+        assert_eq!(g.hitstop, 0.0);
+    }
+
+    #[test]
+    fn a_blow_flashes_white_then_red_and_throws_the_figures() {
+        let (mut g, d) = sparring(Kind::Slime, 1000);
+        g.attack(0, 1);
+        let (player, slime) = (&g.actors[0], &g.actors[1]);
+        assert!(slime.flash > FLASH_RED, "white comes first");
+        assert_eq!(slime.squash, d.as_vec2().normalize(), "squashed along the blow");
+        assert!((player.bump.length() - LUNGE).abs() < 1e-4, "the attacker lunges");
+        assert!(slime.bump.dot(d.as_vec2()) > 0.0, "the target is driven back from it");
+        // It settles: red, then nothing, and the squash relaxes.
+        for _ in 0..60 {
+            g.update(DT, &Input::default());
+        }
+        let slime = &g.actors[1];
+        assert_eq!(slime.flash, 0.0);
+        assert!(slime.squash.length() < 0.01 && slime.bump.length() < 0.01);
+    }
+
+    #[test]
+    fn each_kind_comes_apart_its_own_way_and_leaves_remains() {
+        for (kind, bit) in [
+            (Kind::Skeleton, Bit::Shard),
+            (Kind::Slime, Bit::Blob),
+            (Kind::Rat, Bit::Puff),
+            (Kind::Gloamwing, Bit::Shard),
+            (Kind::Cragback, Bit::Blob),
+            (Kind::Goblin, Bit::Shard),
+        ] {
+            let (mut g, _) = sparring(kind, 1);
+            let at = g.actors[1].pos;
+            g.attack(0, 1);
+            assert!(g.particles.iter().any(|p| p.bit == bit), "{kind:?} bursts into {bit:?}s");
+            assert_eq!(g.ghosts.len(), 1, "the slain is held a beat as white");
+            assert_eq!(g.remains.len(), 1);
+            assert_eq!((g.remains[0].kind, g.remains[0].pos), (kind, at));
+        }
+    }
+
+    #[test]
+    fn every_creature_in_the_table_comes_apart() {
+        for kind in Kind::all() {
+            for spray in kind.stats().gore {
+                assert!(!spray.colors.is_empty() && spray.life > 0.0 && spray.speed.0 <= spray.speed.1, "{kind:?}");
+            }
+            let (mut g, _) = sparring(Kind::Rat, 1000);
+            g.death_flair(vec2(2.0, 2.0), kind);
+            let expected: usize = kind.stats().gore.iter().map(|s| s.count).sum();
+            assert_eq!(g.particles.len(), expected, "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn an_eel_dies_in_a_splash_and_leaves_no_remains() {
+        let (mut g, _) = sparring(Kind::Eel, 1);
+        g.actors[1].submerged = false;
+        g.attack(0, 1);
+        assert!(g.particles.iter().any(|p| p.bit == Bit::Blob));
+        assert!(g.remains.is_empty());
+    }
+
+    #[test]
+    fn remains_stay_with_the_level_and_the_save() {
+        let (mut g, _) = sparring(Kind::Skeleton, 1);
+        g.attack(0, 1);
+        let remains = g.remains[0];
+        assert_eq!(g.remains.len(), 1);
+        g.ascend();
+        assert!(g.remains.is_empty(), "other levels show other marks");
+        g.descend();
+        assert_eq!(g.remains.len(), 1, "back where the fight was");
+        assert_eq!((g.remains[0].kind, g.remains[0].pos), (remains.kind, remains.pos));
+        // Leaving and resuming the run keeps them, on this level and the ones left.
+        let g = crate::save::from_json(&crate::save::to_json(&g)).expect("a saved run loads");
+        assert_eq!(g.remains.len(), 1);
+        let mut g = g;
+        g.ascend();
+        g.descend();
+        assert_eq!(g.remains.len(), 1);
+    }
+
+    #[test]
+    fn remains_are_capped_per_level() {
+        let (mut g, _) = sparring(Kind::Rat, 1);
+        for _ in 0..REMAINS_MAX + 20 {
+            g.actors[1].hp = 1;
+            g.actors[1].alive = true;
+            g.attack(0, 1);
+        }
+        assert_eq!(g.remains.len(), REMAINS_MAX);
+    }
+
+    #[test]
+    fn sparks_and_gore_do_not_touch_the_runs_rolls() {
+        let (mut a, _) = sparring(Kind::Rat, 1000);
+        let (mut b, _) = sparring(Kind::Rat, 1000);
+        for kind in [Kind::Skeleton, Kind::Slime, Kind::Rat, Kind::Goblin, Kind::Gloamwing, Kind::Cragback] {
+            a.death_flair(vec2(3.0, 3.0), kind);
+        }
+        assert!(!a.particles.is_empty() && b.particles.is_empty());
+        assert_eq!(a.rng.next_u64(), b.rng.next_u64());
+    }
+
+    #[test]
+    fn the_lamplighter_dies_in_slow_motion_then_the_lamp_gutters_out() {
+        let mut g = Game::new(11);
+        g.hit_feel = true;
+        g.texts.push(FloatText { pos: Vec2::ZERO, text: "9".into(), color: RED, age: 0.0 });
+        g.die();
+        assert!(g.dead && g.gutter() == 0.0 && g.death_card() == 0.0);
+        // Slow: a quarter second of the world's time is a fraction of that on the clock.
+        for _ in 0..15 {
+            g.update(DT, &Input::default());
+        }
+        let age = g.texts[0].age;
+        assert!(age > 0.0 && age < 0.25 * 0.5, "the world crawls: {age}");
+        // Then the lamp gutters, steadily, to black.
+        let mut last = 0.0;
+        while g.gutter() < 1.0 {
+            g.update(DT, &Input::default());
+            assert!(g.gutter() >= last);
+            last = g.gutter();
+            if g.gutter() < 1.0 {
+                assert_eq!(g.death_card(), 0.0, "no card while the lamp still gutters");
+            }
+        }
+        assert!(g.death_age >= DEATH_SLOWMO + DEATH_GUTTER);
+        while g.death_card() < 1.0 {
+            g.update(DT, &Input::default());
+        }
+
+        // With the effects off, nothing is slowed.
+        let mut g = Game::new(11);
+        g.texts.push(FloatText { pos: Vec2::ZERO, text: "9".into(), color: RED, age: 0.0 });
+        g.die();
+        for _ in 0..15 {
+            g.update(DT, &Input::default());
+        }
+        assert!((g.texts[0].age - 0.25).abs() < 0.02);
     }
 
     #[test]
