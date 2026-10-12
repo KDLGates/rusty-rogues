@@ -13,6 +13,8 @@ pub enum Task {
     /// Kill the whole pack in closet number `closet` (an index into the level's
     /// `Map::closets`) on `depth`.
     ClearCloset { depth: i32, closet: u8 },
+    /// Light every cold brazier on `depth`.
+    LightBraziers { depth: i32 },
     /// Go down to `depth`, then come back to Hollowmere without drinking a potion.
     NoDrink { depth: i32 },
 }
@@ -22,6 +24,7 @@ impl Task {
     pub fn reward(self) -> i32 {
         match self {
             Task::ClearCloset { depth, .. } => 20 + 12 * depth,
+            Task::LightBraziers { depth } => 30 + 12 * depth,
             Task::NoDrink { depth } => 30 + 15 * depth,
         }
     }
@@ -32,6 +35,10 @@ impl Task {
             Task::ClearCloset { depth, .. } => format!(
                 "There's a pack bedded down in a closet on depth {depth}, and they'll not shift on their own. \
                  Clear them out, every last one."
+            ),
+            Task::LightBraziers { depth } => format!(
+                "The wardens kept braziers burning down there, and they've stood cold since the bells stopped. \
+                 Light every one on depth {depth}. You're the lamplighter; it's the work you're for."
             ),
             Task::NoDrink { depth } => format!(
                 "A test of nerve, then. Go down to depth {depth} and come back up without touching a potion. \
@@ -46,6 +53,9 @@ impl Task {
             Task::ClearCloset { depth, .. } => {
                 format!("The closet on depth {depth}. That pack's still breathing, last I heard. Go and put it right.")
             }
+            Task::LightBraziers { depth } => {
+                format!("The braziers on depth {depth}, every one. A cold one left behind is a job half done.")
+            }
             Task::NoDrink { depth } => {
                 format!("Depth {depth} and back, and not a drop of potion on the way. Don't make a liar of yourself.")
             }
@@ -56,16 +66,26 @@ impl Task {
     pub fn short(self) -> String {
         match self {
             Task::ClearCloset { depth, .. } => format!("Clear the closet on depth {depth}"),
+            Task::LightBraziers { depth } => format!("Light every brazier on depth {depth}"),
             Task::NoDrink { depth } => format!("Depth {depth} and back, no potions"),
         }
     }
 }
 
 impl Task {
+    /// Whether the task is hard enough that Hask adds a curio to the gold.
+    pub fn earns_curio(self) -> bool {
+        match self {
+            Task::ClearCloset { depth, .. } | Task::LightBraziers { depth } => depth >= 3,
+            Task::NoDrink { depth } => depth >= 4,
+        }
+    }
+
     /// Shorter still, for the stats panel.
     pub fn brief(self) -> String {
         match self {
             Task::ClearCloset { depth, .. } => format!("clear closet, depth {depth}"),
+            Task::LightBraziers { depth } => format!("light braziers, depth {depth}"),
             Task::NoDrink { depth } => format!("no potions to depth {depth}"),
         }
     }
@@ -90,11 +110,14 @@ pub struct Bounty {
     /// For `Task::NoDrink`: whether the lamplighter has got down to the depth asked.
     #[serde(default)]
     pub reached: bool,
+    /// Whether a curio is owed besides the gold, from the old watch's stores.
+    #[serde(default)]
+    pub curio: bool,
 }
 
 impl Bounty {
     pub fn offer(task: Task) -> Self {
-        Self { task, reward: task.reward(), stage: Stage::Offered, reached: false }
+        Self { task, reward: task.reward(), stage: Stage::Offered, reached: false, curio: task.earns_curio() }
     }
 }
 
@@ -118,13 +141,19 @@ pub fn talk(bounty: &Bounty) -> Talk {
     let gold = bounty.reward;
     match bounty.stage {
         Stage::Offered => {
-            Talk { text: format!("{} {gold} gold, and I pay on the day.", bounty.task.pitch()), choices: OFFER }
+            let curio =
+                if bounty.curio { " And, for a job this hard, a trinket from the old watch's stores." } else { "" };
+            let text = format!("{} {gold} gold, and I pay on the day.{curio}", bounty.task.pitch());
+            Talk { text, choices: OFFER }
         }
         Stage::Taken => Talk { text: bounty.task.reminder(), choices: LEAVE },
-        Stage::Done => Talk {
-            text: format!("Well, that's the work done, and done properly. {gold} gold, as I said."),
-            choices: COLLECT,
-        },
+        Stage::Done => {
+            let curio = if bounty.curio { " And the trinket I promised, out of the old watch's chest." } else { "" };
+            Talk {
+                text: format!("Well, that's the work done, and done properly. {gold} gold, as I said.{curio}"),
+                choices: COLLECT,
+            }
+        }
     }
 }
 
@@ -147,7 +176,9 @@ mod tests {
 
     #[test]
     fn every_stage_has_something_to_say_and_a_way_out() {
-        for task in [Task::ClearCloset { depth: 3, closet: 0 }, Task::NoDrink { depth: 2 }] {
+        for task in
+            [Task::ClearCloset { depth: 3, closet: 0 }, Task::LightBraziers { depth: 2 }, Task::NoDrink { depth: 2 }]
+        {
             for stage in [Stage::Offered, Stage::Taken, Stage::Done] {
                 let t = talk(&Bounty { stage, ..Bounty::offer(task) });
                 assert!(!t.text.is_empty() && !t.choices.is_empty());
@@ -158,7 +189,11 @@ mod tests {
 
     #[test]
     fn deeper_pays_more() {
-        for task in [|depth| Task::ClearCloset { depth, closet: 0 }, |depth| Task::NoDrink { depth }] {
+        for task in [
+            |depth| Task::ClearCloset { depth, closet: 0 },
+            |depth| Task::LightBraziers { depth },
+            |depth| Task::NoDrink { depth },
+        ] {
             assert!(task(4).reward() > task(1).reward());
         }
     }

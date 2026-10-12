@@ -2854,13 +2854,18 @@ impl Game {
     /// still in it on a level already been to, or a trip without potions if there is
     /// one to be tempted by.
     fn roll_bounty(&mut self) -> Option<Bounty> {
-        let closets: Vec<Task> = self
+        let mut closets: Vec<Task> = self
             .levels
             .iter()
             .flat_map(|(&depth, level)| (0..level.map.closets.len() as u8).map(move |closet| (depth, closet)))
             .filter(|&(depth, closet)| self.closet_stirs(depth, closet))
             .map(|(depth, closet)| Task::ClearCloset { depth, closet })
             .collect();
+        // Braziers left cold on levels already been to.
+        closets.extend(self.levels.iter().filter_map(|(&depth, level)| {
+            let (lit, all) = level.map.braziers_lit();
+            (lit < all).then_some(Task::LightBraziers { depth })
+        }));
         let dry = (self.potions > 0).then_some(Task::NoDrink { depth: (self.deepest + 1).clamp(2, QUEST.boss.depth) });
         let task = match (closets.is_empty(), dry) {
             (true, dry) => dry,
@@ -2885,8 +2890,27 @@ impl Game {
         self.bounty = None;
         self.sound(Sfx::Coin);
         self.log(format!("Captain Hask pays you {} gold.", b.reward), GOLD);
+        if b.curio {
+            self.hand_over_curio(b.reward);
+        }
         let said = self.bounty_talk();
         self.say_bounty(said);
+    }
+
+    /// Hask's curio for a hard bounty, drawn from the shared pool with a stream of its
+    /// own (so it leaves the dungeon as it was). It goes into the pouch if there is
+    /// room, else he sets it at the lamplighter's feet to choose over. The pool can be
+    /// dry by then, in which case the gold is all there is.
+    fn hand_over_curio(&mut self, salt: i32) {
+        let mut rng = Rng::new(self.town_seed ^ 0xBA_17 ^ (u64::from(self.town_visits) << 16) ^ salt as u64);
+        let Some(id) = self.roll_curio(&mut rng) else { return };
+        if self.curios.len() < curio::MAX_CARRIED && !self.has_curio(id) {
+            self.take_curio(id);
+        } else {
+            let pos = self.actors[0].pos;
+            self.items.push(Item { kind: ItemKind::Curio(id), pos });
+            self.log(format!("Your pouch is full, so Captain Hask sets {} at your feet.", id.curio().name), VIOLET);
+        }
     }
 
     /// Arriving in town: an offer left untaken lapses, and a bounty finished is owed.
@@ -2911,6 +2935,13 @@ impl Game {
             Task::ClearCloset { depth, closet } if depth == self.depth && !self.closet_stirs(depth, closet) => {
                 b.stage = Stage::Done;
                 self.log("The closet is quiet. Captain Hask will want to hear of it.", SKYBLUE);
+                self.sound(Sfx::Coin);
+            }
+            Task::LightBraziers { depth }
+                if depth == self.depth && self.map.braziers_lit().0 == self.map.braziers.len() =>
+            {
+                b.stage = Stage::Done;
+                self.log("Every brazier burns. Captain Hask will want to hear of it.", SKYBLUE);
                 self.sound(Sfx::Coin);
             }
             Task::NoDrink { depth } if self.depth >= depth && !b.reached => {
@@ -7688,6 +7719,10 @@ mod tests {
         let mut g = town_after_a_closet();
         g.potions = 0;
         g.levels.get_mut(&1).unwrap().monsters.retain(|a| a.closet.is_none());
+        let level = g.levels.get_mut(&1).unwrap();
+        for b in level.map.braziers.clone() {
+            level.map.set_decor(b, map::Decor::BrazierLit);
+        }
         let said = ask_hask(&mut g);
         assert!(said.contains("Nothing to post"), "{said}");
         assert!(g.bounty.is_none());
@@ -8714,5 +8749,93 @@ mod tests {
         let g = crate::save::from_json(&json.to_string()).expect("an older save loads");
         assert_eq!(g.flare_ready, 0.0);
         assert_eq!(g.actors[1].slowed, 0.0);
+    }
+
+    /// A bounty already done, waiting to be paid.
+    fn owed(task: Task) -> Bounty {
+        Bounty { stage: Stage::Done, ..Bounty::offer(task) }
+    }
+
+    #[test]
+    fn a_hard_bounty_pays_a_curio_besides_the_gold() {
+        let mut g = Game::new(5);
+        let task = Task::ClearCloset { depth: 3, closet: 0 };
+        g.bounty = Some(owed(task));
+        let gold = g.gold;
+        let said = ask_hask(&mut g);
+        assert!(said.contains("trinket"), "{said}");
+        g.talk_choose(0); // "Thank you, Captain."
+        assert_eq!(g.gold, gold + task.reward());
+        assert_eq!(g.curios.len(), 1, "one curio");
+        assert_eq!(g.curios_found, g.curios, "counted as found, so it turns up nowhere else");
+    }
+
+    #[test]
+    fn an_easy_bounty_pays_gold_only() {
+        let mut g = Game::new(5);
+        g.bounty = Some(owed(Task::ClearCloset { depth: 1, closet: 0 }));
+        let said = ask_hask(&mut g);
+        assert!(!said.contains("trinket"), "{said}");
+        g.talk_choose(0);
+        assert!(g.curios.is_empty());
+        assert!(!Bounty::offer(Task::NoDrink { depth: 3 }).curio && Bounty::offer(Task::NoDrink { depth: 4 }).curio);
+    }
+
+    #[test]
+    fn a_full_pouch_gets_the_curio_at_its_feet_to_choose_over() {
+        let mut g = Game::new(5);
+        g.curios = vec![CurioId::RatBoneCharm, CurioId::WardensKeys, CurioId::CloversCollar];
+        g.curios_found = g.curios.clone();
+        g.bounty = Some(owed(Task::NoDrink { depth: 5 }));
+        ask_hask(&mut g);
+        g.talk_choose(0);
+        assert_eq!(g.curios.len(), curio::MAX_CARRIED);
+        let here = g.actors[0].pos;
+        let ItemKind::Curio(lying) = g.items.iter().find(|it| it.pos == here).expect("set down").kind else {
+            panic!("not a curio")
+        };
+        g.end_talk();
+        g.update(DT, &Input::default());
+        assert_eq!(g.offer, Some(lying), "offered as a swap");
+    }
+
+    #[test]
+    fn a_bounty_saved_before_curios_still_loads() {
+        let b: Bounty =
+            serde_json::from_str(r#"{"task":{"NoDrink":{"depth":5}},"reward":105,"stage":"Done","reached":true}"#)
+                .expect("loads");
+        assert!(!b.curio);
+    }
+
+    /// Every level has two to four braziers, so depth 1 always has something to light.
+    #[test]
+    fn hask_posts_braziers_left_cold_and_pays_when_they_are_all_lit() {
+        let mut g = Game::new(8);
+        g.descend();
+        let spots = g.map.braziers.clone();
+        let all = spots.len();
+        g.ascend();
+        g.potions = 0;
+        // Put the closets out of the way so braziers are all there is to post.
+        g.levels.get_mut(&1).unwrap().monsters.retain(|a| a.closet.is_none());
+        let said = ask_hask(&mut g);
+        assert!(said.contains("braziers") && said.contains("depth 1"), "{said}");
+        assert_eq!(g.bounty.unwrap().task, Task::LightBraziers { depth: 1 });
+        g.talk_choose(0); // "I'll take it."
+        let gold = g.gold;
+        g.descend();
+        // Lit one by one; the last is what counts.
+        for &b in &spots[..all - 1] {
+            g.map.set_decor(b, map::Decor::BrazierLit);
+        }
+        g.update(DT, &Input::default());
+        assert_eq!(g.bounty.unwrap().stage, Stage::Taken);
+        g.map.set_decor(spots[all - 1], map::Decor::BrazierLit);
+        g.update(DT, &Input::default());
+        assert_eq!(g.bounty.unwrap().stage, Stage::Done);
+        g.ascend();
+        ask_hask(&mut g);
+        g.talk_choose(0);
+        assert_eq!(g.gold, gold + Task::LightBraziers { depth: 1 }.reward());
     }
 }
