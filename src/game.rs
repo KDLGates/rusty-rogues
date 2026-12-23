@@ -618,8 +618,19 @@ pub enum Ware {
     Gear(usize),
 }
 
-pub const WARES: [Ware; 7] =
-    [Ware::Potion, Ware::Gear(0), Ware::Gear(1), Ware::Gear(2), Ware::Gear(3), Ware::Gear(4), Ware::Gear(5)];
+pub const WARES: [Ware; 11] = [
+    Ware::Potion,
+    Ware::Gear(0),
+    Ware::Gear(1),
+    Ware::Gear(2),
+    Ware::Gear(3),
+    Ware::Gear(4),
+    Ware::Gear(5),
+    Ware::Gear(6),
+    Ware::Gear(7),
+    Ware::Gear(8),
+    Ware::Gear(9),
+];
 
 impl Ware {
     pub fn name(self) -> &'static str {
@@ -6495,6 +6506,20 @@ mod tests {
             assert!(g.buy(Ware::Gear(i)).is_ok(), "{}", Ware::Gear(i).name());
         }
         assert_eq!((g.gear_bonus(Slot::Weapon), g.gear_bonus(Slot::Armor)), (6, 3));
+    }
+
+    #[test]
+    fn the_fourth_and_fifth_tiers_are_a_sink_for_late_gold() {
+        let mut g = Game::new(3);
+        g.gold = 10_000;
+        assert_eq!(g.stock(Ware::Gear(6)), Stock::Locked("Silvered Sword"));
+        assert_eq!(g.stock(Ware::Gear(9)), Stock::Locked("Silverweave Hauberk"));
+        for i in 0..10 {
+            assert!(g.buy(Ware::Gear(i)).is_ok(), "{}", Ware::Gear(i).name());
+        }
+        assert_eq!((g.gear_bonus(Slot::Weapon), g.gear_bonus(Slot::Armor)), (10, 5));
+        assert_eq!(g.gold, 10_000 - townsfolk::GEAR.iter().map(|x| x.price).sum::<i32>());
+        assert!(g.buy(Ware::Gear(8)).is_err(), "no downgrades");
     }
 
     /// A fresh game at the Warden's level, and the Warden's index.
