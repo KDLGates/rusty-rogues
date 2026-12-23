@@ -106,6 +106,8 @@ const GUARD_RANGE: i32 = 8;
 /// be met at this depth; otherwise it is picked as anywhere else, so it may be
 /// that kind anyway.
 const HAUNT_PULL: f32 = 0.5;
+/// A closet's pack holds at most this many monsters plus its depth, however big the closet is.
+const CLOSET_PACK_BASE: i32 = 2;
 /// Chance a closet's pack has dressed it as their haunt.
 const CLOSET_DRESSED: f32 = 0.75;
 /// Share of potion spawns kept, on the floor and in monster drops (the shop is unaffected).
@@ -1958,7 +1960,8 @@ impl Game {
                 self.map.haunts.push((min, size, haunt));
             }
             let mut spots: Vec<IVec2> = (0..size.y).flat_map(|y| (0..size.x).map(move |x| min + ivec2(x, y))).collect();
-            let pack = size.x * size.y / 2 + 1;
+            // Early on a closet holds a smaller pack, so that a fresh lamplighter who rouses one can win.
+            let pack = (size.x * size.y / 2 + 1).min(CLOSET_PACK_BASE + self.depth);
             for _ in 0..pack {
                 let p = spots.swap_remove(self.rng.range(0, spots.len() as i32) as usize);
                 let mut a = Actor::new(kind, p, self.depth);
@@ -6577,6 +6580,21 @@ mod tests {
     }
 
     /// A fresh game at the Warden's level, and the Warden's index.
+    #[test]
+    fn a_depth_one_closet_holds_at_most_three() {
+        let mut checked = 0;
+        for seed in 0..60 {
+            let mut g = Game::new(seed);
+            g.descend();
+            for n in 0..g.map.closets.len() {
+                let pack = g.actors.iter().filter(|a| a.closet == Some(n)).count() as i32;
+                assert!(pack <= CLOSET_PACK_BASE + 1, "seed {seed}: {pack} monsters wait in a depth 1 closet");
+                checked += 1;
+            }
+        }
+        assert!(checked > 20, "only {checked} closets seen");
+    }
+
     #[test]
     fn closet_packs_lie_in_wait_until_roused() {
         let mut checked = 0;
