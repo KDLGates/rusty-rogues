@@ -6500,6 +6500,7 @@ mod tests {
         assert_eq!((g.gear_bonus(Slot::Weapon), g.gear_bonus(Slot::Armor)), (6, 3));
     }
 
+    /// A fresh game at the Warden's level, and the Warden's index.
     #[test]
     fn a_depth_one_closet_holds_at_most_three() {
         let mut checked = 0;
@@ -6515,7 +6516,6 @@ mod tests {
         assert!(checked > 20, "only {checked} closets seen");
     }
 
-    /// A fresh game at the Warden's level, and the Warden's index.
     #[test]
     fn closet_packs_lie_in_wait_until_roused() {
         let mut checked = 0;
