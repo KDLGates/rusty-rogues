@@ -169,7 +169,7 @@ then (or a lucky heavy one) drives it back a pace. The Warden alone gives no gro
   below is not said. The collar is worn leather with a tag and no bell.
 - **The bell clapper** is carried, not sold or used. It is the one item that matters to the
   story.
-- **Healing potions** restore 40% of health.
+- **Healing potions** restore 40% of health, at most 32 points, and take a second to drink, during which you are helpless. A second cannot be drunk for eight seconds after the first.
 - **Gear tiers** must be bought in order: Iron Sword (+2 damage), Steel Sword (+4), then
   Silvered Sword (+6); Leather Armor (blocks 1), Chainmail (blocks 2), then Warden-forged
   Plate (blocks 3), made to the grave-wardens' old pattern. Two more tiers follow for

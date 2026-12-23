@@ -38,7 +38,7 @@ pub const TUTORIAL: &[&str] = &[
      you've reached. Levels stay as you left them.",
     "Each floor's stairs lie far from where you arrive. Walk over gold and potions to pick \
      them up, and press Q to drink a potion; you can carry only five. Drinking takes a full second in which you can't move \
-     or fight, so find an opening first. Shallow water slows anyone who wades through it. \
+     or fight, so find an opening first, and the next must wait until the last has settled (eight seconds). Shallow water slows anyone who wades through it. \
      Kills earn experience; every level-up restores your health and makes you stronger. \
      The crypts give way to caverns as you descend, and the monsters grow tougher on every floor.",
     "Cold braziers stand against the walls of side rooms, off the straight way to the stairs. \
@@ -90,7 +90,7 @@ pub const PAD_CONTROLS: &[(&str, &str)] = &[
 const TIPS: &[[&str; 2]] = &[
     ["Shallow water slows", "everyone who wades in."],
     ["Fight in corridors so foes", "come at you one at a time."],
-    ["Press Q to drink a potion", "and recover 40% of your health."],
+    ["Press Q to drink a potion: 40% of", "your health, up to 32, then wait 8s."],
     ["Press F to raise a flare that", "drives back and staggers what's near."],
     ["Shove a foe into a wall for", "extra damage, or into another foe."],
     ["Levelling up fully", "restores your health."],
