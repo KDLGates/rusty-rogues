@@ -2022,7 +2022,14 @@ fn draw_hud(g: &Game, tiles: &Tileset, titled: bool) {
     let bonus = g.gear_bonus(Slot::Weapon);
     let lines = [
         place,
-        format!("Lv {}  Gold {}  Potions {}/{}", g.level, g.gold, g.potions, g.potion_cap()),
+        format!(
+            "Lv {}  Gold {}  Potions {}/{}{}",
+            g.level,
+            g.gold,
+            g.potions,
+            g.potion_cap(),
+            if g.queasy > 0.0 { format!("  (settling {:.0}s)", g.queasy.ceil()) } else { String::new() }
+        ),
         format!("Atk {}-{}   Def {}", p.atk.0 + bonus, p.atk.1 + bonus, g.gear_bonus(Slot::Armor)),
     ];
     for (k, line) in lines.iter().enumerate() {

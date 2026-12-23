@@ -154,7 +154,9 @@ fn shop(g: &mut Game, tiles: &Tileset) {
 
     let sw = screen_width();
     let w = (sw - 32.0).min(720.0);
-    let row_h = 58.0;
+    // The shelf is long enough now that rows shrink to fit a short window.
+    let row_h = ((screen_height() - 240.0) / WARES.len() as f32).clamp(40.0, 58.0);
+    let k = row_h / 58.0;
     let h = 132.0 + WARES.len() as f32 * row_h + 92.0;
     let (x, y) = panel(w, h);
     centered(&townsfolk::SHOP_NAME.to_uppercase(), x, w, y + 46.0, 30.0, GOLD_TEXT);
@@ -190,11 +192,12 @@ fn shop(g: &mut Game, tiles: &Tileset) {
         let stock = g.stock(ware);
         // Higher tiers get a steely, then a silvery, tint on the shared icon.
         let icon_tint = match ware {
+            Ware::Gear(j) if townsfolk::GEAR[j].tier >= 5 => Color::new(1.0, 0.95, 0.75, 1.0),
             Ware::Gear(j) if townsfolk::GEAR[j].tier >= 3 => Color::new(0.9, 0.97, 1.0, 1.0),
             Ware::Gear(j) if townsfolk::GEAR[j].tier == 2 => Color::new(0.8, 0.88, 1.0, 1.0),
             _ => WHITE,
         };
-        tiles.draw(ware.sprite(), rect.x + 14.0, rect.y + 13.0, 4.0, icon_tint, false);
+        tiles.draw(ware.sprite(), rect.x + 14.0, rect.y + 13.0 * k, 4.0 * k, icon_tint, false);
 
         let dim = matches!(stock, Stock::Owned | Stock::Locked(_) | Stock::Foresworn | Stock::Full);
         let name_color = if dim {
@@ -204,8 +207,8 @@ fn shop(g: &mut Game, tiles: &Tileset) {
         } else {
             BODY_TEXT
         };
-        shadow_text(ware.name(), rect.x + 62.0, rect.y + 26.0, 22.0, name_color);
-        shadow_text(ware.blurb(), rect.x + 62.0, rect.y + 47.0, 16.0, DIM_TEXT);
+        shadow_text(ware.name(), rect.x + 62.0 * k.max(0.8), rect.y + 26.0 * k, 22.0, name_color);
+        shadow_text(ware.blurb(), rect.x + 62.0 * k.max(0.8), rect.y + 47.0 * k, 16.0, DIM_TEXT);
 
         let (status, color) = match stock {
             Stock::Owned => ("Owned".to_string(), Color::new(0.5, 0.8, 0.5, 1.0)),
@@ -217,19 +220,19 @@ fn shop(g: &mut Game, tiles: &Tileset) {
         };
         let sw = measure_text(&status, None, 20, 1.0).width;
         let sx = rect.x + rect.w - sw - 12.0;
-        shadow_text(&status, sx, rect.y + 35.0, 20.0, color);
+        shadow_text(&status, sx, rect.y + 35.0 * k, 20.0, color);
         if ware == Ware::Potion {
             let held = format!("Carrying {}/{}", g.potions, g.potion_cap());
             let hw = measure_text(&held, None, 16, 1.0).width;
-            shadow_text(&held, rect.x + rect.w - hw - 12.0, rect.y + 52.0, 16.0, DIM_TEXT);
+            shadow_text(&held, rect.x + rect.w - hw - 12.0, rect.y + 52.0 * k, 16.0, DIM_TEXT);
         }
         // After the Warden, the list price sits struck through beside Mara's discounted one.
         if matches!(stock, Stock::TooDear | Stock::Available) && g.price(ware) != ware.price() {
             let list = ware.price().to_string();
             let lw = measure_text(&list, None, 18, 1.0).width;
             let lx = sx - lw - 10.0;
-            shadow_text(&list, lx, rect.y + 35.0, 18.0, DIM_TEXT);
-            draw_rectangle(lx - 1.0, rect.y + 29.0, lw + 2.0, 1.5, DIM_TEXT);
+            shadow_text(&list, lx, rect.y + 35.0 * k, 18.0, DIM_TEXT);
+            draw_rectangle(lx - 1.0, rect.y + 29.0 * k, lw + 2.0, 1.5, DIM_TEXT);
         }
     }
 
