@@ -89,6 +89,14 @@ const REMAINS_MAX: usize = 160;
 /// Seconds it takes to drink a potion, during which the player can do nothing
 /// else. The potion heals as the last of it goes down.
 pub const DRINK_TIME: f32 = 1.0;
+/// Seconds after a potion goes down before the next can be drunk: potions reset a fight, they don't stream.
+pub const QUEASY_TIME: f32 = 8.0;
+/// Most health one potion restores. Its 40% is the whole of a small pool early on, but a flat cap keeps potions from
+/// scaling with the player's level: deep down they patch a wound, they don't undo a fight.
+pub const POTION_HEAL_CAP: i32 = 32;
+/// What a creature gains for every level below where it first turns up: hit points, and attack in thirds of a point.
+const HP_PER_DEPTH: i32 = 4;
+const ATK_THIRDS_PER_DEPTH: i32 = 4;
 /// Extra recovery after a monster's blow whiffs: the opening a dodge earns.
 const WHIFF_RECOVERY: f32 = 0.4;
 /// One in this many of a level's monsters spawn within `GUARD_RANGE` steps of the stairs down.
@@ -303,14 +311,15 @@ impl Actor {
         let s = kind.stats();
         // Creatures that spawn at random toughen for every level below where they first turn up.
         let bonus = s.native_depth().map_or(0, |first| (depth - first).max(0));
-        let hp = s.hp + bonus * 3;
+        let hp = s.hp + bonus * HP_PER_DEPTH;
+        let abonus = bonus * ATK_THIRDS_PER_DEPTH / 3;
         Self {
             kind,
             pos,
             draw: pos.as_vec2(),
             hp,
             max_hp: hp,
-            atk: (s.atk.0 + bonus * 2 / 3, s.atk.1 + bonus * 2 / 3),
+            atk: (s.atk.0 + abonus, s.atk.1 + abonus),
             // Monsters get a grace period on spawn; the player can act at once.
             cooldown: if kind == Kind::Player { 0.0 } else { 0.5 },
             alive: true,
@@ -631,7 +640,7 @@ impl Ware {
 
     pub fn blurb(self) -> &'static str {
         match self {
-            Ware::Potion => "Restores 40% of your health. [Q] to drink.",
+            Ware::Potion => "Restores 40% of your health, up to 32. [Q] to drink.",
             Ware::Gear(i) => townsfolk::GEAR[i].blurb,
         }
     }
@@ -828,6 +837,9 @@ pub struct Game {
     pub potions: i32,
     /// Seconds left of drinking a potion; the player is helpless until it runs out.
     pub drinking: f32,
+    /// Seconds a drunk potion still sits heavy: no second one goes down until it passes.
+    #[serde(default)]
+    pub queasy: f32,
     /// Kneeling to light the brazier at `.0`, with seconds left. A blow breaks it.
     #[serde(skip)]
     kneeling: Option<(IVec2, f32)>,
@@ -1013,6 +1025,7 @@ impl Game {
             gold: class.start.gold,
             potions: class.start.potions,
             drinking: 0.0,
+            queasy: 0.0,
             kneeling: None,
             flare_ready: 0.0,
             flare_glow: 0.0,
@@ -2197,6 +2210,7 @@ impl Game {
         p.cooldown = (p.cooldown - dt).max(0.0);
         let (pos, ready) = (p.pos, p.cooldown <= 0.0);
         self.flare_ready = (self.flare_ready - dt).max(0.0);
+        self.queasy = (self.queasy - dt).max(0.0);
         if let Some((sfx, pace)) = self.stride {
             self.footfall -= dt;
             // A footfall due partway through a step (a diagonal one) lands here;
@@ -2358,6 +2372,9 @@ impl Game {
             self.log("You have no potions.", GRAY);
         } else if p.hp >= p.max_hp {
             self.log("You are already at full health.", GRAY);
+        } else if self.queasy > 0.0 {
+            self.sound(Sfx::Denied);
+            self.log("Your stomach hasn't settled from the last potion.", GRAY);
         } else {
             self.potions -= 1;
             self.potions_drunk += 1;
@@ -2381,12 +2398,14 @@ impl Game {
     fn finish_drink(&mut self) {
         let p = &self.actors[0];
         let mut heal = (p.max_hp * 2 / 5).max(8);
+        heal = heal.min(POTION_HEAL_CAP);
         if self.has_curio(CurioId::WellBucket) {
             heal = heal * BUCKET_HEAL.0 / BUCKET_HEAL.1;
         }
         let heal = heal.min(p.max_hp - p.hp);
         let at = p.draw;
         self.actors[0].hp += heal;
+        self.queasy = QUEASY_TIME;
         self.float_text(at, format!("+{heal}"), GREEN);
         self.burst(at, Color::from_rgba(214, 56, 56, 255), 10);
         self.log(format!("You drink a potion and recover {heal} HP."), GREEN);
@@ -4911,6 +4930,41 @@ mod tests {
     }
 
     #[test]
+    fn a_second_potion_waits_until_the_first_has_settled() {
+        let mut g = duel(Kind::Slime, 2);
+        g.actors.truncate(1);
+        g.potions = 3;
+        g.actors[0].max_hp = 100;
+        g.actors[0].hp = 1;
+        let drink = |g: &mut Game| {
+            g.update(DT, &Input { quaff: true, ..Default::default() });
+            for _ in 0..(DRINK_TIME / DT) as usize + 2 {
+                g.update(DT, &Input::default());
+            }
+        };
+        drink(&mut g);
+        assert_eq!(
+            (g.actors[0].hp, g.potions),
+            (1 + POTION_HEAL_CAP, 2),
+            "40% of 100 is over the cap, so it heals the cap"
+        );
+        drink(&mut g);
+        assert_eq!(
+            (g.actors[0].hp, g.potions),
+            (1 + POTION_HEAL_CAP, 2),
+            "the next, straight after, is refused and kept"
+        );
+        assert!(g.drinking <= 0.0);
+        // Wait out the queasiness and it goes down.
+        for _ in 0..(QUEASY_TIME / DT) as usize {
+            g.update(DT, &Input::default());
+        }
+        assert_eq!(g.queasy, 0.0);
+        drink(&mut g);
+        assert_eq!((g.actors[0].hp, g.potions), (1 + 2 * POTION_HEAL_CAP, 1));
+    }
+
+    #[test]
     fn drinking_a_potion_takes_a_second_and_leaves_you_helpless() {
         let mut g = duel(Kind::Slime, 2);
         g.actors.truncate(1);
@@ -6169,7 +6223,7 @@ mod tests {
         // The eel lives in lakes, not the general pool, but grows from the caverns' first level all the same.
         let base = Kind::Eel.stats().hp;
         assert_eq!(Actor::new(Kind::Eel, IVec2::ZERO, 6).max_hp, base);
-        assert_eq!(Actor::new(Kind::Eel, IVec2::ZERO, 9).max_hp, base + 9);
+        assert_eq!(Actor::new(Kind::Eel, IVec2::ZERO, 9).max_hp, base + 3 * HP_PER_DEPTH);
         // Bosses and the player don't.
         assert_eq!(Actor::new(Kind::Warden, IVec2::ZERO, 12).max_hp, Kind::Warden.stats().hp);
         assert_eq!(Actor::new(Kind::Player, IVec2::ZERO, 12).max_hp, Kind::Player.stats().hp);

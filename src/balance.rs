@@ -102,7 +102,7 @@ fn play(seed: u64, style: Style, policy: Policy) -> Outcome {
         let (pressed, hurt) = (in_reach(&g, p), health < policy.quaff_below);
         input.flare =
             policy.flare && (pressed >= 2 || (hurt && pressed >= 1)) && g.flare_ready <= 0.0 && g.drinking <= 0.0;
-        input.quaff = health < policy.quaff_below && g.potions > 0 && g.actors[0].cooldown <= 0.0 && g.drinking <= 0.0;
+        input.quaff = health < policy.quaff_below && g.potions > 0 && g.drinking <= 0.0 && g.queasy <= 0.0;
 
         let remaining = g.actors.len() - 1;
         let cleared = level_monsters - remaining.min(level_monsters);
@@ -241,7 +241,7 @@ fn median(depths: &[i32]) -> i32 {
     v[v.len() / 2]
 }
 
-/// The curve as tuned: clearing bots die around depth 11 at about level 9, though
+/// The curve as tuned: clearing bots (which drink when hurt) die around depth 11 at about level 10, though
 /// nearly half fall to the Warden on depth 5, where all divers die. The bounds leave a few levels of slack for
 /// changes to combat feel.
 #[test]
