@@ -172,7 +172,10 @@ then (or a lucky heavy one) drives it back a pace. The Warden alone gives no gro
 - **Healing potions** restore 40% of health, at most 32 points, and take a second to drink, during which you are helpless. A second cannot be drunk for eight seconds after the first.
 - **Gear tiers** must be bought in order: Iron Sword (+2 damage), Steel Sword (+4), then
   Silvered Sword (+6); Leather Armor (blocks 1), Chainmail (blocks 2), then Warden-forged
-  Plate (blocks 3), made to the grave-wardens' old pattern. The starting kit is a
+  Plate (blocks 3), made to the grave-wardens' old pattern. Two more tiers follow for
+  gold that has nothing else to buy: Lampblack Blade (+8) and Silverweave Hauberk (blocks 4),
+  then Dawnsteel Sword (+10) and Dawnplate (blocks 5); both pairs are named for lamp-smoke,
+  silver and first light, and say nothing about who made them. The starting kit is a
   "lamp-hook" and "work clothes". Further tiers should continue the material ladder and fit
   the setting.
 

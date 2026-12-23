@@ -107,7 +107,7 @@ const GEAR_CELLS: usize = WALK_CELLS + 2 * WALK.len();
 pub const COUNT: usize = GEAR_CELLS + GEAR_SPRITES;
 
 /// Gear tiers a figure can be drawn wearing: the starting kit and each tier in Mara's shop.
-pub const GEAR_TIERS: usize = 4;
+pub const GEAR_TIERS: usize = 6;
 /// Standing, and each of the two strides.
 const POSES: usize = 3;
 /// Cells for the lamplighter in every combination of weapon and armour tier but the bare kit,
@@ -2038,7 +2038,7 @@ const WALK: [(usize, [&[&str]; 2]); 17] = [
     ]]),
 ];
 
-/// Armour worn over the lamplighter's torso, tiers 1 to 3 (leather, mail, plate). Drawn onto the
+/// Armour worn over the lamplighter's torso, tiers 1 to 5 (leather, mail, plate, silverweave, dawnplate). Drawn onto the
 /// sprite; `.` lets what is under it show, which keeps the scarf and the belt line.
 #[rustfmt::skip]
 const ARMOR_ART: [[&str; 16]; GEAR_TIERS - 1] = [
@@ -2075,9 +2075,45 @@ const ARMOR_ART: [[&str; 16]; GEAR_TIERS - 1] = [
         "...dGdGdGdG.....",
         "................", "................",
     ],
+    [
+        "................",
+        "................",
+        "................",
+        "................",
+        "................",
+        "................",
+        "................",
+        "................",
+        "................",
+        "...gWw..wWg.....",
+        "...WwWg.gWwW....",
+        "...yYyYyYyYy....",
+        "...gWgWgWgWg....",
+        "...GgGgGgGgG....",
+        "................",
+        "................",
+    ],
+    [
+        "................",
+        "................",
+        "................",
+        "................",
+        "................",
+        "................",
+        "................",
+        "................",
+        "................",
+        "..yLw..wLyy.....",
+        "..yLyLw.wLyLy...",
+        "...yLYLYLYLy....",
+        "...yLLyLLyLL....",
+        "...YyYyYyYyY....",
+        "................",
+        "................",
+    ],
 ];
 
-/// The sword slung at the lamplighter's back, tiers 1 to 3 (iron, steel, silvered): hilt low at
+/// The sword slung at the lamplighter's back, tiers 1 to 5 (iron, steel, silvered, lampblack, dawnsteel): hilt low at
 /// the hip and the blade rising behind the hood, longer and brighter with each tier.
 #[rustfmt::skip]
 const WEAPON_ART: [[&str; 16]; GEAR_TIERS - 1] = [
@@ -2133,6 +2169,42 @@ const WEAPON_ART: [[&str; 16]; GEAR_TIERS - 1] = [
         ".N..............",
         ".N..............",
         ".yy.............",
+        "................",
+    ],
+    [
+        "................",
+        "d...............",
+        "d...............",
+        "G...............",
+        "d...............",
+        "G...............",
+        "d...............",
+        "G...............",
+        "d...............",
+        "d...............",
+        "aG..............",
+        "AaA.............",
+        ".N..............",
+        ".N..............",
+        ".A..............",
+        "................",
+    ],
+    [
+        "................",
+        "l...............",
+        "L...............",
+        "L...............",
+        "y...............",
+        "L...............",
+        "L...............",
+        "y...............",
+        "L...............",
+        "L...............",
+        "Ly..............",
+        "LyL.............",
+        ".N..............",
+        ".N..............",
+        ".y..............",
         "................",
     ],
 ];
@@ -2232,7 +2304,7 @@ mod tests {
         assert_eq!(geared(RAT, 3, 3, None), RAT);
         assert_eq!(geared(RAT, 3, 3, Some(1)), walk_frame(RAT, 1));
         // A save from a build with more tiers still draws something sensible.
-        assert_eq!(geared(PLAYER, 9, 9, None), geared(PLAYER, 3, 3, None));
+        assert_eq!(geared(PLAYER, 9, 9, None), geared(PLAYER, 5, 5, None));
     }
 
     #[test]

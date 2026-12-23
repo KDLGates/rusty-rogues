@@ -668,7 +668,7 @@ pub struct Gear {
     pub blurb: &'static str,
 }
 
-pub const GEAR: [Gear; 6] = [
+pub const GEAR: [Gear; 10] = [
     Gear { name: "Iron Sword", slot: Slot::Weapon, tier: 1, bonus: 2, price: 30, blurb: "Honest iron. +2 damage." },
     Gear {
         name: "Leather Armor",
@@ -709,6 +709,38 @@ pub const GEAR: [Gear; 6] = [
         bonus: 3,
         price: 200,
         blurb: "The grave-wardens' old pattern. Blocks 3 damage per hit.",
+    },
+    Gear {
+        name: "Lampblack Blade",
+        slot: Slot::Weapon,
+        tier: 4,
+        bonus: 8,
+        price: 450,
+        blurb: "Lamp-smoke black, edge kept amber. +8 damage.",
+    },
+    Gear {
+        name: "Silverweave Hauberk",
+        slot: Slot::Armor,
+        tier: 4,
+        bonus: 4,
+        price: 450,
+        blurb: "Silver thread through mail. Blocks 4 damage per hit.",
+    },
+    Gear {
+        name: "Dawnsteel Sword",
+        slot: Slot::Weapon,
+        tier: 5,
+        bonus: 10,
+        price: 900,
+        blurb: "Steel that holds light like a lamp. +10 damage.",
+    },
+    Gear {
+        name: "Dawnplate",
+        slot: Slot::Armor,
+        tier: 5,
+        bonus: 5,
+        price: 900,
+        blurb: "Plate burnished to a lamp's glow. Blocks 5 per hit.",
     },
 ];
 
