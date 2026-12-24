@@ -7,7 +7,8 @@
 //! Which themes make up the dungeon, and at what depths, is `BANDS`.
 
 use super::haunts::Haunt;
-use super::props::{BARE, BONES, Decor, Dressing, HOLLOW_FUNGUS_LIGHT, Light, RUNNER, SHRINE, WEBBED};
+use super::monsters::Kind;
+use super::props::{BARE, BONES, CELLAR, Decor, Dressing, HOLLOW_FUNGUS_LIGHT, LARDER, Light, RUNNER, SHRINE, WEBBED};
 use crate::lore;
 use crate::sounds::Ambience;
 use crate::voxel::Prop;
@@ -126,6 +127,45 @@ pub struct ThemeDef {
     pub glimmer: Option<(u32, Light)>,
     /// Cosmetic movement in the place (see `ambient`).
     pub motion: AmbientMotion,
+    /// The set pieces every level here has, whatever the dice say (see `Signature`).
+    pub signature: Option<Signature>,
+}
+
+/// What gives a theme's levels a character of their own: a few set pieces laid down
+/// on every level, around the random furnishing, so that each visit has the same
+/// memorable beats in a different order. Each piece is optional, and a theme with no
+/// `Signature` is laid out and populated by the dice alone.
+pub struct Signature {
+    /// How the arrival room is furnished, in place of a random style.
+    pub landing: &'static Dressing,
+    /// A cold brazier waits in sight of the arrival point, so that lighting one is
+    /// learned in the first moments (it is counted among the level's braziers).
+    pub landing_brazier: bool,
+    /// A purse of gold lies in the landing, as (least, most) before the depth's share.
+    pub purse: (i32, i32),
+    /// The first creature met: one lone creature, awake, on the way to the stair.
+    pub first_foe: Option<FirstFoe>,
+    /// A monster closet that every level has, with a keeper and a reward in it.
+    pub stash: Option<Stash>,
+}
+
+/// The one foe a theme puts on the first stretch of the way down, in place of one
+/// of the level's roaming monsters.
+pub struct FirstFoe {
+    pub kind: Kind,
+    /// How many steps from the arrival point it stands, give or take a few.
+    pub away: i32,
+}
+
+/// A closet every level of a theme has: furnished as `dressing` says, held by a pack
+/// of `keeper`s, with `potions` among the gold.
+pub struct Stash {
+    pub dressing: &'static Dressing,
+    pub keeper: Kind,
+    pub potions: i32,
+    /// The least floor area (tiles) the closet is cut with, so that the pack and the
+    /// stores both fit.
+    pub min_area: i32,
 }
 
 /// The ambient motion a theme has, drawn by `ambient`: purely cosmetic.
@@ -329,6 +369,7 @@ pub static THEMES: [ThemeDef; 7] = [
         embers: None,
         glimmer: None,
         motion: AmbientMotion::VILLAGE,
+        signature: None,
     },
     // Warm sandstone cellars, still close to the world above.
     ThemeDef {
@@ -364,6 +405,13 @@ pub static THEMES: [ThemeDef; 7] = [
         embers: None,
         glimmer: None,
         motion: AmbientMotion::BATS,
+        signature: Some(Signature {
+            landing: &CELLAR,
+            landing_brazier: true,
+            purse: (6, 12),
+            first_foe: Some(FirstFoe { kind: Kind::Rat, away: 10 }),
+            stash: Some(Stash { dressing: &LARDER, keeper: Kind::Rat, potions: 1, min_area: 6 }),
+        }),
     },
     ThemeDef {
         id: "crypt",
@@ -397,6 +445,7 @@ pub static THEMES: [ThemeDef; 7] = [
         embers: None,
         glimmer: None,
         motion: AmbientMotion::BATS,
+        signature: None,
     },
     // Bone-pale floors between cold, greenish walls.
     ThemeDef {
@@ -433,6 +482,7 @@ pub static THEMES: [ThemeDef; 7] = [
         embers: None,
         glimmer: None,
         motion: AmbientMotion::BATS,
+        signature: None,
     },
     ThemeDef {
         id: "caverns",
@@ -465,6 +515,7 @@ pub static THEMES: [ThemeDef; 7] = [
         embers: None,
         glimmer: None,
         motion: AmbientMotion::DRIPS,
+        signature: None,
     },
     // Cold silt and murky water.
     ThemeDef {
@@ -499,6 +550,7 @@ pub static THEMES: [ThemeDef; 7] = [
         embers: None,
         glimmer: None,
         motion: AmbientMotion::DRIPS,
+        signature: None,
     },
     // Near-black red rock, pale fungus and black water. The torch barely holds.
     ThemeDef {
@@ -534,5 +586,6 @@ pub static THEMES: [ThemeDef; 7] = [
         embers: Some(0.03),
         glimmer: Some((4, HOLLOW_FUNGUS_LIGHT)),
         motion: AmbientMotion::STILL,
+        signature: None,
     },
 ];
