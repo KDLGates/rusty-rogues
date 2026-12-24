@@ -158,6 +158,9 @@ pub struct Map {
     /// Monster closets, as (min corner, size): small dead-end chambers behind a
     /// one-tile mouth where a pack lies in wait (see `Game::populate`).
     pub closets: Vec<(IVec2, IVec2)>,
+    /// The closet, among `closets`, that the theme's signature stash fills (see `themes::Stash`).
+    #[serde(default)]
+    pub stashed: Option<usize>,
     /// Worked-stone levels only: the doors hung in some rooms' doorways.
     pub doors: Vec<Doorway>,
     pub decor: Vec<Decor>,
@@ -202,6 +205,7 @@ impl Map {
             hall: None,
             rooms: Vec::new(),
             closets: Vec::new(),
+            stashed: None,
             doors: Vec::new(),
             decor: vec![Decor::None; n],
             braziers: Vec::new(),
@@ -450,6 +454,22 @@ impl Map {
         best.1
     }
 
+    /// The straight way from the ladder to the stair, tile by tile from the stair back (the
+    /// way a diver takes), given `dist` from the ladder (see `distances`).
+    pub fn route(&self, dist: &[i32]) -> Vec<IVec2> {
+        let mut route = Vec::new();
+        let mut at = self.exit;
+        while at != self.start && dist[self.idx(at)] != i32::MAX {
+            route.push(at);
+            let here = dist[self.idx(at)];
+            match DIRS8.into_iter().find(|&d| self.can_path(at, d) && dist[self.idx(at + d)] == here - 1) {
+                Some(d) => at += d,
+                None => break,
+            }
+        }
+        route
+    }
+
     pub fn random_tile(&self, rng: &mut Rng, pred: impl Fn(Tile) -> bool) -> Option<IVec2> {
         (0..1000).map(|_| ivec2(rng.range(0, self.w), rng.range(0, self.h))).find(|&p| pred(self.tile(p)))
     }
@@ -540,11 +560,24 @@ pub fn generate(depth: i32, rng: &mut Rng) -> Map {
     map.set(map.start, Tile::StairsUp);
     map.rope = rope_spot(&map, &dist);
     map.set(map.rope, Tile::Rope);
+    // A theme's stash is a closet every level has, furnished and held to its signature.
+    if let Some(stash) = theme.def().signature.as_ref().and_then(|sig| sig.stash.as_ref()) {
+        let before = map.closets.len();
+        for _ in 0..STASH_TRIES {
+            closet(&mut map, rng, &dist, stash.min_area);
+            if map.closets.len() > before {
+                let (min, size) = map.closets[before];
+                lay_parts(&mut map, rng, stash.dressing.parts, min, size);
+                map.stashed = Some(before);
+                break;
+            }
+        }
+    }
     // Now and then a pack lies in wait in a closet off the beaten path.
     if rng.chance(CLOSET_CHANCE) {
-        closet(&mut map, rng, &dist);
+        closet(&mut map, rng, &dist, 0);
         if rng.chance(0.25) {
-            closet(&mut map, rng, &dist);
+            closet(&mut map, rng, &dist, 0);
         }
     }
     furnish(&mut map, rng);
@@ -978,13 +1011,15 @@ fn boss_hall(m: &mut Map, hall: &Hall) {
 
 /// Share of dungeon levels with a monster closet (a few of those get two).
 const CLOSET_CHANCE: f32 = 0.35;
+/// How many times a level tries to cut its stash, each trying many spots.
+const STASH_TRIES: usize = 4;
 /// A closet's mouth is at least this many steps from the arrival point.
 const CLOSET_MIN_DIST: i32 = 14;
 
 /// Cuts a monster closet into solid rock beside open floor: a chamber of two or
 /// three tiles each way behind a one-tile mouth, out of sight until the player
 /// stands in the doorway. Gives up quietly if no spot fits.
-fn closet(m: &mut Map, rng: &mut Rng, dist: &[i32]) {
+fn closet(m: &mut Map, rng: &mut Rng, dist: &[i32], min_area: i32) {
     for _ in 0..400 {
         let Some(at) = m.random_tile(rng, |t| t == Tile::Floor) else {
             return;
@@ -1006,7 +1041,7 @@ fn closet(m: &mut Map, rng: &mut Rng, dist: &[i32]) {
                 q == mouth || (q.x > 0 && q.y > 0 && q.x < m.w - 1 && q.y < m.h - 1 && m.tile(q) == Tile::Wall)
             })
         });
-        if !solid || m.tile(mouth) != Tile::Wall {
+        if !solid || m.tile(mouth) != Tile::Wall || size.x * size.y < min_area {
             continue;
         }
         for y in min.y..min.y + size.y {
@@ -1130,17 +1165,11 @@ const BRAZIER_OFF_ROUTE: i32 = 3;
 fn braziers(m: &mut Map, rng: &mut Rng) {
     let dist = m.distances(m.start);
     // The way a diver takes: from the stair back down the distance field.
-    let mut route = Vec::new();
-    let mut at = m.exit;
-    while at != m.start && dist[m.idx(at)] != i32::MAX {
-        route.push(at);
-        let here = dist[m.idx(at)];
-        match DIRS8.into_iter().find(|&d| m.can_path(at, d) && dist[m.idx(at + d)] == here - 1) {
-            Some(d) => at += d,
-            None => break,
-        }
-    }
+    let route = m.route(&dist);
     let off_route = |p: IVec2| route.iter().all(|&r| (r - p).abs().max_element() > BRAZIER_OFF_ROUTE);
+    if m.theme.def().signature.as_ref().is_some_and(|sig| sig.landing_brazier) {
+        landing_brazier(m, rng);
+    }
     let want = rng.range(BRAZIERS.0, BRAZIERS.1 + 1);
     for n in 0..want {
         // What can be reached before this one goes in, which it must leave reachable.
@@ -1180,6 +1209,40 @@ fn braziers(m: &mut Map, rng: &mut Rng) {
                 break 'placed;
             }
         }
+    }
+}
+
+/// How far from the arrival point (each way) the landing's brazier stands: close enough to see
+/// at once, far enough not to crowd the ladder.
+const LANDING_BRAZIER: (i32, i32) = (3, 6);
+
+/// Stands a cold brazier against a wall of the arrival room, in sight of the ladder, so that the
+/// first thing a lamplighter can do is light something. Skips quietly where nothing fits.
+fn landing_brazier(m: &mut Map, rng: &mut Rng) {
+    let Some(&(min, size)) = m.rooms.first() else { return };
+    let dist = m.distances(m.start);
+    for _ in 0..200 {
+        let p = min + ivec2(rng.range(0, size.x), rng.range(0, size.y));
+        let reach = (p - m.start).abs().max_element();
+        let spot = m.tile(p) == Tile::Floor
+            && m.decor(p) == Decor::None
+            && (LANDING_BRAZIER.0..=LANDING_BRAZIER.1).contains(&reach)
+            && !matches!(m.decor(p - ivec2(0, 1)), Decor::Banner | Decor::Shelf)
+            && (p - m.rope).abs().max_element() >= LANDING_BRAZIER.0
+            && DIRS8.iter().filter(|&&d| m.tile(p + d) == Tile::Wall).count() >= 3
+            && DIRS8.iter().all(|&d| !matches!(m.tile(p + d), Tile::Door | Tile::OpenDoor));
+        if !spot {
+            continue;
+        }
+        let i = m.idx(p);
+        m.decor[i] = Decor::BrazierCold;
+        let after = m.distances(m.start);
+        if (0..dist.len()).any(|j| dist[j] != i32::MAX && j != i && after[j] == i32::MAX) {
+            m.decor[i] = Decor::None;
+            continue;
+        }
+        m.braziers.push(p);
+        return;
     }
 }
 
@@ -1236,7 +1299,13 @@ fn furnish(m: &mut Map, rng: &mut Rng) {
             }
         }
         Furnish::Rooms { styles, .. } => {
-            for (min, size) in m.rooms.clone() {
+            let landing = m.theme.def().signature.as_ref().map(|sig| sig.landing);
+            for (n, (min, size)) in m.rooms.clone().into_iter().enumerate() {
+                // The arrival room has its theme's own look, if it has one.
+                if let (0, Some(landing)) = (n, landing) {
+                    lay_parts(m, rng, landing.parts, min, size);
+                    continue;
+                }
                 match weighted(rng, styles) {
                     Style::Dress(dressing) => lay_parts(m, rng, dressing.parts, min, size),
                     // A room the boss's hall swallowed may have nowhere left to dress.
@@ -1401,6 +1470,19 @@ fn strew(m: &mut Map, rng: &mut Rng, min: IVec2, size: IVec2, d: Decor, n: i32, 
 fn put(m: &mut Map, p: IVec2, d: Decor) {
     if m.tile(p) == Tile::Floor && m.decor(p) == Decor::None && !m.in_hall(p) {
         let i = m.idx(p);
+        if d.blocks() {
+            // Furniture keeps clear of the ladder, the rope and the stair, and stands where it can't shut anything off.
+            if [m.start, m.rope, m.exit].iter().any(|&q| (q - p).abs().max_element() <= 1) {
+                return;
+            }
+            let before = m.distances(m.start);
+            m.decor[i] = d;
+            let after = m.distances(m.start);
+            if (0..before.len()).any(|j| j != i && before[j] != i32::MAX && after[j] == i32::MAX) {
+                m.decor[i] = Decor::None;
+            }
+            return;
+        }
         m.decor[i] = d;
     }
 }
@@ -1697,6 +1779,50 @@ mod tests {
     }
 
     #[test]
+    fn the_undercroft_has_a_furnished_landing_with_a_brazier_in_sight() {
+        for seed in 0..40 {
+            let m = generate(1, &mut Rng::new(seed));
+            let (min, size) = m.rooms[0];
+            let inside = |p: IVec2| p.cmpge(min).all() && p.cmplt(min + size).all();
+            let furnished = (0..size.y)
+                .flat_map(|y| (0..size.x).map(move |x| min + ivec2(x, y)))
+                .filter(|&p| m.decor(p) != Decor::None)
+                .count();
+            assert!(furnished >= 5, "seed {seed}: a bare landing ({furnished} props)");
+            let near: Vec<IVec2> = m.braziers.iter().copied().filter(|&b| inside(b)).collect();
+            assert!(!near.is_empty(), "seed {seed}: no brazier in the landing");
+            let sighted =
+                |b: &IVec2| (LANDING_BRAZIER.0..=LANDING_BRAZIER.1).contains(&(*b - m.start).abs().max_element());
+            assert!(near.iter().any(sighted), "seed {seed}: no brazier near the ladder");
+            // The ladder, the rope and the stair stay clear of furniture, and all are reachable.
+            let dist = m.distances(m.start);
+            for q in [m.rope, m.exit] {
+                assert_ne!(dist[m.idx(q)], i32::MAX, "seed {seed}");
+            }
+            for d in DIRS8 {
+                for q in [m.start, m.rope, m.exit] {
+                    assert!(!m.decor(q + d).blocks(), "seed {seed}: furniture beside a way in or out");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn only_themes_with_a_stash_cut_one() {
+        for depth in 1..=12 {
+            for seed in 0..10 {
+                let m = generate(depth, &mut Rng::new(seed));
+                let wants = m.theme.def().signature.as_ref().is_some_and(|sig| sig.stash.is_some());
+                assert_eq!(m.stashed.is_some(), wants, "seed {seed} depth {depth}");
+                if let Some(n) = m.stashed {
+                    let (_, size) = m.closets[n];
+                    assert!(size.x * size.y >= 6, "seed {seed}: a cramped larder");
+                }
+            }
+        }
+    }
+
+    #[test]
     fn levels_hold_a_few_braziers_mostly_off_the_straight_way() {
         let (mut total, mut off) = (0, 0);
         for seed in 0..25 {
@@ -1704,7 +1830,9 @@ mod tests {
             for depth in 1..=12 {
                 let m = generate(depth, &mut rng);
                 let n = m.braziers.len();
-                assert!((2..=4).contains(&n), "seed {seed} depth {depth}: {n} braziers");
+                // A theme's landing brazier is one more than the usual two to four.
+                let landing = m.theme.def().signature.as_ref().is_some_and(|sig| sig.landing_brazier) as usize;
+                assert!((2..=4 + landing).contains(&n), "seed {seed} depth {depth}: {n} braziers");
                 assert_eq!(m.braziers_lit(), (0, n), "braziers start cold");
                 let dist = m.distances(m.start);
                 // The straight way, as a diver would walk it.
@@ -1723,7 +1851,9 @@ mod tests {
                         "seed {seed} depth {depth}: brazier at {b} in a hall or closet"
                     );
                     for q in [m.start, m.exit, m.rope] {
-                        assert!((q - b).abs().max_element() >= BRAZIER_ROOM, "brazier {b} crowds the stairs");
+                        // The landing brazier stands closer to the ladder and the rope, on purpose.
+                        let room = if q != m.exit && landing > 0 { LANDING_BRAZIER.0 } else { BRAZIER_ROOM };
+                        assert!((q - b).abs().max_element() >= room, "brazier {b} crowds the stairs");
                     }
                     total += 1;
                     off += route.iter().all(|&r| (r - b).abs().max_element() > BRAZIER_OFF_ROUTE) as i32;
