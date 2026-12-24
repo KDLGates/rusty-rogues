@@ -127,6 +127,17 @@ On Windows, double-click `play.bat` (or run it from PowerShell) to do the same; 
 Windows needs Rust's MSVC toolchain (`rustup default stable-x86_64-pc-windows-msvc`, with the Visual Studio
 Build Tools installed). The GNU toolchain also works if MinGW-w64 binutils (which provide `dlltool`) are on `PATH`.
 
+### Development launcher
+
+`cargo build --release` also builds `rusty-rogues-dev` (`target/release/rusty-rogues-dev.exe` on Windows), a small
+window for developers and testers: pick a kit (a typical character for a point in a run, from `checkpoint::ALL`, so new
+kits appear on their own), a scene such as the Warden's hall or a lit brazier, a seed, the lens and outline settings, and
+any other flags, then launch the game with them. It stays open and comes back when the game closes. Kit and scene runs
+never write your save or profile. On Windows double-click `dev.bat` (builds, then opens the launcher), or point a shortcut
+at `rusty-rogues-dev.exe` once built. By default the launcher starts the game through `cargo run --release` so it is never
+stale; turn "Build first" off to run the built exe. The regular game has none of these options. `cargo run` still starts the
+game itself.
+
 | Key | Action |
 | --- | --- |
 | WASD / arrows / numpad | Move; walk into a monster to attack, or into a person to talk |
@@ -251,6 +262,7 @@ palette, ambience and signs) plus a place in `BANDS`; a new prop or room dressin
 | `src/sounds.rs` | Sound catalog: every effect and ambience loop, and its file name |
 | `src/audio.rs` | Loads and plays sounds, crossfades ambience |
 | `src/sound_file.rs` | Decodes WAV/MP3/Ogg and resamples, trims, levels and loops it for playback |
+| `src/bin/dev/` | The development launcher (`rusty-rogues-dev`): window, and `launch.rs` for what it offers and the command line it builds |
 | `build.rs` | Windows-GNU link fix (see below) |
 
 `cargo test` covers level connectivity, sign placement, combat, dialogue progression, the

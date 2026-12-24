@@ -2,6 +2,8 @@ mod ambient;
 mod audio;
 mod bounty;
 mod checkpoint;
+#[cfg(test)]
+mod checkpoint_tests;
 mod class;
 mod content;
 mod curio;
