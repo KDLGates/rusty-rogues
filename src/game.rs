@@ -1609,8 +1609,12 @@ impl Game {
         self.weapon = at.weapon;
         self.armor = at.armor;
         let mut rng = Rng::new(self.town_seed ^ 0xC4EC);
-        while self.curios.len() < at.curios {
-            let Some(id) = self.roll_curio(&mut rng) else { break };
+        // Walking down has laid curios out on the levels and used up the pool, so pick from the whole
+        // table, leaving out those that need Hollowmere restored.
+        let mut pool: Vec<CurioId> =
+            curio::ALL.iter().filter(|c| c.live && c.unlocked_by.is_none()).map(|c| c.id).collect();
+        while self.curios.len() < at.curios && !pool.is_empty() {
+            let id = pool.remove(rng.range(0, pool.len() as i32) as usize);
             self.curios.push(id);
         }
         // Walking down was only the set-up: no feats, hints, banners or log lines from it.
@@ -5727,6 +5731,35 @@ mod tests {
             g.update(DT, &Input::default());
         }
         assert!((g.texts[0].age - 0.25).abs() < 0.02);
+    }
+
+    #[test]
+    fn a_kit_starts_a_typical_character_part_way_down() {
+        use crate::checkpoint;
+        for at in checkpoint::ALL {
+            let mut g = Game::new(3);
+            g.start_at(at);
+            let p = &g.actors[0];
+            assert_eq!(g.depth, at.depth, "{}", at.name);
+            assert_eq!(
+                (g.level, g.gold, g.potions, g.weapon, g.armor),
+                (at.level, at.gold, at.potions, at.weapon, at.armor)
+            );
+            assert_eq!(p.hp, p.max_hp, "{}: health full", at.name);
+            assert_eq!(
+                p.max_hp,
+                30 + 12 * (at.level - 1),
+                "{}: health as a level {} lamplighter has it",
+                at.name,
+                at.level
+            );
+            assert_eq!(g.curios.len(), at.curios, "{}", at.name);
+            assert_eq!(g.has(QUEST.boss.slain), at.depth > QUEST.boss.depth, "{}: the Warden", at.name);
+            assert_eq!(g.boss_alive(), at.depth == QUEST.boss.depth, "{}: the Warden's hall", at.name);
+            assert!(g.events.is_empty() && g.toast.is_none(), "{}: the climb down earns nothing", at.name);
+            assert_eq!(g.messages.len(), 1, "{}: just the kit's own line", at.name);
+            assert!(g.is_consistent());
+        }
     }
 
     #[test]

@@ -116,7 +116,10 @@ async fn main() {
     let profile_file = profile::ProfileFile::new(arg_value("--profile"));
     let mut profile = profile_file.load();
     let save_profile = |profile: &profile::Profile| {
-        if can_save && !kit_run && let Err(e) = profile_file.write(profile) {
+        if can_save
+            && !kit_run
+            && let Err(e) = profile_file.write(profile)
+        {
             eprintln!("Couldn't save the profile: {e}");
         }
     };
@@ -148,7 +151,11 @@ async fn main() {
         game.set_fund(restore::Fund::from_names(&names));
     }
     // `--warden`: stand in the Warden's hall, a few paces from the Warden.
+    // Without a `--kit`, as a clearing player meets it (level 4, tier 2 gear), not as a level 1 character.
     if std::env::args().any(|a| a == "--warden") {
+        if !kit_run {
+            game.start_at(checkpoint::by_name("warden").expect("the warden checkpoint"));
+        }
         game.meet_boss();
     }
     // `--fall <secs>`: lay the Warden to rest and hold the scene that many seconds later.

@@ -50,8 +50,15 @@ struct Policy {
     dodge: bool,
 }
 
-const TUNED: Policy =
-    Policy { quaff_below: 0.57, clear_share: 0.75, loot_range: 7, disengage_below: 0.48, back_off: false, flare: true, dodge: false };
+const TUNED: Policy = Policy {
+    quaff_below: 0.57,
+    clear_share: 0.75,
+    loot_range: 7,
+    disengage_below: 0.48,
+    back_off: false,
+    flare: true,
+    dodge: false,
+};
 
 /// `TUNED`'s reflexes, with the telegraphs read: the play a good player is capable of, and the bound on how
 /// far skill alone takes a run.
@@ -99,6 +106,9 @@ struct Arrival {
     armor: u8,
     curios: usize,
     time: f32,
+    /// Blows taken and potions drunk so far this run.
+    hits: u32,
+    drunk: u32,
 }
 
 /// Monsters within reach of `at`.
@@ -145,6 +155,8 @@ fn play_from(seed: u64, style: Style, policy: Policy, start: Option<&checkpoint:
                     armor: g.armor,
                     curios: g.curios.len(),
                     time: g.time,
+                    hits: g.hits_taken,
+                    drunk: g.potions_drunk,
                 });
             }
         }
@@ -454,4 +466,210 @@ fn checkpoint_report() {
             );
         }
     }
+}
+
+/// The checkpoint rows are measured from played runs, so they go stale when the curve moves. Every
+/// checkpoint that enough clearing runs reach must sit within a level and a gear tier of their median.
+#[test]
+fn checkpoints_match_a_played_run() {
+    let runs: Vec<Outcome> = (0..SEEDS).map(|s| play(s, Style::Clear, TUNED)).collect();
+    let mut checked = 0;
+    for at in checkpoint::ALL {
+        let seen: Vec<&Arrival> = runs.iter().filter_map(|o| o.arrivals.iter().find(|a| a.depth == at.depth)).collect();
+        if seen.len() < 6 {
+            continue;
+        }
+        let med = |f: &dyn Fn(&Arrival) -> i32| {
+            let mut v: Vec<i32> = seen.iter().map(|a| f(a)).collect();
+            v.sort_unstable();
+            v[v.len() / 2]
+        };
+        let (level, weapon, armor) = (med(&|a| a.level), med(&|a| a.weapon as i32), med(&|a| a.armor as i32));
+        println!(
+            "{} (d{}): kit lvl {} w{} a{}, played lvl {level} w{weapon} a{armor}",
+            at.name, at.depth, at.level, at.weapon, at.armor
+        );
+        assert!((at.level - level).abs() <= 1, "{}: level {} but runs arrive at {level}", at.name, at.level);
+        assert!(
+            (at.weapon as i32 - weapon).abs() <= 1,
+            "{}: weapon tier {} but runs wear {weapon}",
+            at.name,
+            at.weapon
+        );
+        assert!((at.armor as i32 - armor).abs() <= 1, "{}: armor tier {} but runs wear {armor}", at.name, at.armor);
+        checked += 1;
+    }
+    assert!(checked >= 4, "only {checked} checkpoints were reached often enough to check");
+}
+
+/// One on one, a checkpoint's character against each ordinary creature at that depth: blows to kill, blows taken to
+/// die, and the share of health a kill costs if nobody dodges. `cargo test matchups -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn matchups() {
+    for at in checkpoint::ALL {
+        let mut g = Game::new(1);
+        g.start_at(at);
+        let p = &g.actors[0];
+        let (lo, hi) = (p.atk.0 + g.gear_bonus(Slot::Weapon), p.atk.1 + g.gear_bonus(Slot::Weapon));
+        let (armor, hp) = (g.gear_bonus(Slot::Armor), p.max_hp);
+        println!("{} d{}: {hp} HP, hits {lo}-{hi}, armor {armor}", at.name, at.depth);
+        for kind in Kind::all().filter(|k| k.stats().spawn.is_some()) {
+            let a = Actor::new(kind, IVec2::ZERO, at.depth);
+            let shell = kind.shell();
+            let mine = ((lo + hi) as f32 / 2.0 - shell as f32).max(1.0);
+            let blows = (a.max_hp as f32 / mine).ceil();
+            let s = kind.stats();
+            let theirs = ((a.atk.0 + a.atk.1) as f32 / 2.0 - armor as f32).max(1.0);
+            let swing = s.attack_delay + s.windup;
+            // The monster swings every `swing` seconds; the player every ~0.45 s (see the player's cooldown).
+            let ttk = blows * 0.45;
+            let taken = (ttk / swing).floor() * theirs;
+            println!(
+                "    {:<12} {:>3} hp, hit {}-{}  | {blows:>2.0} blows ({ttk:.1}s), {theirs:.0}/hit every {swing:.2}s -> costs {taken:.0} HP ({:.0}% of health)",
+                kind.named(),
+                a.max_hp,
+                a.atk.0,
+                a.atk.1,
+                100.0 * taken / hp as f32
+            );
+        }
+    }
+}
+
+/// Monsters on a level by depth, and the biggest closet pack: how crowded the deep levels are.
+/// `cargo test crowding -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn crowding() {
+    for depth in [1, 3, 5, 6, 8, 10, 12, 14, 16] {
+        let mut counts = Vec::new();
+        let mut packs = Vec::new();
+        for seed in 0..16 {
+            let mut g = Game::new(seed);
+            let mut at = checkpoint::Checkpoint {
+                name: "x",
+                blurb: "x",
+                depth,
+                level: 1,
+                gold: 0,
+                potions: 0,
+                weapon: 0,
+                armor: 0,
+                curios: 0,
+            };
+            at.depth = depth;
+            g.start_at(&at);
+            counts.push(g.actors.len() - 1);
+            let mut by_closet: BTreeMap<usize, usize> = BTreeMap::new();
+            for a in &g.actors[1..] {
+                if let Some(c) = a.closet {
+                    *by_closet.entry(c).or_default() += 1;
+                }
+            }
+            packs.push(by_closet.values().copied().max().unwrap_or(0));
+        }
+        counts.sort_unstable();
+        packs.sort_unstable();
+        println!(
+            "d{depth:<2} monsters per level: min {} median {} max {}; biggest closet pack: median {} max {}",
+            counts[0], counts[8], counts[15], packs[8], packs[15]
+        );
+    }
+}
+
+/// What buys the late game its survival? From one checkpoint, change one thing about the character and see how far
+/// a clearing bot gets. `cargo test lever_report -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn lever_report() {
+    let base = checkpoint::by_name("deep").unwrap();
+    let with = |f: &dyn Fn(&mut checkpoint::Checkpoint)| {
+        let mut c = checkpoint::Checkpoint { ..*base };
+        f(&mut c);
+        c
+    };
+    let variants: Vec<(&str, checkpoint::Checkpoint)> = vec![
+        ("as is", with(&|_| {})),
+        ("+3 levels", with(&|c| c.level += 3)),
+        ("+6 levels", with(&|c| c.level += 6)),
+        ("tier 5 gear", with(&|c| (c.weapon, c.armor) = (5, 5))),
+        ("5 potions", with(&|c| c.potions = 5)),
+        ("tier 5 + 5 potions + 3 levels", with(&|c| (c.weapon, c.armor, c.potions, c.level) = (5, 5, 5, c.level + 3))),
+        ("no gear", with(&|c| (c.weapon, c.armor) = (0, 0))),
+    ];
+    println!("== from '{}' (d{}), clearing bot, {SEEDS} seeds", base.name, base.depth);
+    for (label, at) in &variants {
+        for (who, policy) in [("tuned", TUNED), ("skilled", SKILLED)] {
+            let runs: Vec<Outcome> = (0..SEEDS).map(|s| play_from(s, Style::Clear, policy, Some(at))).collect();
+            let mut gained: Vec<i32> = runs.iter().map(|o| o.depth - o.started_at).collect();
+            gained.sort_unstable();
+            let mut times: Vec<f32> = runs.iter().map(|o| o.time).collect();
+            times.sort_by(f32::total_cmp);
+            let mean = gained.iter().sum::<i32>() as f32 / gained.len() as f32;
+            println!(
+                "{label:<32} {who:<8} levels gained mean {mean:.1} median {}  survived {:.0}s (median)",
+                gained[gained.len() / 2],
+                times[times.len() / 2]
+            );
+        }
+    }
+}
+
+/// Where a clearing run spends its health: for each depth, how many runs reach it, how many of those die on it,
+/// and what the survivors pay to clear it (seconds, blows taken, potions drunk). Spikes are the hard levels.
+/// `cargo test depth_curve -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn depth_curve() {
+    for (who, policy) in [("tuned", TUNED), ("skilled", SKILLED)] {
+        let runs: Vec<Outcome> = (0..SEEDS).map(|s| play(s, Style::Clear, policy)).collect();
+        println!("== {who} bot, clearing style, {SEEDS} seeds");
+        for depth in 2..=15 {
+            let reached: Vec<&Outcome> = runs.iter().filter(|o| o.depth >= depth).collect();
+            if reached.len() < 3 {
+                break;
+            }
+            let died_here = runs.iter().filter(|o| o.died && o.depth == depth).count();
+            // Cost of the level below this one, for those who went on down.
+            let mut cost: Vec<(f32, u32, u32)> = runs
+                .iter()
+                .filter_map(|o| {
+                    let here = o.arrivals.iter().find(|a| a.depth == depth)?;
+                    let next = o.arrivals.iter().find(|a| a.depth == depth + 1)?;
+                    Some((next.time - here.time, next.hits - here.hits, next.drunk - here.drunk))
+                })
+                .collect();
+            let med = |f: &dyn Fn(&(f32, u32, u32)) -> f32, v: &mut Vec<(f32, u32, u32)>| {
+                v.sort_by(|a, b| f(a).total_cmp(&f(b)));
+                v.get(v.len() / 2).map_or(0.0, f)
+            };
+            println!(
+                "d{depth:<2} reached {:>2}  died here {died_here:>2}  survivors' level cost: {:>3.0}s, {:>2.0} blows taken, {:.0} potions (n={})",
+                reached.len(),
+                med(&|c| c.0, &mut cost),
+                med(&|c| c.1 as f32, &mut cost),
+                med(&|c| c.2 as f32, &mut cost),
+                cost.len()
+            );
+        }
+    }
+}
+
+/// A player who reads the telegraphs (steps out of a wound-up blow, then punishes the whiff) should do better than
+/// the bot that never dodges, but skill alone must not make the game easy: even they die in the deep caverns.
+#[test]
+fn reading_telegraphs_helps_but_does_not_make_it_easy() {
+    let depths = |policy: Policy| -> Vec<i32> { (0..SEEDS).map(|s| play(s, Style::Clear, policy).depth).collect() };
+    let mean = |d: &[i32]| d.iter().sum::<i32>() as f32 / d.len() as f32;
+    let (plain, skilled) = (depths(TUNED), depths(SKILLED));
+    println!(
+        "clear: plain mean {:.1} median {}, skilled mean {:.1} median {}",
+        mean(&plain),
+        median(&plain),
+        mean(&skilled),
+        median(&skilled)
+    );
+    assert!(mean(&skilled) >= mean(&plain), "dodging should help ({:.1} vs {:.1})", mean(&skilled), mean(&plain));
+    assert!(median(&skilled) <= 16, "a skilled clearer's median run reached depth {}", median(&skilled));
 }
