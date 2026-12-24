@@ -146,7 +146,8 @@ pub const SIGN_TOWN: &[&str] = &[
     "The abbey stair lies north",
     "Esc for menu and help",
 ];
-pub const SIGN_UNDERCROFT: &[&str] = &[TITLE, "Walk into foes to attack", "The rope here climbs to town"];
+pub const SIGN_UNDERCROFT: &[&str] =
+    &[TITLE, "Walk into foes to attack", "Space by a cold brazier lights it", "The rope here climbs to town"];
 
 /// The first level of each new band says what lies ahead.
 pub const HINT_CRYPT: [&str; 2] = ["The wardens' dead lie here,", "and not all of them rest."];

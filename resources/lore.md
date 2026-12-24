@@ -55,6 +55,10 @@ that is not yet decided, so don't write about other callings as canon. The class
   - **The Undercroft** (1): the abbey's cellars. Broad halls of warm sandstone held up by
     rows of pillars; the last place below that feels built for the living. Worn red runners
     still lie down some halls.
+    The stair comes down into the abbey's stores: barrels, crates and racks of bottles along the
+    walls, candles still burning, a cold brazier waiting by the ladder. Somewhere off the way
+    down lies a larder the rats have got into; whatever they have left of the stores is still
+    worth the fight.
   - **The Crypt** (2 and 3): the wardens' burial halls. Dressed stone, flagstone floors and
     brick walls, rooms joined by corridors, some mossy, some flooded. Burial niches are cut
     into the walls and stray bones lie on the floor. Some halls are laid with rows of grave
