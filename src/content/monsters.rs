@@ -449,7 +449,22 @@ pub struct MonsterDef {
     /// The title over its health bar across the screen, for bosses; the rest
     /// get a small bar over their heads once wounded.
     pub boss: Option<&'static str>,
+    /// How much it toughens for every level below where it first turns up.
+    pub growth: Growth,
     pub traits: Traits,
+}
+
+/// What a creature gains for every level below `MonsterDef::native_depth`: hit points, and attack in
+/// thirds of a point (so a fast hitter can grow by less than one a level).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Growth {
+    pub hp: i32,
+    pub atk_thirds: i32,
+}
+
+impl Growth {
+    /// What most creatures gain.
+    pub const STANDARD: Growth = Growth { hp: 6, atk_thirds: 6 };
 }
 
 impl MonsterDef {
@@ -516,6 +531,7 @@ pub static MONSTERS: [MonsterDef; 13] = [
         motion: Motion::Walk,
         scale: 1.0,
         boss: None,
+        growth: Growth::STANDARD,
         traits: PLAIN,
     },
     MonsterDef {
@@ -544,6 +560,7 @@ pub static MONSTERS: [MonsterDef; 13] = [
         motion: Motion::Walk,
         scale: 1.0,
         boss: None,
+        growth: Growth { hp: 3, atk_thirds: 1 },
         traits: PLAIN,
     },
     MonsterDef {
@@ -572,6 +589,7 @@ pub static MONSTERS: [MonsterDef; 13] = [
         motion: Motion::Walk,
         scale: 1.0,
         boss: None,
+        growth: Growth { hp: 3, atk_thirds: 1 },
         traits: PLAIN,
     },
     MonsterDef {
@@ -608,6 +626,7 @@ pub static MONSTERS: [MonsterDef; 13] = [
         motion: Motion::Walk,
         scale: 1.0,
         boss: None,
+        growth: Growth { hp: 5, atk_thirds: 5 },
         traits: PLAIN,
     },
     MonsterDef {
@@ -633,6 +652,7 @@ pub static MONSTERS: [MonsterDef; 13] = [
         motion: Motion::Walk,
         scale: 1.0,
         boss: None,
+        growth: Growth::STANDARD,
         traits: PLAIN,
     },
     MonsterDef {
@@ -661,6 +681,7 @@ pub static MONSTERS: [MonsterDef; 13] = [
         motion: Motion::Wingbeat,
         scale: 1.0,
         boss: None,
+        growth: Growth::STANDARD,
         traits: Traits { flits: true, ..PLAIN },
     },
     MonsterDef {
@@ -689,6 +710,7 @@ pub static MONSTERS: [MonsterDef; 13] = [
         motion: Motion::Walk,
         scale: 1.0,
         boss: None,
+        growth: Growth::STANDARD,
         traits: Traits { shell: 2, ..PLAIN },
     },
     MonsterDef {
@@ -734,6 +756,7 @@ pub static MONSTERS: [MonsterDef; 13] = [
         motion: Motion::Walk,
         scale: 1.0,
         boss: None,
+        growth: Growth::STANDARD,
         traits: Traits {
             swims: Some(Swim { surface_range: 2 }),
             shock: Some(ShockSpec {
@@ -774,6 +797,7 @@ pub static MONSTERS: [MonsterDef; 13] = [
         motion: Motion::Walk,
         scale: 1.5,
         boss: Some("THE WARDEN"),
+        growth: Growth::STANDARD,
         traits: Traits {
             holds_ground: true,
             relentless: true,
@@ -826,6 +850,7 @@ pub static MONSTERS: [MonsterDef; 13] = [
         motion: Motion::Walk,
         scale: 1.0,
         boss: None,
+        growth: Growth::STANDARD,
         traits: Traits {
             lob: Some(LobSpec {
                 windup: 0.9,
@@ -867,6 +892,7 @@ pub static MONSTERS: [MonsterDef; 13] = [
         motion: Motion::Walk,
         scale: 1.0,
         boss: None,
+        growth: Growth::STANDARD,
         traits: Traits {
             lay: Some(LaySpec {
                 time: 0.7,
@@ -904,6 +930,7 @@ pub static MONSTERS: [MonsterDef; 13] = [
         motion: Motion::Walk,
         scale: 1.0,
         boss: None,
+        growth: Growth::STANDARD,
         traits: Traits {
             brood: true,
             hatch: Some(HatchSpec {
@@ -939,6 +966,7 @@ pub static MONSTERS: [MonsterDef; 13] = [
         motion: Motion::Walk,
         scale: 1.0,
         boss: None,
+        growth: Growth::STANDARD,
         traits: Traits { brood: true, ..PLAIN },
     },
 ];

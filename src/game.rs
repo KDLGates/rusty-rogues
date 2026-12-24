@@ -94,9 +94,6 @@ pub const QUEASY_TIME: f32 = 8.0;
 /// Most health one potion restores. Its 40% is the whole of a small pool early on, but a flat cap keeps potions from
 /// scaling with the player's level: deep down they patch a wound, they don't undo a fight.
 pub const POTION_HEAL_CAP: i32 = 32;
-/// What a creature gains for every level below where it first turns up: hit points, and attack in thirds of a point.
-const HP_PER_DEPTH: i32 = 4;
-const ATK_THIRDS_PER_DEPTH: i32 = 4;
 /// Extra recovery after a monster's blow whiffs: the opening a dodge earns.
 const WHIFF_RECOVERY: f32 = 0.4;
 /// One in this many of a level's monsters spawn within `GUARD_RANGE` steps of the stairs down.
@@ -313,8 +310,8 @@ impl Actor {
         let s = kind.stats();
         // Creatures that spawn at random toughen for every level below where they first turn up.
         let bonus = s.native_depth().map_or(0, |first| (depth - first).max(0));
-        let hp = s.hp + bonus * HP_PER_DEPTH;
-        let abonus = bonus * ATK_THIRDS_PER_DEPTH / 3;
+        let hp = s.hp + bonus * s.growth.hp;
+        let abonus = bonus * s.growth.atk_thirds / 3;
         Self {
             kind,
             pos,
@@ -6233,11 +6230,34 @@ mod tests {
     }
 
     #[test]
+    fn deep_rats_and_slimes_stay_in_the_pool_but_are_the_weakest_hitters_there() {
+        // Damage per second of one creature of `kind` met on `depth`.
+        let dps = |kind: Kind, depth: i32| {
+            let a = Actor::new(kind, IVec2::ZERO, depth);
+            (a.atk.0 + a.atk.1) as f32 / 2.0 / kind.stats().attack_delay
+        };
+        for depth in [10, 12, 16, 20] {
+            let pool: Vec<Kind> = Kind::spawnable(depth).collect();
+            for weak in [Kind::Rat, Kind::Slime] {
+                assert!(pool.contains(&weak), "{} is still met on depth {depth}", weak.named());
+                for strong in [Kind::Goblin, Kind::Skeleton, Kind::Gloamwing, Kind::Cragback] {
+                    assert!(
+                        dps(weak, depth) < dps(strong, depth),
+                        "on depth {depth} a {} out-hits a {}",
+                        weak.named(),
+                        strong.named()
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn creatures_toughen_for_every_level_below_where_they_first_turn_up() {
         // The eel lives in lakes, not the general pool, but grows from the caverns' first level all the same.
         let base = Kind::Eel.stats().hp;
         assert_eq!(Actor::new(Kind::Eel, IVec2::ZERO, 6).max_hp, base);
-        assert_eq!(Actor::new(Kind::Eel, IVec2::ZERO, 9).max_hp, base + 3 * HP_PER_DEPTH);
+        assert_eq!(Actor::new(Kind::Eel, IVec2::ZERO, 9).max_hp, base + 3 * Kind::Eel.stats().growth.hp);
         // Bosses and the player don't.
         assert_eq!(Actor::new(Kind::Warden, IVec2::ZERO, 12).max_hp, Kind::Warden.stats().hp);
         assert_eq!(Actor::new(Kind::Player, IVec2::ZERO, 12).max_hp, Kind::Player.stats().hp);
