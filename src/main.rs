@@ -535,6 +535,7 @@ async fn main() {
             {
                 let _ = std::fs::create_dir_all(dir);
                 save_screenshot(&format!("{dir}/f{played:04}.png"));
+                println!("{played:4}: {}", game.status());
             }
             if let Some(path) = &auto_shot
                 && played > frames_of_script.len() + 1

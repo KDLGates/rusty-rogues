@@ -1092,6 +1092,50 @@ impl Game {
         game
     }
 
+    /// One line on how a fight stands, for `--play` traces: health, potions, then every living creature
+    /// within eight tiles as `name(dx,dy) hp`, with `w` for a wind-up, `c` a chain, `h` a cleave and `x` an opening
+    /// (seconds left).
+    pub fn status(&self) -> String {
+        let me = &self.actors[0];
+        let mut near: Vec<&Actor> =
+            self.actors[1..].iter().filter(|a| a.alive && (a.pos - me.pos).abs().max_element() <= 8).collect();
+        near.sort_by_key(|a| (a.pos - me.pos).abs().max_element());
+        let foes: Vec<String> = near
+            .iter()
+            .map(|a| {
+                let d = a.pos - me.pos;
+                let mut s = format!(
+                    "{}({},{}) {}hp",
+                    a.kind.named().trim_start_matches("a ").trim_start_matches("the "),
+                    d.x,
+                    d.y,
+                    a.hp
+                );
+                if a.windup > 0.0 {
+                    s += &format!(" w{:.2}", a.windup);
+                }
+                if a.chain > 0.0 {
+                    s += &format!(" c{:.2}", a.chain);
+                }
+                if a.cleave > 0.0 {
+                    s += &format!(" h{:.2}", a.cleave);
+                }
+                if a.exposed > 0.0 {
+                    s += &format!(" x{:.1}", a.exposed);
+                }
+                s
+            })
+            .collect();
+        format!(
+            "{}hp/{} pot {} lvl {} | {}",
+            me.hp.max(0),
+            me.max_hp,
+            self.potions,
+            self.level,
+            if foes.is_empty() { "-".to_string() } else { foes.join("  ") }
+        )
+    }
+
     pub fn player(&self) -> &Actor {
         &self.actors[0]
     }
