@@ -673,3 +673,39 @@ fn reading_telegraphs_helps_but_does_not_make_it_easy() {
     assert!(mean(&skilled) >= mean(&plain), "dodging should help ({:.1} vs {:.1})", mean(&skilled), mean(&plain));
     assert!(median(&skilled) <= 16, "a skilled clearer's median run reached depth {}", median(&skilled));
 }
+
+/// One line per policy for judging a change to the deep game: natural clearing runs, then what the deep and late
+/// checkpoints go on to, as they are and with everything bought (tier 5, five potions, three more levels).
+/// `cargo test wall_report -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn wall_report() {
+    let mean = |v: &[i32]| v.iter().sum::<i32>() as f32 / v.len() as f32;
+    let loaded = |name: &str| {
+        let mut c = checkpoint::Checkpoint { ..*checkpoint::by_name(name).unwrap() };
+        (c.weapon, c.armor, c.potions, c.level) = (5, 5, 5, c.level + 3);
+        c
+    };
+    for (who, policy) in [("plain", TUNED), ("skilled", SKILLED)] {
+        let mut natural: Vec<i32> = (0..SEEDS).map(|s| play(s, Style::Clear, policy).depth).collect();
+        let mut all: Vec<i32> = (0..SEEDS).map(|s| play(s, Style::ClearAll, policy).depth).collect();
+        let gains = |at: &checkpoint::Checkpoint| -> f32 {
+            mean(&(0..SEEDS).map(|s| play_from(s, Style::Clear, policy, Some(at)).depth - at.depth).collect::<Vec<_>>())
+        };
+        let deep = checkpoint::by_name("deep").unwrap();
+        let late = checkpoint::by_name("late").unwrap();
+        println!(
+            "WALL {who:<7} clear mean {:.1} median {} | clear-all mean {:.1} median {} | levels gained: deep {:.1} (loaded {:.1}), late {:.1} (loaded {:.1})",
+            mean(&natural),
+            median(&natural),
+            mean(&all),
+            median(&all),
+            gains(deep),
+            gains(&loaded("deep")),
+            gains(late),
+            gains(&loaded("late")),
+        );
+        natural.clear();
+        all.clear();
+    }
+}
