@@ -47,10 +47,40 @@ fn arg_value(flag: &str) -> Option<String> {
     args.iter().position(|a| a == flag).and_then(|i| args.get(i + 1).cloned())
 }
 
+/// Parses a `--play` script into one `Input` per frame: tokens like `s:20 sd:30 .:15 q:1`, each some of `wasd`
+/// (held for the whole token) or `q` (quaff), `f` (flare), `e` (stairs) (pressed on the token's first frame) or `.`
+/// (nothing), then `:` and a number of frames at 60 a second.
+fn parse_script(script: &str) -> Vec<game::Input> {
+    let mut frames = Vec::new();
+    for token in script.split([' ', ',']).filter(|t| !t.is_empty()) {
+        let (keys, count) = token.split_once(':').unwrap_or((token, "1"));
+        let count: usize = count.parse().unwrap_or(1);
+        let mut input = game::Input::default();
+        for key in keys.chars() {
+            match key {
+                'w' => input.dir.y -= 1,
+                's' => input.dir.y += 1,
+                'a' => input.dir.x -= 1,
+                'd' => input.dir.x += 1,
+                'q' => input.quaff = true,
+                'f' => input.flare = true,
+                'e' => input.descend = true,
+                _ => {}
+            }
+        }
+        let held = game::Input { quaff: false, flare: false, descend: false, ..input };
+        for n in 0..count {
+            frames.push(if n == 0 { input } else { held });
+        }
+    }
+    frames
+}
+
 /// Flags that set up a particular scene. They start straight in a new run rather
 /// than at the title screen with any saved run.
-const SCENE_FLAGS: [&str; 22] = [
+const SCENE_FLAGS: [&str; 23] = [
     "--depth",
+    "--play",
     "--kit",
     "--warden",
     "--fall",
@@ -107,9 +137,9 @@ async fn main() {
     let scene =
         SCENE_FLAGS.iter().any(|f| std::env::args().any(|a| a == *f)) || (auto_shot.is_some() && save_path.is_none());
     let saves = save::SaveFile::new(save_path.clone());
-    // `--kit` is for trying a fight, not for keeping: it leaves the save and the profile alone unless
+    // `--kit` and `--play` are for trying a fight, not for keeping: it leaves the save and the profile alone unless
     // `--save` names a place for the run.
-    let kit_run = arg_value("--kit").is_some();
+    let kit_run = arg_value("--kit").is_some() || arg_value("--play").is_some();
     let can_save = auto_shot.is_none() && (!kit_run || save_path.is_some());
     // `--profile <path>`: keep the profile (run history, records) there instead of beside the
     // save. Screenshots read it but never write it.
@@ -295,6 +325,14 @@ async fn main() {
     if dying_at.is_some() {
         game.die();
     }
+    // `--play <script>`: feed the run these inputs, 60 frames a second whatever the machine's speed, in place of
+    // the keyboard (see `parse_script`). The same seed and script always play out the same, so a fight can be
+    // judged a few beats at a time: add to the script and run again. With `--screenshot` the frame after the last
+    // input is saved; with `--film <dir> [--every N]` a frame every N (default 6) is saved on the way.
+    let script = arg_value("--play").map(|s| parse_script(&s));
+    let film = arg_value("--film");
+    let every: usize = arg_value("--every").and_then(|s| s.parse().ok()).unwrap_or(6);
+    let mut played = 0usize;
     let mut menu = menu::Menu::new();
     menu.vows = profile.vows.clone();
     // `--menu <page>`: open the menu at a page (main, class, journal, feats, records, pages, help, controls, options,
@@ -415,7 +453,13 @@ async fn main() {
             } else if fall.is_none() && deep.is_none() && !lake_shot && !drinking && !flare {
                 settings.hotkeys();
                 game.hit_feel = settings.screen_shake;
-                game.update(dt, &game::Input::read());
+                match &script {
+                    Some(frames) => {
+                        game.update(1.0 / 60.0, frames.get(played).unwrap_or(&game::Input::default()));
+                        played += 1;
+                    }
+                    None => game.update(dt, &game::Input::read()),
+                }
             }
             if let Some(age) = dying_at {
                 game.hold_dying(age);
@@ -484,7 +528,25 @@ async fn main() {
         audio.update(&game.ambience(), &settings, get_frame_time());
 
         frames += 1;
-        if let Some(path) = &auto_shot
+        if let Some(frames_of_script) = &script {
+            if let Some(dir) = &film
+                && played.is_multiple_of(every)
+                && played <= frames_of_script.len()
+            {
+                let _ = std::fs::create_dir_all(dir);
+                save_screenshot(&format!("{dir}/f{played:04}.png"));
+                println!("{played:4}: {}", game.status());
+            }
+            if let Some(path) = &auto_shot
+                && played > frames_of_script.len() + 1
+            {
+                save_screenshot(path);
+                break;
+            }
+            if film.is_some() && auto_shot.is_none() && played > frames_of_script.len() {
+                break;
+            }
+        } else if let Some(path) = &auto_shot
             && frames == 90
         {
             save_screenshot(path);
