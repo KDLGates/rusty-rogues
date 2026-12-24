@@ -51,7 +51,7 @@ A real-time roguelike in Rust on macroquad. See README.md for features, controls
 Run the game to render a frame and save it, then view the PNG:
 
 ```
-cargo run -- --seed 7 [--depth N | --warden | --fall SECS [--take] | --closet | --flare | --haunt N | --page | --slag SECS | --brood SECS | --brazier [lit] [--far] | --embers | --secret [HITS] | --curios | --belfry | --gear W,A | --drink | --at X,Y | --time SECS | --outline | --menu PAGE | --die | --dying SECS | --clash KIND:STAGE | --talk N | --shop] [--profile FILE] [--restored all|lanterns,winch,banners,stair | --fund] --screenshot out.png
+cargo run -- --seed 7 [--depth N | --kit NAME | --warden | --fall SECS [--take] | --closet | --flare | --haunt N | --page | --slag SECS | --brood SECS | --brazier [lit] [--far] | --embers | --secret [HITS] | --curios | --belfry | --gear W,A | --drink | --at X,Y | --time SECS | --outline | --menu PAGE | --die | --dying SECS | --clash KIND:STAGE | --talk N | --shop] [--profile FILE] [--restored all|lanterns,winch,banners,stair | --fund] --screenshot out.png
 ```
 
 `PAGE` is one of title, resume, class, daily, vows, history, journal, feats, main, records, pages, help, controls, options or dev (`title` is the launch screen
@@ -60,6 +60,18 @@ for `--talk` is an index into `townsfolk::ALL`. `--dying SECS` holds the lamplig
 after the killing blow, and `--clash KIND:STAGE` stages a fight (`KIND` a monster's name; `STAGE` one of hit,
 kill, windup, glint or remains; see `Game::stage_clash`). Screenshots skip the title screen and never touch
 the save.
+
+## Checkpoints
+
+`--kit NAME` starts a typical character for a point in a run (`src/checkpoint.rs`: crypt, warden, caverns, mid, deep,
+late, endgame): that depth, level, gear tiers, potions, gold and curios, with the Warden laid to rest below its hall.
+Other scene flags act from there (`--kit late --clash skeleton:windup`, `--kit mid --closet`); `--warden` alone uses the
+`warden` kit. A kit run never writes the profile, and writes the run only if `--save` names a file. The rows are measured from the
+balance bot's median arrival at each depth (`cargo test arrival_profile -- --ignored --nocapture`), and a test fails when
+they drift from a played run. When the curve changes, rerun that and update the rows. More reports in `balance.rs`, all
+`--ignored --nocapture`: `checkpoint_report` (how far the bot goes from each kit, plain and `SKILLED`, which steps out
+of wound-up blows), `depth_curve` (cost and deaths per level), `lever_report` (what each of level, gear and potions
+buys at a depth), `matchups` and `crowding`.
 
 ## Classes
 

@@ -4,6 +4,7 @@
 //! ticks down in real time, and acts (moves or attacks) whenever it reaches zero.
 
 use crate::bounty::{self, Bounty, Stage, Task};
+use crate::checkpoint;
 use crate::class::{self, Class};
 use crate::content::props::Decor;
 use crate::content::quest::QUEST;
@@ -1586,6 +1587,46 @@ impl Game {
         if !self.has(m) {
             self.milestones.push(m);
         }
+    }
+
+    /// Sets the run up as a typical one is on first arriving at `at.depth`: that level, gear,
+    /// potions, gold and curios, health full, the Warden laid to rest if the checkpoint is
+    /// below its hall. For playing, screenshotting or simulating late fights directly.
+    pub fn start_at(&mut self, at: &checkpoint::Checkpoint) {
+        if at.depth > QUEST.boss.depth {
+            self.reach(QUEST.boss.slain);
+        }
+        while self.depth < at.depth {
+            self.descend();
+        }
+        let grow = &self.class().start;
+        let (hp, atk, hp_per, atk_per) = (grow.hp, grow.atk, grow.hp_per_level, grow.atk_per_level);
+        let gained = at.level - 1;
+        self.level = at.level;
+        self.xp = 0;
+        let p = &mut self.actors[0];
+        p.max_hp = hp + hp_per * gained;
+        p.hp = p.max_hp;
+        p.atk = (atk.0 + atk_per * gained, atk.1 + atk_per * gained);
+        self.gold = at.gold;
+        self.potions = at.potions.min(self.potion_cap());
+        self.weapon = at.weapon;
+        self.armor = at.armor;
+        let mut rng = Rng::new(self.town_seed ^ 0xC4EC);
+        // Walking down has laid curios out on the levels and used up the pool, so pick from the whole
+        // table, leaving out those that need Hollowmere restored.
+        let mut pool: Vec<CurioId> =
+            curio::ALL.iter().filter(|c| c.live && c.unlocked_by.is_none()).map(|c| c.id).collect();
+        while self.curios.len() < at.curios && !pool.is_empty() {
+            let id = pool.remove(rng.range(0, pool.len() as i32) as usize);
+            self.curios.push(id);
+        }
+        // Walking down was only the set-up: no feats, hints, banners or log lines from it.
+        self.events.clear();
+        self.toast = None;
+        self.banner = None;
+        self.messages.clear();
+        self.log(format!("Kit \"{}\": {}.", at.name, at.blurb), SKYBLUE);
     }
 
     /// Goes down to the boss's hall and stands a few paces from the boss, in the
@@ -5754,6 +5795,35 @@ mod tests {
             g.update(DT, &Input::default());
         }
         assert!((g.texts[0].age - 0.25).abs() < 0.02);
+    }
+
+    #[test]
+    fn a_kit_starts_a_typical_character_part_way_down() {
+        use crate::checkpoint;
+        for at in checkpoint::ALL {
+            let mut g = Game::new(3);
+            g.start_at(at);
+            let p = &g.actors[0];
+            assert_eq!(g.depth, at.depth, "{}", at.name);
+            assert_eq!(
+                (g.level, g.gold, g.potions, g.weapon, g.armor),
+                (at.level, at.gold, at.potions, at.weapon, at.armor)
+            );
+            assert_eq!(p.hp, p.max_hp, "{}: health full", at.name);
+            assert_eq!(
+                p.max_hp,
+                30 + 12 * (at.level - 1),
+                "{}: health as a level {} lamplighter has it",
+                at.name,
+                at.level
+            );
+            assert_eq!(g.curios.len(), at.curios, "{}", at.name);
+            assert_eq!(g.has(QUEST.boss.slain), at.depth > QUEST.boss.depth, "{}: the Warden", at.name);
+            assert_eq!(g.boss_alive(), at.depth == QUEST.boss.depth, "{}: the Warden's hall", at.name);
+            assert!(g.events.is_empty() && g.toast.is_none(), "{}: the climb down earns nothing", at.name);
+            assert_eq!(g.messages.len(), 1, "{}: just the kit's own line", at.name);
+            assert!(g.is_consistent());
+        }
     }
 
     #[test]

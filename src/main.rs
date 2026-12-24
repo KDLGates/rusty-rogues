@@ -1,6 +1,7 @@
 mod ambient;
 mod audio;
 mod bounty;
+mod checkpoint;
 mod class;
 mod content;
 mod curio;
@@ -48,8 +49,9 @@ fn arg_value(flag: &str) -> Option<String> {
 
 /// Flags that set up a particular scene. They start straight in a new run rather
 /// than at the title screen with any saved run.
-const SCENE_FLAGS: [&str; 21] = [
+const SCENE_FLAGS: [&str; 22] = [
     "--depth",
+    "--kit",
     "--warden",
     "--fall",
     "--closet",
@@ -104,14 +106,20 @@ async fn main() {
     let save_path = arg_value("--save");
     let scene =
         SCENE_FLAGS.iter().any(|f| std::env::args().any(|a| a == *f)) || (auto_shot.is_some() && save_path.is_none());
-    let saves = save::SaveFile::new(save_path);
-    let can_save = auto_shot.is_none();
+    let saves = save::SaveFile::new(save_path.clone());
+    // `--kit` is for trying a fight, not for keeping: it leaves the save and the profile alone unless
+    // `--save` names a place for the run.
+    let kit_run = arg_value("--kit").is_some();
+    let can_save = auto_shot.is_none() && (!kit_run || save_path.is_some());
     // `--profile <path>`: keep the profile (run history, records) there instead of beside the
     // save. Screenshots read it but never write it.
     let profile_file = profile::ProfileFile::new(arg_value("--profile"));
     let mut profile = profile_file.load();
     let save_profile = |profile: &profile::Profile| {
-        if can_save && let Err(e) = profile_file.write(profile) {
+        if can_save
+            && !kit_run
+            && let Err(e) = profile_file.write(profile)
+        {
             eprintln!("Couldn't save the profile: {e}");
         }
     };
@@ -121,6 +129,17 @@ async fn main() {
     let depth: i32 = arg_value("--depth").and_then(|s| s.parse().ok()).unwrap_or(0);
     for _ in 0..depth {
         game.descend();
+    }
+    // `--kit <name>`: a typical character for a point in a run (see `checkpoint::ALL`), standing at its
+    // depth. Other scene flags then act from there, e.g. `--kit late --warden` or `--kit mid --closet`.
+    if let Some(name) = arg_value("--kit") {
+        match checkpoint::by_name(&name) {
+            Some(at) => game.start_at(at),
+            None => {
+                eprintln!("No kit called {name:?}; the kits are: {}", checkpoint::names());
+                std::process::exit(2);
+            }
+        }
     }
     // What Hollowmere has been given lives in the profile, not the run.
     game.set_fund(profile.fund.clone());
@@ -132,7 +151,11 @@ async fn main() {
         game.set_fund(restore::Fund::from_names(&names));
     }
     // `--warden`: stand in the Warden's hall, a few paces from the Warden.
+    // Without a `--kit`, as a clearing player meets it (level 4, tier 2 gear), not as a level 1 character.
     if std::env::args().any(|a| a == "--warden") {
+        if !kit_run {
+            game.start_at(checkpoint::by_name("warden").expect("the warden checkpoint"));
+        }
         game.meet_boss();
     }
     // `--fall <secs>`: lay the Warden to rest and hold the scene that many seconds later.
