@@ -104,6 +104,14 @@ const GUARD_RANGE: i32 = 8;
 /// be met at this depth; otherwise it is picked as anywhere else, so it may be
 /// that kind anyway.
 const HAUNT_PULL: f32 = 0.5;
+/// Most roaming monsters a level is laid out with, however deep (closets, lakes and the deep creatures come on top).
+const MONSTER_CAP: i32 = 32;
+
+/// How many monsters roam a level at `depth`: two more a level (a third as many again), up to `MONSTER_CAP`.
+fn roaming_monsters(depth: i32) -> i32 {
+    ((4 + depth * 2) * 4 / 3).min(MONSTER_CAP)
+}
+
 /// A closet's pack holds at most this many monsters plus its depth, however big the closet is.
 const CLOSET_PACK_BASE: i32 = 2;
 /// Chance a closet's pack has dressed it as their haunt.
@@ -1986,7 +1994,7 @@ impl Game {
             self.actors.push(boss);
         }
         let to_exit = self.map.distances(self.map.exit);
-        let monsters = ((4 + self.depth * 2) * 4 / 3).min(40);
+        let monsters = roaming_monsters(self.depth);
         // Each closet packs in a few more monsters, all of one kind, with a
         // little gold they were sitting on.
         for (n, (min, size)) in self.map.closets.clone().into_iter().enumerate() {
@@ -5731,6 +5739,15 @@ mod tests {
             g.update(DT, &Input::default());
         }
         assert!((g.texts[0].age - 0.25).abs() < 0.02);
+    }
+
+    #[test]
+    fn levels_fill_up_then_stop_getting_more_crowded() {
+        let counts: Vec<i32> = (1..=20).map(roaming_monsters).collect();
+        assert!(counts.windows(2).all(|w| w[0] <= w[1]), "never fewer deeper down: {counts:?}");
+        assert_eq!(counts[0], 8, "depth 1 as it was");
+        assert_eq!(counts[9], MONSTER_CAP, "depth 10 is full");
+        assert_eq!(counts[19], MONSTER_CAP, "and no fuller below");
     }
 
     #[test]
