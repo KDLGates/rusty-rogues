@@ -51,7 +51,7 @@ A real-time roguelike in Rust on macroquad. See README.md for features, controls
 Run the game to render a frame and save it, then view the PNG:
 
 ```
-cargo run -- --seed 7 [--depth N | --kit NAME | --warden | --fall SECS [--take] | --closet | --flare | --haunt N | --page | --slag SECS | --brood SECS | --brazier [lit] [--far] | --embers | --secret [HITS] | --curios | --belfry | --gear W,A | --drink | --at X,Y | --time SECS | --outline | --menu PAGE | --die | --dying SECS | --clash KIND:STAGE | --talk N | --shop] [--profile FILE] [--restored all|lanterns,winch,banners,stair | --fund] --screenshot out.png
+cargo run -- --seed 7 [--depth N | --kit NAME | --play SCRIPT [--film DIR [--every N]] | --warden | --fall SECS [--take] | --closet | --flare | --haunt N | --page | --slag SECS | --brood SECS | --brazier [lit] [--far] | --embers | --secret [HITS] | --curios | --belfry | --gear W,A | --drink | --at X,Y | --time SECS | --outline | --menu PAGE | --die | --dying SECS | --clash KIND:STAGE | --talk N | --shop] [--profile FILE] [--restored all|lanterns,winch,banners,stair | --fund] --screenshot out.png
 ```
 
 `PAGE` is one of title, resume, class, daily, vows, history, journal, feats, main, records, pages, help, controls, options or dev (`title` is the launch screen
@@ -72,6 +72,17 @@ they drift from a played run. When the curve changes, rerun that and update the 
 `--ignored --nocapture`: `checkpoint_report` (how far the bot goes from each kit, plain and `SKILLED`, which steps out
 of wound-up blows), `depth_curve` (cost and deaths per level), `lever_report` (what each of level, gear and potions
 buys at a depth), `matchups` and `crowding`.
+
+## Playing a fight a few beats at a time
+
+A live fight can't be judged by driving the window (a tool call takes seconds, a telegraph lasts a third of one).
+`--play "<script>"` feeds the run its inputs at a fixed 60 frames a second instead of reading the keyboard: tokens
+like `s:20 sd:30 .:15 q:1`, each some of `wasd` (held for the token) or `q` (potion), `f` (flare), `e` (stairs) (pressed
+on its first frame), or `.` for nothing, then the number of frames. The same seed and script always play out the same,
+so judge a few beats, add to the script and run again. With `--screenshot` it saves the frame after the last input; with
+`--film DIR --every N` it saves a frame every N on the way (under `xvfb-run -a -s "-screen 0 1280x800x24"`; tile them
+with ffmpeg). Like `--kit`, it never writes the save or the profile. Example: `--kit warden --warden --play "a:40 .:60"
+--film /tmp/w --every 10`.
 
 ## Classes
 
