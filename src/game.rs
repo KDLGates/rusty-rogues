@@ -4,6 +4,7 @@
 //! ticks down in real time, and acts (moves or attacks) whenever it reaches zero.
 
 use crate::bounty::{self, Bounty, Stage, Task};
+use crate::checkpoint;
 use crate::class::{self, Class};
 use crate::content::props::Decor;
 use crate::content::quest::QUEST;
@@ -1585,6 +1586,42 @@ impl Game {
         if !self.has(m) {
             self.milestones.push(m);
         }
+    }
+
+    /// Sets the run up as a typical one is on first arriving at `at.depth`: that level, gear,
+    /// potions, gold and curios, health full, the Warden laid to rest if the checkpoint is
+    /// below its hall. For playing, screenshotting or simulating late fights directly.
+    pub fn start_at(&mut self, at: &checkpoint::Checkpoint) {
+        if at.depth > QUEST.boss.depth {
+            self.reach(QUEST.boss.slain);
+        }
+        while self.depth < at.depth {
+            self.descend();
+        }
+        let grow = &self.class().start;
+        let (hp, atk, hp_per, atk_per) = (grow.hp, grow.atk, grow.hp_per_level, grow.atk_per_level);
+        let gained = at.level - 1;
+        self.level = at.level;
+        self.xp = 0;
+        let p = &mut self.actors[0];
+        p.max_hp = hp + hp_per * gained;
+        p.hp = p.max_hp;
+        p.atk = (atk.0 + atk_per * gained, atk.1 + atk_per * gained);
+        self.gold = at.gold;
+        self.potions = at.potions.min(self.potion_cap());
+        self.weapon = at.weapon;
+        self.armor = at.armor;
+        let mut rng = Rng::new(self.town_seed ^ 0xC4EC);
+        while self.curios.len() < at.curios {
+            let Some(id) = self.roll_curio(&mut rng) else { break };
+            self.curios.push(id);
+        }
+        // Walking down was only the set-up: no feats, hints, banners or log lines from it.
+        self.events.clear();
+        self.toast = None;
+        self.banner = None;
+        self.messages.clear();
+        self.log(format!("Kit \"{}\": {}.", at.name, at.blurb), SKYBLUE);
     }
 
     /// Goes down to the boss's hall and stands a few paces from the boss, in the

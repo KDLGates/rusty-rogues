@@ -4,6 +4,7 @@
 //! falls behind. Run `cargo test balance -- --nocapture` to see the numbers.
 
 use super::*;
+use crate::checkpoint;
 
 const SIM_DT: f32 = 1.0 / 30.0;
 const SEEDS: u64 = 32;
@@ -44,10 +45,17 @@ struct Policy {
     back_off: bool,
     /// Raise the lamp flare when crowded, or when hurt enough to want a potion with a foe at hand.
     flare: bool,
+    /// Play the openings: step out of a blow once it is seen winding up (after `REACTION`), then hit
+    /// the monster that whiffed first. What a player who reads the telegraphs does.
+    dodge: bool,
 }
 
 const TUNED: Policy =
-    Policy { quaff_below: 0.57, clear_share: 0.75, loot_range: 7, disengage_below: 0.48, back_off: false, flare: true };
+    Policy { quaff_below: 0.57, clear_share: 0.75, loot_range: 7, disengage_below: 0.48, back_off: false, flare: true, dodge: false };
+
+/// `TUNED`'s reflexes, with the telegraphs read: the play a good player is capable of, and the bound on how
+/// far skill alone takes a run.
+const SKILLED: Policy = Policy { dodge: true, ..TUNED };
 
 impl Policy {
     fn for_style(self, style: Style) -> Self {
@@ -70,6 +78,27 @@ struct Outcome {
     found: i32,
     /// Potions in hand on first arriving at the Warden's level, if reached.
     at_warden: Option<i32>,
+    /// What the bot carried on first arriving at each depth, in order.
+    arrivals: Vec<Arrival>,
+    /// The depth the run began on.
+    started_at: i32,
+    /// What dealt the last blow, if the run ended in a death.
+    killer: Option<String>,
+    /// Sim seconds the run lasted.
+    time: f32,
+}
+
+/// A character as it first arrives on a depth: what a checkpoint (`checkpoint.rs`) is measured from.
+struct Arrival {
+    depth: i32,
+    level: i32,
+    max_hp: i32,
+    gold: i32,
+    potions: i32,
+    weapon: u8,
+    armor: u8,
+    curios: usize,
+    time: f32,
 }
 
 /// Monsters within reach of `at`.
@@ -79,14 +108,24 @@ fn in_reach(g: &Game, at: IVec2) -> usize {
 
 /// Plays one run in `style` and reports how deep it got.
 fn play(seed: u64, style: Style, policy: Policy) -> Outcome {
+    play_from(seed, style, policy, None)
+}
+
+/// Plays a run from the first level, or from `start`'s checkpoint.
+fn play_from(seed: u64, style: Style, policy: Policy, start: Option<&checkpoint::Checkpoint>) -> Outcome {
     let policy = policy.for_style(style);
     let mut g = Game::new(seed);
-    g.descend();
+    match start {
+        Some(at) => g.start_at(at),
+        None => g.descend(),
+    }
+    let first_depth = g.depth;
     let mut target_field: Option<(IVec2, Vec<i32>)> = None;
     let mut level_monsters = g.actors.len() - 1;
     let mut level_depth = g.depth;
     let mut repath = 0;
     let (mut found, mut at_warden) = (0, None);
+    let mut arrivals: Vec<Arrival> = Vec::new();
     while g.time < RUN_TIME && !g.dead && g.depth < GOAL {
         if g.depth != level_depth {
             level_depth = g.depth;
@@ -95,6 +134,19 @@ fn play(seed: u64, style: Style, policy: Policy) -> Outcome {
             }
             level_monsters = g.actors.len() - 1;
             target_field = None;
+            if arrivals.last().is_none_or(|a| a.depth < g.depth) {
+                arrivals.push(Arrival {
+                    depth: g.depth,
+                    level: g.level,
+                    max_hp: g.actors[0].max_hp,
+                    gold: g.gold,
+                    potions: g.potions,
+                    weapon: g.weapon,
+                    armor: g.armor,
+                    curios: g.curios.len(),
+                    time: g.time,
+                });
+            }
         }
         let p = g.actors[0].pos;
         let mut input = Input::default();
@@ -111,7 +163,10 @@ fn play(seed: u64, style: Style, policy: Policy) -> Outcome {
         // `flow` is the distance to the player along open ground.
         let steps = |at: IVec2| g.flow[g.map.idx(at)];
 
-        let adjacent = (1..g.actors.len()).find(|&i| (g.actors[i].pos - p).abs().max_element() <= 1);
+        // Next to something: the one left open by a whiffed blow first.
+        let adjacent = (1..g.actors.len())
+            .filter(|&i| (g.actors[i].pos - p).abs().max_element() <= 1)
+            .max_by_key(|&i| g.actors[i].exposed > 0.0);
         let crowded = policy.back_off && in_reach(&g, p) >= 2;
         let escape = crowded
             .then(|| {
@@ -134,7 +189,23 @@ fn play(seed: u64, style: Style, policy: Policy) -> Outcome {
         let sidestep = marked(p)
             .then(|| DIRS8.into_iter().find(|&d| g.map.can_step(p, d) && g.occupant(p + d).is_none() && !marked(p + d)))
             .flatten();
+        // A blow seen winding up at this tile, once there is time to react: step out of its way, to
+        // somewhere no other blow is aimed, preferring the spot fewest foes can reach.
+        let aimed = |at: IVec2| g.actors[1..].iter().any(|a| a.windup > 0.0 && a.pos + a.windup_dir == at);
+        let seen = g.actors[1..]
+            .iter()
+            .any(|a| a.windup > 0.0 && a.pos + a.windup_dir == p && a.windup < a.kind.stats().windup - REACTION);
+        let dodge = (policy.dodge && seen)
+            .then(|| {
+                DIRS8
+                    .into_iter()
+                    .filter(|&d| g.map.can_step(p, d) && g.occupant(p + d).is_none() && !aimed(p + d) && !marked(p + d))
+                    .min_by_key(|&d| in_reach(&g, p + d))
+            })
+            .flatten();
         if let Some(d) = sidestep {
+            input.dir = d;
+        } else if let Some(d) = dodge {
             input.dir = d;
         } else if let Some(d) = escape {
             input.dir = d;
@@ -196,7 +267,17 @@ fn play(seed: u64, style: Style, policy: Policy) -> Outcome {
         let drank = !drinking && g.drinking > 0.0;
         found += (g.potions - potions + drank as i32).max(0);
     }
-    Outcome { depth: g.deepest, died: g.dead, level: g.level, found, at_warden }
+    Outcome {
+        depth: g.deepest,
+        died: g.dead,
+        level: g.level,
+        found,
+        at_warden,
+        arrivals,
+        started_at: first_depth,
+        killer: g.slain_by.filter(|_| g.dead).map(Kind::named),
+        time: g.time,
+    }
 }
 
 /// Buys the next gear tier when affordable, then tops up potions. Shopping is
@@ -293,6 +374,7 @@ fn tune_bot() {
             disengage_below: rng.f32() * 0.6,
             back_off: rng.chance(0.5),
             flare: true,
+            dodge: false,
         };
         let s = score(candidate);
         if s > best.0 {
@@ -301,4 +383,75 @@ fn tune_bot() {
         }
     }
     println!("best {:.2} {:?}", best.0, best.1);
+}
+
+/// Prints the median character on arriving at each depth, for each style: the numbers a checkpoint is set from.
+/// `cargo test arrival_profile -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn arrival_profile() {
+    for style in [Style::Explore, Style::Clear, Style::ClearAll] {
+        let runs: Vec<Outcome> = (0..SEEDS).map(|s| play(s, style, TUNED)).collect();
+        println!("{style:?}: median character on first arriving at each depth (n = runs that got there)");
+        for depth in 2..=18 {
+            let at: Vec<&Arrival> = runs.iter().filter_map(|o| o.arrivals.iter().find(|a| a.depth == depth)).collect();
+            if at.len() < 4 {
+                break;
+            }
+            let med = |f: &dyn Fn(&Arrival) -> i64| {
+                let mut v: Vec<i64> = at.iter().map(|a| f(a)).collect();
+                v.sort_unstable();
+                v[v.len() / 2]
+            };
+            println!(
+                "  d{depth:<2} n={:<2} lvl {:<2} hp {:<3} gold {:<4} pots {} wpn {} arm {} curios {} t {}s",
+                at.len(),
+                med(&|a| a.level as i64),
+                med(&|a| a.max_hp as i64),
+                med(&|a| a.gold as i64),
+                med(&|a| a.potions as i64),
+                med(&|a| a.weapon as i64),
+                med(&|a| a.armor as i64),
+                med(&|a| a.curios as i64),
+                med(&|a| a.time as i64),
+            );
+        }
+    }
+}
+
+/// How far the bot goes from each checkpoint, with and without reading the telegraphs, and what ends it.
+/// `cargo test checkpoint_report -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn checkpoint_report() {
+    for (label, policy) in [("tuned", TUNED), ("skilled", SKILLED)] {
+        println!("== {label} bot, clearing style, from each checkpoint ({SEEDS} seeds)");
+        for at in checkpoint::ALL {
+            let runs: Vec<Outcome> = (0..SEEDS).map(|s| play_from(s, Style::Clear, policy, Some(at))).collect();
+            let mut gained: Vec<i32> = runs.iter().map(|o| o.depth - o.started_at).collect();
+            gained.sort_unstable();
+            let died = runs.iter().filter(|o| o.died).count();
+            let mut killers: Vec<(String, usize)> = Vec::new();
+            for k in runs.iter().filter_map(|o| o.killer.clone()) {
+                match killers.iter_mut().find(|(n, _)| *n == k) {
+                    Some((_, n)) => *n += 1,
+                    None => killers.push((k, 1)),
+                }
+            }
+            killers.sort_by_key(|(_, n)| std::cmp::Reverse(*n));
+            let mut times: Vec<f32> = runs.iter().map(|o| o.time).collect();
+            times.sort_by(f32::total_cmp);
+            println!(
+                "{:<8} d{:<2} levels gained: p25 {:>2} median {:>2} p75 {:>2}  died {:>2}/{SEEDS}  median {:.0}s  killers {:?}",
+                at.name,
+                at.depth,
+                gained[SEEDS as usize / 4],
+                gained[SEEDS as usize / 2],
+                gained[SEEDS as usize * 3 / 4],
+                died,
+                times[SEEDS as usize / 2],
+                killers.iter().take(4).collect::<Vec<_>>()
+            );
+        }
+    }
 }
