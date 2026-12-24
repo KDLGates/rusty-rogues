@@ -408,6 +408,31 @@ pub static SHRINE: Dressing = Dressing {
         Part::Hang { decor: Decor::Banner, along: Along::Quarters, min_width: 9 },
     ],
 };
+/// The abbey's stores, where the stair comes down: barrels, crates and a rack of bottles along the walls,
+/// sacks, a runner down the middle and candles still burning in two corners.
+pub static CELLAR: Dressing = Dressing {
+    id: "cellar",
+    parts: &[
+        Part::Runner(Decor::Rug),
+        Part::At { decor: Decor::Candles, corner: Corner::TopLeft },
+        Part::At { decor: Decor::Candles, corner: Corner::TopRight },
+        Part::Strew { decor: Decor::Barrel, base: 2, per: 24, cap: 4, by_wall: true },
+        Part::Strew { decor: Decor::Crate, base: 1, per: 30, cap: 2, by_wall: true },
+        Part::Strew { decor: Decor::Rack, base: 1, per: 40, cap: 2, by_wall: true },
+        Part::Strew { decor: Decor::Sack, base: 1, per: 0, cap: 0, by_wall: true },
+    ],
+};
+/// A larder the rats have got into: split sacks, a straw nest, gnawed bones. Nothing in it stands in the way,
+/// so that no closet it fills can be shut off by its own furnishing.
+pub static LARDER: Dressing = Dressing {
+    id: "larder",
+    parts: &[
+        Part::Strew { decor: Decor::Sack, base: 2, per: 4, cap: 3, by_wall: false },
+        Part::Strew { decor: Decor::Nest, base: 1, per: 0, cap: 0, by_wall: true },
+        Part::Strew { decor: Decor::Urn, base: 1, per: 0, cap: 0, by_wall: true },
+        Part::Strew { decor: Decor::Bones, base: 1, per: 5, cap: 0, by_wall: false },
+    ],
+};
 /// Cobwebs and fallen stone: long forgotten.
 pub static WEBBED: Dressing = Dressing {
     id: "webbed",
@@ -418,4 +443,4 @@ pub static WEBBED: Dressing = Dressing {
     ],
 };
 
-pub static DRESSINGS: [&Dressing; 4] = [&BARE, &RUNNER, &SHRINE, &WEBBED];
+pub static DRESSINGS: [&Dressing; 6] = [&BARE, &RUNNER, &SHRINE, &WEBBED, &CELLAR, &LARDER];

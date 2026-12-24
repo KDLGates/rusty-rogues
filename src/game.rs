@@ -157,6 +157,10 @@ const LEVEL_SEED: u64 = 0x9E37_79B9_7F4A_7C15;
 /// Share of monster closets that hold a curio among their gold, and of cracked-wall
 /// caches that hold one instead of gold alone.
 const CLOSET_CURIO: f32 = 0.25;
+/// The first foe stands within this many steps of where its theme asks.
+const FIRST_FOE_SLACK: i32 = 3;
+/// A theme's purse lies within this many tiles (each way) of the arrival point.
+const PURSE_REACH: i32 = 5;
 const CACHE_CURIO: f32 = 0.4;
 /// With the Warden's keys, how long a closet pack that sees the lamplighter takes
 /// to stir.
@@ -1994,12 +1998,18 @@ impl Game {
             self.actors.push(boss);
         }
         let to_exit = self.map.distances(self.map.exit);
-        let monsters = roaming_monsters(self.depth);
+        let signature = self.map.theme.def().signature.as_ref();
+        let first_foe = signature.and_then(|sig| sig.first_foe.as_ref());
+        // The first foe is one of the level's monsters, placed by hand, not an extra.
+        let monsters = roaming_monsters(self.depth) - first_foe.is_some() as i32;
         // Each closet packs in a few more monsters, all of one kind, with a
         // little gold they were sitting on.
         for (n, (min, size)) in self.map.closets.clone().into_iter().enumerate() {
-            let kind = self.pick_monster();
-            if let Some(haunt) = kind.haunt()
+            // The theme's stash is held by its own keepers, and was furnished when the level was cut.
+            let stash = signature.and_then(|sig| sig.stash.as_ref()).filter(|_| self.map.stashed == Some(n));
+            let kind = stash.map_or_else(|| self.pick_monster(), |stash| stash.keeper);
+            if stash.is_none()
+                && let Some(haunt) = kind.haunt()
                 && self.rng.chance(CLOSET_DRESSED)
                 && map::dress_haunt(&mut self.map, &mut self.rng, min, size, haunt)
             {
@@ -2018,6 +2028,20 @@ impl Game {
             let pos = spots[self.rng.range(0, spots.len() as i32) as usize];
             let amount = self.rng.range(5, 15) + self.depth * 4;
             self.items.push(Item { kind: ItemKind::Gold(amount), pos });
+            for _ in 0..stash.map_or(0, |stash| stash.potions) {
+                let at = if spots.is_empty() {
+                    pos
+                } else {
+                    spots.swap_remove(self.rng.range(0, spots.len() as i32) as usize)
+                };
+                self.items.push(Item { kind: ItemKind::Potion, pos: at });
+            }
+        }
+        if let Some(foe) = first_foe {
+            self.place_first_foe(foe, &dist);
+        }
+        if let Some(sig) = signature {
+            self.lay_purse(sig.purse, &dist);
         }
         for n in 0..monsters {
             // Some keep watch near the way down, so it can't be reached unopposed.
@@ -2065,6 +2089,46 @@ impl Game {
         }
         self.place_page();
         self.stock_hideaways();
+    }
+
+    /// Stands the theme's first foe on the straight way from the ladder to the stair, about
+    /// `foe.away` steps along, awake and on the move so that the first fight finds the lamplighter.
+    fn place_first_foe(&mut self, foe: &crate::content::themes::FirstFoe, dist: &[i32]) {
+        let near = |p: &IVec2| (dist[self.map.idx(*p)] - foe.away).abs();
+        let spot = self
+            .map
+            .route(dist)
+            .into_iter()
+            .filter(|p| near(p) <= FIRST_FOE_SLACK && self.map.tile(*p) == Tile::Floor)
+            .filter(|&p| {
+                !self.map.in_closet(p) && self.occupant(p).is_none() && !self.items.iter().any(|it| it.pos == p)
+            })
+            .min_by_key(near);
+        if let Some(p) = spot {
+            self.actors.push(Actor::new(foe.kind, p, self.depth));
+        }
+    }
+
+    /// Leaves a purse of gold in the arrival room, in sight of the ladder.
+    fn lay_purse(&mut self, (least, most): (i32, i32), dist: &[i32]) {
+        let Some(&(min, size)) = self.map.rooms.first() else { return };
+        let spots: Vec<IVec2> = (0..size.y)
+            .flat_map(|y| (0..size.x).map(move |x| min + ivec2(x, y)))
+            .filter(|&p| {
+                let reach = (p - self.map.start).abs().max_element();
+                (2..=PURSE_REACH).contains(&reach)
+                    && dist[self.map.idx(p)] != i32::MAX
+                    && self.map.tile(p) == Tile::Floor
+                    && !self.map.decor(p).blocks()
+                    && self.occupant(p).is_none()
+                    && !self.items.iter().any(|it| it.pos == p)
+            })
+            .collect();
+        if !spots.is_empty() {
+            let pos = spots[self.rng.range(0, spots.len() as i32) as usize];
+            let amount = self.rng.range(least, most + 1) + self.depth * 2;
+            self.items.push(Item { kind: ItemKind::Gold(amount), pos });
+        }
     }
 
     /// Curios among the gold in some monster closets, and the caches behind cracked
@@ -6084,6 +6148,86 @@ mod tests {
 
     /// A closet's pack mostly dresses it as their haunt, so the pack can be
     /// guessed at from the doorway.
+    /// A game on its way down to depth 1 from `seed`.
+    fn undercroft(seed: u64) -> Game {
+        let mut g = Game::new(seed);
+        g.descend();
+        assert_eq!(g.depth, 1);
+        g
+    }
+
+    #[test]
+    fn the_first_foe_is_a_lone_rat_on_the_way_down() {
+        let mut met = 0;
+        for seed in 0..40 {
+            let g = undercroft(seed);
+            let dist = g.map.distances(g.map.start);
+            let route = g.map.route(&dist);
+            let loose: Vec<&Actor> = g.actors[1..]
+                .iter()
+                .filter(|a| a.kind == Kind::Rat && a.closet.is_none() && !a.lurking && route.contains(&a.pos))
+                .filter(|a| (7..=13).contains(&dist[g.map.idx(a.pos)]))
+                .collect();
+            met += !loose.is_empty() as i32;
+            assert!(!g.actors[1..].iter().any(|a| dist[g.map.idx(a.pos)] < 7), "seed {seed}: a foe near the ladder");
+        }
+        assert!(met >= 38, "only {met} of 40 levels put a rat on the way");
+    }
+
+    #[test]
+    fn the_first_foe_takes_the_place_of_a_roaming_monster() {
+        // Depth 1 holds as many roaming monsters as the budget says, the first foe among them.
+        let budget = (4 + 2) * 4 / 3;
+        for seed in 0..20 {
+            let g = undercroft(seed);
+            let roaming = g.actors[1..].iter().filter(|a| a.closet.is_none()).count() as i32;
+            assert_eq!(roaming, budget, "seed {seed}");
+        }
+    }
+
+    #[test]
+    fn the_larder_is_held_by_rats_and_holds_a_potion() {
+        for seed in 0..40 {
+            let g = undercroft(seed);
+            let n = g.map.stashed.expect("a larder");
+            let (min, size) = g.map.closets[n];
+            let inside = |p: IVec2| p.cmpge(min).all() && p.cmplt(min + size).all();
+            let pack: Vec<&Actor> = g.actors[1..].iter().filter(|a| a.closet == Some(n)).collect();
+            assert!((2..=3).contains(&pack.len()), "seed {seed}: {} in the larder", pack.len());
+            assert!(pack.iter().all(|a| a.kind == Kind::Rat && a.lurking), "seed {seed}: the keepers are rats");
+            let potions = g.items.iter().filter(|i| i.kind == ItemKind::Potion && inside(i.pos)).count();
+            assert_eq!(potions, 1, "seed {seed}");
+            assert!(g.items.iter().any(|i| matches!(i.kind, ItemKind::Gold(_)) && inside(i.pos)), "seed {seed}");
+            // Every tile of it can be reached, and its stores are furnished.
+            let dist = g.map.distances(g.map.start);
+            for y in min.y..min.y + size.y {
+                for x in min.x..min.x + size.x {
+                    assert_ne!(dist[g.map.idx(ivec2(x, y))], i32::MAX, "seed {seed}: the larder is shut off");
+                }
+            }
+            let furnished = (min.y..min.y + size.y)
+                .flat_map(|y| (min.x..min.x + size.x).map(move |x| ivec2(x, y)))
+                .filter(|&p| g.map.decor(p) != Decor::None)
+                .count();
+            assert!(furnished >= 2, "seed {seed}: a bare larder");
+        }
+    }
+
+    #[test]
+    fn the_landing_holds_a_purse_in_sight_of_the_ladder() {
+        for seed in 0..40 {
+            let g = undercroft(seed);
+            let (min, size) = g.map.rooms[0];
+            let purse = g.items.iter().filter(|i| {
+                matches!(i.kind, ItemKind::Gold(_))
+                    && i.pos.cmpge(min).all()
+                    && i.pos.cmplt(min + size).all()
+                    && (i.pos - g.map.start).abs().max_element() <= 5
+            });
+            assert!(purse.count() >= 1, "seed {seed}: no purse");
+        }
+    }
+
     #[test]
     fn closets_are_often_dressed_for_their_packs() {
         let (mut closets, mut dressed) = (0, 0);
@@ -7488,7 +7632,8 @@ mod tests {
             .map(|seed| {
                 let mut g = Game::new(seed);
                 g.descend();
-                potions_on_floor(&g)
+                // Not the one the larder holds: that is a reward for the rats, not the floor's.
+                g.items.iter().filter(|i| i.kind == ItemKind::Potion && !g.map.in_closet(i.pos)).count()
             })
             .sum();
         // 1 to 3 potions a level, each kept at POTION_RATE: about 0.7 on average.
@@ -7917,24 +8062,31 @@ mod tests {
         assert_eq!(g.bounty.unwrap().stage, Stage::Taken);
     }
 
-    /// A game back in town having been down to a depth-1 level with a closet.
+    /// A game back in town having been down to a depth-1 level with a closet: every one has, for
+    /// the Undercroft's larder.
+    fn town_after_a_closet_with(seed: u64) -> Game {
+        let mut g = Game::new(seed);
+        g.descend();
+        assert!(!g.map.closets.is_empty(), "no closet on depth 1");
+        g.ascend();
+        g
+    }
+
     fn town_after_a_closet() -> Game {
-        for seed in 0..200 {
-            let mut g = Game::new(seed);
-            g.descend();
-            if !g.map.closets.is_empty() {
-                g.ascend();
-                return g;
-            }
-        }
-        panic!("no closet on depth 1 in 200 seeds");
+        town_after_a_closet_with(0)
     }
 
     #[test]
     fn hask_posts_a_closet_left_with_its_pack_in_it() {
-        let mut g = town_after_a_closet();
-        g.potions = 0;
-        let said = ask_hask(&mut g);
+        // Hask picks among the closets and the cold braziers at random, so look for a seed where he picks a closet.
+        let (mut g, said) = (0..100)
+            .find_map(|seed| {
+                let mut g = town_after_a_closet_with(seed);
+                g.potions = 0;
+                let said = ask_hask(&mut g);
+                said.contains("closet on depth 1").then_some((g, said))
+            })
+            .expect("Hask never posted a closet in 100 seeds");
         assert!(said.contains("closet on depth 1"), "{said}");
         let Task::ClearCloset { depth, closet } = g.bounty.unwrap().task else { panic!("not a closet job") };
         assert!(depth == 1 && (closet as usize) < g.levels[&1].map.closets.len());
