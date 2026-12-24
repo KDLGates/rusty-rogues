@@ -609,7 +609,9 @@ impl Menu {
         let (fx, fy) = (x + PAD + 4.0, top + size * 4.4);
         tiles.draw(sprite, fx, fy, scale, WHITE, false);
         // Below it, the figure as Mara's gear is bought, a tier at a time (if it has art for gear).
-        let ladder: Vec<usize> = (1..ts::GEAR_TIERS as u8).map(|t| ts::geared(class.sprite, t, t, None)).collect();
+        // Every other tier, so the row stays beside the portrait and clear of the text: first, middle, last.
+        let ladder: Vec<usize> =
+            (1..ts::GEAR_TIERS as u8).step_by(2).map(|t| ts::geared(class.sprite, t, t, None)).collect();
         if ladder.iter().all(|&cell| cell != class.sprite) {
             let below = fy + TILE * scale;
             shadow_text("In Mara's gear", fx - 2.0, below + size * 1.1, size * 0.75, DIM_TEXT);
