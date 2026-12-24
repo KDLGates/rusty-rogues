@@ -120,6 +120,13 @@ A small real-time roguelike prototype built on [macroquad](https://macroquad.rs)
 cargo run --release
 ```
 
+On Windows, double-click `play.bat` (or run it from PowerShell) to do the same; arguments pass through, so
+`play.bat --seed 7` works. For a desktop icon, right-click `play.bat` → Show more options → Send to → Desktop
+(create shortcut). The first build takes a few minutes.
+
+Windows needs Rust's MSVC toolchain (`rustup default stable-x86_64-pc-windows-msvc`, with the Visual Studio
+Build Tools installed). The GNU toolchain also works if MinGW-w64 binutils (which provide `dlltool`) are on `PATH`.
+
 | Key | Action |
 | --- | --- |
 | WASD / arrows / numpad | Move; walk into a monster to attack, or into a person to talk |
