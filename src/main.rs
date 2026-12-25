@@ -1,5 +1,6 @@
 mod ambient;
 mod audio;
+mod batch;
 mod bounty;
 mod checkpoint;
 #[cfg(test)]
@@ -22,6 +23,7 @@ mod render;
 mod restore;
 mod rng;
 mod save;
+mod scene;
 mod sound_file;
 mod sounds;
 mod talk;
@@ -45,37 +47,7 @@ fn conf() -> Conf {
 
 /// Value following `flag` on the command line, e.g. `--seed 42`.
 fn arg_value(flag: &str) -> Option<String> {
-    let args: Vec<String> = std::env::args().collect();
-    args.iter().position(|a| a == flag).and_then(|i| args.get(i + 1).cloned())
-}
-
-/// Parses a `--play` script into one `Input` per frame: tokens like `s:20 sd:30 .:15 q:1`, each some of `wasd`
-/// (held for the whole token) or `q` (quaff), `f` (flare), `e` (stairs) (pressed on the token's first frame) or `.`
-/// (nothing), then `:` and a number of frames at 60 a second.
-fn parse_script(script: &str) -> Vec<game::Input> {
-    let mut frames = Vec::new();
-    for token in script.split([' ', ',']).filter(|t| !t.is_empty()) {
-        let (keys, count) = token.split_once(':').unwrap_or((token, "1"));
-        let count: usize = count.parse().unwrap_or(1);
-        let mut input = game::Input::default();
-        for key in keys.chars() {
-            match key {
-                'w' => input.dir.y -= 1,
-                's' => input.dir.y += 1,
-                'a' => input.dir.x -= 1,
-                'd' => input.dir.x += 1,
-                'q' => input.quaff = true,
-                'f' => input.flare = true,
-                'e' => input.descend = true,
-                _ => {}
-            }
-        }
-        let held = game::Input { quaff: false, flare: false, descend: false, ..input };
-        for n in 0..count {
-            frames.push(if n == 0 { input } else { held });
-        }
-    }
-    frames
+    scene::Args::from_env().value(flag)
 }
 
 /// Flags that set up a particular scene. They start straight in a new run rather
@@ -115,8 +87,16 @@ fn save_screenshot(path: &str) {
     img.export_png(path);
 }
 
-#[macroquad::main(conf)]
-async fn main() {
+fn main() {
+    let args = scene::Args::from_env();
+    // `--headless`: scenes are played and reported with no window at all (see `batch`).
+    if args.has("--headless") {
+        std::process::exit(batch::headless(&args));
+    }
+    macroquad::Window::from_config(conf(), window_main());
+}
+
+async fn window_main() {
     if std::env::args().any(|a| a == "--export-tileset") {
         tileset::save_png(&tileset::Tileset::load().image, "tileset.png");
         println!("Wrote tileset.png (copy it to assets/tileset.png to customize)");
@@ -124,13 +104,17 @@ async fn main() {
     }
 
     let mut tiles = tileset::Tileset::load();
+    // `--batch <file>`: every scene in the file, played one after another in this window (see `batch`).
+    if let Some(_file) = arg_value("--batch") {
+        let code = batch::windowed(&scene::Args::from_env(), &tiles).await;
+        std::process::exit(code);
+    }
     let mut audio = audio::Audio::load().await;
     println!("{}", audio.describe());
     let seed = arg_value("--seed")
         .and_then(|s| s.parse().ok())
         .unwrap_or_else(|| SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(1));
     println!("seed: {seed}");
-    let mut game = game::Game::new(seed);
     // `--screenshot <path>`: render for a moment, save a frame, and exit. It never
     // writes or deletes a save, and loads one only if `--save` names it.
     let auto_shot = arg_value("--screenshot");
@@ -155,183 +139,18 @@ async fn main() {
             eprintln!("Couldn't save the profile: {e}");
         }
     };
-    // Edric's records live in the profile; the run works on a copy of them.
-    game.records = profile.records.clone();
-    // `--depth <n>`: start n levels below town, handy for checking the generators.
-    let depth: i32 = arg_value("--depth").and_then(|s| s.parse().ok()).unwrap_or(0);
-    for _ in 0..depth {
-        game.descend();
-    }
-    // `--kit <name>`: a typical character for a point in a run (see `checkpoint::ALL`), standing at its
-    // depth. Other scene flags then act from there, e.g. `--kit late --warden` or `--kit mid --closet`.
-    if let Some(name) = arg_value("--kit") {
-        match checkpoint::by_name(&name) {
-            Some(at) => game.start_at(at),
-            None => {
-                eprintln!("No kit called {name:?}; the kits are: {}", checkpoint::names());
-                std::process::exit(2);
-            }
-        }
-    }
-    // What Hollowmere has been given lives in the profile, not the run.
-    game.set_fund(profile.fund.clone());
-    // `--restored <names|all>`: Hollowmere restored as far as the named pieces (lanterns,
-    // winch, banners, stair), for a screenshot.
-    if auto_shot.is_some()
-        && let Some(names) = arg_value("--restored")
-    {
-        game.set_fund(restore::Fund::from_names(&names));
-    }
-    // `--warden`: stand in the Warden's hall, a few paces from the Warden.
-    // Without a `--kit`, as a clearing player meets it (level 4, tier 2 gear), not as a level 1 character.
-    if std::env::args().any(|a| a == "--warden") {
-        if !kit_run {
-            game.start_at(checkpoint::by_name("warden").expect("the warden checkpoint"));
-        }
-        game.meet_boss();
-    }
-    // `--fall <secs>`: lay the Warden to rest and hold the scene that many seconds later.
-    // With `--take`, then step onto the clapper and hold that moment instead.
-    let fall: Option<f32> = arg_value("--fall").and_then(|s| s.parse().ok());
-    if let Some(secs) = fall {
-        game.meet_boss();
-        game.lay_boss_to_rest();
-        let step = 1.0 / 60.0;
-        for _ in 0..(secs / step).round() as u32 {
-            game.update(step, &game::Input::default());
-        }
-        if std::env::args().any(|a| a == "--take") {
-            game.take_relic_for_screenshot();
-            for _ in 0..20 {
-                game.update(step, &game::Input::default());
-            }
-        }
-    }
-    // `--slag <secs>` / `--brood <secs>`: face a slagspitter or a hollow-mother 5 paces off
-    // and hold the scene that many seconds after its first lob or sac.
-    let deep: Option<(game::Kind, f32)> = [("--slag", game::Kind::Slagspitter), ("--brood", game::Kind::HollowMother)]
-        .into_iter()
-        .find_map(|(flag, kind)| arg_value(flag).and_then(|s| s.parse().ok()).map(|secs| (kind, secs)));
-    if let Some((kind, secs)) = deep {
-        game.face_deep_monster(kind);
-        let step = 1.0 / 60.0;
-        for _ in 0..(secs / step).round() as u32 {
-            game.update(step, &game::Input::default());
-        }
-    }
-    // `--closet`: stand in the mouth of the first monster closet below.
-    if std::env::args().any(|a| a == "--closet") {
-        game.peek_into_closet();
-    }
-    // `--brazier [lit] [--far]`: stand beside the first brazier below (or `--far`, in its sight a few
-    // tiles off), cold or with every one on the level lit.
-    if std::env::args().any(|a| a == "--brazier") {
-        game.peek_at_brazier(arg_value("--brazier").as_deref() == Some("lit"), std::env::args().any(|a| a == "--far"));
-    }
-    // `--embers`: stand beside the Black Hollows' nearest ember crack.
-    if std::env::args().any(|a| a == "--embers") {
-        game.peek_at_embers();
-    }
-    // `--flare`: surround the lamplighter with monsters, raise the lamp flare and hold the burst.
-    let flare = std::env::args().any(|a| a == "--flare");
-    if flare {
-        game.stage_flare();
-    }
-    // `--secret [hits]`: stand before the first cracked wall below, struck that many times.
-    if std::env::args().any(|a| a == "--secret") {
-        game.peek_at_secret(arg_value("--secret").and_then(|s| s.parse().ok()).unwrap_or(0));
-    }
-    // `--curios`: carry a full pouch of curios, with another lying underfoot.
-    if std::env::args().any(|a| a == "--curios") {
-        game.show_curios();
-    }
-    // `--haunt <n>`: stand in the middle of the nth creature's haunt on this level.
-    if let Some(n) = arg_value("--haunt").and_then(|s| s.parse().ok()) {
-        game.visit_haunt(n);
-    }
-    // `--page`: stand near the first torn page lying in a shrine below.
-    if std::env::args().any(|a| a == "--page") {
-        game.peek_at_page();
-    }
-    // `--door`: stand in front of the first shut door below.
-    if std::env::args().any(|a| a == "--door") {
-        game.peek_at_door();
-    }
-    // `--at <x>,<y>`: stand on that tile instead, e.g. by the shop at 11,20.
-    if let Some((x, y)) = arg_value("--at").as_deref().and_then(|s| s.split_once(','))
-        && let (Ok(x), Ok(y)) = (x.parse(), y.parse())
-    {
-        game.arrive(macroquad::prelude::ivec2(x, y));
-    }
-    // `--lake`: stand by the first lake with an eel, time stopped. `--shock` wades
-    // out and holds the eel half way through charging its shock.
-    let shock_shot = std::env::args().any(|a| a == "--shock");
-    let lake_shot = shock_shot || std::env::args().any(|a| a == "--lake");
-    if lake_shot {
-        game.meet_eel(shock_shot);
-    }
-    // `--belfry`: climb the bell tower into the belfry.
-    if std::env::args().any(|a| a == "--belfry") {
-        game.climb_tower();
-    }
-    // `--talk <n>` / `--shop`: open a conversation with townsperson n, or Mara's shop.
-    if let Some(who) = arg_value("--talk").and_then(|s| s.parse().ok()) {
-        game.open_talk(who, false);
-    }
-    if std::env::args().any(|a| a == "--shop") {
-        game.open_talk(0, true);
-    }
-    // `--clash <kind>:<stage>`: a monster beside you, at a stage of a fight (see `Game::stage_clash`).
-    if let Some(clash) = arg_value("--clash")
-        && let Some((kind, stage)) = clash.split_once(':')
-    {
-        game.stage_clash(kind, stage);
-    }
-    // `--gear <weapon>,<armor>`: wear those tiers from Mara's shop (0 is the starting kit).
-    if let Some((w, a)) = arg_value("--gear").as_deref().and_then(|s| s.split_once(','))
-        && let (Ok(w), Ok(a)) = (w.parse(), a.parse())
-    {
-        game.weapon = w;
-        game.armor = a;
-    }
-    // `--drink`: hold the player a moment into drinking a potion.
-    let drinking = std::env::args().any(|a| a == "--drink");
-    if drinking {
-        game.drink_for_screenshot();
-        for _ in 0..24 {
-            game.update(1.0 / 60.0, &game::Input::default());
-        }
-    }
-    // `--fund`: open the window for giving to Hollowmere's restoration.
-    if std::env::args().any(|a| a == "--fund") {
-        game.open_fund();
-    }
-    // `--flat`: start with the miniature lens off. `--outline`: draw figures with their dark
-    // outline, as the Outlines option does.
-    let mut settings = menu::Settings {
-        tilt_shift: !std::env::args().any(|a| a == "--flat"),
-        outlines: std::env::args().any(|a| a == "--outline"),
-        ..Default::default()
-    };
-    // `--time <secs>`: set the clock, to catch a moment of the ambient motion on a screenshot.
-    if let Some(secs) = arg_value("--time").and_then(|s| s.parse().ok()) {
-        game.time = secs;
-    }
+    let args = scene::Args::from_env();
+    // `--depth`, `--kit`, `--warden` and the other scene flags set the run up (see `scene::build`).
+    let scene::Scene { mut game, mut settings, script, frozen, dying_at, .. } = scene::build(&args, &profile, seed)
+        .unwrap_or_else(|why| {
+            eprintln!("{why}");
+            std::process::exit(2);
+        });
     let mut post = post::Post::new();
-    // `--die`: end the run where it stands, with the death card up. `--dying <secs>` holds
-    // the death scene that long after the blow instead (slow motion, then the lamp guttering).
-    let mut dying_at = arg_value("--dying").and_then(|s| s.parse::<f32>().ok());
-    if std::env::args().any(|a| a == "--die") {
-        dying_at = dying_at.or(Some(f32::MAX));
-    }
-    if dying_at.is_some() {
-        game.die();
-    }
     // `--play <script>`: feed the run these inputs, 60 frames a second whatever the machine's speed, in place of
     // the keyboard (see `parse_script`). The same seed and script always play out the same, so a fight can be
     // judged a few beats at a time: add to the script and run again. With `--screenshot` the frame after the last
     // input is saved; with `--film <dir> [--every N]` a frame every N (default 6) is saved on the way.
-    let script = arg_value("--play").map(|s| parse_script(&s));
     let film = arg_value("--film");
     let every: usize = arg_value("--every").and_then(|s| s.parse().ok()).unwrap_or(6);
     let mut played = 0usize;
@@ -452,7 +271,7 @@ async fn main() {
                     menu.show(menu::Page::Main);
                 }
                 menu.sounds.push(sounds::Sfx::MenuConfirm);
-            } else if fall.is_none() && deep.is_none() && !lake_shot && !drinking && !flare {
+            } else if !frozen {
                 settings.hotkeys();
                 game.hit_feel = settings.screen_shake;
                 match &script {
