@@ -227,6 +227,8 @@ impl Bot {
                 .filter(|it| it.kind != ItemKind::Potion || g.potions < g.potion_cap())
                 // Torn pages are for the records, not the run: the bot has no use for them.
                 .filter(|it| it.kind != ItemKind::Page)
+                // Curios that would have to be chosen (cursed, or with a full pouch) it leaves.
+                .filter(|it| !matches!(it.kind, ItemKind::Curio(id) if id.cursed() || !g.pouch_has_room()))
                 // One oil is as good as another to it, and swapping them would never end.
                 .filter(|it| !matches!(it.kind, ItemKind::Oil(_)))
                 .map(|it| it.pos)

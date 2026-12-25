@@ -576,6 +576,30 @@ fn gap_report() {
     }
 }
 
+/// How deep the bot gets carrying each cursed curio from the first step, against nothing: a curse should be a
+/// trade, not a gift or a sentence. `CURSE_SEEDS=64 cargo test curse_report -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn curse_report() {
+    let seeds: u64 = std::env::var("CURSE_SEEDS").ok().and_then(|s| s.parse().ok()).unwrap_or(48);
+    let cursed = curio::ALL.iter().filter(|c| c.curse.is_some()).map(|c| vec![c.id]);
+    std::thread::scope(|scope| {
+        for held in std::iter::once(Vec::new()).chain(cursed) {
+            scope.spawn(move || {
+                let mean = |policy: Policy| {
+                    let run = |s| {
+                        let mut g = Game::new(s);
+                        g.curios = held.clone();
+                        play_game(g, Style::Clear, policy, None).depth
+                    };
+                    (0..seeds).map(run).sum::<i32>() as f32 / seeds as f32
+                };
+                println!("CURSE {held:?} ({seeds} seeds): plain {:.1}, skilled {:.1}", mean(TUNED), mean(SKILLED));
+            });
+        }
+    });
+}
+
 /// `--play` without a window, for machines that can't open one: plays `SCRIPT` (see `parse_script` in main.rs) from
 /// the `KIT` checkpoint (and `WARDEN=1` to stand in the Warden's hall) on `SEED`, printing `Game::status` every
 /// `EVERY` frames from frame `FROM`. `SCRIPT="a:40 .:60" KIT=warden WARDEN=1 cargo test trace_script -- --ignored --nocapture`

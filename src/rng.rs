@@ -12,6 +12,11 @@ impl Rng {
         Self { state: seed }
     }
 
+    /// A stream of its own, set by where this one stands, which it leaves untouched.
+    pub fn fork(&self, salt: u64) -> Self {
+        Self::new(Self { state: self.state }.next_u64() ^ salt)
+    }
+
     pub fn next_u64(&mut self) -> u64 {
         self.state = self.state.wrapping_add(0x9E37_79B9_7F4A_7C15);
         let mut z = self.state;

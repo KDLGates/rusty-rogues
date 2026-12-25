@@ -8,7 +8,7 @@ use crate::checkpoint;
 use crate::class::{self, Class};
 use crate::content::props::Decor;
 use crate::content::quest::QUEST;
-use crate::curio::{self, CurioId};
+use crate::curio::{self, CurioId, Whereabouts};
 use crate::fov;
 use crate::gamepad::{self, Button};
 use crate::lore;
@@ -201,6 +201,16 @@ const CACHE_CURIO: f32 = 0.4;
 const KEYS_WAKE: f32 = 3.0;
 /// With Clover's collar, how many tiles nearer than usual monsters notice you.
 const COLLAR_SHRINK: i32 = 2;
+/// With the headsman's whetstone, what blows given, and blows taken, are multiplied by.
+const WHETSTONE_GIVEN: (i32, i32) = (3, 2);
+const WHETSTONE_TAKEN: (i32, i32) = (5, 4);
+/// With grave-tallow, health back for each kill, and the share of a potion's healing kept.
+const TALLOW_KILL_HEAL: i32 = 3;
+const TALLOW_POTION: (i32, i32) = (1, 2);
+/// With the cracked lens, the share of the flare's usual wait, and how much longer
+/// than usual monsters keep the trail.
+const LENS_FLARE: f32 = 0.5;
+const LENS_TRAIL: f32 = 2.0;
 /// With the rat-bone charm, how near the lamplighter a rat comes before it backs off.
 const CHARM_RANGE: i32 = 5;
 /// With Wick-ash, hit points the lamp flare restores for each foe it drives back.
@@ -816,7 +826,7 @@ pub struct Input {
     pub flare: bool,
     pub descend: bool,
     pub restart: bool,
-    /// Which carried curio (0 to 2) to leave behind for the one underfoot.
+    /// Which carried curio (0 to 2) to leave behind for the one underfoot, with a full pouch.
     pub pick: Option<usize>,
 }
 
@@ -994,11 +1004,21 @@ pub struct Game {
     /// turns up twice.
     #[serde(default)]
     curios_found: Vec<CurioId>,
+    /// Curios that have come into view this run, for the trinkets page.
+    #[serde(default)]
+    curios_seen: Vec<CurioId>,
+    /// Curios put down on purpose: stepping on one offers it rather than taking it.
+    #[serde(default)]
+    curios_laid: Vec<CurioId>,
+    /// Curios lying in town, which is built afresh on each visit.
+    #[serde(default)]
+    town_curios: Vec<Item>,
     /// Depths where Pell's lucky fleece has already spared the lamplighter.
     #[serde(default)]
     pub fleece_spent: Vec<i32>,
-    /// A curio underfoot that a full pouch can't take: `Input::pick` leaves one
-    /// of the carried curios behind and takes this one.
+    /// A curio underfoot that wasn't simply picked up: it is cursed, was put down on
+    /// purpose, or the pouch is full. With room, `Input::descend` takes it; with none,
+    /// `Input::pick` leaves one of the carried curios behind for it.
     #[serde(skip)]
     pub offer: Option<CurioId>,
     /// Captain Hask's bounty, if he has one for the lamplighter.
@@ -1150,6 +1170,9 @@ impl Game {
             town_visits: 0,
             curios: Vec::new(),
             curios_found: Vec::new(),
+            curios_seen: Vec::new(),
+            curios_laid: Vec::new(),
+            town_curios: Vec::new(),
             fleece_spent: Vec::new(),
             offer: None,
             bounty: None,
@@ -1488,6 +1511,9 @@ impl Game {
             let items = std::mem::take(&mut self.items);
             let remains = std::mem::take(&mut self.remains);
             self.levels.insert(below, Level { map: left, monsters, items, remains });
+        } else {
+            self.town_curios = std::mem::take(&mut self.items);
+            self.town_curios.retain(|it| matches!(it.kind, ItemKind::Curio(_)));
         }
         self.remains.clear();
         self.actors.truncate(1);
@@ -1525,6 +1551,7 @@ impl Game {
             }
         } else {
             self.town_visits += 1;
+            self.items = std::mem::take(&mut self.town_curios);
             self.bounty_arrival();
             if self.well_found() {
                 let well = self.map.well;
@@ -1736,8 +1763,11 @@ impl Game {
         let mut rng = Rng::new(self.town_seed ^ 0xC4EC);
         // Walking down has laid curios out on the levels and used up the pool, so pick from the whole
         // table, leaving out those that need Hollowmere restored.
-        let mut pool: Vec<CurioId> =
-            curio::ALL.iter().filter(|c| c.live && c.unlocked_by.is_none()).map(|c| c.id).collect();
+        let mut pool: Vec<CurioId> = curio::ALL
+            .iter()
+            .filter(|c| c.live && c.curse.is_none() && c.unlocked_by.is_none())
+            .map(|c| c.id)
+            .collect();
         while self.curios.len() < at.curios && !pool.is_empty() {
             let id = pool.remove(rng.range(0, pool.len() as i32) as usize);
             self.curios.push(id);
@@ -1804,10 +1834,22 @@ impl Game {
     /// Hands the lamplighter a full pouch, with one more curio lying underfoot for
     /// a choice (for `--curios` screenshots).
     pub fn show_curios(&mut self) {
-        let mut found = curio::ALL.iter().filter(|c| c.live).map(|c| c.id);
+        let mut found = curio::ALL.iter().filter(|c| c.live && c.curse.is_none()).map(|c| c.id);
         self.curios = found.by_ref().take(curio::MAX_CARRIED).collect();
         self.curios_found = self.curios.clone();
         if let Some(id) = found.next() {
+            let pos = self.actors[0].pos;
+            self.items.push(Item { kind: ItemKind::Curio(id), pos });
+        }
+    }
+
+    /// Hands the lamplighter an ordinary curio and a cursed one, with another cursed one
+    /// underfoot to take or leave (for `--curios cursed` screenshots).
+    pub fn show_cursed_curios(&mut self) {
+        let mut cursed = curio::ALL.iter().filter(|c| c.curse.is_some()).map(|c| c.id);
+        self.curios = cursed.next().into_iter().chain([CurioId::CloversCollar]).collect();
+        self.curios_found = self.curios.clone();
+        if let Some(id) = cursed.next() {
             let pos = self.actors[0].pos;
             self.items.push(Item { kind: ItemKind::Curio(id), pos });
         }
@@ -2297,13 +2339,36 @@ impl Game {
     ///
     /// A daily descent ignores what has been found, as it does for torn pages, so
     /// everyone's dungeon holds the same curios whatever order they met them in.
+    ///
+    /// Now and then (`curio::CURSED_SHARE`) it is a cursed one.
     pub fn roll_curio(&mut self, rng: &mut Rng) -> Option<CurioId> {
+        // Decided on dice of its own, so the ordinary finds fall as they would without it.
+        let mut fate = rng.fork(0xC0_25ED);
+        if fate.chance(curio::CURSED_SHARE)
+            && let Some(id) = self.draw_curio(&mut fate, true)
+        {
+            rng.next_u64();
+            return Some(id);
+        }
+        self.draw_curio(rng, false).or_else(|| {
+            // Roll on, so a dry pool can still come up cursed another time.
+            rng.next_u64();
+            None
+        })
+    }
+
+    /// Draws from the cursed curios left to find, or from the ordinary ones.
+    fn draw_curio(&mut self, rng: &mut Rng, cursed: bool) -> Option<CurioId> {
         let fresh = |id: CurioId| self.daily.is_some() || !self.curios_found.contains(&id);
         let open = |c: &curio::Curio| match c.unlocked_by {
             None => true,
             Some(r) => self.daily.is_none() && self.restored(r),
         };
-        let pool: Vec<CurioId> = curio::ALL.iter().filter(|c| c.live && open(c) && fresh(c.id)).map(|c| c.id).collect();
+        let pool: Vec<CurioId> = curio::ALL
+            .iter()
+            .filter(|c| c.live && c.curse.is_some() == cursed && open(c) && fresh(c.id))
+            .map(|c| c.id)
+            .collect();
         if pool.is_empty() {
             return None;
         }
@@ -2323,33 +2388,126 @@ impl Game {
         if !self.curios_found.contains(&id) {
             self.curios_found.push(id);
         }
+        self.curios_laid.retain(|&l| l != id);
+        self.records.note_curio(id);
         let c = id.curio();
         self.sound(Sfx::Curio);
         self.float_text(self.actors[0].draw, c.name, PURPLE);
         self.log(format!("You take {}: {}", c.name, c.blurb), PURPLE);
+        self.events.push(Event::Hint(Hint::Trinket));
+        if let Some(cost) = c.curse {
+            self.log(format!("It is cursed. {cost}"), RED);
+        }
+    }
+
+    /// Whether the pouch has room for another curio.
+    pub fn pouch_has_room(&self) -> bool {
+        self.curios.len() < curio::MAX_CARRIED
+    }
+
+    /// Whether `id` is carried and can be put down here: a cursed one never can, and
+    /// the belfry has nowhere to leave one.
+    pub fn can_drop(&self, id: CurioId) -> bool {
+        self.has_curio(id) && !id.cursed() && !self.in_belfry() && !self.dead
+    }
+
+    /// Puts a carried curio down, underfoot or on the nearest clear tile beside. It stays
+    /// where it lies, and is offered rather than picked up when next stepped on.
+    pub fn drop_curio(&mut self, id: CurioId) {
+        if !self.can_drop(id) {
+            self.sound(Sfx::Denied);
+            return;
+        }
+        let here = self.actors[0].pos;
+        let clear = |p: IVec2| {
+            matches!(self.map.tile(p), Tile::Floor | Tile::Grass | Tile::Wood)
+                && self.items.iter().all(|it| it.pos != p)
+                && self.npc_at(p).is_none()
+        };
+        let beside = DIRS8.into_iter().filter(|&d| self.map.can_step(here, d)).map(|d| here + d);
+        let pos = std::iter::once(here).chain(beside).find(|&p| clear(p)).unwrap_or(here);
+        self.curios.retain(|&c| c != id);
+        self.lay_curio(id);
+        self.items.push(Item { kind: ItemKind::Curio(id), pos });
+        self.update_offer();
+        self.sound(Sfx::Curio);
+        self.log(format!("You put {} down.", id.curio().name), PURPLE);
+    }
+
+    /// Notes a curio as put down on purpose.
+    fn lay_curio(&mut self, id: CurioId) {
+        if !self.curios_laid.contains(&id) {
+            self.curios_laid.push(id);
+        }
+        if !self.curios_seen.contains(&id) {
+            self.curios_seen.push(id);
+        }
+    }
+
+    /// The curios to review on the trinkets page: those carried, then those seen lying
+    /// about this run (this level's first), then any others met in this run or before.
+    pub fn known_curios(&self) -> Vec<(CurioId, Whereabouts)> {
+        let lying = |id: CurioId| {
+            let holds = |items: &[Item]| items.iter().any(|it| it.kind == ItemKind::Curio(id));
+            let below = self.levels.iter().find(|(_, l)| holds(&l.items)).map(|(&depth, _)| depth);
+            holds(&self.items).then_some(self.depth).or(below).or(holds(&self.town_curios).then_some(0))
+        };
+        let mut known: Vec<_> = self.curios.iter().map(|&id| (id, Whereabouts::Carried)).collect();
+        for id in curio::ALL.iter().map(|c| c.id).filter(|&id| !self.has_curio(id)) {
+            match lying(id).filter(|_| self.curios_seen.contains(&id)) {
+                Some(depth) => known.push((id, Whereabouts::Lying(depth))),
+                None if self.records.has_curio(id) || self.curios_seen.contains(&id) => {
+                    known.push((id, Whereabouts::Known))
+                }
+                None => {}
+            }
+        }
+        known.sort_by_key(|&(_, at)| match at {
+            Whereabouts::Carried => (0, 0),
+            Whereabouts::Lying(depth) => (1, (depth - self.depth).abs()),
+            Whereabouts::Known => (2, 0),
+        });
+        known
     }
 
     /// Works out whether a curio underfoot is waiting on a choice.
     fn update_offer(&mut self) {
         let pos = self.actors[0].pos;
-        self.offer = self.items.iter().find(|it| it.pos == pos).and_then(|it| match it.kind {
-            ItemKind::Curio(id) if self.curios.len() >= curio::MAX_CARRIED && !self.has_curio(id) => Some(id),
+        self.offer = self.items.iter().find_map(|it| match it.kind {
+            ItemKind::Curio(id) if it.pos == pos && !self.has_curio(id) => Some(id),
             _ => None,
         });
+    }
+
+    /// Takes the curio on offer into a pouch with room for it.
+    fn take_offer(&mut self) {
+        let Some(id) = self.offer else { return };
+        let pos = self.actors[0].pos;
+        if let Some(i) = self.items.iter().position(|it| it.pos == pos && it.kind == ItemKind::Curio(id)) {
+            self.items.swap_remove(i);
+            self.take_curio(id);
+        }
+        self.update_offer();
     }
 
     /// Leaves carried curio `k` on the ground and takes the one underfoot in its
     /// place; the one left behind can be swapped back while it's underfoot.
     fn swap_curio(&mut self, k: usize) {
         let pos = self.actors[0].pos;
-        let Some(i) = self.items.iter().position(|it| it.pos == pos && matches!(it.kind, ItemKind::Curio(_))) else {
+        let (Some(new), Some(&held)) = (self.offer, self.curios.get(k)) else { return };
+        let Some(i) = self.items.iter().position(|it| it.pos == pos && it.kind == ItemKind::Curio(new)) else {
             return;
         };
-        let (ItemKind::Curio(new), true) = (self.items[i].kind, k < self.curios.len()) else {
+        if held.cursed() {
+            self.sound(Sfx::Denied);
+            self.log(format!("{} is cursed: it won't be left behind.", held.curio().name), RED);
             return;
-        };
+        }
         let old = std::mem::replace(&mut self.curios[k], new);
         self.items[i].kind = ItemKind::Curio(old);
+        self.curios_laid.retain(|&l| l != new);
+        self.lay_curio(old);
+        self.records.note_curio(new);
         self.sound(Sfx::Curio);
         self.log(format!("You leave {} behind and take {}.", old.curio().name, new.curio().name), PURPLE);
     }
@@ -2451,6 +2609,15 @@ impl Game {
             self.flow = self.map.distances(pos);
             self.flow_origin = pos;
         }
+        for it in &self.items {
+            if let ItemKind::Curio(id) = it.kind
+                && self.map.is_visible(it.pos)
+                && !self.curios_seen.contains(&id)
+            {
+                self.curios_seen.push(id);
+                self.records.note_curio(id);
+            }
+        }
     }
 
     // ---------------------------------------------------------------- player
@@ -2493,9 +2660,12 @@ impl Game {
             }
         }
         self.update_offer();
-        if let (Some(k), Some(_)) = (input.pick, self.offer) {
+        if let (Some(k), Some(_), false) = (input.pick, self.offer, self.pouch_has_room()) {
             self.swap_curio(k);
             self.update_offer();
+        }
+        if input.descend && self.offer.is_some() && self.pouch_has_room() {
+            return self.take_offer();
         }
         if input.flare {
             self.flare();
@@ -2555,7 +2725,7 @@ impl Game {
     /// How much of the flare's wait is left, from 1 just after it is raised down
     /// to 0 when it is ready again.
     pub fn flare_cooldown(&self) -> f32 {
-        (self.flare_ready / FLARE_COOLDOWN).clamp(0.0, 1.0)
+        (self.flare_ready / self.flare_wait()).clamp(0.0, 1.0)
     }
 
     /// Raises the lamp in a burst of light. Everything next to the lamplighter is
@@ -2573,7 +2743,7 @@ impl Game {
             self.log(format!("The lamp is still guttering ({:.0}s).", self.flare_ready.ceil()), GRAY);
             return 0;
         }
-        self.flare_ready = FLARE_COOLDOWN;
+        self.flare_ready = self.flare_wait();
         self.flare_glow = FLARE_GLOW;
         let p = &mut self.actors[0];
         p.cooldown = p.cooldown.max(FLARE_RECOVERY);
@@ -2660,6 +2830,11 @@ impl Game {
             _ => {}
         }
         driven
+    }
+
+    /// How long the lamp takes to recover from a flare.
+    fn flare_wait(&self) -> f32 {
+        if self.has_curio(CurioId::CrackedLens) { FLARE_COOLDOWN * LENS_FLARE } else { FLARE_COOLDOWN }
     }
 
     /// Lightning from `from` to the nearest foe within `reach`, and on from foe to foe within
@@ -2882,6 +3057,9 @@ impl Game {
         if self.has_curio(CurioId::WellBucket) {
             heal = heal * BUCKET_HEAL.0 / BUCKET_HEAL.1;
         }
+        if self.has_curio(CurioId::GraveTallow) {
+            heal = heal * TALLOW_POTION.0 / TALLOW_POTION.1;
+        }
         let heal = heal.min(p.max_hp - p.hp);
         let at = p.draw;
         self.actors[0].hp += heal;
@@ -2964,18 +3142,31 @@ impl Game {
         let pos = self.actors[0].pos;
         let mut i = 0;
         while i < self.items.len() {
-            // A full pouch leaves the curio where it lies, to choose over (`offer`), and
-            // so does one already carried (a daily descent can lay a second).
-            let (full, here) = (self.curios.len() >= curio::MAX_CARRIED, self.items[i].pos == pos);
-            let held = matches!(self.items[i].kind, ItemKind::Curio(id) if self.has_curio(id));
-            if !here || held || (full && matches!(self.items[i].kind, ItemKind::Curio(_))) {
-                if let (true, ItemKind::Curio(id)) = (here, self.items[i].kind) {
-                    let c = id.curio();
-                    let why = if held { "You already carry one." } else { "Your pouch is full." };
-                    self.log(format!("You find {}: {} {why}", c.name, c.blurb), PURPLE);
-                }
+            if self.items[i].pos != pos {
                 i += 1;
                 continue;
+            }
+            // Some curios stay where they lie, to choose over (`offer`): any with a full pouch,
+            // a cursed one, and one put down on purpose. So does one already carried (a daily
+            // descent can lay a second).
+            if let ItemKind::Curio(id) = self.items[i].kind {
+                let c = id.curio();
+                let why = if self.has_curio(id) {
+                    Some("You already carry one.")
+                } else if !self.pouch_has_room() {
+                    Some("Your pouch is full.")
+                } else if id.cursed() {
+                    Some("It is cursed: once taken, it can't be put down.")
+                } else if self.curios_laid.contains(&id) {
+                    Some("You put it down here.")
+                } else {
+                    None
+                };
+                if let Some(why) = why {
+                    self.log(format!("You find {}: {} {why}", c.name, c.blurb), PURPLE);
+                    i += 1;
+                    continue;
+                }
             }
             if self.items[i].kind == ItemKind::Potion && self.potions >= self.potion_cap() {
                 // It stays where it lies; come back for it once there's room.
@@ -3458,7 +3649,8 @@ impl Game {
     /// dry by then, in which case the gold is all there is.
     fn hand_over_curio(&mut self, salt: i32) {
         let mut rng = Rng::new(self.town_seed ^ 0xBA_17 ^ (u64::from(self.town_visits) << 16) ^ salt as u64);
-        let Some(id) = self.roll_curio(&mut rng) else { return };
+        // Hask wouldn't pay anyone in cursed goods.
+        let Some(id) = self.draw_curio(&mut rng, false) else { return };
         if self.curios.len() < curio::MAX_CARRIED && !self.has_curio(id) {
             self.take_curio(id);
         } else {
@@ -3828,6 +4020,11 @@ impl Game {
         dmg = dmg * num / den;
         let block = if t == 0 { self.gear_bonus(Slot::Armor) } else { self.actors[t].kind.shell() };
         dmg = (dmg - block).max(1);
+        // The whetstone sharpens blows both ways, rounding up.
+        if (a == 0 || t == 0) && self.has_curio(CurioId::HeadsmansWhetstone) {
+            let (num, den) = if a == 0 { WHETSTONE_GIVEN } else { WHETSTONE_TAKEN };
+            dmg = (dmg * num + den - 1) / den;
+        }
         // The dead burn the worse for a brazier's light.
         if self.actors[t].kind == Kind::Skeleton && self.map.brazier_light(self.actors[t].pos) {
             dmg += BRAZIER_BONUS;
@@ -4074,6 +4271,7 @@ impl Game {
             self.kills += 1;
             self.note_kill(kind);
             self.log(format!("You slay the {}.", stats.name), LIGHTGRAY);
+            self.feed_tallow();
         }
         self.burst(at, kind.blood(), 16);
         self.death_flair(at, kind);
@@ -4162,6 +4360,17 @@ impl Game {
             let vel = vec2(angle.cos() * 3.5, angle.sin() * 1.2);
             let color = Color::new(0.55, 0.52, 0.48, 1.0);
             self.particles.push(Particle::dot(at + vec2(0.5, 0.8), vel, color, 0.6));
+        }
+    }
+
+    /// Grave-tallow gives a little health back for a kill.
+    fn feed_tallow(&mut self) {
+        let p = &mut self.actors[0];
+        let heal = TALLOW_KILL_HEAL.min(p.max_hp - p.hp);
+        if self.curios.contains(&CurioId::GraveTallow) && p.hp > 0 && heal > 0 {
+            p.hp += heal;
+            let at = p.draw;
+            self.float_text(at, format!("+{heal}"), GREEN);
         }
     }
 
@@ -4370,11 +4579,12 @@ impl Game {
             let to_player = ppos - pos;
             let (roused, lurking) = (self.actors[i].alert, self.actors[i].lurking);
             // Clover's collar: monsters only notice the lamplighter from nearer.
-            let reach = if roused || !self.has_curio(CurioId::CloversCollar) {
-                stats.sight
-            } else {
-                (stats.sight - COLLAR_SHRINK).max(1)
-            };
+            // The cracked lens throws its light far: whatever it reaches sees the lamplighter.
+            let lens = self.has_curio(CurioId::CrackedLens);
+            let sight = if lens { stats.sight.max(FOV_RADIUS) } else { stats.sight };
+            let reach =
+                if roused || !self.has_curio(CurioId::CloversCollar) { sight } else { (sight - COLLAR_SHRINK).max(1) };
+            let memory = if lens { stats.memory * LENS_TRAIL } else { stats.memory };
             let mut sees = self.map.is_visible(pos) && to_player.abs().max_element() <= reach;
             // The Warden's keys: a closet pack takes a while to stir at the sight of you.
             if lurking && !roused && self.has_curio(CurioId::WardensKeys) {
@@ -4403,7 +4613,7 @@ impl Game {
             } else if a.alert {
                 a.lost += dt;
                 // Some, once roused, never let the trail go.
-                a.alert = a.lost < stats.memory || stats.traits.relentless;
+                a.alert = a.lost < memory || stats.traits.relentless;
             }
             let (alert, ready, at) = (a.alert, a.cooldown <= 0.0, a.draw);
             if roused {
@@ -8532,7 +8742,8 @@ mod tests {
         let mut g = Game::new(1);
         let mut rng = Rng::new(9);
         let live = curio::ALL.iter().filter(|c| c.live && c.unlocked_by.is_none()).count();
-        let rolled: Vec<CurioId> = (0..live + 3).filter_map(|_| g.roll_curio(&mut rng)).collect();
+        // Long enough for the cursed ones to come up too.
+        let rolled: Vec<CurioId> = (0..200).filter_map(|_| g.roll_curio(&mut rng)).collect();
         assert_eq!(rolled.len(), live);
         assert!((0..live).all(|i| !rolled[i + 1..].contains(&rolled[i])));
     }
@@ -8582,6 +8793,175 @@ mod tests {
         assert!(g.offer.is_none());
         g.update(DT, &Input { pick: Some(0), ..Input::default() });
         assert_eq!(g.curios[0], CurioId::RatBoneCharm);
+    }
+
+    /// Steps off and back on, by `d` and then `-d`.
+    fn walk_one(g: &mut Game, d: IVec2) {
+        let to = g.actors[0].pos + d;
+        for _ in 0..60 {
+            let input = if g.actors[0].pos == to { Input::default() } else { push(d) };
+            g.update(DT, &input);
+        }
+        assert_eq!(g.actors[0].pos, to);
+    }
+
+    #[test]
+    fn a_curio_put_down_stays_down_until_asked_for() {
+        let (mut g, d) = curio_ahead(&[CurioId::CloversCollar], CurioId::PellsFleece);
+        g.items.clear();
+        // Off the ladder, where nothing can be put down.
+        walk_one(&mut g, d);
+        let d = -d;
+        g.drop_curio(CurioId::CloversCollar);
+        assert!(g.curios.is_empty());
+        assert_eq!((g.items[0].kind, g.items[0].pos), (ItemKind::Curio(CurioId::CloversCollar), g.actors[0].pos));
+        walk_one(&mut g, d);
+        assert!(g.offer.is_none());
+        walk_one(&mut g, -d);
+        assert!(g.curios.is_empty(), "picked straight back up");
+        assert_eq!(g.offer, Some(CurioId::CloversCollar));
+        g.update(DT, &Input { descend: true, ..Input::default() });
+        assert_eq!(g.curios, [CurioId::CloversCollar]);
+        assert!(g.items.is_empty() && g.offer.is_none());
+        // Putting down what isn't carried does nothing.
+        g.drop_curio(CurioId::PellsFleece);
+        assert!(g.items.is_empty());
+    }
+
+    #[test]
+    fn a_curio_is_put_down_beside_what_already_lies_there() {
+        let (mut g, _) = curio_ahead(&[CurioId::CloversCollar, CurioId::WickAsh], CurioId::PellsFleece);
+        g.items.clear();
+        g.drop_curio(CurioId::CloversCollar);
+        g.drop_curio(CurioId::WickAsh);
+        assert_eq!(g.items.len(), 2);
+        assert_ne!(g.items[0].pos, g.items[1].pos);
+    }
+
+    #[test]
+    fn a_cursed_curio_is_taken_only_by_choice_and_never_let_go() {
+        let cursed = CurioId::GraveTallow;
+        let (mut g, d) = curio_ahead(&[CurioId::CloversCollar], cursed);
+        walk_one(&mut g, d);
+        assert_eq!(g.curios, [CurioId::CloversCollar], "picked up without asking");
+        assert_eq!(g.offer, Some(cursed));
+        g.update(DT, &Input { descend: true, ..Input::default() });
+        assert_eq!(g.curios, [CurioId::CloversCollar, cursed]);
+        assert!(!g.can_drop(cursed) && g.can_drop(CurioId::CloversCollar));
+        g.drop_curio(cursed);
+        assert!(g.has_curio(cursed) && g.items.is_empty());
+        // Nor can it be left behind for another, though what isn't cursed can.
+        g.curios.push(CurioId::WickAsh);
+        let pos = g.actors[0].pos;
+        g.items.push(Item { kind: ItemKind::Curio(CurioId::PellsFleece), pos });
+        g.update(DT, &Input { pick: Some(1), ..Input::default() });
+        assert!(g.has_curio(cursed) && !g.has_curio(CurioId::PellsFleece));
+        g.update(DT, &Input { pick: Some(0), ..Input::default() });
+        assert_eq!(g.curios, [CurioId::PellsFleece, cursed, CurioId::WickAsh]);
+    }
+
+    #[test]
+    fn cursed_curios_turn_up_seldom_and_hask_never_pays_in_them() {
+        let mut cursed = 0;
+        for seed in 0..1000 {
+            let mut g = Game::new(seed);
+            cursed += i32::from(g.roll_curio(&mut Rng::new(seed)).expect("a full pool").cursed());
+        }
+        assert!((80..=230).contains(&cursed), "{cursed} in 1000");
+        for seed in 0..60 {
+            let mut g = Game::new(seed);
+            g.hand_over_curio(seed as i32);
+            assert!(!g.curios[0].cursed());
+        }
+    }
+
+    #[test]
+    fn known_curios_are_those_carried_seen_and_met_before() {
+        let (mut g, d) = curio_ahead(&[CurioId::CloversCollar], CurioId::GraveTallow);
+        g.records.note_curio(CurioId::WickAsh);
+        let list = |g: &Game| g.known_curios();
+        assert_eq!(list(&g), [(CurioId::CloversCollar, Whereabouts::Carried), (CurioId::WickAsh, Whereabouts::Known)]);
+        g.update(DT, &Input::default());
+        assert!(list(&g).contains(&(CurioId::GraveTallow, Whereabouts::Lying(1))), "seen from a step away");
+        assert!(g.records.has_curio(CurioId::GraveTallow));
+        // Still known where it lies from another level, and one left in town is kept there.
+        g.descend();
+        assert!(list(&g).contains(&(CurioId::GraveTallow, Whereabouts::Lying(1))));
+        g.enter_level(0, Arrival::Rope);
+        g.drop_curio(CurioId::CloversCollar);
+        assert!(list(&g).contains(&(CurioId::CloversCollar, Whereabouts::Lying(0))));
+        g.enter_level(1, Arrival::Ladder);
+        assert!(list(&g).contains(&(CurioId::CloversCollar, Whereabouts::Lying(0))));
+        let g: Game = serde_json::from_str(&serde_json::to_string(&g).unwrap()).unwrap();
+        let mut g = g;
+        g.enter_level(0, Arrival::Rope);
+        assert!(g.items.iter().any(|it| it.kind == ItemKind::Curio(CurioId::CloversCollar)));
+        let _ = d;
+    }
+
+    #[test]
+    fn an_unseen_curio_of_an_earlier_run_does_not_give_away_where_it_lies() {
+        let (mut g, _) = curio_ahead(&[], CurioId::WickAsh);
+        g.records.note_curio(CurioId::WickAsh);
+        g.curios_seen.clear();
+        assert_eq!(g.known_curios(), [(CurioId::WickAsh, Whereabouts::Known)]);
+    }
+
+    #[test]
+    fn the_whetstone_sharpens_blows_both_ways() {
+        let blow = |held: bool, a: usize, t: usize| {
+            let mut total = 0;
+            for seed in 0..40 {
+                let mut g = duel(Kind::Goblin, 1);
+                g.rng = Rng::new(seed);
+                g.curios = if held { vec![CurioId::HeadsmansWhetstone] } else { Vec::new() };
+                g.actors[0].hp = 500;
+                g.actors[1].hp = 500;
+                g.attack(a, t);
+                total += 500 - g.actors[t].hp;
+            }
+            total as f32
+        };
+        for (a, t, least, most) in [(0, 1, 1.45, 1.75), (1, 0, 1.2, 1.5)] {
+            let ratio = blow(true, a, t) / blow(false, a, t);
+            assert!((least..=most).contains(&ratio), "{a} on {t}: {ratio}");
+        }
+    }
+
+    #[test]
+    fn grave_tallow_feeds_on_kills_and_sours_potions() {
+        let drink = |held: bool| {
+            let mut g = duel(Kind::Rat, 1);
+            g.curios = if held { vec![CurioId::GraveTallow] } else { Vec::new() };
+            g.actors[0].max_hp = 60;
+            g.actors[0].hp = 10;
+            g.finish_drink();
+            let drunk = g.actors[0].hp - 10;
+            g.kill(1);
+            (drunk, g.actors[0].hp - 10 - drunk)
+        };
+        let ((plain, none), (sour, fed)) = (drink(false), drink(true));
+        assert_eq!((none, fed), (0, TALLOW_KILL_HEAL));
+        assert_eq!(sour, plain / 2);
+    }
+
+    #[test]
+    fn the_cracked_lens_hurries_the_flare_and_draws_the_eye() {
+        let mut g = duel(Kind::Slime, 1);
+        g.curios = vec![CurioId::CrackedLens];
+        g.flare();
+        assert_eq!(g.flare_ready, FLARE_COOLDOWN * LENS_FLARE);
+        assert_eq!(g.flare_cooldown(), 1.0);
+        let noticed = |held: bool| {
+            let sight = Kind::Slime.stats().sight;
+            assert!(sight + 2 <= FOV_RADIUS);
+            let mut g = duel(Kind::Slime, sight + 2);
+            g.curios = if held { vec![CurioId::CrackedLens] } else { Vec::new() };
+            g.actors[1].alert = false;
+            g.update(DT, &Input::default());
+            g.actors[1].alert
+        };
+        assert!(noticed(true) && !noticed(false));
     }
 
     #[test]
@@ -9895,7 +10275,8 @@ mod tests {
     /// Every curio `g` can roll before the pool runs dry.
     fn whole_curio_pool(g: &mut Game) -> Vec<CurioId> {
         let mut rng = Rng::new(3);
-        std::iter::from_fn(|| g.roll_curio(&mut rng)).collect()
+        // Enough rolls for the cursed ones to come up too.
+        (0..200).filter_map(|_| g.roll_curio(&mut rng)).collect()
     }
 
     #[test]

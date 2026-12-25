@@ -66,10 +66,10 @@ there. `SIGN_KEEP_OUT` in `game.rs` lists the HUD's footprint at the large size;
 Run the game to render a frame and save it, then view the PNG:
 
 ```
-cargo run -- --seed 7 [--depth N | --kit NAME | --play SCRIPT [--film DIR [--every N]] | --warden | --fall SECS [--take] | --closet | --flare | --haunt N | --page | --slag SECS | --brood SECS | --brazier [lit] [--far] | --embers | --secret [HITS] | --curios | --chest | --belfry | --gear W,A | --drink | --at X,Y | --time SECS | --outline | --menu PAGE | --die | --dying SECS | --clash KIND:STAGE | --talk N | --shop] [--profile FILE] [--restored all|lanterns,winch,banners,stair | --fund] --screenshot out.png
+cargo run -- --seed 7 [--depth N | --kit NAME | --play SCRIPT [--film DIR [--every N]] | --warden | --fall SECS [--take] | --closet | --flare | --haunt N | --page | --slag SECS | --brood SECS | --brazier [lit] [--far] | --embers | --secret [HITS] | --curios [cursed] | --chest | --belfry | --gear W,A | --drink | --at X,Y | --time SECS | --outline | --menu PAGE | --die | --dying SECS | --clash KIND:STAGE | --talk N | --shop] [--profile FILE] [--restored all|lanterns,winch,banners,stair | --fund] --screenshot out.png
 ```
 
-`PAGE` is one of title, resume, class, daily, vows, history, journal, feats, main, records, pages, help, controls, options or dev (`title` is the launch screen
+`PAGE` is one of title, resume, class, daily, vows, history, journal, trinkets, feats, main, records, pages, help, controls, options or dev (`title` is the launch screen
 over a fresh run, `resume` over a suspended one; add `--die` for the death screen's version); `N`
 for `--talk` is an index into `townsfolk::ALL`. `--dying SECS` holds the lamplighter's death scene that long
 after the killing blow, and `--clash KIND:STAGE` stages a fight (`KIND` a monster's name; `STAGE` one of hit,
@@ -160,6 +160,9 @@ A curio is an entry in `curio::ALL` (`src/curio.rs`) keyed by a `CurioId`; its r
 game logic asks `Game::has_curio`. Anything that hands curios out (closets, cracked-wall caches,
 bounties) draws from `Game::roll_curio` with its own `Rng`, so none turns up twice in a run. A curio
 whose rule needs a mechanic that hasn't landed is `live: false` and stays out of the pool.
+A cursed curio states its cost in `curse`: it is offered rather than picked up, can't be dropped or
+swapped out, and is rolled at `curio::CURSED_SHARE` (Hask's rewards are never cursed). The trinkets page (T)
+lists `Game::known_curios`; what has been met on any run is kept in `Records::curios`.
 
 ## Closets
 

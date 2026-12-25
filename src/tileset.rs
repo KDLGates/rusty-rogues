@@ -104,8 +104,12 @@ pub const OIL_EMBER: usize = 78;
 pub const OIL_FROST: usize = 79;
 pub const OIL_STORM: usize = 80;
 pub const OIL_GRAVE: usize = 81;
+// The cursed curios.
+pub const WHETSTONE: usize = 82;
+pub const TALLOW: usize = 83;
+pub const LENS: usize = 84;
 // Walk frames: two cells for each mover in `WALK`, in its order, from here on.
-const WALK_CELLS: usize = 82;
+const WALK_CELLS: usize = 85;
 // Then the lamplighter in each combination of gear (see `geared`), after the walk frames
 // so that cells added above shift them along.
 const GEAR_CELLS: usize = WALK_CELLS + 2 * WALK.len();
@@ -448,7 +452,7 @@ const ART: [(usize, [&str; 8]); 0] = [];
 /// The 16x16 sprites, drawn in `hi_palette` with dark outlines. Creatures and
 /// people face right.
 #[rustfmt::skip]
-static HI: [(usize, [&str; 16]); 65] = [
+static HI: [(usize, [&str; 16]); 68] = [
     // Steps down into the dark.
     (STAIRS, [
         "dddddddddddddddd",
@@ -1565,6 +1569,63 @@ static HI: [(usize, [&str; 16]); 65] = [
         "....krrk..krrk..",
         "....kRrk..kRrk..",
         ".....kk....kk...",
+        "................",
+    ]),
+    // Headsman's whetstone: a dark block worn hollow, its face streaked red.
+    (WHETSTONE, [
+        "................",
+        "................",
+        "..........kkk...",
+        "........kkGgGk..",
+        "......kkGgWggk..",
+        "....kkGgWgrgGk..",
+        "..kkGgWggrRgdk..",
+        ".kGgWggrrRgdKk..",
+        ".kgggrrRggdKKk..",
+        ".kdgrRggddKKk...",
+        ".kKddgddKKkk....",
+        ".kKKddKKkk......",
+        "..kKKKkk........",
+        "...kkk..........",
+        "................",
+        "................",
+    ]),
+    // Grave-tallow: a squat, sallow candle burning with a sickly green flame.
+    (TALLOW, [
+        "................",
+        ".......k........",
+        "......kfk.......",
+        "......kfFk......",
+        ".....kflfk......",
+        ".....kflFk......",
+        "......kfk.......",
+        "......kNk.......",
+        "....kkeNekk.....",
+        "...keeeeeeBk....",
+        "...keBeeeeBk....",
+        "...keBeeBeBk....",
+        "...keeeeBBBk....",
+        "..keeeeeeBBBk...",
+        "..kBBeBBBBBBk...",
+        "...kkkkkkkkk....",
+    ]),
+    // Cracked lens: a round lamp glass in a tarnished rim, split by a bright crack.
+    (LENS, [
+        "................",
+        ".....kkkkkk.....",
+        "...kkmmmmmmkk...",
+        "..kmmLLaaaammk..",
+        "..kmLlLaakaamk..",
+        ".kmLlLaakzaaAmk.",
+        ".kmLLaakzaaaAmk.",
+        ".kmLaaakzkaaAmk.",
+        ".kmaaaaakzkaAmk.",
+        ".kmaaaakzaakAmk.",
+        ".kmaaakzaaaaAmk.",
+        "..kmaakaaaaAmk..",
+        "..kmmAAAAAAmmk..",
+        "...kkmmmmmmkk...",
+        ".....kkkkkk.....",
         "................",
     ]),
     // Ember oil: the flask every lamp oil comes in, filled with its own colour.

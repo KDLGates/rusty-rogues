@@ -164,7 +164,7 @@ async fn window_main() {
     let mut played = 0usize;
     let mut menu = menu::Menu::new();
     menu.vows = profile.vows.clone();
-    // `--menu <page>`: open the menu at a page (main, class, journal, feats, records, pages, help, controls, options,
+    // `--menu <page>`: open the menu at a page (main, class, journal, trinkets, feats, records, pages, help, controls, options,
     // dev), or
     // the title screen: `title` as for a fresh run, `resume` over a suspended one.
     match arg_value("--menu").as_deref() {
@@ -251,6 +251,7 @@ async fn window_main() {
                     menu.show_title(true);
                     menu.notice = save_run(&game).err();
                 }
+                menu::Action::DropCurio(id) => game.drop_curio(id),
                 menu::Action::ReloadSounds => {
                     audio.stop_all();
                     audio = audio::Audio::load().await;
@@ -278,6 +279,9 @@ async fn window_main() {
                 } else {
                     menu.show(menu::Page::Main);
                 }
+                menu.sounds.push(sounds::Sfx::MenuConfirm);
+            } else if !game.dead && !frozen && script.is_none() && is_key_pressed(KeyCode::T) {
+                menu.show_trinkets();
                 menu.sounds.push(sounds::Sfx::MenuConfirm);
             } else if !frozen {
                 settings.hotkeys();
