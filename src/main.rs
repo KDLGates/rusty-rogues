@@ -30,6 +30,7 @@ mod restore;
 mod rng;
 mod save;
 mod scene;
+mod sculpt;
 mod sound_file;
 mod sounds;
 mod talk;

@@ -191,7 +191,7 @@ impl Tileset {
         }
         let silhouette = Texture2D::from_image(&white);
         silhouette.set_filter(FilterMode::Nearest);
-        let figures = crate::figure::Figures::new(&image, is_lamplighter);
+        let figures = crate::figure::Figures::new(&image, |cell| crate::sculpt::of(owner(cell)));
         Self {
             texture,
             figures,
@@ -329,23 +329,9 @@ impl Tileset {
         let stretch = pose.stretch * (TILE / T as f32) * scale;
         let size = vec2(TILE, TILE) * scale + stretch;
         let at = vec2(x - stretch.x * 0.5, y - stretch.y);
-        let struck = pose.white >= 1.0;
-        let tint = if struck { WHITE } else { tint };
-        self.figures.draw(idx, at, size, tint, flip_x, struck);
-        if pose.white > 0.0 && !struck {
-            let white = Color::new(1.0, 1.0, 1.0, pose.white);
-            draw_texture_ex(
-                &self.silhouette,
-                at.x.round(),
-                at.y.round(),
-                white,
-                DrawTextureParams {
-                    dest_size: Some(size.round()),
-                    source: Some(self.source(idx)),
-                    flip_x,
-                    ..Default::default()
-                },
-            );
+        self.figures.draw(idx, at, size, tint, flip_x, false);
+        if pose.white > 0.0 {
+            self.figures.draw(idx, at, size, Color::new(1.0, 1.0, 1.0, pose.white), flip_x, true);
         }
     }
 }
@@ -452,9 +438,13 @@ pub fn geared(sprite: usize, weapon: u8, armor: u8, frame: Option<usize>) -> usi
     })
 }
 
-/// Whether a cell shows the lamplighter, in any gear and pose.
-fn is_lamplighter(cell: usize) -> bool {
-    cell == PLAYER || (0..2).any(|f| cell == walk_frame(PLAYER, f)) || (GEAR_CELLS..COUNT).contains(&cell)
+/// The sprite a cell is a pose of: a walk frame's mover, the lamplighter for gear, or itself.
+fn owner(cell: usize) -> usize {
+    match cell {
+        GEAR_CELLS.. => PLAYER,
+        WALK_CELLS.. => WALK[(cell - WALK_CELLS) / 2].0,
+        _ => cell,
+    }
 }
 
 /// Where the lamplighter wearing this gear in this pose (0 standing, 1 and 2 the strides) is
@@ -2012,7 +2002,7 @@ fn palette(ch: char) -> Option<Color> {
 }
 
 /// Colours for `HI`: outline, greys, skin, cloth, metals and the lantern.
-fn hi_palette(ch: char) -> Option<Color> {
+pub fn hi_palette(ch: char) -> Option<Color> {
     Some(match ch {
         'k' => rgb(22, 18, 26), // Outline.
         'w' => rgb(236, 232, 220),
