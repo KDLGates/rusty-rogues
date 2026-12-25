@@ -198,15 +198,37 @@ impl Tileset {
         self.draw_turned(idx, x, y, scale, tint, flip_x, 0.0);
     }
 
-    /// Draws `rows` sheet pixel rows of a sprite, starting `from` rows down, with
-    /// their bottom left corner at `at`: a strip standing on top of a sprite drawn there.
-    pub fn draw_strip(&self, idx: usize, at: Vec2, scale: f32, tint: Color, from: u32, rows: u32) {
-        let mut source = self.source(idx);
-        source.y = from as f32;
-        source.h = rows as f32;
+    /// Draws a sprite with a colour at each corner (top left, top right, bottom
+    /// right, bottom left) that blends across it: light that falls off smoothly
+    /// across a tile instead of stepping at its edge.
+    pub fn draw_lit(&self, idx: usize, at: Vec2, scale: f32, corners: [Color; 4]) {
+        let src = self.source(idx);
+        self.draw_lit_rows(idx, at, scale, corners, 0, src.h as u32);
+    }
+
+    /// As `draw_lit`, for `rows` sheet rows starting `from` rows down, standing
+    /// with their bottom left corner at `at` (like `draw_strip`).
+    pub fn draw_strip_lit(&self, idx: usize, at: Vec2, scale: f32, corners: [Color; 4], from: u32, rows: u32) {
+        let h = rows as f32 * TILE * scale / T as f32;
+        self.draw_lit_rows(idx, vec2(at.x, (at.y - h).round()), scale, corners, from, rows);
+    }
+
+    fn draw_lit_rows(&self, idx: usize, at: Vec2, scale: f32, corners: [Color; 4], from: u32, rows: u32) {
+        let src = self.source(idx);
         let size = vec2(TILE * scale, rows as f32 * TILE * scale / T as f32);
-        let params = DrawTextureParams { dest_size: Some(size), source: Some(source), ..Default::default() };
-        draw_texture_ex(&self.texture, at.x, (at.y - size.y).round(), tint, params);
+        let (u0, u1) = (src.x / self.texture.width(), (src.x + src.w) / self.texture.width());
+        let (v0, v1) = (from as f32 / self.texture.height(), (from + rows) as f32 / self.texture.height());
+        let vertex = |x: f32, y: f32, u: f32, v: f32, c: Color| Vertex::new(x, y, 0.0, u, v, c);
+        draw_mesh(&Mesh {
+            vertices: vec![
+                vertex(at.x, at.y, u0, v0, corners[0]),
+                vertex(at.x + size.x, at.y, u1, v0, corners[1]),
+                vertex(at.x + size.x, at.y + size.y, u1, v1, corners[2]),
+                vertex(at.x, at.y + size.y, u0, v1, corners[3]),
+            ],
+            indices: vec![0, 1, 2, 0, 2, 3],
+            texture: Some(self.texture.clone()),
+        });
     }
 
     /// Draws a sprite turned clockwise by `rotation` radians about its centre.
@@ -2220,6 +2242,22 @@ fn sprite(img: &mut Image, cell: usize, rows: &[&str], palette: fn(char) -> Opti
             img.set_pixel(cell as u32 * T + x, y, c);
         }
     }
+}
+
+/// A flat rectangle whose corners (top left, top right, bottom right, bottom
+/// left) are different colours, blended across it.
+pub fn gradient_rect(x: f32, y: f32, w: f32, h: f32, corners: [Color; 4]) {
+    let vertex = |x: f32, y: f32, c: Color| Vertex::new(x, y, 0.0, 0.0, 0.0, c);
+    draw_mesh(&Mesh {
+        vertices: vec![
+            vertex(x, y, corners[0]),
+            vertex(x + w, y, corners[1]),
+            vertex(x + w, y + h, corners[2]),
+            vertex(x, y + h, corners[3]),
+        ],
+        indices: vec![0, 1, 2, 0, 2, 3],
+        texture: None,
+    });
 }
 
 #[cfg(test)]
