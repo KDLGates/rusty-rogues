@@ -561,4 +561,6 @@ async fn main() {
         }
         next_frame().await;
     }
+    // Before the thread-locals are torn down at exit; see `gamepad::close`.
+    gamepad::close();
 }
