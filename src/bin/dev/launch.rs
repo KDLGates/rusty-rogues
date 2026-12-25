@@ -167,6 +167,8 @@ mod tests {
 
     /// The flags the game recognises, read from its own source so a rename there fails here.
     const GAME_SOURCE: &str = include_str!("../../main.rs");
+    /// The scene flags are read in `scene.rs`, which `main.rs` and `batch.rs` share.
+    const SCENE_SOURCE: &str = include_str!("../../scene.rs");
 
     fn flags_in(args: &[&str]) -> Vec<String> {
         args.iter().filter(|a| a.starts_with("--")).map(|a| a.to_string()).collect()
@@ -177,7 +179,8 @@ mod tests {
         let mut flags: Vec<String> = SCENES.iter().flat_map(|s| flags_in(s.args)).collect();
         flags.extend(["--kit", "--depth", "--seed", "--flat", "--outline"].map(String::from));
         for flag in flags {
-            assert!(GAME_SOURCE.contains(&format!("\"{flag}\"")), "main.rs doesn't read {flag}");
+            let quoted = format!("\"{flag}\"");
+            assert!(GAME_SOURCE.contains(&quoted) || SCENE_SOURCE.contains(&quoted), "the game doesn't read {flag}");
         }
     }
 

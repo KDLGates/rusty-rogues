@@ -753,7 +753,7 @@ fn trace_script() {
         g.meet_boss();
     }
     let (every, from) = (num("EVERY", 10), num("FROM", 0));
-    for (n, input) in crate::parse_script(&var("SCRIPT").unwrap_or_default()).iter().enumerate() {
+    for (n, input) in crate::scene::parse_script(&var("SCRIPT").unwrap_or_default()).iter().enumerate() {
         g.update(1.0 / 60.0, input);
         if (n + 1) % every == 0 && n + 1 >= from {
             println!("TRACE {:4}: {}", n + 1, g.status());
