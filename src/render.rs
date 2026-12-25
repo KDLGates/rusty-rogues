@@ -464,12 +464,13 @@ fn corner_tint(g: &Game, c: IVec2, pal: &Palette, v: &View, solid: bool) -> Colo
             *sum += k * 0.25;
         }
     }
-    let lit = lit_by(torch_in(pal, light(g, c.as_vec2())), glow);
+    // `light` takes a tile and measures to its middle, half a tile in from its corner.
+    let lit = lit_by(torch_in(pal, light(g, c.as_vec2() - 0.5)), glow);
     let remembered = lit_by(pal.remembered, glow.map(|k| k * 0.5));
     let c = mix(remembered, lit, seen);
     // Corners at the edge of what has been explored fade towards the dark.
     // Walls bounding the explored map stay legible: their far side is rock, not fog.
-    let known = if solid { 0.5 + known * 0.5 } else { known };
+    let known = if solid { 0.7 + known * 0.3 } else { known };
     let fade = FOG_EDGE + (1.0 - FOG_EDGE) * ((known - 0.5) * 2.0).clamp(0.0, 1.0);
     Color::new(c.r * fade, c.g * fade, c.b * fade, 1.0)
 }
@@ -745,24 +746,19 @@ fn draw_wall_edges(g: &Game, p: IVec2, s: Vec2, v: &View, tint: Color, pal: &Pal
     let open = |d: IVec2| seen(g, p + d, Tile::walkable);
     let lip = Color::new(edge.r * tint.r, edge.g * tint.g, edge.b * tint.b, LIP_ALPHA);
     let bevel = |k: f32| Color::new(0.0, 0.0, 0.0, BEVEL_ALPHA * k);
-    // (side open?, rectangle of the lip, step towards the stone)
-    let (w, h) = (v.tpx, v.tpx);
-    if open(ivec2(0, -1)) {
-        draw_rectangle(s.x, s.y, w, t, lip);
-        for k in 1..=BEVEL_ROWS {
-            draw_rectangle(s.x, s.y + k as f32 * t, w, t, bevel(1.0 - (k - 1) as f32 / BEVEL_ROWS as f32));
+    let size = v.tpx;
+    for side in [ivec2(0, -1), ivec2(-1, 0), ivec2(1, 0)] {
+        if !open(side) {
+            continue;
         }
-    }
-    if open(ivec2(-1, 0)) {
-        draw_rectangle(s.x, s.y, t, h, lip);
-        for k in 1..=BEVEL_ROWS {
-            draw_rectangle(s.x + k as f32 * t, s.y, t, h, bevel(1.0 - (k - 1) as f32 / BEVEL_ROWS as f32));
-        }
-    }
-    if open(ivec2(1, 0)) {
-        draw_rectangle(s.x + w - t, s.y, t, h, lip);
-        for k in 1..=BEVEL_ROWS {
-            draw_rectangle(s.x + w - (k + 1) as f32 * t, s.y, t, h, bevel(1.0 - (k - 1) as f32 / BEVEL_ROWS as f32));
+        for k in 0..=BEVEL_ROWS {
+            let c = if k == 0 { lip } else { bevel(1.0 - (k - 1) as f32 / BEVEL_ROWS as f32) };
+            let d = k as f32 * t;
+            match side.x {
+                0 => draw_rectangle(s.x, s.y + d, size, t, c),
+                -1 => draw_rectangle(s.x + d, s.y, t, size, c),
+                _ => draw_rectangle(s.x + size - t - d, s.y, t, size, c),
+            }
         }
     }
 }
@@ -2480,6 +2476,38 @@ mod tests {
 
     /// Faces stand taller only over more wall: a thin wall keeps its face to a
     /// tile, since the half tile above it would cover floor.
+    #[test]
+    fn light_is_centred_on_the_lamplighter_and_fades_into_the_unexplored() {
+        let mut g = Game::new(3);
+        g.descend();
+        g.map.explored.fill(true);
+        g.map.visible.fill(true);
+        let v = View {
+            origin: Vec2::ZERO,
+            tpx: 16.0,
+            zoom: 1.0,
+            tilt: 0.0,
+            glow: Glow::none(),
+            cool: 0.0,
+            outlines: false,
+        };
+        let pal = palette(g.map.theme);
+        let p = g.player().draw.round().as_ivec2();
+        let near =
+            [ivec2(0, 0), ivec2(1, 0), ivec2(1, 1), ivec2(0, 1)].map(|d| corner_tint(&g, p + d, pal, &v, false).r);
+        assert!(near.iter().all(|c| (c - near[0]).abs() < 1e-4), "{near:?}");
+        let before = near[3];
+        // Forget the row below: its edge goes dark for floor, less so for wall.
+        for dx in -1..=1 {
+            let i = g.map.idx(p + ivec2(dx, 1));
+            g.map.explored[i] = false;
+            g.map.visible[i] = false;
+        }
+        let floor = corner_tint(&g, p + ivec2(0, 1), pal, &v, false).r;
+        let wall = corner_tint(&g, p + ivec2(0, 1), pal, &v, true).r;
+        assert!(floor < wall && wall < before, "{floor} {wall} {before}");
+    }
+
     #[test]
     fn only_thick_walls_rise() {
         let (mut thick, mut thin) = (0, 0);
