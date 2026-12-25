@@ -2,6 +2,7 @@ mod abilities;
 mod ambient;
 mod audio;
 mod batch;
+mod bot;
 mod bounty;
 mod checkpoint;
 #[cfg(test)]
@@ -18,6 +19,7 @@ mod lore;
 mod map;
 mod menu;
 mod notebook;
+mod oil;
 mod post;
 mod profile;
 mod records;
@@ -75,6 +77,7 @@ const SCENE_FLAGS: &[&str] = &[
     "--flare",
     "--secret",
     "--curios",
+    "--chest",
     "--slag",
     "--brood",
     "--brazier",
@@ -146,8 +149,8 @@ async fn window_main() {
     };
     let args = scene::Args::from_env();
     // `--depth`, `--kit`, `--warden` and the other scene flags set the run up (see `scene::build`).
-    let scene::Scene { mut game, mut settings, script, frozen, dying_at, .. } = scene::build(&args, &profile, seed)
-        .unwrap_or_else(|why| {
+    let scene::Scene { mut game, mut settings, script, mut bot, frozen, dying_at, .. } =
+        scene::build(&args, &profile, seed).unwrap_or_else(|why| {
             eprintln!("{why}");
             std::process::exit(2);
         });
@@ -264,7 +267,7 @@ async fn window_main() {
                 menu::Action::Quit => break,
                 menu::Action::None => {}
             }
-        } else if game.talk.is_some() {
+        } else if game.talk.is_some() && bot.is_none() {
             // Conversations and the shop pause the game too.
             render::draw(&game, &tiles, &settings, &mut post, false);
             talk::frame(&mut game, &tiles);
@@ -283,12 +286,18 @@ async fn window_main() {
             } else if !frozen {
                 settings.hotkeys();
                 game.hit_feel = settings.screen_shake;
-                match &script {
-                    Some(frames) => {
+                match (&mut bot, &script) {
+                    // `--bot`: watch the bot play, at the pace a scene is simulated (see `Scene::step`).
+                    (Some(bot), _) => {
+                        game.talk = None;
+                        let input = bot.decide(&mut game);
+                        game.update(scene::FRAME, &input);
+                    }
+                    (None, Some(frames)) => {
                         game.update(1.0 / 60.0, frames.get(played).unwrap_or(&game::Input::default()));
                         played += 1;
                     }
-                    None => game.update(dt, &game::Input::read()),
+                    (None, None) => game.update(dt, &game::Input::read()),
                 }
             }
             if let Some(age) = dying_at {

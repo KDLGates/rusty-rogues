@@ -56,10 +56,19 @@ fn wedge(x: f32, y: f32, s: f32, frac: f32, color: Color) {
     }
 }
 
-/// The lamp flare: a flame in a ring of rays. `t` turns the rays; a ready flare turns them slowly.
-pub fn flare_icon(cx: f32, cy: f32, r: f32, t: f32, tint: Color) {
-    let core = Color::new(1.0 * tint.r, 0.9 * tint.g, 0.55 * tint.b, tint.a);
-    let ray = Color::new(1.0 * tint.r, 0.72 * tint.g, 0.25 * tint.b, tint.a);
+/// Plain lamp oil's flame, the colour of the flare's icon until a rarer oil is in the lamp.
+const FLAME: Color = Color::new(1.0, 0.72, 0.25, 1.0);
+
+/// The lamp flare: a flame in a ring of rays, burning `flame`. `t` turns the rays; a ready flare turns them slowly.
+pub fn flare_icon(cx: f32, cy: f32, r: f32, t: f32, flame: Color, tint: Color) {
+    let toward_white = |c: f32| c + (1.0 - c) * 0.55;
+    let core = Color::new(
+        toward_white(flame.r) * tint.r,
+        toward_white(flame.g) * tint.g,
+        toward_white(flame.b) * tint.b,
+        tint.a,
+    );
+    let ray = Color::new(flame.r * tint.r, flame.g * tint.g, flame.b * tint.b, tint.a);
     for k in 0..12 {
         let a = t + k as f32 / 12.0 * TAU;
         let (inner, outer) = (r * 0.55, if k % 2 == 0 { r * 1.0 } else { r * 0.8 });
@@ -72,7 +81,7 @@ pub fn flare_icon(cx: f32, cy: f32, r: f32, t: f32, tint: Color) {
             ray,
         );
     }
-    draw_circle(cx, cy, r * 0.5, Color::new(0.55 * tint.r, 0.3 * tint.g, 0.08 * tint.b, tint.a));
+    draw_circle(cx, cy, r * 0.5, Color::new(0.45 * ray.r, 0.4 * ray.g, 0.35 * ray.b, tint.a));
     // The flame: a teardrop, a point above a round belly.
     draw_circle(cx, cy + r * 0.08, r * 0.3, core);
     draw_triangle(vec2(cx - r * 0.27, cy), vec2(cx + r * 0.27, cy), vec2(cx, cy - r * 0.46), core);
@@ -239,7 +248,7 @@ pub fn draw_action_bar(g: &Game) {
         let left = g.flare_cooldown();
         let ready = left <= 0.0;
         let slot = Slot {
-            label: "Flare",
+            label: g.oil.map_or("Flare", |id| id.oil().flare),
             key: gamepad::hint("F", "Y"),
             wait: left,
             seconds: (!ready).then_some(g.flare_ready),
@@ -248,7 +257,8 @@ pub fn draw_action_bar(g: &Game) {
             spent: false,
         };
         let t = if ready { g.time * 0.6 } else { 0.0 };
-        draw_slot(x + s + gap, y, s, &slot, g.time, |cx, cy, r, tint| flare_icon(cx, cy, r, t, tint));
+        let flame = g.oil.map_or(FLAME, |id| id.oil().colour);
+        draw_slot(x + s + gap, y, s, &slot, g.time, |cx, cy, r, tint| flare_icon(cx, cy, r, t, flame, tint));
     }
 }
 

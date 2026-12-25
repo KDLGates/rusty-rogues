@@ -29,7 +29,7 @@ numbers; those live in the code it names.
 ## Code
 
 - Keep game logic headless so it can be tested. `Game::update` takes an `Input` struct rather
-  than reading the keyboard, and nothing in `game.rs`, `map.rs`, `fov.rs` or `townsfolk.rs`
+  than reading the keyboard, and nothing in `game.rs`, `map.rs`, `fov.rs`, `bot.rs` or `townsfolk.rs`
   may call macroquad input, window or drawing functions. Rendering and UI live in `render.rs`,
   `ambient.rs`, `post.rs`, `menu.rs`, `talk.rs`, `ui.rs`, `abilities.rs` and
   `batch.rs`. `scene.rs` (flags to a ready run, stepping it) is headless too.
@@ -66,7 +66,7 @@ there. `SIGN_KEEP_OUT` in `game.rs` lists the HUD's footprint at the large size;
 Run the game to render a frame and save it, then view the PNG:
 
 ```
-cargo run -- --seed 7 [--depth N | --kit NAME | --play SCRIPT [--film DIR [--every N]] | --warden | --fall SECS [--take] | --closet | --flare | --haunt N | --page | --slag SECS | --brood SECS | --brazier [lit] [--far] | --embers | --secret [HITS] | --curios [cursed] | --belfry | --gear W,A | --drink | --at X,Y | --time SECS | --outline | --menu PAGE | --die | --dying SECS | --clash KIND:STAGE | --talk N | --shop] [--profile FILE] [--restored all|lanterns,winch,banners,stair | --fund] --screenshot out.png
+cargo run -- --seed 7 [--depth N | --kit NAME | --play SCRIPT [--film DIR [--every N]] | --warden | --fall SECS [--take] | --closet | --flare | --haunt N | --page | --slag SECS | --brood SECS | --brazier [lit] [--far] | --embers | --secret [HITS] | --curios [cursed] | --chest | --belfry | --gear W,A | --drink | --at X,Y | --time SECS | --outline | --menu PAGE | --die | --dying SECS | --clash KIND:STAGE | --talk N | --shop] [--profile FILE] [--restored all|lanterns,winch,banners,stair | --fund] --screenshot out.png
 ```
 
 `PAGE` is one of title, resume, class, daily, vows, history, journal, trinkets, feats, main, records, pages, help, controls, options or dev (`title` is the launch screen
@@ -139,8 +139,11 @@ A scene can state its goal and setup instead of reaching it by play. Already the
   at `--hold` frames, a minute by default with a goal), and the `RESULT` line says whether it was reached and how many
   frames it took. A bad flag fails that scene with a message, the rest of the batch runs.
 
-The batch plays a fixed `--play` script, not a policy: a bot that decides its own inputs lives in `balance.rs` (tests
-only) and isn't a flag yet.
+- Who plays: a fixed `--play` script, or `--bot clear|clear-all|explore|dive` (add `:skilled` to have it read telegraphs):
+  the balance bot (`src/bot.rs`) decides its own inputs from wherever the setup leaves it, until it dies, reaches the
+  `--until` goal or runs out of `--hold` frames (ten minutes by default). It shops in place on each stair down. One run says
+  little; put a line per seed in the batch. In an ordinary launch `--bot` plays in the window, to watch.
+  `balance.rs` steps the same bot 30 times a second and a scene 60, so their runs differ in detail.
 
 New scene flags go in `scene::build` so all three paths read them; a scene that needs the interactive loop is an error
 in `batch::set_up`.
@@ -160,6 +163,13 @@ whose rule needs a mechanic that hasn't landed is `live: false` and stays out of
 A cursed curio states its cost in `curse`: it is offered rather than picked up, can't be dropped or
 swapped out, and is rolled at `curio::CURSED_SHARE` (Hask's rewards are never cursed). The trinkets page (T)
 lists `Game::known_curios`; what has been met on any run is kept in `Records::curios`.
+
+## Chests and lamp oils
+
+A chest is a prop whose `PropDef::opens` names what it becomes; `map::chest` stands at most one on a level and
+`Game::open_chest` rolls its find from the seed and the spot. A lamp oil is an entry in `oil::ALL` (`src/oil.rs`) whose
+`Effect` is carried out by `Game::flare`; `--oil NAME` starts a scene with one, and `cargo test oil_report -- --ignored
+--nocapture` measures what each is worth to the bot.
 
 ## Saves
 

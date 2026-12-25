@@ -17,6 +17,7 @@ use crate::gamepad;
 use crate::lore;
 use crate::map::{self, Map, Tile};
 use crate::menu::{self, Settings};
+use crate::oil::OilId;
 use crate::post::{self, Lens, Post};
 use crate::tileset::{self as ts, Pose, TILE, Tileset};
 use crate::townsfolk::Slot;
@@ -1191,6 +1192,10 @@ fn draw_items(g: &Game, tiles: &Tileset, v: &View) {
                 draw_curio_gleam(g, s, phase, id.cursed(), v);
                 id.curio().sprite
             }
+            ItemKind::Oil(id) => {
+                draw_relic_gleam(g, s, phase, v);
+                id.oil().sprite
+            }
             ItemKind::Relic => {
                 draw_relic_gleam(g, s, phase, v);
                 QUEST.relic.sprite
@@ -1522,6 +1527,15 @@ fn draw_actors(g: &Game, tiles: &Tileset, v: &View) {
             Color::new(1.0, 1.0 - 0.3 * tell.windup, 0.55 - 0.4 * tell.windup, 1.0)
         } else if i == 0 && g.dead {
             Color::new(0.45, 0.1, 0.1, 1.0)
+        } else if a.oiled.frozen > 0.0 {
+            // Ice, thinning as it gives.
+            mix(v.torch(light(g, a.draw).max(0.6), a.draw), OilId::Frost.oil().colour, (a.oiled.frozen * 2.0).min(1.0))
+        } else if a.oiled.burning > 0.0 {
+            let flicker = 0.5 + 0.5 * (g.time * 24.0 + i as f32).sin();
+            mix(OilId::Ember.oil().colour, Color::new(1.0, 0.8, 0.4, 1.0), flicker)
+        } else if a.oiled.marked > 0.0 {
+            let pulse = 0.5 + 0.3 * (g.time * 6.0).sin();
+            mix(v.torch(light(g, a.draw).max(0.6), a.draw), OilId::Grave.oil().colour, pulse)
         } else if a.slowed > 0.0 {
             // Sodden: slowed by a shove into water.
             let lit = v.torch(light(g, a.draw).max(0.6), a.draw);
@@ -1894,8 +1908,13 @@ fn draw_flare_burst(g: &Game, v: &View) {
     }
     let c = v.at(g.player().draw + 0.5);
     let grow = 1.0 - left;
-    draw_circle(c.x, c.y, v.tpx * (0.8 + grow * 1.6), Color::new(1.0, 0.95, 0.7, left * 0.3));
-    draw_circle_lines(c.x, c.y, v.tpx * (0.5 + grow.sqrt() * 2.2), 4.0 * left + 1.0, Color::new(1.0, 0.92, 0.6, left));
+    // The oil in the lamp colours it.
+    let (flash, ring) = match g.oil {
+        Some(id) => (id.oil().colour, id.oil().colour),
+        None => (Color::new(1.0, 0.95, 0.7, 1.0), Color::new(1.0, 0.92, 0.6, 1.0)),
+    };
+    draw_circle(c.x, c.y, v.tpx * (0.8 + grow * 1.6), Color { a: left * 0.3, ..flash });
+    draw_circle_lines(c.x, c.y, v.tpx * (0.5 + grow.sqrt() * 2.2), 4.0 * left + 1.0, Color { a: left, ..ring });
 }
 
 /// Blends from `a` to `b` as `t` goes from 0 to 1.

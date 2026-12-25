@@ -59,9 +59,10 @@ pub enum Sfx {
     WallCrack,
     WallBreak,
     Curio,
+    ChestOpen,
 }
 
-pub const ALL_SFX: [Sfx; 49] = [
+pub const ALL_SFX: [Sfx; 50] = [
     Sfx::Step,
     Sfx::Splash,
     Sfx::Swing,
@@ -111,6 +112,7 @@ pub const ALL_SFX: [Sfx; 49] = [
     Sfx::WallCrack,
     Sfx::WallBreak,
     Sfx::Curio,
+    Sfx::ChestOpen,
 ];
 
 impl Sfx {
@@ -166,6 +168,7 @@ impl Sfx {
             Sfx::WallCrack => "wall_crack",
             Sfx::WallBreak => "wall_break",
             Sfx::Curio => "curio",
+            Sfx::ChestOpen => "chest_open",
         }
     }
 
@@ -179,7 +182,7 @@ impl Sfx {
             Sfx::WallCrack => 0.7,
             Sfx::WallBreak => 0.8,
             Sfx::EmberFlare => 0.4,
-            Sfx::BrazierLight => 0.7,
+            Sfx::BrazierLight | Sfx::ChestOpen => 0.7,
             Sfx::Hit | Sfx::Deflect | Sfx::Drink | Sfx::Stairs | Sfx::Rope | Sfx::Purchase => 0.6,
             Sfx::RatDeath | Sfx::SlimeDeath | Sfx::GoblinDeath | Sfx::GloamwingDeath | Sfx::CragbackDeath => 0.6,
             Sfx::SlagspitterDeath | Sfx::HollowMotherDeath | Sfx::EggBreak | Sfx::SacHatch => 0.6,
@@ -211,6 +214,7 @@ impl Sfx {
             Sfx::WallCrack => Some(Sfx::Hit),
             Sfx::WallBreak => Some(Sfx::CragbackDeath),
             Sfx::Curio => Some(Sfx::Coin),
+            Sfx::ChestOpen => Some(Sfx::DoorOpen),
             Sfx::Flare => Some(Sfx::LevelUp),
             _ => None,
         }

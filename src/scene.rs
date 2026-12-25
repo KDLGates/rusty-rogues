@@ -4,9 +4,10 @@
 //! without a window) share this, so a flag means the same thing everywhere. Nothing here may call macroquad input,
 //! window or drawing functions: a headless batch runs it without a window.
 
+use crate::bot::Bot;
 use crate::game::{Game, Input, Kind};
 use crate::townsfolk::Milestone;
-use crate::{checkpoint, class, loadout, menu, profile, restore};
+use crate::{checkpoint, class, loadout, menu, oil, profile, restore};
 use macroquad::prelude::{IVec2, ivec2};
 
 /// Seconds per simulated frame in a scripted run: 60 a second whatever the machine's speed.
@@ -15,10 +16,21 @@ pub const FRAME: f32 = 1.0 / 60.0;
 /// Frames a scene with no `--play` script is held for before it is captured.
 pub const HOLD: usize = 90;
 
-/// Flags that say who the lamplighter is and who is about. A run with any of them starts straight away, and never
+/// Flags that say who the lamplighter is, who is about and who plays. A run with any of them starts straight away, and never
 /// writes the profile (nor the save, unless `--save` names one): it wasn't earned.
-pub const SETUP_FLAGS: &[&str] =
-    &["--class", "--level", "--hp", "--potions", "--gold", "--carry", "--milestone", "--clear", "--spawn"];
+pub const SETUP_FLAGS: &[&str] = &[
+    "--class",
+    "--level",
+    "--hp",
+    "--potions",
+    "--gold",
+    "--carry",
+    "--oil",
+    "--milestone",
+    "--clear",
+    "--spawn",
+    "--bot",
+];
 
 /// A command line, or one line of a batch file.
 pub struct Args(Vec<String>);
@@ -166,6 +178,8 @@ pub struct Scene {
     pub dying_at: Option<f32>,
     /// Frames played so far.
     pub played: usize,
+    /// `--bot`: who decides the inputs, in place of a script or the keyboard.
+    pub bot: Option<Bot>,
     /// `--until`: what the scene is played for.
     pub goal: Option<Goal>,
 }
@@ -177,7 +191,9 @@ impl Scene {
         match (&self.script, self.frozen) {
             (_, true) => 0,
             (Some(script), _) => script.len(),
-            // With a goal to reach, a minute unless told otherwise.
+            // A bot plays until it dies or gets there, for ten minutes at most unless told otherwise; otherwise,
+            // with a goal to reach, a minute.
+            (None, _) if self.bot.is_some() => args.number("--hold").unwrap_or(10 * 60 * 60),
             (None, _) => args.number("--hold").unwrap_or(if self.goal.is_some() { 60 * 60 } else { HOLD }),
         }
     }
@@ -187,7 +203,14 @@ impl Scene {
     pub fn step(&mut self) {
         if !self.frozen {
             self.game.hit_feel = self.settings.screen_shake;
-            let input = self.script.as_ref().and_then(|s| s.get(self.played)).copied().unwrap_or_default();
+            let input = match &mut self.bot {
+                Some(bot) => {
+                    // It has nothing to say to the townspeople it bumps into.
+                    self.game.talk = None;
+                    bot.decide(&mut self.game)
+                }
+                None => self.script.as_ref().and_then(|s| s.get(self.played)).copied().unwrap_or_default(),
+            };
             self.game.update(FRAME, &input);
             self.played += 1;
         }
@@ -205,7 +228,7 @@ impl Scene {
 
     /// Whether there is nothing more to play for: the goal is reached, or it can't be now the lamplighter is dead.
     pub fn finished(&self) -> bool {
-        self.done() || (self.goal.is_some() && self.game.dead && self.dying_at.is_none())
+        self.done() || ((self.goal.is_some() || self.bot.is_some()) && self.game.dead && self.dying_at.is_none())
     }
 
     /// One line on where the run stands, for a batch's report.
@@ -280,6 +303,13 @@ pub fn build(args: &Args, profile: &profile::Profile, seed: u64) -> Result<Scene
         game.set_fund(restore::Fund::from_names(&names));
     }
     // The lamplighter, as the goal needs: `--level N` (full health at that level's strength), `--potions N`, `--gold N`,
+    // `--oil NAME`: that oil in the lamp (ember, frost, storm or grave).
+    if let Some(name) = args.value("--oil") {
+        game.oil = Some(
+            oil::OilId::named(&name)
+                .ok_or_else(|| format!("No oil {name:?}; the oils are: {:?}", oil::ALL.map(|o| o.id)))?,
+        );
+    }
     // `--carry curio,curio` (the whole pouch; see `loadout::curio_names`) and `--milestone id,id` (story reached, e.g. bell_rung).
     // These come after `--kit`, so they adjust it. `--gear W,A` (below) sets weapon and armour tiers.
     if let Some(level) = args.number::<i32>("--level") {
@@ -352,6 +382,10 @@ pub fn build(args: &Args, profile: &profile::Profile, seed: u64) -> Result<Scene
     // tiles off), cold or with every one on the level lit.
     if args.has("--brazier") {
         game.peek_at_brazier(args.value("--brazier").as_deref() == Some("lit"), args.has("--far"));
+    }
+    // `--chest`: stand beside the first chest below.
+    if args.has("--chest") {
+        game.peek_at_chest();
     }
     // `--embers`: stand beside the Black Hollows' nearest ember crack.
     if args.has("--embers") {
@@ -485,8 +519,13 @@ pub fn build(args: &Args, profile: &profile::Profile, seed: u64) -> Result<Scene
     }
     let script = args.value("--play").map(|s| parse_script(&s));
     let frozen = fall.is_some() || deep.is_some() || lake_shot || drinking || flare;
+    // `--bot <style>[:skilled]`: the balance bot plays, from wherever the flags above left the lamplighter (see `bot.rs`).
+    let bot = args.has("--bot").then(|| Bot::parse(&args.value("--bot").unwrap_or_default(), &game)).transpose()?;
+    if bot.is_some() && script.is_some() {
+        return Err("--bot and --play both say what the lamplighter does: give one".to_owned());
+    }
     let goal = args.value("--until").map(|g| Goal::parse(&g)).transpose()?;
-    Ok(Scene { game, settings, script, frozen, dying_at, played: 0, goal })
+    Ok(Scene { game, settings, script, frozen, dying_at, played: 0, bot, goal })
 }
 
 #[cfg(test)]
@@ -602,6 +641,47 @@ mod tests {
         // With a goal, a hold longer than a screenshot's.
         assert_eq!(s.length(&Args::parse("--until depth:3")), 3600);
         assert_eq!(s.length(&Args::parse("--until depth:3 --hold 50")), 50);
+    }
+
+    /// Plays `line` out as a batch would.
+    fn play_out(line: &str) -> Scene {
+        let mut s = scene(line).unwrap();
+        for _ in 0..s.length(&Args::parse(line)) {
+            s.step();
+            if s.finished() {
+                break;
+            }
+        }
+        s
+    }
+
+    #[test]
+    fn a_bot_plays_a_scene_to_its_goal() {
+        let line = "--seed 5 --kit mid --clear --spawn rat*2 --bot clear-all --until clear";
+        let s = play_out(line);
+        assert!(s.done() && !s.game.dead, "{}", s.result());
+        assert_eq!(play_out(line).result(), s.result(), "the same seed plays out the same");
+    }
+
+    #[test]
+    fn a_bot_finds_its_way_from_the_town_down_the_stair() {
+        for seed in 1..=8 {
+            let s = play_out(&format!("--seed {seed} --bot dive --until depth:1"));
+            assert!(s.done(), "seed {seed}: {}", s.result());
+        }
+    }
+
+    #[test]
+    fn a_bot_is_asked_for_by_style_and_does_not_share_the_controls() {
+        assert!(scene("--bot explore:skilled").unwrap().bot.is_some());
+        for (line, words) in [
+            ("--bot", "styles"),
+            ("--bot lazy", "styles"),
+            ("--bot dive:drunk", "styles"),
+            ("--bot dive --play a:3", "both"),
+        ] {
+            assert!(scene(line).err().is_some_and(|e| e.contains(words)), "{line}");
+        }
     }
 
     #[test]
