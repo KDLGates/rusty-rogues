@@ -31,9 +31,9 @@ A small real-time roguelike prototype built on [macroquad](https://macroquad.rs)
   rather than run side by side, and rooms are furnished by theme: grave slabs, shrines,
   cobwebs, skull shelves), then cellular-automata caves below. Rooms and cave lairs are dressed as
   the haunts of the things that live there (nests and sacks for rats, ooze and urns for slimes,
-  chests and coin for goblins, headstones and bone heaps for the dead, stalagmites for bats,
+  gilt cups and coin for goblins, headstones and bone heaps for the dead, stalagmites for bats,
   boulders for crawlers), and their keepers turn up there more often than not, but not always.
-  Now and then a pack lies in wait in a monster closet, often with its own dressing, and now and then a cracked wall hides a small cache: three blows break it open onto gold, or a curio. Some crypt rooms are shut behind doors, which block the way and
+  Now and then a pack lies in wait in a walled-up monster closet, often with its own dressing: dust sifts from the wall and something stirs behind it, and if you pass close by the whole wall comes down and they are all out at once; and now and then a cracked wall hides a small cache: three blows break it open onto gold, or a curio. Some crypt rooms are shut behind doors, which block the way and
   the view until opened; about one monster in five is a patroller that walks the halls,
   opens doors and shuts them behind it, and grows wary of any door you leave standing open. Each band of depths has its own layout and palette, getting darker and less
   welcoming on the way down: the pillared Undercroft (1), Crypt (2-3), Ossuary (4-5), Caverns
@@ -61,13 +61,19 @@ A small real-time roguelike prototype built on [macroquad](https://macroquad.rs)
 - **Ambient motion**: dust glints in the lamp's light, caverns drip and ring the floor, a bat
   now and then crosses the edge of the light, chimneys smoke in Hollowmere and moths circle its
   lights. It is all cosmetic; Esc → Options → Ambient motion turns it off. Esc → Options →
-  Outlines adds a dark one-pixel outline round creatures and people, for busy floors.
+  Outlines adds a dark one-pixel outline round creatures and people, for busy floors. Esc → Options →
+  Text size (normal, large, huge) scales the interface.
 - **Lamp flare and knockback**: press F to raise the lamp in a burst of light that throws
   everything next to you back a step, staggers it and breaks any blow it was winding up (14 s
   to recover, shown as a ring on the HUD). Every shove, from the flare or a crit or a punished
   whiff, has consequences where it lands: a wall costs the monster 2 damage and a longer
   stagger, another monster is staggered along with it, and water slows it for 2 s. The Warden
   gives no ground, and the flare dazzles its chain cast away but not its cleave.
+- **Chests and lamp oils**: about two levels in five hold a chest, off the straight way and for choice
+  in a goblin's hoard. Walk into it to open it, for gold, a curio or, rarely, a lamp oil. An oil
+  changes what the flare does until you find another: ember sets what it drives back alight, frost
+  freezes foes two tiles out, storm throws lightning from foe to foe, and grave marks foes to burst
+  when slain. The lamp holds one; step on a second to swap.
 - **The Warden**: a boss standing over the stair at depth 5, the last of the crypts. It casts its
   chain to drag you in from afar and, up close, heaves it back to cleave the three tiles in front
   of it; step out of the reddened tiles to dodge either. Lay it to rest to go deeper and recover
@@ -108,6 +114,9 @@ A small real-time roguelike prototype built on [macroquad](https://macroquad.rs)
   write down its numbers, and a hundred add a further line (the wardens' own note where they
   knew the creature, Edric's margin where they didn't). Torn pages of the wardens' records lie in
   the middle of some shrines on the crypt levels and are copied into the records once found.
+- **Trinkets page**: press T (or Esc → Trinkets) to read what every curio you carry, have seen lying
+  about or have met on an earlier run does, where it lies, and to put one down. A cursed curio is
+  stronger but has a cost; it is never picked up without asking, and once taken it stays for the run.
 - **Journal, hints and feats**: Esc → Journal states the current objective (find what the Warden
   keeps, take up the clapper, ring the bell) and how the run stands. The first time something
   happens that a newcomer might not know, such as a monster drawing back to strike, a one-line hint
@@ -115,7 +124,7 @@ A small real-time roguelike prototype built on [macroquad](https://macroquad.rs)
   armour, clear a monster closet without being struck, and reach depth 10 without drinking a
   potion. Hints seen and feats earned live in the profile.
 - Shadowcast field of view with torch lighting, monsters that notice and chase you (and lose the trail at their own pace: rats fast, skeletons slowly), potions (carry up to five; one heals up to 32 and the next waits eight seconds),
-  gold, XP and levels, curios (rare trinkets from closets and cracked walls, three carried at a time), a minimap, and an Esc menu with help, controls and options.
+  gold, XP and levels, curios (rare trinkets from closets and cracked walls, three carried at a time; a few are cursed), a minimap, and an Esc menu with help, controls and options.
 
 ## Run
 
@@ -146,8 +155,9 @@ game itself.
 | WASD / arrows / numpad | Move; walk into a monster to attack, or into a person to talk |
 | Q | Drink a healing potion |
 | 1 / 2 / 3 | With a full pouch of curios, leave that one behind for the curio underfoot |
+| T | Trinkets: what each does, where it lies, and put one down |
 | F | Lamp flare: knocks back and staggers everything adjacent (14 s wait) |
-| Space / Enter / E | Use stairs, ladder or rope; kneel to light a brazier beside you |
+| Space / Enter / E | Use stairs, ladder or rope; kneel to light a brazier beside you; take a curio offered |
 | + / - or mouse wheel | Zoom |
 | M / Tab | Toggle minimap |
 | F11 | Toggle fullscreen |
@@ -174,8 +184,8 @@ of the per-user data directory), `--profile <file>` (likewise for the profile; s
 `--flat` (start with the tilt-shift lens off), `--outline` (start with figure outlines on), `--export-tileset`, and for development,
 `--screenshot <file.png>` (render briefly, save a frame, exit), `--warden` (stand in the Warden's
 hall), `--fall <secs>` (lay the Warden to rest and hold the frame that many seconds into its fall;
-add `--take` to then pick up the clapper), `--closet` (stand in the mouth of the first monster closet below), `--flare` (surround yourself and raise the lamp flare), `--haunt <n>` (stand in the middle of the nth haunt on the level), `--page` (stand near the first torn page lying in a shrine), `--slag <secs>` and `--brood <secs>` (face a slagspitter or hollow-mother in the open, that many seconds after its first lob or egg-sac), `--lake` (stand by the first lake with an eel; add `--shock` to wade in and hold the eel half way through a charge), `--secret [hits]` (stand before the first cracked wall below, struck that many times), `--curios` (carry a full pouch of curios, with another underfoot), `--brazier [lit]` (stand beside the first brazier; `lit` lights them all, `--far` stands a few tiles off), `--embers` (stand by an ember crack in the Black Hollows), `--at <x>,<y>` (stand
-on that tile), `--belfry` (climb the bell tower), `--time <secs>` (set the clock, to catch a moment of the ambient motion), `--gear <weapon>,<armor>` (wear those shop tiers, 0 to 5), `--drink` (hold a moment into drinking a potion), `--menu <title|resume|class|daily|vows|history|feats|journal|main|records|pages|help|controls|options|dev>` (`title` as at launch, `resume` with the
+add `--take` to then pick up the clapper), `--closet` (stand before the first walled-up monster closet below, as its pack springs), `--flare` (surround yourself and raise the lamp flare), `--haunt <n>` (stand in the middle of the nth haunt on the level), `--page` (stand near the first torn page lying in a shrine), `--slag <secs>` and `--brood <secs>` (face a slagspitter or hollow-mother in the open, that many seconds after its first lob or egg-sac), `--lake` (stand by the first lake with an eel; add `--shock` to wade in and hold the eel half way through a charge), `--secret [hits]` (stand before the first cracked wall below, struck that many times), `--curios [cursed]` (carry a full pouch of curios, with another underfoot; `cursed` offers a cursed one), `--brazier [lit]` (stand beside the first brazier; `lit` lights them all, `--far` stands a few tiles off), `--chest` (stand beside the first chest below), `--oil <name>` (with ember, frost, storm or grave oil in the lamp), `--embers` (stand by an ember crack in the Black Hollows), `--at <x>,<y>` (stand
+on that tile), `--belfry` (climb the bell tower), `--time <secs>` (set the clock, to catch a moment of the ambient motion), `--gear <weapon>,<armor>` (wear those shop tiers, 0 to 5), `--drink` (hold a moment into drinking a potion), `--menu <title|resume|class|daily|vows|history|feats|journal|trinkets|main|records|pages|help|controls|options|dev>` (`title` as at launch, `resume` with the
 run suspended beneath it, `class` for the class screen, `daily` for its daily-descent version; `vows` shows once the
 profile has rung the bell), `--die` (end the run where it stands), `--dying <secs>` (hold the death scene that long), `--clash <kind>:<stage>` (a monster beside you at a stage of a fight: hit, kill, windup, glint or remains), `--talk <n>`, `--shop` and `--fund` (Edric's window for giving to the restoration; `--restored <names|all>`, with `lanterns`, `winch`, `banners`, `stair`, shows the town restored that far, for screenshots).
 These scene flags, and `--screenshot`, start straight in a new run instead of at the title screen
@@ -255,6 +265,7 @@ palette, ambience and signs) plus a place in `BANDS`; a new prop or room dressin
 | `src/gamepad.rs` | Gamepad input through gilrs: sticks, D-pad and buttons, merged into `Input` and the menu keys |
 | `src/menu.rs` | Title screen, Esc menu and view settings |
 | `src/curio.rs` | Curios as data: rare trinkets that each bend one rule, carried three at a time |
+| `src/oil.rs` | Lamp oils as data: what each does to the flare |
 | `src/class.rs` | Player classes as data (the lamplighter): overview, starting template and level-up growth |
 | `src/save.rs` | Saving and loading a run, and where the save lives |
 | `src/profile.rs` | The profile kept across runs (history, best depth, vows unlocked), the daily seed and date helpers |
@@ -263,6 +274,8 @@ palette, ambience and signs) plus a place in `BANDS`; a new prop or room dressin
 | `src/journal.rs` | The journal page's contents: the objective and how the run stands |
 | `src/vow.rs` | Vows as data: the handicaps offered once the bell has been rung |
 | `src/render.rs` | World and HUD drawing |
+| `src/ui.rs` | Heavy, outlined interface text and the Text size scale |
+| `src/abilities.rs` | The action bar: icons, key caps and cooldown wedges for the potion and lamp flare |
 | `src/ambient.rs` | Cosmetic ambient motion drawn over the world: cavern drips, a passing bat, chimney smoke, moths |
 | `src/post.rs` | Tilt-shift lens: blur, tilt, glow and colour applied to the drawn world |
 | `src/fov.rs` | Recursive shadowcasting |

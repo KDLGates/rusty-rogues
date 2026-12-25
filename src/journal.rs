@@ -56,6 +56,10 @@ pub fn sections(g: &Game) -> Vec<Section> {
                     gear(Slot::Weapon, lore::KIT_WEAPON),
                     gear(Slot::Armor, lore::KIT_ARMOR)
                 ),
+                match g.oil {
+                    Some(id) => format!("In the lamp: {}. {}", id.oil().name.to_lowercase(), id.oil().blurb),
+                    None => "In the lamp: plain oil.".to_string(),
+                },
             ],
         },
     ]

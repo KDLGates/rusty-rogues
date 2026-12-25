@@ -50,8 +50,16 @@ pub const TUTORIAL: &[&str] = &[
     "Rare curios lie among the gold in some monster closets, and behind cracked stretches of crypt \
      wall: strike one three times and it crumbles. A curio is never sold, and each bends one rule \
      for whoever carries it. Carry up to three; with a full pouch, press 1, 2 or 3 to leave that \
-     one behind for the curio underfoot, or step away to leave it be.",
+     one behind for the curio underfoot, or step away to leave it be. Press T to read what each one \
+     does, or to put one down. A few are cursed: stronger, at a cost, and yours to the end of the run \
+     once you choose to take them.",
 ];
+
+/// What the trinkets page and the offer of a cursed curio say of every such one.
+pub const CURSED: &str = "Cursed: once taken, it stays with you for the whole run.";
+/// The trinkets page before any have been met.
+pub const NO_TRINKETS: &str =
+    "You haven't come across any trinkets yet. Look in monster closets and behind cracked walls.";
 
 /// Shown at the end of How to Play. ElevenLabs' free plan requires this attribution.
 pub const CREDITS: &[&str] = &["Sound effects and ambience created with ElevenLabs (elevenlabs.io)."];
@@ -63,8 +71,9 @@ pub const CONTROLS: &[(&str, &str)] = &[
     ("Walk into a person", "Talk"),
     ("Q", "Drink a healing potion"),
     ("1 / 2 / 3", "Full pouch: leave that curio for the one underfoot"),
+    ("T", "Trinkets: what each does, and put one down"),
     ("F", "Lamp flare: drive back what's next to you (long wait)"),
-    ("Space / Enter / E", "Use stairs, ladder or rope; kneel to light a brazier"),
+    ("Space / Enter / E", "Stairs, ladder or rope; light a brazier; take a curio"),
     ("+ / -  or  mouse wheel", "Zoom"),
     ("M / Tab", "Toggle minimap"),
     ("F11", "Toggle fullscreen"),
@@ -77,7 +86,7 @@ pub const CONTROLS: &[(&str, &str)] = &[
 /// The same legend for a gamepad, named by position as on an Xbox pad.
 pub const PAD_CONTROLS: &[(&str, &str)] = &[
     ("Left stick / D-pad", "Move (diagonals too), attack, talk"),
-    ("A", "Use stairs, ladder or rope; choose"),
+    ("A", "Use stairs, ladder or rope; take a curio; choose"),
     ("X", "Drink a healing potion"),
     ("Y", "Lamp flare: drive back what's next to you (long wait)"),
     ("B", "Back, in menus and talk"),
@@ -101,6 +110,8 @@ const TIPS: &[[&str; 2]] = &[
     ["Cracks that blink in the Hollows", "flare next: step off them."],
     ["The deeper you go,", "the tougher they get."],
     ["Cracked walls give way", "to three hard blows."],
+    ["Walk into a chest to open it.", "Goblins like to hoard them."],
+    ["A rare lamp oil from a chest", "changes what your flare does."],
 ];
 
 /// The card shown when the lamplighter rings the great bell: a title, then lines.
@@ -139,13 +150,8 @@ pub const BELFRY_SIGN: [&str; 2] = ["THE BELFRY", "The great bell hangs here"];
 
 /// The signs painted into the darkness where the player arrives: a title, then
 /// lines. Each theme says in `content::themes` which of these it uses.
-pub const SIGN_TOWN: &[&str] = &[
-    "HOLLOWMERE",
-    "WASD or arrows to move",
-    "Walk into people to talk",
-    "The abbey stair lies north",
-    "Esc for menu and help",
-];
+pub const SIGN_TOWN: &[&str] =
+    &["HOLLOWMERE", "WASD or arrows to move", "Walk into people to talk", "The abbey stair lies north"];
 pub const SIGN_UNDERCROFT: &[&str] =
     &[TITLE, "Walk into foes to attack", "Space by a cold brazier lights it", "The rope here climbs to town"];
 
@@ -342,8 +348,11 @@ pub fn hint_text(hint: Hint) -> &'static str {
         Hint::Chain => "Step off the line before the chain lands, or it drags you to the Warden's feet.",
         Hint::Water => "Shallow water slows anyone who wades through it, foes as well as you.",
         Hint::Door => "A shut door takes a moment to heave open, and whatever hunts you will open it too.",
-        Hint::Closet => "A pack lay waiting in that chamber, sitting on a little gold.",
+        Hint::Closet => {
+            "A pack lay in wait there, sitting on its gold. Watch for dust sifting from a wall, and listen."
+        }
         Hint::Faint => "Press Q to drink a potion, but you can't move or fight while you drink.",
+        Hint::Trinket => "Press T to read what your trinkets do, or to put one down.",
     }
 }
 

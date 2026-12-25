@@ -42,7 +42,7 @@ impl Task {
         match self {
             Task::ClearCloset { depth, .. } => format!(
                 "There's a pack bedded down in a closet on depth {depth}, and they'll not shift on their own. \
-                 Clear them out, every last one."
+                 Walled in, like as not: listen for them, and look for dust off the stones. Clear them out, every last one."
             ),
             Task::LightBraziers { depth } => format!(
                 "The wardens kept braziers burning down there, and they've stood cold since the bells stopped. \
