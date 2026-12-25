@@ -321,6 +321,11 @@ impl Map {
         self.braziers.iter().copied().find(|&b| self.decor(b) == Decor::BrazierCold && (b - p).abs().max_element() <= 1)
     }
 
+    /// An unopened chest within arm's reach of `p`, if there is one.
+    pub fn chest_near(&self, p: IVec2) -> Option<IVec2> {
+        DIRS8.into_iter().map(|d| p + d).find(|&q| self.decor(q).def().opens.is_some())
+    }
+
     /// Whether `p` stands in the light of a lit brazier: close enough, and in
     /// its sight.
     pub fn brazier_light(&self, p: IVec2) -> bool {
@@ -619,10 +624,7 @@ pub fn generate(depth: i32, rng: &mut Rng) -> Map {
         if let Some(chance) = *secrets {
             // Seeded from the layout rather than drawn from `rng`, so adding secrets
             // leaves everything else rolled from the run's stream where it was.
-            let seed = [map.start, map.exit].iter().fold(depth as u64, |h, p| {
-                h.wrapping_mul(0x9E37_79B9_7F4A_7C15).wrapping_add((p.x * MAP_H + p.y) as u64)
-            });
-            let mut rng = Rng::new(seed);
+            let mut rng = Rng::new(layout_seed(&map, depth));
             if rng.chance(chance) {
                 secret_wall(&mut map, &mut rng, &dist);
             }
@@ -630,6 +632,8 @@ pub fn generate(depth: i32, rng: &mut Rng) -> Map {
     }
     // Last, so that a brazier never stands in a doorway or crowds a door.
     braziers(&mut map, rng);
+    let mut rng = Rng::new(layout_seed(&map, depth) ^ 0xC4E5);
+    chest(&mut map, &mut rng);
     // The closets are walled up once all else is laid out; the stash keeps its open mouth.
     for n in 0..map.closets.len() {
         if map.stashed != Some(n) {
@@ -1291,6 +1295,60 @@ fn braziers(m: &mut Map, rng: &mut Rng) {
                 break 'placed;
             }
         }
+    }
+}
+
+/// A seed made from where a level's stairs lie, for what is rolled apart from the run's stream.
+fn layout_seed(map: &Map, depth: i32) -> u64 {
+    [map.start, map.exit]
+        .iter()
+        .fold(depth as u64, |h, p| h.wrapping_mul(0x9E37_79B9_7F4A_7C15).wrapping_add((p.x * MAP_H + p.y) as u64))
+}
+
+/// Share of levels with a chest somewhere on them.
+const CHEST_CHANCE: f32 = 0.4;
+/// Tiles (each way) a chest keeps from the stairs and the rope, and from any brazier.
+const CHEST_ROOM: i32 = 4;
+const CHEST_CLEAR: i32 = 2;
+
+/// Now and then stands a chest against a wall: in a hoarding creature's haunt for choice, else
+/// off the straight way to the stair, so that it is a side trip. It never plugs a
+/// way through, and it is skipped quietly where nothing fits.
+fn chest(m: &mut Map, rng: &mut Rng) {
+    if !rng.chance(CHEST_CHANCE) {
+        return;
+    }
+    let dist = m.distances(m.start);
+    let route = m.route(&dist);
+    let mut spots: Vec<IVec2> = (0..m.tiles.len())
+        .map(|i| m.pos(i))
+        .filter(|&p| {
+            let near = |q: IVec2, k: i32| (q - p).abs().max_element() < k;
+            m.tile(p) == Tile::Floor
+                && dist[m.idx(p)] != i32::MAX
+                && m.decor(p) == Decor::None
+                && !matches!(m.decor(p - ivec2(0, 1)), Decor::Banner | Decor::Shelf)
+                && !m.in_hall(p)
+                && !m.in_closet(p)
+                && (m.theme.is_cave() || m.rooms.iter().any(|&(o, s)| p.cmpge(o).all() && p.cmplt(o + s).all()))
+                && ![m.start, m.exit, m.rope].iter().any(|&q| near(q, CHEST_ROOM))
+                && !m.braziers.iter().any(|&b| near(b, CHEST_CLEAR))
+                && !m.secrets.iter().any(|s| near(s.pos, CHEST_CLEAR))
+                && DIRS8.iter().filter(|&&d| m.tile(p + d) == Tile::Wall).count() >= 3
+                && DIRS8.iter().all(|&d| !matches!(m.tile(p + d), Tile::Door | Tile::OpenDoor))
+        })
+        .collect();
+    for i in (1..spots.len()).rev() {
+        spots.swap(i, rng.range(0, i as i32 + 1) as usize);
+    }
+    // Stable, so the shuffle still decides among equals.
+    spots.sort_by_key(|&p| {
+        let hoard = m.haunt(p).is_some_and(|h| h.def().hoard);
+        let on_route = route.iter().any(|&r| (r - p).abs().max_element() <= BRAZIER_OFF_ROUTE);
+        (!hoard, on_route)
+    });
+    if let Some(p) = spots.into_iter().find(|&p| !plugs(m, p)) {
+        m.set_decor(p, Decor::Chest);
     }
 }
 
@@ -1993,6 +2051,31 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn some_levels_hold_a_chest_that_can_be_reached_and_shuts_nothing_off() {
+        let (mut chests, mut hoarded, mut levels) = (0, 0, 0);
+        for seed in 0..40 {
+            for depth in 1..=12 {
+                let m = generate(depth, &mut Rng::new(seed));
+                levels += 1;
+                let here: Vec<IVec2> =
+                    (0..m.decor.len()).filter(|&i| m.decor[i] == Decor::Chest).map(|i| m.pos(i)).collect();
+                assert!(here.len() <= 1, "seed {seed} depth {depth}: {} chests", here.len());
+                let Some(&c) = here.first() else { continue };
+                chests += 1;
+                hoarded += m.haunt(c).is_some_and(|h| h.def().hoard) as i32;
+                assert!(!m.open(c), "a chest is in the way");
+                let dist = m.distances(m.start);
+                assert!(DIRS8.iter().any(|&d| m.open(c + d) && dist[m.idx(c + d)] != i32::MAX), "out of reach");
+                assert!(dist[m.idx(m.exit)] != i32::MAX && dist[m.idx(m.rope)] != i32::MAX);
+                assert!(m.braziers.iter().all(|&b| dist[m.idx(b)] == i32::MAX && b != c));
+            }
+        }
+        let share = chests as f32 / levels as f32;
+        assert!((0.3..0.5).contains(&share), "chests are uncommon, not on {share} of levels");
+        assert!(hoarded * 5 > chests, "only {hoarded} of {chests} are in a hoard");
     }
 
     #[test]

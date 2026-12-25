@@ -63,6 +63,8 @@ pub enum Prop {
     BonePile,
     /// An iron-bound chest with a gilt lock.
     Chest,
+    /// The same chest with its lid thrown back, nothing left inside.
+    ChestOpen,
     /// A heap of coin, a few strays rolled away from it.
     Coins,
     /// A gilt cup standing, another tipped over in a spill of wine.
@@ -86,7 +88,7 @@ pub enum Prop {
 }
 
 impl Prop {
-    pub const ALL: [Prop; 37] = [
+    pub const ALL: [Prop; 38] = [
         Prop::Skull,
         Prop::Bone,
         Prop::BoneSlant,
@@ -114,6 +116,7 @@ impl Prop {
         Prop::Headstone,
         Prop::BonePile,
         Prop::Chest,
+        Prop::ChestOpen,
         Prop::Coins,
         Prop::Goblets,
         Prop::Sack,
@@ -155,6 +158,7 @@ impl Prop {
             Prop::Headstone => headstone(),
             Prop::BonePile => bone_pile(),
             Prop::Chest => chest(),
+            Prop::ChestOpen => chest_open(),
             Prop::Coins => coins(),
             Prop::Goblets => goblets(),
             Prop::Sack => sack(),
@@ -941,6 +945,29 @@ fn chest() -> Model {
         }
     }
     m.voxels[Model::index(7, 12, 3)] = Some(rgb(SOCKET.0, SOCKET.1, SOCKET.2));
+    m
+}
+
+/// The chest emptied: its lid thrown back behind it, the box open and dark inside.
+fn chest_open() -> Model {
+    let mut m = Model::new();
+    let iron = rgb(74, 74, 84);
+    let paint = |p: Vec3| {
+        let band = (5.0..6.0).contains(&p.x) || (10.0..11.0).contains(&p.x);
+        let plank = if (p.z as i32) % 2 == 0 { rgb(128, 82, 46) } else { rgb(92, 58, 34) };
+        grain(if band { iron } else { plank }, p, 0.12)
+    };
+    m.cuboid(vec3(3.0, 7.0, 0.0), vec3(13.0, 14.0, 5.0), paint);
+    // Hollowed out, down to a dark floor.
+    let dark = rgb(26, 18, 18);
+    m.each(|p, v| {
+        if (4.0..12.0).contains(&p.x) && (8.0..13.0).contains(&p.y) && p.z > 1.0 {
+            *v = if p.z < 2.0 { Some(dark) } else { None };
+        }
+    });
+    // The lid leans back on its hinges, its paler lining to the front.
+    m.cuboid(vec3(3.0, 5.0, 0.0), vec3(13.0, 6.0, 6.0), paint);
+    m.cuboid(vec3(3.0, 6.0, 0.0), vec3(13.0, 7.0, 7.0), |p| grain(rgb(158, 110, 66), p, 0.12));
     m
 }
 

@@ -19,6 +19,7 @@ mod lore;
 mod map;
 mod menu;
 mod notebook;
+mod oil;
 mod post;
 mod profile;
 mod records;
@@ -76,6 +77,7 @@ const SCENE_FLAGS: &[&str] = &[
     "--flare",
     "--secret",
     "--curios",
+    "--chest",
     "--slag",
     "--brood",
     "--brazier",
