@@ -16,6 +16,7 @@ mod lore;
 mod map;
 mod menu;
 mod notebook;
+mod oil;
 mod post;
 mod profile;
 mod records;
@@ -52,7 +53,7 @@ fn arg_value(flag: &str) -> Option<String> {
 
 /// Flags that set up a particular scene. They start straight in a new run rather
 /// than at the title screen with any saved run.
-const SCENE_FLAGS: [&str; 23] = [
+const SCENE_FLAGS: [&str; 25] = [
     "--depth",
     "--play",
     "--kit",
@@ -72,6 +73,8 @@ const SCENE_FLAGS: [&str; 23] = [
     "--flare",
     "--secret",
     "--curios",
+    "--chest",
+    "--oil",
     "--slag",
     "--brood",
     "--brazier",

@@ -5,7 +5,7 @@
 //! window or drawing functions: a headless batch runs it without a window.
 
 use crate::game::{Game, Input, Kind};
-use crate::{checkpoint, menu, profile, restore};
+use crate::{checkpoint, menu, oil, profile, restore};
 
 /// Seconds per simulated frame in a scripted run: 60 a second whatever the machine's speed.
 pub const FRAME: f32 = 1.0 / 60.0;
@@ -221,6 +221,14 @@ pub fn build(args: &Args, profile: &profile::Profile, seed: u64) -> Result<Scene
     // tiles off), cold or with every one on the level lit.
     if args.has("--brazier") {
         game.peek_at_brazier(args.value("--brazier").as_deref() == Some("lit"), args.has("--far"));
+    }
+    // `--chest`: stand beside the first chest below.
+    if args.has("--chest") {
+        game.peek_at_chest();
+    }
+    // `--oil <name>`: with that oil (ember, frost, storm or grave) in the lamp.
+    if let Some(id) = args.value("--oil").as_deref().and_then(oil::OilId::named) {
+        game.oil = Some(id);
     }
     // `--embers`: stand beside the Black Hollows' nearest ember crack.
     if args.has("--embers") {

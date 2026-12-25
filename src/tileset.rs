@@ -99,8 +99,13 @@ pub const MITE: usize = 75;
 // Curios that Hollowmere's restorations bring to the dungeon.
 pub const BUCKET: usize = 76;
 pub const RIBBON: usize = 77;
+// Lamp oils (see `oil::ALL`), found in chests.
+pub const OIL_EMBER: usize = 78;
+pub const OIL_FROST: usize = 79;
+pub const OIL_STORM: usize = 80;
+pub const OIL_GRAVE: usize = 81;
 // Walk frames: two cells for each mover in `WALK`, in its order, from here on.
-const WALK_CELLS: usize = 78;
+const WALK_CELLS: usize = 82;
 // Then the lamplighter in each combination of gear (see `geared`), after the walk frames
 // so that cells added above shift them along.
 const GEAR_CELLS: usize = WALK_CELLS + 2 * WALK.len();
@@ -421,7 +426,7 @@ const ART: [(usize, [&str; 8]); 0] = [];
 /// The 16x16 sprites, drawn in `hi_palette` with dark outlines. Creatures and
 /// people face right.
 #[rustfmt::skip]
-const HI: [(usize, [&str; 16]); 61] = [
+static HI: [(usize, [&str; 16]); 65] = [
     // Steps down into the dark.
     (STAIRS, [
         "dddddddddddddddd",
@@ -1538,6 +1543,82 @@ const HI: [(usize, [&str; 16]); 61] = [
         "....krrk..krrk..",
         "....kRrk..kRrk..",
         ".....kk....kk...",
+        "................",
+    ]),
+    // Ember oil: the flask every lamp oil comes in, filled with its own colour.
+    (OIL_EMBER, [
+        "................",
+        "......kkkk......",
+        "......kMNk......",
+        "......kMNk......",
+        ".....kkkkkk.....",
+        "......kiGk......",
+        ".....kiGGdk.....",
+        "....kiGGGGdk....",
+        "...kiLLLaaxdk...",
+        "...kiLLaaxxdk...",
+        "...kiLaaaxxdk...",
+        "...kiLaaxxxdk...",
+        "...kGaaxxxxdk...",
+        "....kGxxxxdk....",
+        ".....kkkkkk.....",
+        "................",
+    ]),
+    // Frost oil: the flask every lamp oil comes in, filled with its own colour.
+    (OIL_FROST, [
+        "................",
+        "......kkkk......",
+        "......kMNk......",
+        "......kMNk......",
+        ".....kkkkkk.....",
+        "......kiGk......",
+        ".....kiGGdk.....",
+        "....kiGGGGdk....",
+        "...killliibdk...",
+        "...killiibbdk...",
+        "...kiliiibbdk...",
+        "...kiliibbbdk...",
+        "...kGiibbbbdk...",
+        "....kGbbbbdk....",
+        ".....kkkkkk.....",
+        "................",
+    ]),
+    // Storm oil: the flask every lamp oil comes in, filled with its own colour.
+    (OIL_STORM, [
+        "................",
+        "......kkkk......",
+        "......kMNk......",
+        "......kMNk......",
+        ".....kkkkkk.....",
+        "......kiGk......",
+        ".....kiGGdk.....",
+        "....kiGGGGdk....",
+        "...killlLLydk...",
+        "...killLLyydk...",
+        "...kilLLLyydk...",
+        "...kilLLyyydk...",
+        "...kGLLyyyydk...",
+        "....kGyyyydk....",
+        ".....kkkkkk.....",
+        "................",
+    ]),
+    // Grave oil: the flask every lamp oil comes in, filled with its own colour.
+    (OIL_GRAVE, [
+        "................",
+        "......kkkk......",
+        "......kMNk......",
+        "......kMNk......",
+        ".....kkkkkk.....",
+        "......kiGk......",
+        ".....kiGGdk.....",
+        "....kiGGGGdk....",
+        "...kiXXXffFdk...",
+        "...kiXXffFFdk...",
+        "...kiXfffFFdk...",
+        "...kiXffFFFdk...",
+        "...kGffFFFFdk...",
+        "....kGFFFFdk....",
+        ".....kkkkkk.....",
         "................",
     ]),
     // Cracks running through a wall face, over the brick.

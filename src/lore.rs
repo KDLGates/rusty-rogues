@@ -101,6 +101,8 @@ const TIPS: &[[&str; 2]] = &[
     ["Cracks that blink in the Hollows", "flare next: step off them."],
     ["The deeper you go,", "the tougher they get."],
     ["Cracked walls give way", "to three hard blows."],
+    ["Walk into a chest to open it.", "Goblins like to hoard them."],
+    ["A rare lamp oil from a chest", "changes what your flare does."],
 ];
 
 /// The card shown when the lamplighter rings the great bell: a title, then lines.

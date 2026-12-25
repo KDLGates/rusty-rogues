@@ -48,6 +48,8 @@ struct Policy {
     /// Play the openings: step out of a blow once it is seen winding up (after `REACTION`), then hit
     /// the monster that whiffed first. What a player who reads the telegraphs does.
     dodge: bool,
+    /// An oil already in the lamp as the run starts, to measure what it is worth.
+    oil: Option<OilId>,
 }
 
 const TUNED: Policy = Policy {
@@ -58,6 +60,7 @@ const TUNED: Policy = Policy {
     back_off: false,
     flare: true,
     dodge: false,
+    oil: None,
 };
 
 /// `TUNED`'s reflexes, with the telegraphs read: the play a good player is capable of, and the bound on how
@@ -129,6 +132,7 @@ fn play_from(seed: u64, style: Style, policy: Policy, start: Option<&checkpoint:
         Some(at) => g.start_at(at),
         None => g.descend(),
     }
+    g.oil = policy.oil;
     let first_depth = g.depth;
     let mut target_field: Option<(IVec2, Vec<i32>)> = None;
     let mut level_monsters = g.actors.len() - 1;
@@ -226,7 +230,13 @@ fn play_from(seed: u64, style: Style, policy: Policy, start: Option<&checkpoint:
         {
             // Fight anything in reach first (a diver only if it blocks the way, below).
             input.dir = g.actors[i].pos - p;
+        } else if let Some(chest) = g.map.chest_near(p) {
+            input.dir = chest - p;
         } else {
+            let chests: Vec<IVec2> = (0..g.map.decor.len())
+                .filter(|&i| g.map.decor[i].def().opens.is_some())
+                .map(|i| g.map.pos(i))
+                .collect();
             let loot = g
                 .items
                 .iter()
@@ -234,7 +244,11 @@ fn play_from(seed: u64, style: Style, policy: Policy, start: Option<&checkpoint:
                 .filter(|it| it.kind != ItemKind::Potion || g.potions < g.potion_cap())
                 // Torn pages are for the records, not the run: the bot has no use for them.
                 .filter(|it| it.kind != ItemKind::Page)
+                // One oil is as good as another to it, and swapping them would never end.
+                .filter(|it| !matches!(it.kind, ItemKind::Oil(_)))
                 .map(|it| it.pos)
+                // A chest is opened from beside it.
+                .chain(chests.iter().flat_map(|&c| DIRS8.map(|d| c + d)).filter(|&at| g.map.open(at)))
                 .filter(|&at| steps(at) <= policy.loot_range)
                 .min_by_key(|&at| steps(at));
             // An explorer also looks into each closet it hasn't seen inside.
@@ -367,6 +381,27 @@ fn diving_is_hard_exploring_middling_and_clearing_a_little_easier() {
     assert!(median(&all) <= 14, "even clearing everything should be hard, but its median run reached {}", median(&all));
 }
 
+/// How far clearing and exploring runs get plain, and with each lamp oil from the first level on, which is far
+/// more of it than a real run sees. `cargo test --release oil_report -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn oil_report() {
+    const RUNS: u64 = 48;
+    let oils = std::iter::once(None).chain(crate::oil::ALL.iter().map(|o| Some(o.id)));
+    let cases: Vec<(Style, Option<OilId>)> =
+        oils.flat_map(|oil| [Style::Explore, Style::Clear].map(|style| (style, oil))).collect();
+    std::thread::scope(|s| {
+        for (style, oil) in cases {
+            s.spawn(move || {
+                let policy = Policy { oil, ..TUNED };
+                let depths: Vec<i32> = (0..RUNS).map(|seed| play(seed, style, policy).depth).collect();
+                let mean = depths.iter().sum::<i32>() as f32 / RUNS as f32;
+                println!("{style:?} with {oil:?}: mean depth {mean:.1}, median {}", median(&depths));
+            });
+        }
+    });
+}
+
 /// Random search over the bot's knobs, scored by mean clearing depth on seeds
 /// the balance test doesn't use. Slow, so run it by hand when the game changes:
 /// `cargo test tune_bot -- --ignored --nocapture`, then copy the winner into `TUNED`.
@@ -387,6 +422,7 @@ fn tune_bot() {
             back_off: rng.chance(0.5),
             flare: true,
             dodge: false,
+            oil: None,
         };
         let s = score(candidate);
         if s > best.0 {

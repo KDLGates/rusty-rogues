@@ -21,7 +21,7 @@ impl Haunt {
     pub const Rats: Haunt = Haunt(0);
     /// Puddles of ooze and cracked urns.
     pub const Slimes: Haunt = Haunt(1);
-    /// A hoard of scavenged finery: a chest, coin, gilt cups.
+    /// A hoard of scavenged finery: coin and gilt cups, and the likeliest place for a chest.
     pub const Goblins: Haunt = Haunt(2);
     /// Graves and bones, where the dead rise.
     pub const Dead: Haunt = Haunt(3);
@@ -80,6 +80,8 @@ pub struct HauntDef {
     pub in_lair: &'static [Part],
     /// What goes everywhere.
     pub always: &'static [Part],
+    /// Its keepers hoard: a level's chest, if it has one, stands here for choice.
+    pub hoard: bool,
 }
 
 impl HauntDef {
@@ -105,6 +107,7 @@ pub static HAUNTS: [HauntDef; 6] = [
             strew(Decor::Sack, 1, 24, 0, true),
             strew(Decor::Bones, 0, 14, 0, false),
         ],
+        hoard: false,
     },
     HauntDef {
         id: "slimes",
@@ -112,16 +115,18 @@ pub static HAUNTS: [HauntDef; 6] = [
         in_room: &[],
         in_lair: &[],
         always: &[strew(Decor::Ooze, 2, 10, 0, false), strew(Decor::Urn, 1, 20, 0, true)],
+        hoard: false,
     },
     HauntDef {
         id: "goblins",
         graves: &[],
         in_room: &[
-            Part::At { decor: Decor::Chest, corner: Corner::TopMiddle },
+            Part::At { decor: Decor::Goblets, corner: Corner::TopMiddle },
             Part::Column { decor: Decor::Rug, min_room: (5, 5) },
         ],
-        in_lair: &[strew(Decor::Chest, 1, 0, 0, true)],
+        in_lair: &[strew(Decor::Goblets, 1, 0, 0, true)],
         always: &[strew(Decor::Coins, 1, 14, 4, false), strew(Decor::Goblets, 1, 30, 0, false)],
+        hoard: true,
     },
     HauntDef {
         id: "dead",
@@ -129,6 +134,7 @@ pub static HAUNTS: [HauntDef; 6] = [
         in_room: &[Part::Hang { decor: Decor::Shelf, along: Along::Alternate, min_width: 0 }],
         in_lair: &[],
         always: &[strew(Decor::BonePile, 1, 14, 0, true), strew(Decor::Bones, 0, 8, 0, false)],
+        hoard: false,
     },
     HauntDef {
         id: "bats",
@@ -136,6 +142,7 @@ pub static HAUNTS: [HauntDef; 6] = [
         in_room: &[],
         in_lair: &[],
         always: &[strew(Decor::Stalagmite, 2, 10, 0, true), strew(Decor::Bones, 0, 12, 0, false)],
+        hoard: false,
     },
     HauntDef {
         id: "crawlers",
@@ -143,5 +150,6 @@ pub static HAUNTS: [HauntDef; 6] = [
         in_room: &[],
         in_lair: &[],
         always: &[strew(Decor::Boulder, 2, 12, 0, true), strew(Decor::Rubble, 0, 10, 0, false)],
+        hoard: false,
     },
 ];
