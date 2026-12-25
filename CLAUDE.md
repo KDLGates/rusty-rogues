@@ -161,6 +161,13 @@ game logic asks `Game::has_curio`. Anything that hands curios out (closets, crac
 bounties) draws from `Game::roll_curio` with its own `Rng`, so none turns up twice in a run. A curio
 whose rule needs a mechanic that hasn't landed is `live: false` and stays out of the pool.
 
+## Closets
+
+A monster closet (`map::closet`) is cut open, furnished with the rest of the level, then walled up (`map::wall_up`)
+as a `map::Ambush`: plain wall until the lamplighter passes within `AMBUSH_REACH` steps, when `Game::spring_ambush` takes
+the whole false wall down and rouses all of the pack. Until then what's inside can't be reached: `Map::walled_up(p)` says so. A
+theme's stash (the Undercroft's larder) is not walled up: it is a guarded room, open on purpose.
+
 ## Chests and lamp oils
 
 A chest is a prop whose `PropDef::opens` names what it becomes; `map::chest` stands at most one on a level and

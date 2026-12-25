@@ -147,6 +147,14 @@ impl Bot {
             !spent && (cleared as f32) < self.policy.clear_share * self.level_monsters as f32 && remaining > 0;
         // `flow` is the distance to the player along open ground.
         let steps = |at: IVec2| g.flow[g.map.idx(at)];
+        // What is walled up in a closet is got at by walking up to its wall.
+        let way_to = |at: IVec2| {
+            let inside = |n: usize| {
+                let (min, size) = g.map.closets[n];
+                at.cmpge(min).all() && at.cmplt(min + size).all()
+            };
+            g.map.ambushes.iter().find(|a| inside(a.closet)).map_or(at, |a| a.front[0])
+        };
 
         // Next to something: the one left open by a whiffed blow first.
         let adjacent = (1..g.actors.len())
@@ -233,14 +241,16 @@ impl Bot {
                         .closets
                         .iter()
                         .map(|&(min, size)| min + size / 2)
-                        .filter(|&at| !g.map.explored[g.map.idx(at)] && steps(at) != i32::MAX)
+                        .filter(|&at| !g.map.explored[g.map.idx(at)])
+                        .map(way_to)
+                        .filter(|&at| steps(at) != i32::MAX)
                         .min_by_key(|&at| steps(at))
                 })
                 .flatten();
             let target = if let Some(at) = loot.or(closet) {
                 at
             } else if hunting {
-                g.actors[1..].iter().map(|a| a.pos).min_by_key(|&m| steps(m)).unwrap()
+                g.actors[1..].iter().map(|a| way_to(a.pos)).min_by_key(|&m| steps(m)).unwrap()
             } else {
                 g.map.exit
             };
