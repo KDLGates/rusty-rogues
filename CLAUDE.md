@@ -174,6 +174,16 @@ as a `map::Ambush`: plain wall until the lamplighter passes within `AMBUSH_REACH
 the whole false wall down and rouses all of the pack. Until then what's inside can't be reached: `Map::walled_up(p)` says so. A
 theme's stash (the Undercroft's larder) is not walled up: it is a guarded room, open on purpose.
 
+## Nights and packs
+
+Every run is a night (`content::nights`), drawn from its seed: it leans which encounters (`night::Scheme`: quarrel, horn, errand,
+sleepers) each floor holds. `Night::beats(seed, depth)` is a pure function, so a daily descent is the same for everyone; keep it
+so, and keep it blind to how the player is doing. `packs.rs` (a child of `game.rs`) casts them from the level's own roaming
+monsters, never extras, and holds the rules their `Role`s follow. Sleepers wake to `Game::noise`: call it for anything loud.
+A night can be written instead: a JSON `night::Script` (example: `resources/nights/rat-war.json`), which `Script::parse` checks
+against the game's tables, for a person or a language model to write. `--night ID|FILE.json` plays one, `--pack SCHEME` stands near
+the first such encounter, and `cargo test night_report -- --ignored --nocapture` measures how far the bot gets on each night.
+
 ## Chests and lamp oils
 
 A chest is a prop whose `PropDef::opens` names what it becomes; `map::chest` stands at most one on a level and

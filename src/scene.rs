@@ -6,6 +6,7 @@
 
 use crate::bot::Bot;
 use crate::game::{Game, Input, Kind};
+use crate::night::{Night, Scheme, Script};
 use crate::townsfolk::Milestone;
 use crate::{checkpoint, class, loadout, menu, oil, profile, restore};
 use macroquad::prelude::{IVec2, ivec2};
@@ -30,6 +31,8 @@ pub const SETUP_FLAGS: &[&str] = &[
     "--clear",
     "--spawn",
     "--bot",
+    "--night",
+    "--pack",
 ];
 
 /// A command line, or one line of a batch file.
@@ -280,6 +283,16 @@ pub fn build(args: &Args, profile: &profile::Profile, seed: u64) -> Result<Scene
         ),
         None => Game::new(seed),
     };
+    // `--night <id | file.json>`: which night the run is (see `content::nights`), or one written out floor by floor
+    // (see `night::Script`).
+    if let Some(name) = args.value("--night") {
+        game.night = if name.ends_with(".json") {
+            let json = std::fs::read_to_string(&name).map_err(|e| format!("--night {name}: {e}"))?;
+            Night::Written(Script::parse(&json).map_err(|e| format!("--night {name}: {e}"))?)
+        } else {
+            Night::named(&name)?
+        };
+    }
     // Edric's records live in the profile; the run works on a copy of them.
     game.records = profile.records.clone();
     // `--depth <n>`: start n levels below town, handy for checking the generators.
@@ -372,6 +385,16 @@ pub fn build(args: &Args, profile: &profile::Profile, seed: u64) -> Result<Scene
         game.face_deep_monster(kind);
         for _ in 0..(secs / FRAME).round() as u32 {
             game.update(FRAME, &Input::default());
+        }
+    }
+    // `--pack <scheme>`: stand a few paces from the first encounter of that scheme, here or below.
+    if let Some(name) = args.value("--pack") {
+        let scheme = Scheme::from_id(&name).ok_or_else(|| {
+            let ids: Vec<&str> = Scheme::ALL.iter().map(|s| s.id()).collect();
+            format!("No scheme {name:?}; the schemes are: {}", ids.join(", "))
+        })?;
+        if !game.visit_pack(scheme) {
+            return Err(format!("--pack {name}: this run has none within reach"));
         }
     }
     // `--closet`: stand before the first walled-up monster closet below, as its pack springs.

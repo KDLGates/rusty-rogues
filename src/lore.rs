@@ -2,6 +2,7 @@
 //! signs painted into the darkness at the start of each level.
 
 use crate::content::themes::Theme;
+use crate::game::Role;
 use crate::notebook::{Feat, Hint};
 
 /// The game's name, shown as the menu title and window title.
@@ -368,6 +369,28 @@ pub fn feat_text(feat: Feat) -> (&'static str, &'static str) {
 /// The feat banner's second line.
 /// Floats over the first blow into an opening, which lands double.
 pub const OPENING_STRUCK: &str = "Opening!";
+/// Floats over the first blow on a sleeper, which lands double too.
+pub const SLEEPER_STRUCK: &str = "Unaware!";
+
+/// Floats over a lookout as it begins to call, and as it is stopped.
+pub const CALLING: &str = "calling!";
+pub const CALL_CUT: &str = "cut short!";
+/// Floats over a creature running for help.
+pub const RUNNING: &str = "flees!";
+pub const CALL_ANSWERED: &str = "The call is answered. More of them are coming.";
+pub const HELP_FETCHED: &str = "Help has been found, and it is on its way to you.";
+pub const SLEEPERS_WAKE: &str = "The sleepers wake!";
+
+/// What can be made out from the ladder of a pack with a creature in this role, if anything.
+pub fn pack_heard(role: Role) -> Option<&'static str> {
+    match role {
+        Role::Rival(_) => Some("Snarling ahead. They are busy with each other."),
+        Role::Lookout => Some("Something keeps watch here for the rest."),
+        Role::Craven => Some("A pack prowls here, and one of them hangs back."),
+        Role::Sleeper => Some("Slow breathing in the dark. A pack sleeps here."),
+        Role::Runner | Role::Plain => None,
+    }
+}
 
 pub const FEAT_EARNED: &str = "Feat earned";
 

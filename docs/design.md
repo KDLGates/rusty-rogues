@@ -55,6 +55,10 @@ and writes a record. Everything is real time; only the Esc menu pauses.
   `#[serde(default)]`; bump `save::VERSION` or `profile::VERSION` only when old data would load wrongly.
 - **Carry-over is never power.** The profile holds records, unlocks and repairs. A restoration opens variety
   (a curio, a bounty), not strength.
+- **Plan ahead, then let the rules play.** What varies between runs is decided before a floor is laid out, as a plan
+  made only of things the game's tables hold, a pure function of the seed (or a written script) and the depth. A
+  language model may write a plan; it never steers a fight, sets a number, or is waited on, and the dice fill in for
+  it. Creatures then follow a few simple rules each, and fights emerge from how those rules meet.
 - **Every mechanic gets a test.** `duel()` stages a fight; the soak test plays random input over many seeds.
 - **Rules decide, words perform.** `deeds.rs` works out what is true of the last trip and who speaks of it, with what
   gesture; a line only words it. Town talk never holds the player up, changes a price or a reward, or rolls a die
@@ -72,6 +76,8 @@ and writes a record. Everything is real time; only the Esc menu pauses.
 | --- | --- | --- |
 | Simulation, combat, AI, shop, braziers, flare | `src/game.rs` | `FLARE_COOLDOWN`, `QUEASY_TIME`, `POTION_HEAL_CAP`, `POTION_CAP`, `PUNISH`, `MONSTER_CAP`, `CLOSET_PACK_BASE`, `WARES` |
 | Creatures, themes, props, haunts, quest, town | `src/content/` | `monsters::MONSTERS`, `themes::THEMES` and `BANDS`, `props`, `haunts`, `quest::QUEST`, `town::TOWN` |
+| The night's plan: which encounters each floor holds | `src/night.rs`, `src/content/nights.rs` | `Scheme`, `NIGHTS`, `Script` |
+| How those encounters are laid out and play out | `src/packs.rs` | `Role`, `sizes`, `CALL_TIME`, `RIVAL_BLOW` |
 | Level and town generation | `src/map.rs` | `MAP_W`, `MAP_H`, theme layout specs |
 | What the town says of your last trip, and what you are known for | `src/deeds.rs`, `src/content/hearsay.rs` | `Fact`, `Marks`, `DECK`, `MAX_LINE` |
 | Gear tiers and shop stock, townsfolk, dialogue | `src/townsfolk.rs` | `GEAR`, `POTION_PRICE`, `WARDEN_DISCOUNT` |
