@@ -97,6 +97,8 @@ pub const QUEASY_TIME: f32 = 8.0;
 pub const POTION_HEAL_CAP: i32 = 32;
 /// Extra recovery after a monster's blow whiffs: the opening a dodge earns.
 const WHIFF_RECOVERY: f32 = 0.4;
+/// The first blow into an opening (a monster whose swing found no one) does this many times its damage.
+const PUNISH: i32 = 2;
 /// One in this many of a level's monsters spawn within `GUARD_RANGE` steps of the stairs down.
 const GUARD_SHARE: i32 = 4;
 const GUARD_RANGE: i32 = 8;
@@ -269,6 +271,9 @@ pub struct Actor {
     /// Time left in which a hit knocks this monster back: the opening after
     /// its blow whiffs.
     exposed: f32,
+    /// The opening has already been punished (see `PUNISH`); reset once it closes.
+    #[serde(skip)]
+    punished: bool,
     /// Seconds left of being slowed by a shove into water: steps take as long as
     /// wading does, wherever they lead.
     #[serde(default)]
@@ -350,6 +355,7 @@ impl Actor {
             windup: 0.0,
             windup_dir: IVec2::ZERO,
             exposed: 0.0,
+            punished: false,
             slowed: 0.0,
             chain: 0.0,
             chain_path: Vec::new(),
@@ -3478,7 +3484,12 @@ impl Game {
             (lo, hi) = (lo + bonus, hi + bonus);
         }
         let crit = a == 0 && self.rng.chance(0.12);
-        let mut dmg = self.rng.range(lo, hi + 1) * if crit { 2 } else { 1 };
+        // A monster whose blow found no one is open: the first blow in is a punishing one.
+        let punish = a == 0 && t != 0 && self.actors[t].exposed > 0.0 && !self.actors[t].punished;
+        if punish {
+            self.actors[t].punished = true;
+        }
+        let mut dmg = self.rng.range(lo, hi + 1) * if crit { 2 } else { 1 } * if punish { PUNISH } else { 1 };
         dmg = dmg * num / den;
         let block = if t == 0 { self.gear_bonus(Slot::Armor) } else { self.actors[t].kind.shell() };
         dmg = (dmg - block).max(1);
@@ -3520,12 +3531,15 @@ impl Game {
         target.lost = 0.0;
         let (at, kind, hp) = (target.draw, target.kind, target.hp);
 
-        let (text, color) = match (t == 0, crit) {
+        let (text, color) = match (t == 0, crit || punish) {
             (true, _) => (dmg.to_string(), Color::new(1.0, 0.35, 0.3, 1.0)),
-            (false, true) => (format!("{dmg}!"), ORANGE),
+            (false, true) => (format!("{dmg}!"), if punish { GOLD } else { ORANGE }),
             (false, false) => (dmg.to_string(), WHITE),
         };
         self.float_text(at, text, color);
+        if punish {
+            self.float_text(at - vec2(0.0, 0.35), lore::OPENING_STRUCK, GOLD);
+        }
         self.burst(at, kind.blood(), 6);
         if t == 0 {
             self.shake = 0.25;
@@ -4810,6 +4824,9 @@ impl Game {
             a.squash *= (1.0 - dt * 9.0).max(0.0);
             a.flash = (a.flash - dt).max(0.0);
             a.exposed = (a.exposed - dt).max(0.0);
+            if a.exposed == 0.0 {
+                a.punished = false;
+            }
             a.slowed = (a.slowed - dt).max(0.0);
         }
         self.flare_glow = (self.flare_glow - dt).max(0.0);
@@ -6809,6 +6826,38 @@ mod tests {
     }
 
     #[test]
+    fn the_first_blow_into_an_opening_lands_double() {
+        let mut g = duel(Kind::Slime, 1);
+        g.actors[1].hp = 100_000;
+        g.actors[0].atk = (5, 5);
+        let dealt = |g: &mut Game| {
+            line_up(g);
+            let before = g.actors[1].hp;
+            g.attack(0, 1);
+            before - g.actors[1].hp
+        };
+        // A blow on a monster that is not open is an ordinary one (5, or 10 on a crit).
+        g.actors[1].exposed = 0.0;
+        assert!([5, 10].contains(&dealt(&mut g)));
+        // Once its swing has found no one it is open, and the first blow in lands double (or double a crit).
+        for round in 0..3 {
+            g.actors[1].exposed = 2.0;
+            g.actors[1].punished = false;
+            let first = dealt(&mut g);
+            assert!([PUNISH * 5, PUNISH * 10].contains(&first), "round {round}: the opening's first blow did {first}");
+            assert!(g.texts.iter().any(|t| t.text == lore::OPENING_STRUCK), "the blow says it found an opening");
+            // Only the first: the same opening held open still takes ordinary blows after it.
+            g.actors[1].exposed = 2.0;
+            let second = dealt(&mut g);
+            assert!([5, 10].contains(&second), "round {round}: a second blow into the same opening did {second}");
+        }
+        // The opening closing resets it: the next whiff can be punished again.
+        g.actors[1].exposed = 0.01;
+        g.update(0.05, &Input::default());
+        assert!(!g.actors[1].punished, "a closed opening forgets it was punished");
+    }
+
+    #[test]
     fn the_cragback_shell_turns_blows() {
         let mut g = duel(Kind::Cragback, 1);
         g.actors[1].hp = 1000;
@@ -7229,6 +7278,9 @@ mod tests {
     fn the_warden_cleave_hits_hard_and_throws_you_back() {
         for seed in 0..6 {
             let (mut g, w) = cleave_duel(seed);
+            // Sturdy enough to live through the blow, so the throw-back is what's judged.
+            g.actors[0].max_hp = 500;
+            g.actors[0].hp = 500;
             let (hp, p) = (g.actors[0].hp, g.actors[0].pos);
             let back = (p - g.actors[w].pos).signum();
             for _ in 0..(warden_cleave().windup / DT) as usize + 2 {

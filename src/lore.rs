@@ -338,7 +338,7 @@ pub const KILLS_FOR_NOTE: u32 = 100;
 pub fn hint_text(hint: Hint) -> &'static str {
     match hint {
         Hint::WindUp => "Step aside when it draws back. A blow that finds no one leaves it open.",
-        Hint::Opening => "A missed blow leaves it open. Strike now and it is driven back.",
+        Hint::Opening => "A missed blow leaves it open. Strike now: the first blow in lands double.",
         Hint::Chain => "Step off the line before the chain lands, or it drags you to the Warden's feet.",
         Hint::Water => "Shallow water slows anyone who wades through it, foes as well as you.",
         Hint::Door => "A shut door takes a moment to heave open, and whatever hunts you will open it too.",
@@ -357,6 +357,9 @@ pub fn feat_text(feat: Feat) -> (&'static str, &'static str) {
 }
 
 /// The feat banner's second line.
+/// Floats over the first blow into an opening, which lands double.
+pub const OPENING_STRUCK: &str = "Opening!";
+
 pub const FEAT_EARNED: &str = "Feat earned";
 
 /// What the journal gives as the objective, by how far the story has got:

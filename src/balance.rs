@@ -670,7 +670,12 @@ fn reading_telegraphs_helps_but_does_not_make_it_easy() {
         mean(&skilled),
         median(&skilled)
     );
-    assert!(mean(&skilled) >= mean(&plain), "dodging should help ({:.1} vs {:.1})", mean(&skilled), mean(&plain));
+    assert!(
+        mean(&skilled) >= mean(&plain) + 1.0,
+        "dodging should be worth at least a level of depth ({:.1} vs {:.1})",
+        mean(&skilled),
+        mean(&plain)
+    );
     assert!(median(&skilled) <= 16, "a skilled clearer's median run reached depth {}", median(&skilled));
 }
 
@@ -708,4 +713,118 @@ fn wall_report() {
         natural.clear();
         all.clear();
     }
+}
+
+/// The gap between a player who reads telegraphs and one who trades blows, on more seeds than the gates use (set
+/// `GAP_SEEDS`, default 64): mean and median depth for clearing and for clearing everything.
+/// `cargo test gap_report -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn gap_report() {
+    let seeds: u64 = std::env::var("GAP_SEEDS").ok().and_then(|s| s.parse().ok()).unwrap_or(64);
+    let mean = |v: &[i32]| v.iter().sum::<i32>() as f32 / v.len() as f32;
+    for style in [Style::Clear, Style::ClearAll] {
+        let run = |policy: Policy| -> Vec<i32> { (0..seeds).map(|s| play(s, style, policy).depth).collect() };
+        let (plain, skilled) = (run(TUNED), run(SKILLED));
+        println!(
+            "GAP {style:?} ({seeds} seeds): plain mean {:.1} median {}, skilled mean {:.1} median {}, gap {:.1}",
+            mean(&plain),
+            median(&plain),
+            mean(&skilled),
+            median(&skilled),
+            mean(&skilled) - mean(&plain)
+        );
+    }
+}
+
+/// `--play` without a window, for machines that can't open one: plays `SCRIPT` (see `parse_script` in main.rs) from
+/// the `KIT` checkpoint (and `WARDEN=1` to stand in the Warden's hall) on `SEED`, printing `Game::status` every
+/// `EVERY` frames from frame `FROM`. `SCRIPT="a:40 .:60" KIT=warden WARDEN=1 cargo test trace_script -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn trace_script() {
+    let var = |k: &str| std::env::var(k).ok();
+    let num = |k: &str, d: usize| var(k).and_then(|s| s.parse().ok()).unwrap_or(d);
+    let mut g = Game::new(num("SEED", 7) as u64);
+    if let Some(at) = var("KIT").and_then(|k| checkpoint::by_name(&k)) {
+        g.start_at(at);
+    }
+    if var("WARDEN").is_some() {
+        g.meet_boss();
+    }
+    let (every, from) = (num("EVERY", 10), num("FROM", 0));
+    for (n, input) in crate::parse_script(&var("SCRIPT").unwrap_or_default()).iter().enumerate() {
+        g.update(1.0 / 60.0, input);
+        if (n + 1) % every == 0 && n + 1 >= from {
+            println!("TRACE {:4}: {}", n + 1, g.status());
+        }
+    }
+}
+
+/// How a level 4 lamplighter fares against the Warden alone (its hall emptied of guards), standing and trading blows
+/// against stepping out of each blow once it is seen winding up and striking into the opening it leaves. Returns, per
+/// seed, (won, damage taken, seconds).
+fn warden_fight(seed: u64, dodge: bool) -> (bool, i32, f32) {
+    let mut g = Game::new(seed);
+    g.start_at(checkpoint::by_name("warden").unwrap());
+    g.meet_boss();
+    g.actors.retain(|a| a.kind == Kind::Player || a.kind == QUEST.boss.monster);
+    let mut taken = 0;
+    let (blow, chain_w, cleave_w) = (Kind::Warden.stats().windup, warden_chain().windup, warden_cleave().windup);
+    let mut t = 0.0;
+    while t < 90.0 && !g.dead && g.boss_alive() {
+        let p = g.actors[0].pos;
+        let w = g.actors.iter().position(|a| a.kind == QUEST.boss.monster).unwrap();
+        let foe = &g.actors[w];
+        let to = foe.pos - p;
+        let mut input = Input::default();
+        let hp = g.actors[0].hp as f32 / g.actors[0].max_hp as f32;
+        // Marked tiles: where a blow, a chain or a cleave will land, once it has been winding up for a reaction time.
+        let marked = |at: IVec2| {
+            (foe.windup > 0.0 && foe.windup < blow - REACTION && foe.pos + foe.windup_dir == at)
+                || (foe.chain > 0.0 && foe.chain < chain_w - REACTION && foe.chain_path.contains(&at))
+                || (foe.cleave > 0.0 && foe.cleave < cleave_w - REACTION && foe.cleave_arc.contains(&at))
+        };
+        if hp < 0.35 && g.potions > 0 && g.drinking <= 0.0 && g.queasy <= 0.0 && (!dodge || foe.exposed > 1.0) {
+            input.quaff = true;
+        } else if dodge && marked(p) {
+            input.dir = DIRS8
+                .into_iter()
+                .filter(|&d| g.map.can_step(p, d) && g.occupant(p + d).is_none() && !marked(p + d))
+                .min_by_key(|&d| (foe.pos - (p + d)).abs().max_element())
+                .unwrap_or(IVec2::ZERO);
+        } else {
+            // Strike when beside it, otherwise close in.
+            input.dir = to.signum();
+        }
+        let before = g.actors[0].hp;
+        g.update(SIM_DT, &input);
+        taken += (before - g.actors[0].hp).max(0);
+        t += SIM_DT;
+    }
+    (!g.boss_alive(), taken, t)
+}
+
+/// The Warden fight both ways. `cargo test warden_both_ways -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn warden_both_ways() {
+    for (label, dodge) in [("trading", false), ("dodging", true)] {
+        let runs: Vec<(bool, i32, f32)> = (0..32).map(|s| warden_fight(s, dodge)).collect();
+        let won = runs.iter().filter(|r| r.0).count();
+        let lost: f32 = runs.iter().map(|r| r.1 as f32).sum::<f32>() / 32.0;
+        let secs: f32 = runs.iter().map(|r| r.2).sum::<f32>() / 32.0;
+        println!("WARDEN {label}: won {won}/32, mean damage taken {lost:.0} (of 66 health), mean {secs:.0}s");
+    }
+}
+
+/// Standing and trading blows with the Warden must cost real health, and stepping out of its blows and striking into
+/// the opening must cost far less: the opening is worth using.
+#[test]
+fn dodging_the_warden_beats_trading_blows_with_it() {
+    let mean = |dodge: bool| (0..16).map(|s| warden_fight(s, dodge).1 as f32).sum::<f32>() / 16.0;
+    let (trading, dodging) = (mean(false), mean(true));
+    println!("damage taken from the Warden alone: trading {trading:.0}, dodging {dodging:.0}");
+    assert!(trading >= 35.0, "trading blows should cost more than half a level 4 lamplighter's health ({trading:.0})");
+    assert!(dodging * 3.0 <= trading, "dodging should cost a third of trading or less ({dodging:.0} vs {trading:.0})");
 }
