@@ -12,6 +12,7 @@ mod fov;
 mod game;
 mod gamepad;
 mod journal;
+mod loadout;
 mod lore;
 mod map;
 mod menu;
@@ -53,7 +54,7 @@ fn arg_value(flag: &str) -> Option<String> {
 
 /// Flags that set up a particular scene. They start straight in a new run rather
 /// than at the title screen with any saved run.
-const SCENE_FLAGS: [&str; 25] = [
+const SCENE_FLAGS: &[&str] = &[
     "--depth",
     "--play",
     "--kit",
@@ -74,7 +75,6 @@ const SCENE_FLAGS: [&str; 25] = [
     "--secret",
     "--curios",
     "--chest",
-    "--oil",
     "--slag",
     "--brood",
     "--brazier",
@@ -123,12 +123,14 @@ async fn window_main() {
     let auto_shot = arg_value("--screenshot");
     // `--save <path>`: keep the run there instead of the per-user data directory.
     let save_path = arg_value("--save");
-    let scene =
-        SCENE_FLAGS.iter().any(|f| std::env::args().any(|a| a == *f)) || (auto_shot.is_some() && save_path.is_none());
+    let scene = SCENE_FLAGS.iter().chain(scene::SETUP_FLAGS).any(|f| std::env::args().any(|a| a == *f))
+        || (auto_shot.is_some() && save_path.is_none());
     let saves = save::SaveFile::new(save_path.clone());
-    // `--kit` and `--play` are for trying a fight, not for keeping: it leaves the save and the profile alone unless
+    // `--kit`, `--play` and a stated setup are for trying a fight, not for keeping: the run leaves the save and the profile alone unless
     // `--save` names a place for the run.
-    let kit_run = arg_value("--kit").is_some() || arg_value("--play").is_some();
+    let kit_run = arg_value("--kit").is_some()
+        || arg_value("--play").is_some()
+        || scene::SETUP_FLAGS.iter().any(|f| std::env::args().any(|a| a == *f));
     let can_save = auto_shot.is_none() && (!kit_run || save_path.is_some());
     // `--profile <path>`: keep the profile (run history, records) there instead of beside the
     // save. Screenshots read it but never write it.

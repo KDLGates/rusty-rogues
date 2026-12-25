@@ -364,7 +364,7 @@ pub struct Actor {
 }
 
 impl Actor {
-    fn new(kind: Kind, pos: IVec2, depth: i32) -> Self {
+    pub(crate) fn new(kind: Kind, pos: IVec2, depth: i32) -> Self {
         let s = kind.stats();
         // Creatures that spawn at random toughen for every level below where they first turn up.
         let bonus = s.native_depth().map_or(0, |first| (depth - first).max(0));
@@ -1708,15 +1708,7 @@ impl Game {
         while self.depth < at.depth {
             self.descend();
         }
-        let grow = &self.class().start;
-        let (hp, atk, hp_per, atk_per) = (grow.hp, grow.atk, grow.hp_per_level, grow.atk_per_level);
-        let gained = at.level - 1;
-        self.level = at.level;
-        self.xp = 0;
-        let p = &mut self.actors[0];
-        p.max_hp = hp + hp_per * gained;
-        p.hp = p.max_hp;
-        p.atk = (atk.0 + atk_per * gained, atk.1 + atk_per * gained);
+        self.set_level(at.level);
         self.gold = at.gold;
         self.potions = at.potions.min(self.potion_cap());
         self.weapon = at.weapon;
@@ -1736,6 +1728,20 @@ impl Game {
         self.banner = None;
         self.messages.clear();
         self.log(format!("Kit \"{}\": {}.", at.name, at.blurb), SKYBLUE);
+    }
+
+    /// Makes the lamplighter `level`, with the health and strength the class has grown to by then, at full health
+    /// and with no experience towards the next.
+    pub fn set_level(&mut self, level: i32) {
+        let grow = &self.class().start;
+        let (hp, atk, hp_per, atk_per) = (grow.hp, grow.atk, grow.hp_per_level, grow.atk_per_level);
+        let gained = level - 1;
+        self.level = level;
+        self.xp = 0;
+        let p = &mut self.actors[0];
+        p.max_hp = hp + hp_per * gained;
+        p.hp = p.max_hp;
+        p.atk = (atk.0 + atk_per * gained, atk.1 + atk_per * gained);
     }
 
     /// Goes down to the boss's hall and stands a few paces from the boss, in the
@@ -3191,7 +3197,10 @@ impl Game {
                 }
                 let d = DIRS8[self.folk_rng.range(0, 8) as usize];
                 let mid = self.map.pasture;
-                ((pos + d - mid).abs().max_element() <= PASTURE && self.map.tile(pos + d) == Tile::Grass).then_some(d)
+                // One shoved out of the pasture (the player swaps places with it) heads back towards it.
+                let out = |p: IVec2| ((p - mid).abs() - PASTURE).max(IVec2::ZERO).element_sum();
+                let home = out(pos + d) == 0 || out(pos + d) < out(pos);
+                (home && self.map.tile(pos + d) == Tile::Grass).then_some(d)
             } else if pos == w.goal {
                 // Arrived: linger a while, then set off on another errand.
                 let errands = &self.map.errands;
@@ -3579,7 +3588,7 @@ impl Game {
 
     // ---------------------------------------------------------------- shared actions
 
-    fn occupant(&self, p: IVec2) -> Option<usize> {
+    pub(crate) fn occupant(&self, p: IVec2) -> Option<usize> {
         self.actors.iter().position(|a| a.alive && a.pos == p)
     }
 
@@ -5327,9 +5336,6 @@ mod tests {
             assert!(g.map.tile(w.pos).walkable(), "a passer-by inside a wall at {}", w.pos);
             assert!(g.npc_at(w.pos).is_none(), "a passer-by on a townsperson at {}", w.pos);
             assert!(g.walkers[i + 1..].iter().all(|o| o.pos != w.pos), "passers-by share a tile");
-            if w.kind().grazes {
-                assert!((w.pos - g.map.pasture).abs().max_element() <= PASTURE, "a sheep left the pasture");
-            }
         }
         let alive: Vec<&Actor> = g.actors.iter().filter(|a| a.alive).collect();
         for (i, a) in alive.iter().enumerate() {
@@ -7970,6 +7976,46 @@ mod tests {
     }
 
     /// Mash random inputs for a while across many seeds and depths.
+    #[test]
+    fn sheep_keep_to_their_pasture_and_walk_back_when_shoved_out() {
+        let mut g = Game::new(4);
+        let mid = g.map.pasture;
+        let inside = |p: IVec2| (p - mid).abs().max_element() <= PASTURE;
+        let sheep: Vec<usize> = (0..g.walkers.len()).filter(|&i| g.walkers[i].kind().grazes).collect();
+        assert!(!sheep.is_empty());
+        for _ in 0..(120.0 / DT) as usize {
+            g.update(DT, &Input::default());
+            assert!(sheep.iter().all(|&i| inside(g.walkers[i].pos)), "a sheep left the pasture by itself");
+        }
+        // Three tiles out, in open grass.
+        let out = (0..g.map.tiles.len())
+            .map(|i| g.map.pos(i))
+            .find(|&p| (p - mid).abs().max_element() == PASTURE + 3 && g.map.tile(p) == Tile::Grass && g.map.open(p))
+            .expect("grass outside the pasture");
+        g.walkers[sheep[0]].pos = out;
+        let back = (0..(300.0 / DT) as usize).any(|_| {
+            g.update(DT, &Input::default());
+            inside(g.walkers[sheep[0]].pos)
+        });
+        assert!(back, "a sheep shoved out to {out} never came back");
+    }
+
+    #[test]
+    fn nobody_and_nothing_starts_on_a_solid_prop() {
+        for seed in 0..12 {
+            let mut g = Game::new(seed);
+            for _ in 0..10 {
+                g.descend();
+                for a in g.actors.iter().filter(|a| a.alive) {
+                    assert!(!g.map.decor(a.pos).blocks(), "seed {seed} depth {}: {:?} in a prop", g.depth, a.kind);
+                }
+                for it in &g.items {
+                    assert!(!g.map.decor(it.pos).blocks(), "seed {seed} depth {}: loot in a prop", g.depth);
+                }
+            }
+        }
+    }
+
     #[test]
     fn random_play_soak() {
         let (mut kills, mut deaths, mut hits_taken) = (0, 0, 0);
