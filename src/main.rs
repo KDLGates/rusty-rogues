@@ -1,3 +1,4 @@
+mod abilities;
 mod ambient;
 mod audio;
 mod bounty;
@@ -27,6 +28,7 @@ mod sounds;
 mod talk;
 mod tileset;
 mod townsfolk;
+mod ui;
 mod vow;
 mod voxel;
 
@@ -311,6 +313,8 @@ async fn main() {
     let mut settings = menu::Settings {
         tilt_shift: !std::env::args().any(|a| a == "--flat"),
         outlines: std::env::args().any(|a| a == "--outline"),
+        // `--text N`: the interface size, an index into `ui::SIZES` (0 normal, 1 large, 2 huge).
+        text_size: arg_value("--text").and_then(|s| s.parse().ok()).unwrap_or(ui::DEFAULT_SIZE),
         ..Default::default()
     };
     // `--time <secs>`: set the clock, to catch a moment of the ambient motion on a screenshot.

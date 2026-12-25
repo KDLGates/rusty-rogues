@@ -33,6 +33,8 @@ pub struct Settings {
     /// Drifting dust, drips, a passing bat, chimney smoke and moths.
     pub ambient: bool,
     pub fullscreen: bool,
+    /// Interface size: an index into `ui::SIZES`. Larger reads better on a small screen.
+    pub text_size: usize,
     /// Volumes from 0 to 1, in steps of 0.1.
     pub master: f32,
     pub effects: f32,
@@ -49,6 +51,7 @@ impl Default for Settings {
             outlines: false,
             ambient: true,
             fullscreen: false,
+            text_size: crate::ui::DEFAULT_SIZE,
             master: 0.8,
             effects: 0.8,
             ambience: 0.6,
@@ -209,7 +212,7 @@ const FOOTER_H: f32 = 48.0;
 
 pub(crate) const GOLD_TEXT: Color = Color::new(0.95, 0.78, 0.4, 1.0);
 pub(crate) const BODY_TEXT: Color = Color::new(0.82, 0.8, 0.78, 1.0);
-pub(crate) const DIM_TEXT: Color = Color::new(0.55, 0.53, 0.6, 1.0);
+pub(crate) const DIM_TEXT: Color = Color::new(0.72, 0.7, 0.78, 1.0);
 
 /// Keys relevant to menu navigation, sampled once per frame.
 pub(crate) struct Keys {
@@ -551,7 +554,7 @@ impl Menu {
             ),
             _ => gamepad::hint("W/S or arrows: select   Enter: choose", "D-pad: select   A: choose"),
         };
-        centered(hint, 0.0, w, h - 18.0, 16.0, DIM_TEXT);
+        centered(hint, 0.0, w, h - 18.0, 18.0, DIM_TEXT);
 
         match clicked.or(keys.confirm.then_some(self.selected)) {
             Some(i) => {
@@ -770,7 +773,7 @@ impl Menu {
         if max_scroll > 0 {
             let note = format!("{}-{} of {runs}", self.scroll + 1, self.scroll + shown);
             let nw = measure_text(&note, None, 16, 1.0).width;
-            shadow_text(&note, x + pw - PAD - nw, y + HEADER_H + 22.0, 16.0, DIM_TEXT);
+            shadow_text(&note, x + pw - PAD - nw, y + HEADER_H + 22.0, 18.0, DIM_TEXT);
         }
         let panel_bottom = top + list_h;
         self.selected = 0;
@@ -793,7 +796,7 @@ impl Menu {
             self.back_to_main();
             return Action::None;
         }
-        const BACK: usize = 10;
+        const BACK: usize = 11;
         self.navigate(keys, BACK + 1);
 
         let on_off = |b: bool| Some(if b { "On" } else { "Off" }.to_string());
@@ -809,6 +812,10 @@ impl Menu {
             ("Outlines".to_string(), on_off(s.outlines)),
             ("Ambient motion".to_string(), on_off(s.ambient)),
             ("Fullscreen".to_string(), on_off(s.fullscreen)),
+            (
+                "Text size".to_string(),
+                Some(format!("<  {}  >", crate::ui::SIZES[s.text_size.min(crate::ui::SIZES.len() - 1)].0)),
+            ),
             ("Back".to_string(), None),
         ];
         let pw = 460.0;
@@ -851,6 +858,10 @@ impl Menu {
                 8 => s.ambient = !s.ambient,
                 _ => s.toggle_fullscreen(),
             },
+            10 if step != 0 || activated.is_some() => {
+                let n = crate::ui::SIZES.len() as i32;
+                s.text_size = (s.text_size as i32 + if step != 0 { step } else { 1 }).rem_euclid(n) as usize;
+            }
             BACK if activated.is_some() => self.back_to_main(),
             _ => {}
         }
@@ -1372,7 +1383,7 @@ fn divider(x: f32, pw: f32, y: f32) {
 }
 
 pub(crate) fn footer(x: f32, y: f32, pw: f32, ph: f32, hint: &str) {
-    centered(hint, x, pw, y + ph - 18.0, 16.0, DIM_TEXT);
+    centered(hint, x, pw, y + ph - 18.0, 18.0, DIM_TEXT);
 }
 
 pub(crate) fn centered(text: &str, x: f32, w: f32, baseline: f32, size: f32, color: Color) {

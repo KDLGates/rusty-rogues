@@ -254,6 +254,8 @@ palette, ambience and signs) plus a place in `BANDS`; a new prop or room dressin
 | `src/journal.rs` | The journal page's contents: the objective and how the run stands |
 | `src/vow.rs` | Vows as data: the handicaps offered once the bell has been rung |
 | `src/render.rs` | World and HUD drawing |
+| `src/ui.rs` | Heavy, outlined interface text and the Text size scale |
+| `src/abilities.rs` | The action bar: icons, key caps and cooldown wedges for the potion and lamp flare |
 | `src/ambient.rs` | Cosmetic ambient motion drawn over the world: cavern drips, a passing bat, chimney smoke, moths |
 | `src/post.rs` | Tilt-shift lens: blur, tilt, glow and colour applied to the drawn world |
 | `src/fov.rs` | Recursive shadowcasting |

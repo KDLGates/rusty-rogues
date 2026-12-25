@@ -223,10 +223,12 @@ const SIGN_SAFE: Rect = Rect::new(
     SIGN_VIEW.w - 2.0 * SIGN_MARGIN,
     SIGN_VIEW.h - 2.0 * SIGN_MARGIN,
 );
-const SIGN_KEEP_OUT: [Rect; 4] = [
-    view_rect(0.0, 0.0, 304.0, 184.0), // Stats panel, top left (taller while the clapper is carried).
+#[rustfmt::skip]
+const SIGN_KEEP_OUT: [Rect; 5] = [
+    view_rect(0.0, 0.0, 400.0, 260.0),    // Stats panel and curios, top left at the large interface size (taller while the clapper is carried).
     view_rect(1040.0, 0.0, 240.0, 168.0), // Minimap, top right.
-    view_rect(0.0, 656.0, 448.0, 144.0), // Message log, bottom left.
+    view_rect(0.0, 608.0, 448.0, 192.0),  // Message log, bottom left.
+    view_rect(536.0, 640.0, 208.0, 128.0), // Action bar, bottom centre.
     view_rect(688.0, 768.0, 592.0, 32.0), // Controls hint, bottom right.
 ];
 

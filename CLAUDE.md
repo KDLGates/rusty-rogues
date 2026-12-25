@@ -25,7 +25,7 @@ A real-time roguelike in Rust on macroquad. See README.md for features, controls
 - Keep game logic headless so it can be tested. `Game::update` takes an `Input` struct rather
   than reading the keyboard, and nothing in `game.rs`, `map.rs`, `fov.rs` or `townsfolk.rs`
   may call macroquad input, window or drawing functions. Rendering and UI live in `render.rs`,
-  `ambient.rs`, `post.rs`, `menu.rs` and `talk.rs`.
+  `ambient.rs`, `post.rs`, `menu.rs`, `talk.rs`, `ui.rs` and `abilities.rs`.
 - Content is data. Creatures, themes, props, room dressings, the quest and the town are definitions in
   `src/content/` (read its module docs), reached through handles (`Kind`, `Theme`, `Decor`, `Haunt`, `Milestone`).
   Add content by adding a definition and run `cargo test content`; don't match on a particular creature,
@@ -45,6 +45,14 @@ A real-time roguelike in Rust on macroquad. See README.md for features, controls
   tier (`WEAPON_ART` and `ARMOR_ART` are drawn over the sprite and its walk frames when the sheet is built).
   A new shop tier needs a row in both, and a test fails until it has them.
 - Formatting follows `rustfmt.toml` (120 columns). Hand-laid tables use `#[rustfmt::skip]`.
+
+## Interface text and the action bar
+
+Interface text goes through `render::shadow_text` (`ui::text`): struck twice and ringed in black so the thin font
+reads on a small screen. Lay the HUD out in `ui::px(..)` / `ui::scale()` units, since Options > Text size (normal,
+large, huge; `--text N` for screenshots) scales it. The action bar (`abilities.rs`) has one slot per key-pressed
+ability (potion, lamp flare), drawn from shapes, not tileset cells; a new ability is a `Slot` plus an icon function
+there. `SIGN_KEEP_OUT` in `game.rs` lists the HUD's footprint at the large size; update it if the HUD moves.
 
 ## Seeing changes
 

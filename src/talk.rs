@@ -224,7 +224,7 @@ fn shop(g: &mut Game, tiles: &Tileset) {
         if ware == Ware::Potion {
             let held = format!("Carrying {}/{}", g.potions, g.potion_cap());
             let hw = measure_text(&held, None, 16, 1.0).width;
-            shadow_text(&held, rect.x + rect.w - hw - 12.0, rect.y + 52.0 * k, 16.0, DIM_TEXT);
+            shadow_text(&held, rect.x + rect.w - hw - 12.0, rect.y + 52.0 * k, 18.0, DIM_TEXT);
         }
         // After the Warden, the list price sits struck through beside Mara's discounted one.
         if matches!(stock, Stock::TooDear | Stock::Available) && g.price(ware) != ware.price() {
