@@ -1,3 +1,4 @@
+mod abilities;
 mod ambient;
 mod audio;
 mod batch;
@@ -30,6 +31,7 @@ mod sounds;
 mod talk;
 mod tileset;
 mod townsfolk;
+mod ui;
 mod vow;
 mod voxel;
 
