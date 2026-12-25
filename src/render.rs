@@ -2119,7 +2119,7 @@ fn draw_curios(g: &Game, tiles: &Tileset, top: f32) {
             18.0 + icon + 10.0 * u,
             y + icon * 0.5 + 7.0 * u,
             22.0 * u,
-            if spent { GRAY } else { VIOLET },
+            if spent { GRAY } else { PURPLE },
         );
     }
 }
@@ -2129,12 +2129,12 @@ fn draw_curios(g: &Game, tiles: &Tileset, top: f32) {
 fn draw_curio_offer(g: &Game, tiles: &Tileset) {
     let Some(new) = g.offer else { return };
     let (w, h) = (620.0, 36.0 * (g.curios.len() as f32 + 3.0));
-    let (x, y) = (screen_width() - w - 12.0, screen_height() - h - 36.0);
+    let (x, y) = (screen_width() - w - 12.0, screen_height() - h - abilities::bar_height() - ui::px(30.0) - 24.0);
     draw_rectangle(x, y, w, h, Color::new(0.0, 0.0, 0.0, 0.78));
     draw_rectangle_lines(x, y, w, h, 2.0, Color::new(0.75, 0.5, 1.0, 0.8));
     let new = new.curio();
     tiles.draw(new.sprite, x + 12.0, y + 8.0, 32.0 / TILE, WHITE, false);
-    shadow_text(new.name, x + 56.0, y + 28.0, 26.0, VIOLET);
+    shadow_text(new.name, x + 56.0, y + 28.0, 26.0, PURPLE);
     for (n, line) in menu::wrap(new.blurb, w - 72.0, 20.0).iter().enumerate() {
         shadow_text(line, x + 56.0, y + 54.0 + n as f32 * 22.0, 20.0, LIGHTGRAY);
     }
@@ -2144,7 +2144,7 @@ fn draw_curio_offer(g: &Game, tiles: &Tileset) {
         let c = id.curio();
         let row = top + 28.0 + k as f32 * 36.0;
         tiles.draw(c.sprite, x + 12.0, row - 4.0, 28.0 / TILE, WHITE, false);
-        shadow_text(&format!("[{}] {}", k + 1, c.name), x + 50.0, row + 18.0, 22.0, VIOLET);
+        shadow_text(&format!("[{}] {}", k + 1, c.name), x + 50.0, row + 18.0, 22.0, PURPLE);
     }
 }
 

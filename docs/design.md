@@ -1,0 +1,95 @@
+# Rusty Rogues: design
+
+What the game is trying to be, the rules every change is held to, and where each system lives.
+It deliberately carries no stats, prices or tuning numbers: those live in the code (the constants
+and tables named below) and are the source of truth. The full as-built description with every table is
+the Claude Doc "Rusty Rogues: Master Design Document" (reached from the project's Library); when it
+and the code disagree, the code wins and the document is corrected. The world and tone are in
+[resources/lore.md](../resources/lore.md); how to build, run and contribute is in the
+[README](../README.md) and [CLAUDE.md](../CLAUDE.md).
+
+Update this file in the same PR as any change that alters a pillar, a rule or the system map.
+
+## What it is
+
+A real-time, grid-based action roguelike. The lamplighter of a dying village, Hollowmere, descends
+beneath the abbey, lays the Warden to rest at depth 5, brings back the great bell's clapper and rings
+it, then keeps going into caverns that never end. Depth is the score. The goal for the project: a
+well-engineered, fast action roguelite that is compelling, fun, clever, well-designed, highly polished
+and memorable.
+
+## Pillars
+
+1. **Real time on a grid.** Every creature acts on its own cooldown; nothing waits for the player.
+   Fights are about timing: every blow is telegraphed, and stepping off the tile dodges it.
+2. **Hard, never easy.** Diving is hard, exploring side rooms and features is medium, a full clear is a
+   little easier, and no path is easy. The balance bot's gates in `src/balance.rs` hold this line. A failing
+   gate is a signal to propose changing the gate to the owner, never a reason to soften the game quietly.
+3. **Light means safety.** The lamp is the only light underground; each band of depth is darker than the last.
+4. **A town worth protecting.** Hollowmere reacts to progress and is mended by the player's gold, for good.
+5. **Blows you can feel.** Hitstop, flashes, lunges, sprays and floor stains on every hit; telegraphs on every
+   monster; a dodge earns an opening that the next blow punishes.
+6. **A miniature you could hold.** 16x16 pixel art, a tilt-shift lens, floor props stood up as voxel models.
+7. **Variety, never power, across runs.** What carries between runs is records, unlocks and the town's repairs.
+8. **Modular over hardcoded.** Content is data; the simulation never names a particular creature or theme.
+
+Tone: melancholy folk-horror with warmth. Humour comes from the townsfolk, never from the dead.
+
+## The run
+
+New Run, a seed (or the date, for the daily descent), the class template. Spend gold in town, take a
+bounty, give to the fund, descend by the abbey stair. Each level is entered by a ladder; a rope beside it climbs
+straight to town. Levels persist for the run. The Warden gates depth 5; its fall drops the clapper; ringing the
+bell in the tower is the ending beat, after which play continues and vows become available. Death ends the run
+and writes a record. Everything is real time; only the Esc menu pauses.
+
+## Rules for changes
+
+- **Headless logic.** `Game::update` takes an `Input`; `game.rs`, `map.rs`, `fov.rs` and `townsfolk.rs` never call
+  macroquad input, window or drawing code. Game logic asks for sounds by pushing to `Game::sounds`.
+- **Content is data.** A creature, theme, prop, haunt, curio, class, vow, restoration or bounty is a row in a
+  table; add the row and run `cargo test content`. Do not match on a particular creature, theme or prop in
+  `game.rs`, `map.rs` or `render.rs`: give the definition a field for what differs.
+- **Saves and profile.** Saves store content ids, never handle numbers. A new field on a saved type needs
+  `#[serde(default)]`; bump `save::VERSION` or `profile::VERSION` only when old data would load wrongly.
+- **Carry-over is never power.** The profile holds records, unlocks and repairs. A restoration opens variety
+  (a curio, a bounty), not strength.
+- **Every mechanic gets a test.** `duel()` stages a fight; the soak test plays random input over many seeds.
+- **Canon first.** Read `resources/lore.md` before writing text; update it in the same PR when canon changes;
+  never resolve its Open threads without the owner.
+- **Original content only**, and audio credited as in `assets/sounds/CREDITS.md` (see LICENSE).
+- **Pull requests** land on `main` in ascending number order after the local checks in CLAUDE.md pass.
+
+## Where each system lives
+
+| System | Module | Constants and tables to read |
+| --- | --- | --- |
+| Simulation, combat, AI, shop, braziers, flare | `src/game.rs` | `FLARE_COOLDOWN`, `QUEASY_TIME`, `POTION_HEAL_CAP`, `POTION_CAP`, `PUNISH`, `MONSTER_CAP`, `CLOSET_PACK_BASE`, `WARES` |
+| Creatures, themes, props, haunts, quest, town | `src/content/` | `monsters::MONSTERS`, `themes::THEMES` and `BANDS`, `props`, `haunts`, `quest::QUEST`, `town::TOWN` |
+| Level and town generation | `src/map.rs` | `MAP_W`, `MAP_H`, theme layout specs |
+| Gear tiers and shop stock, townsfolk, dialogue | `src/townsfolk.rs` | `GEAR`, `POTION_PRICE`, `WARDEN_DISCOUNT` |
+| Classes, curios, vows | `src/class.rs`, `src/curio.rs`, `src/vow.rs` | `class::ALL`, `curio::ALL`, `MAX_CARRIED` |
+| Bounties and Hollowmere's restorations | `src/bounty.rs`, `src/restore.rs` | `bounty::Task`, `restore::ALL` |
+| Profile, daily seed, history | `src/profile.rs` | `Profile`, `VERSION` |
+| Bestiary and torn pages; hints and feats; journal | `src/records.rs`, `src/notebook.rs`, `src/journal.rs` | `notebook::HINTS`, `journal::sections` |
+| Saves | `src/save.rs` | `VERSION` |
+| Drawing, lens, ambient motion | `src/render.rs`, `src/post.rs`, `src/ambient.rs` | per-theme `motion`, palette |
+| Tileset, gear art, voxel props | `src/tileset.rs`, `src/voxel.rs` | `COUNT`, `GEAR_TIERS`, `WEAPON_ART`, `ARMOR_ART` |
+| Menus, dialogue windows, gamepad | `src/menu.rs`, `src/talk.rs`, `src/gamepad.rs` | |
+| Sound | `src/sounds.rs`, `src/audio.rs`, `src/sound_file.rs`; prompts in `resources/audio.md` | `Sfx`, `Ambience` |
+| Balance bot and checkpoints | `src/balance.rs`, `src/checkpoint.rs` | the gate tests; `checkpoint::ALL` |
+| Development launcher | `src/bin/dev/` | `launch::SCENES` |
+
+## Balance direction
+
+The curve is checked by a bot that plays whole runs in several styles (dive, explore, clear, clear-all, and a
+skilled variant that sidesteps wound-up blows). Its gates assert the ordering dive < explore < clear-all and that
+every style dies in the caverns. It underrates a human (it never lights braziers and times no swings), so its numbers
+are a floor. `--kit NAME` starts a character as a typical run would arrive at a depth, for testing late
+content without playing there; the rows are measured from the bot and a test fails when they drift.
+
+## Not built, and open
+
+Proposals and open questions are kept in the Master Design Document under "Not built yet" and "Long-term
+direction and open questions", so this file does not go stale: the Act II proposal (the Smoulder, hub Lowmere), the
+Cinderstrand second-adventure module, more classes, settings persistence, and the owner's open lore threads.
