@@ -31,7 +31,7 @@ numbers; those live in the code it names.
 - Keep game logic headless so it can be tested. `Game::update` takes an `Input` struct rather
   than reading the keyboard, and nothing in `game.rs`, `map.rs`, `fov.rs` or `townsfolk.rs`
   may call macroquad input, window or drawing functions. Rendering and UI live in `render.rs`,
-  `ambient.rs`, `post.rs`, `menu.rs` and `talk.rs`.
+  `ambient.rs`, `post.rs`, `menu.rs`, `talk.rs` and `batch.rs`. `scene.rs` (flags to a ready run, stepping it) is headless too.
 - Content is data. Creatures, themes, props, room dressings, the quest and the town are definitions in
   `src/content/` (read its module docs), reached through handles (`Kind`, `Theme`, `Decor`, `Haunt`, `Milestone`).
   Add content by adding a definition and run `cargo test content`; don't match on a particular creature,
@@ -97,6 +97,26 @@ so judge a few beats, add to the script and run again. With `--screenshot` it sa
 `--film DIR --every N` it saves a frame every N on the way (under `xvfb-run -a -s "-screen 0 1280x800x24"`; tile them
 with ffmpeg). Like `--kit`, it never writes the save or the profile. Example: `--kit warden --warden --play "a:40 .:60"
 --film /tmp/w --every 10`.
+
+### Many runs, one process (don't launch the game once per attempt)
+
+Each launch pays for a window, the tileset and the audio (about 5 s, and a pop-up that takes focus on a desktop), so a
+sweep over seeds, scripts or dodge timings must not start the game in a loop. Give it one file instead:
+`--batch FILE`, a scene per line, each line the flags of one run (`--seed 7 --kit warden --warden --play "a:40 .:60"
+--screenshot out/a.png`), added after any flags on the command line, which are defaults for every line (a later flag
+wins; `#` lines and blank lines are skipped; no `--seed` means seed 1, not the clock). Every scene restarts in place
+from its flags and plays out as a fresh launch would. Two modes (`src/batch.rs`; the flags' meaning is in `src/scene.rs`):
+
+- `--headless` opens no window and loads no art or sound: the frames are simulated as fast as the code goes (a
+  scene is milliseconds), `--every N` prints `Game::status` lines, and each scene ends with a `RESULT` line (alive or
+  dead by what, depth, level, status). Use it for anything that only needs numbers; `--screenshot`/`--film` are skipped.
+  Without `--batch` it plays the command line's one scene. The exit status counts the scenes that couldn't be set up.
+- Without `--headless`, `--batch` shares one window: frames between captures are only simulated, and drawn when a
+  `--screenshot PATH` or a `--film DIR --every N` frame is wanted, so captures are the only cost. (Ambient motes drift on
+  drawn frames, so a batch screenshot matches a single launch except for those.) `--menu` pages aren't batch scenes.
+
+New scene flags go in `scene::build` so all three paths read them; a scene that needs the interactive loop is an error
+in `batch::set_up`.
 
 ## Classes
 
