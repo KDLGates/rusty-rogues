@@ -2,6 +2,12 @@
 
 A real-time roguelike in Rust on macroquad. See README.md for features, controls and file layout.
 
+## Design
+
+`docs/design.md` is the design spec: pillars, rules for changes and a map from each system to its module. Read it
+before a change that touches a system, and update it in the same PR when a pillar, a rule or the map changes. It carries no tuning
+numbers; those live in the code it names.
+
 ## Workflow
 
 - `main` only changes through pull requests. Do each task on a branch off `main`
