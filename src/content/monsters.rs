@@ -626,7 +626,7 @@ pub static MONSTERS: [MonsterDef; 13] = [
         motion: Motion::Walk,
         scale: 1.0,
         boss: None,
-        growth: Growth { hp: 5, atk_thirds: 5 },
+        growth: Growth { hp: 5, atk_thirds: 8 },
         traits: PLAIN,
     },
     MonsterDef {
@@ -652,7 +652,7 @@ pub static MONSTERS: [MonsterDef; 13] = [
         motion: Motion::Walk,
         scale: 1.0,
         boss: None,
-        growth: Growth::STANDARD,
+        growth: Growth { hp: 6, atk_thirds: 7 },
         traits: PLAIN,
     },
     MonsterDef {
@@ -779,7 +779,7 @@ pub static MONSTERS: [MonsterDef; 13] = [
         name: "Warden",
         sprite: ts::WARDEN,
         hp: 160,
-        atk: (7, 13),
+        atk: (9, 16),
         move_delay: 0.42,
         attack_delay: 1.0,
         windup: 0.55,
@@ -815,7 +815,7 @@ pub static MONSTERS: [MonsterDef; 13] = [
             cleave: Some(CleaveSpec {
                 windup: 0.4,
                 cooldown: 4.0,
-                damage: (3, 2),
+                damage: (2, 1),
                 stagger: 0.3,
                 first: 1.5,
                 catch: lore::WARDEN_CLEAVED,
