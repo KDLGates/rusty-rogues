@@ -6,8 +6,8 @@ A real-time roguelike in Rust on macroquad. See README.md for features, controls
 
 - `main` only changes through pull requests. Do each task on a branch off `main`
   (e.g. `feat/...`, `fix/...`, `ci/...`) and open a PR when it's ready.
-- CI (`.github/workflows/ci.yml`) must pass: rustfmt, clippy with `-D warnings`, then build
-  and test on Linux, Windows MSVC and Windows GNU. Run the same checks locally first:
+- These checks must pass locally before a push. CI (`.github/workflows/ci.yml`) runs them on Linux only when
+  started by hand, to save the account's Actions minutes; don't add push or pull request triggers to it:
 
   ```
   cargo fmt --check
@@ -16,9 +16,9 @@ A real-time roguelike in Rust on macroquad. See README.md for features, controls
   ```
 - PRs land in ascending number order: a session merges its own PR only after every lower-numbered
   open, non-draft PR has merged or closed, after merging `main` in and passing the local checks above.
-  GitHub Actions is unavailable (billing), so CI is not required and local checks are the evidence;
-  nothing waits on or relays other PRs. See `.claude/skills/steward/SKILL.md`.
-  `docs/merge-train.md` describes an Actions workflow that automates this, for when Actions is back.
+  CI is not required and local checks are the evidence; nothing waits on or relays other PRs.
+  See `.claude/skills/steward/SKILL.md`. `docs/merge-train.md` describes an Actions workflow that would
+  automate this; it isn't installed, and it would spend Actions minutes on every PR.
 
 ## Code
 
