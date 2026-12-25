@@ -61,6 +61,14 @@ after the killing blow, and `--clash KIND:STAGE` stages a fight (`KIND` a monste
 kill, windup, glint or remains; see `Game::stage_clash`). Screenshots skip the title screen and never touch
 the save.
 
+## Development launcher
+
+`src/bin/dev/` builds `rusty-rogues-dev`, a window for starting the game from a kit, scene, seed or any flag (`dev.bat`
+on Windows). It includes `checkpoint.rs` as a module, so that file must stay free of other game modules (its tests
+live in `checkpoint_tests.rs` for that reason), and a new kit appears in the launcher by itself. A new scene flag
+that leaves the game running is a row in `launch::SCENES`; a test checks every flag it offers is read in `main.rs`.
+`cargo run` is the game (`default-run`); the launcher is `cargo run --bin rusty-rogues-dev`.
+
 ## Checkpoints
 
 `--kit NAME` starts a typical character for a point in a run (`src/checkpoint.rs`: crypt, warden, caverns, mid, deep,

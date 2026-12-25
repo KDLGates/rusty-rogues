@@ -7,6 +7,17 @@ repository = "https://github.com/KDLGates/rusty-rogues"
 readme = "README.md"
 license = "MIT AND CC-BY-NC-ND-4.0"
 publish = false
+# `cargo run` starts the game, not the development launcher.
+default-run = "rusty-rogues"
+
+[[bin]]
+name = "rusty-rogues"
+path = "src/main.rs"
+
+# A window for starting the game from a kit, scene or seed (see src/bin/dev/main.rs). Not for players.
+[[bin]]
+name = "rusty-rogues-dev"
+path = "src/bin/dev/main.rs"
 
 [dependencies]
 macroquad = { version = "0.4", features = ["audio"] }
