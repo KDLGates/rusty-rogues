@@ -73,7 +73,7 @@ fn conversation(g: &mut Game, tiles: &Tileset) {
     let w = (sw - 32.0).min(880.0);
     let portrait = 96.0;
     let text_x = PAD + portrait + 24.0;
-    let lines = wrap(&text, w - text_x - PAD, 22.0);
+    let lines: Vec<String> = text.lines().flat_map(|l| wrap(l, w - text_x - PAD, 22.0)).collect();
     let row_h = 32.0;
     let h = 64.0 + lines.len() as f32 * 28.0 + 12.0 + labels.len() as f32 * row_h + 40.0;
     let (x, y) = ((sw - w) / 2.0, sh - h - 24.0);

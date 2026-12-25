@@ -393,10 +393,10 @@ mod tests {
     #[test]
     fn every_creature_and_person_has_a_sculpt() {
         let has = |sprite: usize| SCULPTS.iter().any(|(s, _)| *s == sprite);
-        for m in &crate::content::MONSTERS {
+        for m in &crate::content::monsters::MONSTERS {
             assert!(has(m.sprite), "{} has no sculpt", m.id);
         }
-        for p in crate::townsfolk::ALL {
+        for p in &crate::townsfolk::ALL {
             assert!(has(p.sprite), "{} has no sculpt", p.name);
         }
     }

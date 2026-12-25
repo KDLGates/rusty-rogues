@@ -13,6 +13,7 @@
 //! | `props` | `PropDef`: how each furnishing is drawn; `Dressing`: recipes for furnishing a room |
 //! | `haunts` | `HauntDef`: how an area is furnished as some creature's home, so its look hints at who lives there |
 //! | `quest` | `Quest`: the boss and its hall, the relic it drops, the ending, and the `Milestone`s |
+//! | `hearsay` | `DECK`: what each villager says of the lamplighter's last trip, by `deeds::Fact` |
 //! | `town` | `Town`: Hollowmere's buildings, lanes, well, pond, and where townsfolk keep to |
 //!
 //! Characters who talk, and what they say and sell, are in `townsfolk`, and the
@@ -32,6 +33,7 @@
 #![allow(dead_code)]
 
 pub mod haunts;
+pub mod hearsay;
 pub mod monsters;
 pub mod props;
 pub mod quest;

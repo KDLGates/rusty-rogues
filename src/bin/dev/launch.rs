@@ -29,6 +29,7 @@ pub const SCENES: &[Scene] = &[
     Scene { label: "Near a torn page in a shrine", args: &["--page"] },
     Scene { label: "In front of a shut door", args: &["--door"] },
     Scene { label: "Up in the belfry", args: &["--belfry"] },
+    Scene { label: "Home, badly hurt, with the town talking", args: &["--deeds", "near_death,lit,new_depth"] },
     Scene { label: "Mara's shop open", args: &["--shop"] },
     Scene { label: "Giving to Hollowmere's restoration", args: &["--fund"] },
     Scene { label: "The death screen", args: &["--die"] },

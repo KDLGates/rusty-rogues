@@ -9,6 +9,7 @@ use crate::class::{self, Class};
 use crate::content::props::Decor;
 use crate::content::quest::QUEST;
 use crate::curio::{self, CurioId, Whereabouts};
+use crate::deeds::{Fact, Gesture, Hearsay, Return, Tally};
 use crate::fov;
 use crate::gamepad::{self, Button};
 use crate::lore;
@@ -20,6 +21,7 @@ use crate::records::{self, Records, Unlocked};
 use crate::restore::{self, Fund, Restoration};
 use crate::rng::Rng;
 use crate::sounds::{Ambience, Sfx};
+use crate::start::{self, Start};
 use crate::tileset as ts;
 use crate::townsfolk::{self, Choice, Goto, Milestone, Passerby, Progress, Slot, Townsperson};
 use crate::vow::{self, Vow};
@@ -54,6 +56,16 @@ const TALK_RANGE: i32 = 4;
 const AMBIENT_REACH: i32 = 6;
 /// How far Pell's sheep stray from the middle of their pasture.
 const PASTURE: i32 = 3;
+/// How near a villager calls out to the lamplighter about their last trip, in tiles.
+const CALL_RANGE: i32 = 4;
+/// How long a villager's words hang over them, and the least time between two calls.
+pub const SPEECH_SECS: f32 = 5.0;
+const CALL_GAP: f32 = 7.0;
+/// Calls in one visit; anyone else keeps theirs for a conversation.
+const MAX_CALLS: u32 = 3;
+/// Seconds a gesture takes.
+pub const GESTURE_SECS: f32 = 0.7;
+
 /// Seconds a passer-by waits before passing remark again.
 const REMARK_GAP: f32 = 4.0;
 /// Seconds the level-up halo and HUD glow last.
@@ -579,6 +591,17 @@ pub struct Npc {
     pub stride: f32,
     home: IVec2,
     timer: f32,
+    /// What they are calling out, hanging over them for `SPEECH_SECS`.
+    #[serde(skip)]
+    pub speech: Option<Speech>,
+}
+
+/// A line a villager calls out as the lamplighter goes by, and the gesture with it.
+pub struct Speech {
+    pub text: String,
+    pub gesture: Gesture,
+    /// Seconds since it was said.
+    pub age: f32,
 }
 
 impl Npc {
@@ -628,6 +651,8 @@ pub struct Talk {
     pub topic: usize,
     /// Which alternative greeting was picked.
     pub greeting: usize,
+    /// What they make of the lamplighter's last trip, said ahead of the greeting.
+    pub news: Option<String>,
     /// `None` while showing the greeting, else the follow-up node.
     pub node: Option<usize>,
     pub shopping: bool,
@@ -661,7 +686,11 @@ impl Talk {
             None => topic.greetings[self.greeting],
             Some(n) => topic.nodes[n].text,
         };
-        townsfolk::fill(raw, deepest)
+        let text = townsfolk::fill(raw, deepest);
+        match &self.news {
+            Some(news) if self.node.is_none() => format!("{news}\n{text}"),
+            _ => text,
+        }
     }
 
     /// The replies on offer. Whoever keeps the fund can always be given to, and once
@@ -1024,6 +1053,12 @@ pub struct Game {
     /// Captain Hask's bounty, if he has one for the lamplighter.
     #[serde(default)]
     pub bounty: Option<Bounty>,
+    /// What Hollowmere knows of the lamplighter's trips, and has left to say of them.
+    #[serde(default)]
+    pub hearsay: Hearsay,
+    /// Seconds until a villager may call out again.
+    #[serde(skip)]
+    call_gap: f32,
     /// Potions drunk this run, for the feat of going deep dry.
     #[serde(default)]
     pub potions_drunk: u32,
@@ -1085,11 +1120,16 @@ pub struct Game {
     /// The last thing to hurt the player was an ember crack, not a creature.
     #[serde(default)]
     pub scorched: bool,
+    /// Key of where the run began (see `start::ALL`).
+    #[serde(default = "start::default_id")]
+    pub start: String,
 }
 
-/// How a new run differs from the default: the daily descent and the vows sworn.
+/// How a new run differs from the default: where it begins, the daily descent and the vows sworn.
 #[derive(Clone, Default)]
 pub struct Setup {
+    /// A daily descent always begins at the first start.
+    pub start: &'static Start,
     pub daily: Option<u32>,
     pub vows: Vec<Vow>,
 }
@@ -1176,6 +1216,8 @@ impl Game {
             fleece_spent: Vec::new(),
             offer: None,
             bounty: None,
+            hearsay: Hearsay::default(),
+            call_gap: 0.0,
             potions_drunk: 0,
             hits_taken: 0,
             closet_fights: BTreeMap::new(),
@@ -1196,6 +1238,7 @@ impl Game {
             daily: None,
             slain_by: None,
             scorched: false,
+            start: start::default_id(),
         };
         game.enter_level(0, Arrival::Ladder);
         game.log("Welcome to Hollowmere. The abbey stair to the north leads down.", GOLD);
@@ -1331,9 +1374,10 @@ impl Game {
         self.death_age = age;
     }
 
-    /// Starts a fresh run, seeded from this one, under the same vows.
+    /// Starts a fresh run, seeded from this one, from the same start and under the same vows.
     pub fn restart(&mut self) {
-        let setup = Setup { daily: None, vows: self.vows.clone() };
+        let start = start::by_id(&self.start).unwrap_or_default();
+        let setup = Setup { start, daily: None, vows: self.vows.clone() };
         self.restart_with(self.class(), setup);
     }
 
@@ -1351,6 +1395,9 @@ impl Game {
         // What Hollowmere has been given stays given, whatever the run.
         self.set_fund(fund);
         self.daily = setup.daily;
+        if setup.start.ready && setup.daily.is_none() {
+            self.start = setup.start.id.to_string();
+        }
         for info in vow::ALL.iter().filter(|i| setup.vows.contains(&i.vow)) {
             self.vows.push(info.vow);
             self.log(info.oath, GOLD);
@@ -1377,6 +1424,7 @@ impl Game {
             bell: self.has(Milestone::BellRung),
             daily: self.daily.is_some(),
             vows: self.vows.clone(),
+            start: self.start.clone(),
         }
     }
 
@@ -1503,6 +1551,12 @@ impl Game {
             self.drop_from_robes();
         }
         self.fall = None;
+        if below == 0 && depth > 0 {
+            let now = self.tally();
+            self.hearsay.set_out(now);
+        } else if self.boss_roused() {
+            self.hearsay.trip.fled = true;
+        }
         // Keep the level being left, monsters, loot and all, for the way back.
         let town = map::generate(0, &mut Rng::new(self.town_seed));
         let left = std::mem::replace(&mut self.map, town);
@@ -1553,6 +1607,9 @@ impl Game {
             self.town_visits += 1;
             self.items = std::mem::take(&mut self.town_curios);
             self.bounty_arrival();
+            if below > 0 {
+                self.weigh_trip();
+            }
             if self.well_found() {
                 let well = self.map.well;
                 self.map.set(well, Tile::Well);
@@ -1648,7 +1705,16 @@ impl Game {
     fn spawn_townsfolk(&mut self) {
         for (who, &home) in self.map.npc_spots.iter().enumerate().take(townsfolk::ALL.len()) {
             let timer = 1.0 + self.folk_rng.f32() * 2.0;
-            self.npcs.push(Npc { who, pos: home, draw: home.as_vec2(), flip: false, stride: 0.0, home, timer });
+            self.npcs.push(Npc {
+                who,
+                pos: home,
+                draw: home.as_vec2(),
+                flip: false,
+                stride: 0.0,
+                home,
+                timer,
+                speech: None,
+            });
         }
         for (what, kind) in townsfolk::PASSERSBY.iter().enumerate() {
             let at = if kind.grazes {
@@ -3108,6 +3174,7 @@ impl Game {
             self.log(format!("The brazier catches. {lit} of {all} lit on this level."), ORANGE);
             return;
         }
+        self.hearsay.trip.lit += 1;
         // The last one: a reward for the whole round.
         let exit = self.map.exit;
         for d in DIRS8.into_iter().chain([IVec2::ZERO]) {
@@ -3354,9 +3421,17 @@ impl Game {
     /// now and then. While the player is near they hold still and turn to face
     /// them, so nobody has to be chased down for a word.
     fn update_npcs(&mut self, dt: f32) {
+        self.update_calls(dt);
         let player = self.actors[0].pos;
         for i in 0..self.npcs.len() {
             let (pos, home) = (self.npcs[i].pos, self.npcs[i].home);
+            // Whoever is speaking stands still for it, and looks where the gesture has them look.
+            if let Some(said) = &self.npcs[i].speech {
+                if player.x != pos.x {
+                    self.npcs[i].flip = (player.x < pos.x) != (said.gesture == Gesture::TurnAway);
+                }
+                continue;
+            }
             if (player - pos).abs().max_element() <= TALK_RANGE {
                 if player.x != pos.x {
                     self.npcs[i].flip = player.x < pos.x;
@@ -3385,6 +3460,86 @@ impl Game {
                 }
             }
         }
+    }
+
+    /// The run's totals, for telling one trip from another.
+    fn tally(&self) -> Tally {
+        Tally {
+            time: self.time,
+            kills: self.kills,
+            hits: self.hits_taken,
+            drunk: self.potions_drunk,
+            deepest: self.deepest,
+            boss_fell: self.has(Milestone::WardenLaidToRest),
+        }
+    }
+
+    /// Whether the boss is on this level, alive and after the lamplighter.
+    fn boss_roused(&self) -> bool {
+        self.actors.iter().any(|a| a.alive && a.alert && a.kind == QUEST.boss.monster)
+    }
+
+    /// Home again: the town takes the lamplighter's measure.
+    fn weigh_trip(&mut self) {
+        let p = &self.actors[0];
+        let home = Return { now: self.tally(), hp: p.hp, max_hp: p.max_hp, gold: self.gold, potions: self.potions };
+        self.hearsay.come_home(&home);
+        self.call_gap = 1.0;
+    }
+
+    /// Dice for the town's talk, apart from every other die: who says what never
+    /// touches the dungeon, the bounties or a daily descent.
+    fn talk_rng(&self) -> Rng {
+        Rng::new(self.town_seed ^ 0x7E11 ^ (u64::from(self.town_visits) << 20) ^ u64::from(self.hearsay.called))
+    }
+
+    /// Villagers in sight call out about the last trip as the lamplighter goes by, one
+    /// at a time and never holding anyone up. Up in the belfry nobody does.
+    fn update_calls(&mut self, dt: f32) {
+        for n in &mut self.npcs {
+            n.speech = n.speech.take().map(|s| Speech { age: s.age + dt, ..s }).filter(|s| s.age < SPEECH_SECS);
+        }
+        self.call_gap = (self.call_gap - dt).max(0.0);
+        if self.call_gap > 0.0 || self.hearsay.called >= MAX_CALLS || self.depth != 0 || self.ground_floor.is_some() {
+            return;
+        }
+        let player = self.actors[0].pos;
+        let near = |n: &Npc| (n.pos - player).abs().max_element();
+        let Some(i) = (0..self.npcs.len())
+            .filter(|&i| {
+                let n = &self.npcs[i];
+                near(n) <= CALL_RANGE && self.map.is_visible(n.pos) && self.hearsay.has_word(n.person().id)
+            })
+            .min_by_key(|&i| near(&self.npcs[i]))
+        else {
+            return;
+        };
+        let mut rng = self.talk_rng();
+        let person = self.npcs[i].person();
+        let Some((text, gesture)) = self.hearsay.deal(person.id, &mut rng) else { return };
+        self.hearsay.called += 1;
+        self.call_gap = CALL_GAP;
+        self.log(format!("{}: \"{text}\"", person.name), LIGHTGRAY);
+        self.npcs[i].speech = Some(Speech { text, gesture, age: 0.0 });
+        self.sound_at(Sfx::Talk, self.npcs[i].pos);
+    }
+
+    /// Stands the lamplighter near a villager with the town talking of `deeds` (`Fact`
+    /// ids, comma separated). For the `--deeds` dev flag; errs on one it doesn't know.
+    pub fn stage_deeds(&mut self, deeds: &str) -> Result<(), String> {
+        let facts = deeds
+            .split(',')
+            .map(|id| Fact::from_id(id).ok_or_else(|| format!("--deeds: no deed called \"{id}\"")))
+            .collect::<Result<Vec<_>, _>>()?;
+        let deepest = self.deepest;
+        while self.depth > 0 {
+            self.climb_rope();
+        }
+        // They speak as to someone who has been below and come back.
+        self.town_visits = self.town_visits.max(2);
+        self.hearsay.stage(facts, deepest);
+        self.call_gap = 0.0;
+        Ok(())
     }
 
     /// Passers-by walk from errand to errand, pausing at each; sheep amble
@@ -3486,10 +3641,17 @@ impl Game {
         let greeting = self.rng.range(0, person.topics[topic].greetings.len() as i32) as usize;
         // Turn to face the player.
         self.npcs[n].flip = self.actors[0].pos.x < self.npcs[n].pos.x;
+        self.npcs[n].speech = None;
+        // News of the last trip comes before the usual greeting. When the Warden has just
+        // fallen the greeting is already about that, so it stands alone.
+        let story = self.hearsay.facts().contains(&Fact::WardenFell);
+        let mut rng = self.talk_rng();
+        let news = if story { None } else { self.hearsay.deal(person.id, &mut rng).map(|(text, _)| text) };
         self.talk = Some(Talk {
             who,
             topic,
             greeting,
+            news,
             node: None,
             shopping: false,
             funding: false,
@@ -6261,7 +6423,7 @@ mod tests {
         let day = 20_731;
         let seen = |seed: u64, spin: usize| {
             let mut g = Game::new(seed);
-            g.restart_with(class::DEFAULT, Setup { daily: Some(day), vows: vec![] });
+            g.restart_with(class::DEFAULT, Setup { daily: Some(day), vows: vec![], ..Default::default() });
             for _ in 0..spin {
                 g.rng.next_u64();
             }
@@ -6572,6 +6734,118 @@ mod tests {
         g.descend();
         assert_eq!(g.depth, 2, "the abbey stair returns to the deepest level");
         assert_eq!(g.player().pos, g.map.rope);
+    }
+
+    /// Comes home by the rope from a first trip to depth 3, one health point left.
+    fn home_near_death(seed: u64) -> Game {
+        let mut g = Game::new(seed);
+        for _ in 0..3 {
+            g.descend();
+        }
+        g.actors[0].hp = 1;
+        g.climb_rope();
+        g
+    }
+
+    /// Stands the player a few paces from `name`.
+    fn stand_near(g: &mut Game, name: &str) -> usize {
+        let n = g.npcs.iter().position(|n| n.person().name == name).unwrap();
+        let spot = g.npcs[n].pos;
+        let at = DIRS8.iter().map(|&d| spot + d * 2).find(|&p| g.map.tile(p).walkable() && g.npc_at(p).is_none());
+        g.arrive(at.expect("open ground near them"));
+        n
+    }
+
+    #[test]
+    fn the_town_remarks_on_the_last_trip_as_you_pass() {
+        let mut g = home_near_death(3);
+        assert_eq!(g.hearsay.facts(), [Fact::NearDeath, Fact::NewDepth]);
+        let hask = stand_near(&mut g, "Captain Hask");
+        for _ in 0..90 {
+            g.update(DT, &Input::default());
+        }
+        assert!(g.npcs[hask].speech.is_some(), "Hask calls out");
+        assert!(g.talk.is_none(), "without stopping anyone");
+        for _ in 0..(SPEECH_SECS / DT) as i32 + 1 {
+            g.update(DT, &Input::default());
+        }
+        assert!(g.npcs[hask].speech.is_none(), "and has done");
+        // Having said it, he greets as usual; Pell, who hasn't, puts it first.
+        g.talk_to(hask);
+        assert!(g.talk.as_ref().unwrap().news.is_none());
+        g.end_talk();
+        let pell = g.npcs.iter().position(|n| n.person().name == "Pell").unwrap();
+        g.talk_to(pell);
+        let talk = g.talk.as_ref().unwrap();
+        let news = talk.news.clone().expect("Pell has a view");
+        assert!(talk.text(g.deepest).starts_with(&news) && talk.text(g.deepest).len() > news.len());
+    }
+
+    #[test]
+    fn nobody_remarks_on_a_run_that_has_only_begun_or_goes_on_all_day() {
+        let mut g = Game::new(3);
+        stand_near(&mut g, "Captain Hask");
+        for _ in 0..600 {
+            g.update(DT, &Input::default());
+        }
+        assert_eq!(g.hearsay.called, 0, "there has been no trip to speak of");
+        let mut g = home_near_death(3);
+        for _ in 0..4 {
+            for name in ["Captain Hask", "Pell", "Wren", "Brother Edric", "Mara", "Bram"] {
+                stand_near(&mut g, name);
+                for _ in 0..600 {
+                    g.update(DT, &Input::default());
+                }
+            }
+        }
+        assert_eq!(g.hearsay.called, MAX_CALLS, "only so many call out in a visit");
+    }
+
+    #[test]
+    fn talk_of_the_town_rolls_none_of_the_games_dice() {
+        let play = |quiet: bool| {
+            let mut g = home_near_death(3);
+            if quiet {
+                g.hearsay = Hearsay::default();
+            }
+            stand_near(&mut g, "Captain Hask");
+            for _ in 0..600 {
+                g.update(DT, &Input::default());
+            }
+            let spoke = g.hearsay.called > 0;
+            (spoke, g.rng.next_u64())
+        };
+        let ((spoke, a), (silent, b)) = (play(false), play(true));
+        assert!(spoke && !silent);
+        assert_eq!(a, b, "the dungeon's dice are where they would have been");
+    }
+
+    #[test]
+    fn what_the_town_knows_is_saved_and_older_saves_do_without() {
+        let mut g = home_near_death(3);
+        let facts = g.hearsay.facts().to_vec();
+        let hask = stand_near(&mut g, "Captain Hask");
+        g.talk_to(hask);
+        g.talk = None;
+        let json = crate::save::to_json(&g);
+        assert_eq!(crate::save::from_json(&json).unwrap().hearsay, g.hearsay);
+        assert!(json.contains("near_death"), "facts are saved by id");
+        assert!(!facts.is_empty());
+        let mut old: serde_json::Value = serde_json::from_str(&json).unwrap();
+        old["game"].as_object_mut().unwrap().remove("hearsay");
+        assert_eq!(crate::save::from_json(&old.to_string()).unwrap().hearsay, Hearsay::default());
+    }
+
+    #[test]
+    fn leaving_a_roused_warden_standing_is_noticed_at_home() {
+        let mut g = Game::new(3);
+        while g.depth < QUEST.boss.depth {
+            g.descend();
+        }
+        let boss = g.actors.iter().position(|a| a.kind == QUEST.boss.monster).unwrap();
+        g.actors[boss].alert = true;
+        g.climb_rope();
+        assert!(g.hearsay.facts().contains(&Fact::FledWarden));
     }
 
     #[test]
@@ -8712,9 +8986,9 @@ mod tests {
 
     #[test]
     fn a_daily_descent_holds_the_same_curios_and_walls_for_everyone() {
-        let day = Setup { daily: Some(20_731), vows: vec![] };
+        let day = Setup { daily: Some(20_731), vows: vec![], ..Default::default() };
         let mut a = Game::new(1);
-        a.restart_with(class::DEFAULT, Setup { daily: day.daily, vows: vec![] });
+        a.restart_with(class::DEFAULT, Setup { daily: day.daily, vows: vec![], ..Default::default() });
         let mut b = Game::new(2);
         b.restart_with(class::DEFAULT, day);
         // One who has already met every curio still finds them where they lie.
@@ -9366,7 +9640,7 @@ mod tests {
 
     #[test]
     fn a_daily_descent_holds_the_same_pages_for_everyone() {
-        let day = Setup { daily: Some(20_731), vows: vec![] };
+        let day = Setup { daily: Some(20_731), vows: vec![], ..Default::default() };
         let mut a = Game::new(1);
         a.restart_with(class::DEFAULT, day.clone());
         let mut b = Game::new(2);
@@ -9623,7 +9897,7 @@ mod tests {
     /// A run under `vows`, started as the class's default.
     fn sworn(seed: u64, vows: &[Vow]) -> Game {
         let mut g = Game::new(seed);
-        g.restart_with(class::DEFAULT, Setup { daily: None, vows: vows.to_vec() });
+        g.restart_with(class::DEFAULT, Setup { daily: None, vows: vows.to_vec(), ..Default::default() });
         g
     }
 
@@ -9639,9 +9913,9 @@ mod tests {
     fn a_daily_descent_is_the_same_dungeon_for_everyone() {
         let day = 20_731;
         let mut a = Game::new(1);
-        a.restart_with(class::DEFAULT, Setup { daily: Some(day), vows: vec![] });
+        a.restart_with(class::DEFAULT, Setup { daily: Some(day), vows: vec![], ..Default::default() });
         let mut b = Game::new(2);
-        b.restart_with(class::DEFAULT, Setup { daily: Some(day), vows: vec![] });
+        b.restart_with(class::DEFAULT, Setup { daily: Some(day), vows: vec![], ..Default::default() });
         for _ in 0..50 {
             b.rng.next_u64();
         }
@@ -9653,10 +9927,10 @@ mod tests {
             assert_eq!(layout(&a), layout(&b), "depth {depth} differs between two runs of the same day");
         }
         let mut other = Game::new(3);
-        other.restart_with(class::DEFAULT, Setup { daily: Some(day + 1), vows: vec![] });
+        other.restart_with(class::DEFAULT, Setup { daily: Some(day + 1), vows: vec![], ..Default::default() });
         other.descend();
         let mut first = Game::new(3);
-        first.restart_with(class::DEFAULT, Setup { daily: Some(day), vows: vec![] });
+        first.restart_with(class::DEFAULT, Setup { daily: Some(day), vows: vec![], ..Default::default() });
         first.descend();
         assert_ne!(layout(&first), layout(&other), "each day has its own dungeon");
     }
@@ -9675,9 +9949,9 @@ mod tests {
     #[test]
     fn a_daily_descent_keeps_its_dice_for_the_fight() {
         let mut a = Game::new(5);
-        a.restart_with(class::DEFAULT, Setup { daily: Some(7), vows: vec![] });
+        a.restart_with(class::DEFAULT, Setup { daily: Some(7), vows: vec![], ..Default::default() });
         let mut b = Game::new(6);
-        b.restart_with(class::DEFAULT, Setup { daily: Some(7), vows: vec![] });
+        b.restart_with(class::DEFAULT, Setup { daily: Some(7), vows: vec![], ..Default::default() });
         a.descend();
         b.descend();
         // The towns match (seeded from the day) and so does the rest of the run's seeding.
@@ -9724,7 +9998,10 @@ mod tests {
     #[test]
     fn vows_and_the_daily_survive_a_save_and_a_restart() {
         let mut g = Game::new(8);
-        g.restart_with(class::DEFAULT, Setup { daily: Some(77), vows: vec![Vow::DryFlask, Vow::WakingChain] });
+        g.restart_with(
+            class::DEFAULT,
+            Setup { daily: Some(77), vows: vec![Vow::DryFlask, Vow::WakingChain], ..Default::default() },
+        );
         let loaded = crate::save::from_json(&crate::save::to_json(&g)).expect("loads");
         assert_eq!(loaded.vows, [Vow::DryFlask, Vow::WakingChain]);
         assert_eq!(loaded.daily, Some(77));
@@ -9776,7 +10053,7 @@ mod tests {
     #[test]
     fn a_runs_history_line_carries_its_vows_the_daily_and_the_bell() {
         let mut g = Game::new(1);
-        g.restart_with(class::DEFAULT, Setup { daily: Some(5), vows: vec![Vow::WakingChain] });
+        g.restart_with(class::DEFAULT, Setup { daily: Some(5), vows: vec![Vow::WakingChain], ..Default::default() });
         g.milestones.push(Milestone::BellRung);
         g.time = 754.0;
         let run = g.run_record(5);
