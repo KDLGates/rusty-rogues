@@ -278,7 +278,7 @@ pub struct Actor {
     pub windup_dir: IVec2,
     /// Time left in which a hit knocks this monster back: the opening after
     /// its blow whiffs.
-    exposed: f32,
+    pub(crate) exposed: f32,
     /// The opening has already been punished (see `PUNISH`); reset once it closes.
     #[serde(skip)]
     punished: bool,
@@ -868,7 +868,7 @@ pub struct Game {
     pub messages: Vec<Message>,
     /// Distance-to-player field that monsters descend to chase the player.
     #[serde(skip)]
-    flow: Vec<i32>,
+    pub(crate) flow: Vec<i32>,
     #[serde(skip, default = "no_flow")]
     flow_origin: IVec2,
     pub level: i32,
