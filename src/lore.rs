@@ -342,7 +342,9 @@ pub fn hint_text(hint: Hint) -> &'static str {
         Hint::Chain => "Step off the line before the chain lands, or it drags you to the Warden's feet.",
         Hint::Water => "Shallow water slows anyone who wades through it, foes as well as you.",
         Hint::Door => "A shut door takes a moment to heave open, and whatever hunts you will open it too.",
-        Hint::Closet => "A pack lay waiting in that chamber, sitting on a little gold.",
+        Hint::Closet => {
+            "A pack lay in wait there, sitting on its gold. Watch for dust sifting from a wall, and listen."
+        }
         Hint::Faint => "Press Q to drink a potion, but you can't move or fight while you drink.",
     }
 }

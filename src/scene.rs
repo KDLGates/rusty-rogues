@@ -213,7 +213,7 @@ pub fn build(args: &Args, profile: &profile::Profile, seed: u64) -> Result<Scene
             game.update(FRAME, &Input::default());
         }
     }
-    // `--closet`: stand in the mouth of the first monster closet below.
+    // `--closet`: stand before the first walled-up monster closet below, as its pack springs.
     if args.has("--closet") {
         game.peek_into_closet();
     }

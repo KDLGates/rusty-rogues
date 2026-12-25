@@ -8,6 +8,9 @@ use crate::checkpoint;
 
 const SIM_DT: f32 = 1.0 / 30.0;
 const SEEDS: u64 = 32;
+/// Seeds for telling the styles apart: a style's mean over 32 runs swings by about half a level
+/// either way on luck alone, as much as the gaps the test looks for.
+const STYLE_SEEDS: u64 = 96;
 /// Sim seconds a run may last before it is cut off.
 const RUN_TIME: f32 = 3000.0;
 /// Deepest level a run aims for.
@@ -174,6 +177,14 @@ fn play_from(seed: u64, style: Style, policy: Policy, start: Option<&checkpoint:
         let hunting = !spent && (cleared as f32) < policy.clear_share * level_monsters as f32 && remaining > 0;
         // `flow` is the distance to the player along open ground.
         let steps = |at: IVec2| g.flow[g.map.idx(at)];
+        // What is walled up in a closet is got at by walking up to its wall.
+        let way_to = |at: IVec2| {
+            let inside = |n: usize| {
+                let (min, size) = g.map.closets[n];
+                at.cmpge(min).all() && at.cmplt(min + size).all()
+            };
+            g.map.ambushes.iter().find(|a| inside(a.closet)).map_or(at, |a| a.front[0])
+        };
 
         // Next to something: the one left open by a whiffed blow first.
         let adjacent = (1..g.actors.len())
@@ -244,14 +255,16 @@ fn play_from(seed: u64, style: Style, policy: Policy, start: Option<&checkpoint:
                         .closets
                         .iter()
                         .map(|&(min, size)| min + size / 2)
-                        .filter(|&at| !g.map.explored[g.map.idx(at)] && steps(at) != i32::MAX)
+                        .filter(|&at| !g.map.explored[g.map.idx(at)])
+                        .map(way_to)
+                        .filter(|&at| steps(at) != i32::MAX)
                         .min_by_key(|&at| steps(at))
                 })
                 .flatten();
             let target = if let Some(at) = loot.or(closet) {
                 at
             } else if hunting {
-                g.actors[1..].iter().map(|a| a.pos).min_by_key(|&m| steps(m)).unwrap()
+                g.actors[1..].iter().map(|a| way_to(a.pos)).min_by_key(|&m| steps(m)).unwrap()
             } else {
                 g.map.exit
             };
@@ -316,11 +329,26 @@ fn shop(g: &mut Game) {
 }
 
 fn report(style: Style) -> (Vec<i32>, Vec<i32>) {
-    let runs: Vec<Outcome> = (0..SEEDS).map(|s| play(s, style, TUNED)).collect();
+    report_over(style, SEEDS)
+}
+
+/// `report` over any number of seeds, shared out between a few threads.
+fn report_over(style: Style, seeds: u64) -> (Vec<i32>, Vec<i32>) {
+    let share = seeds.div_ceil(4).max(1);
+    let runs: Vec<Outcome> = std::thread::scope(|scope| {
+        let hands: Vec<_> = (0..seeds)
+            .step_by(share as usize)
+            .map(|from| {
+                let mine = from..(from + share).min(seeds);
+                scope.spawn(move || mine.map(|s| play(s, style, TUNED)).collect::<Vec<Outcome>>())
+            })
+            .collect();
+        hands.into_iter().flat_map(|h| h.join().expect("a run panicked")).collect()
+    });
     let depths: Vec<i32> = runs.iter().map(|o| o.depth).collect();
     let levels: Vec<i32> = runs.iter().map(|o| o.level).collect();
     let deaths = runs.iter().filter(|o| o.died).count();
-    println!("{style:?}: depths {depths:?}, levels {levels:?}, {deaths}/{SEEDS} died");
+    println!("{style:?}: depths {depths:?}, levels {levels:?}, {deaths}/{seeds} died");
     let found = runs.iter().map(|o| o.found).sum::<i32>() as f32 / runs.iter().map(|o| o.depth).sum::<i32>() as f32;
     let held: Vec<i32> = runs.iter().filter_map(|o| o.at_warden).collect();
     let held = held.iter().sum::<i32>() as f32 / held.len().max(1) as f32;
@@ -358,7 +386,8 @@ fn clearing_levels_pays_and_diving_falls_behind() {
 /// them is easy: every style dies in the caverns at the latest.
 #[test]
 fn diving_is_hard_exploring_middling_and_clearing_a_little_easier() {
-    let ((all, _), (explore, _), (dive, _)) = (report(Style::ClearAll), report(Style::Explore), report(Style::Dive));
+    let ((all, _), (explore, _), (dive, _)) =
+        (report_over(Style::ClearAll, STYLE_SEEDS), report_over(Style::Explore, STYLE_SEEDS), report(Style::Dive));
     let mean = |depths: &[i32]| depths.iter().sum::<i32>() as f32 / depths.len() as f32;
     let (a, e, d) = (mean(&all), mean(&explore), mean(&dive));
     println!("mean depth: clear all {a:.1}, explore {e:.1}, dive {d:.1}");
