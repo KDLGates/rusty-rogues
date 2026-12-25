@@ -29,7 +29,7 @@ numbers; those live in the code it names.
 ## Code
 
 - Keep game logic headless so it can be tested. `Game::update` takes an `Input` struct rather
-  than reading the keyboard, and nothing in `game.rs`, `map.rs`, `fov.rs` or `townsfolk.rs`
+  than reading the keyboard, and nothing in `game.rs`, `map.rs`, `fov.rs`, `bot.rs` or `townsfolk.rs`
   may call macroquad input, window or drawing functions. Rendering and UI live in `render.rs`,
   `ambient.rs`, `post.rs`, `menu.rs`, `talk.rs`, `ui.rs`, `abilities.rs` and
   `batch.rs`. `scene.rs` (flags to a ready run, stepping it) is headless too.
@@ -139,8 +139,11 @@ A scene can state its goal and setup instead of reaching it by play. Already the
   at `--hold` frames, a minute by default with a goal), and the `RESULT` line says whether it was reached and how many
   frames it took. A bad flag fails that scene with a message, the rest of the batch runs.
 
-The batch plays a fixed `--play` script, not a policy: a bot that decides its own inputs lives in `balance.rs` (tests
-only) and isn't a flag yet.
+- Who plays: a fixed `--play` script, or `--bot clear|clear-all|explore|dive` (add `:skilled` to have it read telegraphs):
+  the balance bot (`src/bot.rs`) decides its own inputs from wherever the setup leaves it, until it dies, reaches the
+  `--until` goal or runs out of `--hold` frames (ten minutes by default). It shops in place on each stair down. One run says
+  little; put a line per seed in the batch. In an ordinary launch `--bot` plays in the window, to watch.
+  `balance.rs` steps the same bot 30 times a second and a scene 60, so their runs differ in detail.
 
 New scene flags go in `scene::build` so all three paths read them; a scene that needs the interactive loop is an error
 in `batch::set_up`.
