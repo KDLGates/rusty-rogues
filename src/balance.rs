@@ -123,8 +123,20 @@ fn play(seed: u64, style: Style, policy: Policy) -> Outcome {
 
 /// Plays a run from the first level, or from `start`'s checkpoint.
 fn play_from(seed: u64, style: Style, policy: Policy, start: Option<&checkpoint::Checkpoint>) -> Outcome {
+    play_carrying(seed, style, policy, start, &[])
+}
+
+/// `play_from` with `curios` in the pouch from the first step.
+fn play_carrying(
+    seed: u64,
+    style: Style,
+    policy: Policy,
+    start: Option<&checkpoint::Checkpoint>,
+    curios: &[CurioId],
+) -> Outcome {
     let policy = policy.for_style(style);
     let mut g = Game::new(seed);
+    g.curios = curios.to_vec();
     match start {
         Some(at) => g.start_at(at),
         None => g.descend(),
@@ -234,6 +246,8 @@ fn play_from(seed: u64, style: Style, policy: Policy, start: Option<&checkpoint:
                 .filter(|it| it.kind != ItemKind::Potion || g.potions < g.potion_cap())
                 // Torn pages are for the records, not the run: the bot has no use for them.
                 .filter(|it| it.kind != ItemKind::Page)
+                // Curios that would have to be chosen (cursed, or with a full pouch) it leaves.
+                .filter(|it| !matches!(it.kind, ItemKind::Curio(id) if id.cursed() || !g.pouch_has_room()))
                 .map(|it| it.pos)
                 .filter(|&at| steps(at) <= policy.loot_range)
                 .min_by_key(|&at| steps(at));
@@ -735,6 +749,26 @@ fn gap_report() {
             mean(&skilled) - mean(&plain)
         );
     }
+}
+
+/// How deep the bot gets carrying each cursed curio from the first step, against nothing: a curse should be a
+/// trade, not a gift or a sentence. `CURSE_SEEDS=64 cargo test curse_report -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn curse_report() {
+    let seeds: u64 = std::env::var("CURSE_SEEDS").ok().and_then(|s| s.parse().ok()).unwrap_or(48);
+    let cursed = curio::ALL.iter().filter(|c| c.curse.is_some()).map(|c| vec![c.id]);
+    std::thread::scope(|scope| {
+        for held in std::iter::once(Vec::new()).chain(cursed) {
+            scope.spawn(move || {
+                let mean = |policy: Policy| {
+                    let run = |s| play_carrying(s, Style::Clear, policy, None, &held).depth;
+                    (0..seeds).map(run).sum::<i32>() as f32 / seeds as f32
+                };
+                println!("CURSE {held:?} ({seeds} seeds): plain {:.1}, skilled {:.1}", mean(TUNED), mean(SKILLED));
+            });
+        }
+    });
 }
 
 /// `--play` without a window, for machines that can't open one: plays `SCRIPT` (see `parse_script` in main.rs) from

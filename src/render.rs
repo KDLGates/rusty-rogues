@@ -13,6 +13,7 @@ use crate::game::{
     SIGN_BODY_LINE, SIGN_TITLE, SIGN_TITLE_LINE, TEXT_LIFE, Walker, stride_frame,
 };
 use crate::gamepad;
+use crate::lore;
 use crate::map::{self, Map, Tile};
 use crate::menu::{self, Settings};
 use crate::post::{self, Lens, Post};
@@ -1091,7 +1092,7 @@ fn draw_items(g: &Game, tiles: &Tileset, v: &View) {
             ItemKind::Potion => ts::POTION,
             ItemKind::Gold(_) => ts::GOLD,
             ItemKind::Curio(id) => {
-                draw_curio_gleam(g, s, phase, v);
+                draw_curio_gleam(g, s, phase, id.cursed(), v);
                 id.curio().sprite
             }
             ItemKind::Relic => {
@@ -1107,11 +1108,13 @@ fn draw_items(g: &Game, tiles: &Tileset, v: &View) {
     }
 }
 
-/// A faint violet shimmer under a curio, so a rare find stands out from the gold.
-fn draw_curio_gleam(g: &Game, s: Vec2, phase: f32, v: &View) {
+/// A faint shimmer under a curio, so a rare find stands out from the gold: violet, or red
+/// under a cursed one.
+fn draw_curio_gleam(g: &Game, s: Vec2, phase: f32, cursed: bool, v: &View) {
     let c = s + v.tpx * 0.5;
     let pulse = 0.5 + 0.5 * (g.time * 2.0 + phase).sin();
-    draw_circle(c.x, c.y, v.tpx * (0.5 + 0.08 * pulse), Color::new(0.75, 0.5, 1.0, 0.08 + 0.05 * pulse));
+    let (r, g, b) = if cursed { (1.0, 0.25, 0.2) } else { (0.75, 0.5, 1.0) };
+    draw_circle(c.x, c.y, v.tpx * (0.5 + 0.08 * pulse), Color::new(r, g, b, 0.08 + 0.05 * pulse));
 }
 
 /// A torn page lying on the floor: a slanted scrap of parchment with a few lines
@@ -2095,31 +2098,64 @@ fn draw_curios(g: &Game, tiles: &Tileset, top: f32) {
         let tint = if spent { Color::new(1.0, 1.0, 1.0, 0.4) } else { WHITE };
         tiles.draw(c.sprite, 18.0, y, 26.0 / TILE, tint, false);
         let label = if spent { format!("{} (spent)", c.name) } else { c.name.to_string() };
-        shadow_text(&label, 50.0, y + 20.0, 20.0, if spent { GRAY } else { VIOLET });
+        shadow_text(
+            &label,
+            50.0,
+            y + 20.0,
+            20.0,
+            match () {
+                _ if spent => GRAY,
+                _ if id.cursed() => menu::CURSE_TEXT,
+                _ => VIOLET,
+            },
+        );
     }
 }
 
-/// The choice offered by a curio underfoot with the pouch full: which carried
-/// curio to leave behind for it. Walking away declines.
+/// The choice offered by a curio underfoot (see `Game::offer`): what it does and what it
+/// costs, then how to take it, or with a full pouch which carried curio to leave behind
+/// for it. Walking away declines.
 fn draw_curio_offer(g: &Game, tiles: &Tileset) {
-    let Some(new) = g.offer else { return };
-    let (w, h) = (620.0, 36.0 * (g.curios.len() as f32 + 3.0));
-    let (x, y) = (screen_width() - w - 12.0, screen_height() - h - 36.0);
-    draw_rectangle(x, y, w, h, Color::new(0.0, 0.0, 0.0, 0.78));
-    draw_rectangle_lines(x, y, w, h, 2.0, Color::new(0.75, 0.5, 1.0, 0.8));
-    let new = new.curio();
-    tiles.draw(new.sprite, x + 12.0, y + 8.0, 32.0 / TILE, WHITE, false);
-    shadow_text(new.name, x + 56.0, y + 28.0, 26.0, VIOLET);
-    for (n, line) in menu::wrap(new.blurb, w - 72.0, 20.0).iter().enumerate() {
-        shadow_text(line, x + 56.0, y + 54.0 + n as f32 * 22.0, 20.0, LIGHTGRAY);
+    let Some(id) = g.offer else { return };
+    let (new, w) = (id.curio(), 620.0);
+    let name_color = |id: CurioId| if id.cursed() { menu::CURSE_TEXT } else { VIOLET };
+    let mut lines: Vec<(String, Color)> = Vec::new();
+    let mut say = |text: &str, color| lines.extend(menu::wrap(text, w - 72.0, 20.0).into_iter().map(|l| (l, color)));
+    say(new.blurb, LIGHTGRAY);
+    if let Some(cost) = new.curse {
+        say(cost, menu::CURSE_TEXT);
+        say(lore::CURSED, LIGHTGRAY);
     }
-    let top = y + 36.0 * 2.0;
-    shadow_text("Pouch full: press a number to leave one behind, or step away.", x + 12.0, top + 18.0, 18.0, WHITE);
-    for (k, id) in g.curios.iter().enumerate() {
+    let room = g.pouch_has_room();
+    let prompt = if room {
+        gamepad::hint("Press Space to take it, or step away.", "Press A to take it, or step away.")
+    } else if g.curios.iter().all(|c| c.cursed()) {
+        "Pouch full, and nothing in it will be left behind."
+    } else {
+        "Pouch full: press a number to leave one behind, or step away."
+    };
+    let rows = if room { &[][..] } else { &g.curios[..] };
+    let text_h = 40.0 + lines.len() as f32 * 22.0;
+    let h = text_h + 34.0 + rows.len() as f32 * 36.0;
+    let (x, y) = (screen_width() - w - 12.0, screen_height() - h - 36.0);
+    draw_rectangle(x, y, w, h, Color::new(0.0, 0.0, 0.0, 0.92));
+    draw_rectangle_lines(x, y, w, h, 2.0, Color { a: 0.8, ..name_color(id) });
+    tiles.draw(new.sprite, x + 12.0, y + 8.0, 32.0 / TILE, WHITE, false);
+    shadow_text(new.name, x + 56.0, y + 28.0, 26.0, name_color(id));
+    for (n, (line, color)) in lines.iter().enumerate() {
+        shadow_text(line, x + 56.0, y + 54.0 + n as f32 * 22.0, 20.0, *color);
+    }
+    shadow_text(prompt, x + 12.0, y + text_h + 18.0, 18.0, WHITE);
+    for (k, id) in rows.iter().enumerate() {
         let c = id.curio();
-        let row = top + 28.0 + k as f32 * 36.0;
-        tiles.draw(c.sprite, x + 12.0, row - 4.0, 28.0 / TILE, WHITE, false);
-        shadow_text(&format!("[{}] {}", k + 1, c.name), x + 50.0, row + 18.0, 22.0, VIOLET);
+        let row = y + text_h + 32.0 + k as f32 * 36.0;
+        let (key, tint) = if id.cursed() {
+            ("Cursed:".to_string(), Color::new(1.0, 1.0, 1.0, 0.5))
+        } else {
+            (format!("[{}]", k + 1), WHITE)
+        };
+        tiles.draw(c.sprite, x + 12.0, row - 4.0, 28.0 / TILE, tint, false);
+        shadow_text(&format!("{key} {}", c.name), x + 50.0, row + 18.0, 22.0, name_color(*id));
     }
 }
 

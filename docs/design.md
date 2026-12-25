@@ -55,6 +55,8 @@ and writes a record. Everything is real time; only the Esc menu pauses.
 - **Carry-over is never power.** The profile holds records, unlocks and repairs. A restoration opens variety
   (a curio, a bounty), not strength.
 - **Every mechanic gets a test.** `duel()` stages a fight; the soak test plays random input over many seeds.
+- **A curse is a bargain.** Most curios bend a rule for free and can be put down. The cursed few give plain
+  strength for a standing cost, say so before they are taken, and stay for the run.
 - **Canon first.** Read `resources/lore.md` before writing text; update it in the same PR when canon changes;
   never resolve its Open threads without the owner.
 - **Original content only**, and audio credited as in `assets/sounds/CREDITS.md` (see LICENSE).
@@ -68,7 +70,7 @@ and writes a record. Everything is real time; only the Esc menu pauses.
 | Creatures, themes, props, haunts, quest, town | `src/content/` | `monsters::MONSTERS`, `themes::THEMES` and `BANDS`, `props`, `haunts`, `quest::QUEST`, `town::TOWN` |
 | Level and town generation | `src/map.rs` | `MAP_W`, `MAP_H`, theme layout specs |
 | Gear tiers and shop stock, townsfolk, dialogue | `src/townsfolk.rs` | `GEAR`, `POTION_PRICE`, `WARDEN_DISCOUNT` |
-| Classes, curios, vows | `src/class.rs`, `src/curio.rs`, `src/vow.rs` | `class::ALL`, `curio::ALL`, `MAX_CARRIED` |
+| Classes, curios, vows | `src/class.rs`, `src/curio.rs`, `src/vow.rs` | `class::ALL`, `curio::ALL`, `MAX_CARRIED`, `CURSED_SHARE` |
 | Bounties and Hollowmere's restorations | `src/bounty.rs`, `src/restore.rs` | `bounty::Task`, `restore::ALL` |
 | Profile, daily seed, history | `src/profile.rs` | `Profile`, `VERSION` |
 | Bestiary and torn pages; hints and feats; journal | `src/records.rs`, `src/notebook.rs`, `src/journal.rs` | `notebook::HINTS`, `journal::sections` |

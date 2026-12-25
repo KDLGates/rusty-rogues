@@ -171,6 +171,11 @@ then (or a lucky heavy one) drives it back a pace. The Warden alone gives no gro
   from nearer), and **Pell's lucky fleece** (once on each level, a killing blow leaves the
   lamplighter at 1 HP), and **wick-ash** (the lamp flare heals the lamplighter a little for each foe it drives back); mending Hollowmere adds two more (see Restoring Hollowmere). The collar and the fleece are named for Pell's flock; how they came
   below is not said. The collar is worn leather with a tag and no bell.
+- **Cursed curios** are the few that give strength at a cost, and will not be put down once taken
+  up: the **headsman's whetstone** (blows given are half again as heavy, blows taken a quarter),
+  **grave-tallow** (each kill heals a little, and potions heal half as much) and the **cracked
+  lens** (the flare recovers twice as fast, but the light draws every eye it reaches). Who cursed them is
+  not said, and Hask never pays in them.
 - **The bell clapper** is carried, not sold or used. It is the one item that matters to the
   story.
 - **Healing potions** restore 40% of health, at most 32 points, and take a second to drink, during which you are helpless. A second cannot be drunk for eight seconds after the first.

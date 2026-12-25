@@ -5,6 +5,7 @@
 //! layout used for mouse hit-testing is exactly what's on screen.
 
 use crate::class::{self, Class};
+use crate::curio::{self, CurioId, Whereabouts};
 use crate::game::Game;
 use crate::gamepad::{self, Button};
 use crate::journal;
@@ -103,6 +104,8 @@ pub enum Page {
     Class,
     /// The current objective and how the run stands.
     Journal,
+    /// The curios carried, seen this run and met before, with what each does.
+    Trinkets,
     /// The feats on offer and which are earned.
     Feats,
     /// Swearing vows for a new run, from the class page.
@@ -124,6 +127,7 @@ impl Page {
             "main" => Page::Main,
             "class" => Page::Class,
             "journal" => Page::Journal,
+            "trinkets" => Page::Trinkets,
             "feats" => Page::Feats,
             "vows" => Page::Vows,
             "history" => Page::History,
@@ -145,6 +149,8 @@ pub enum Action {
     NewRun(usize),
     /// Start today's daily descent as `class::ALL[i]`, under the vows in `Menu::vows`.
     NewDaily(usize),
+    /// Put a carried curio down.
+    DropCurio(CurioId),
     SaveAndQuit,
     /// Load `assets/sounds/` again, picking up files added since startup.
     ReloadSounds,
@@ -159,6 +165,7 @@ enum Entry {
     Resume,
     NewRun,
     Journal,
+    Trinkets,
     Feats,
     Daily,
     History,
@@ -177,6 +184,7 @@ impl Entry {
             Entry::Resume => "Resume",
             Entry::NewRun => "New Run",
             Entry::Journal => "Journal",
+            Entry::Trinkets => "Trinkets",
             Entry::Feats => "Feats",
             Entry::Daily => "Daily Descent",
             Entry::History => "Run History",
@@ -191,9 +199,10 @@ impl Entry {
     }
 }
 
-const PAUSE_ENTRIES: [Entry; 8] = [
+const PAUSE_ENTRIES: [Entry; 9] = [
     Entry::Resume,
     Entry::Journal,
+    Entry::Trinkets,
     Entry::Records,
     Entry::Help,
     Entry::Controls,
@@ -209,6 +218,8 @@ const FOOTER_H: f32 = 48.0;
 
 pub(crate) const GOLD_TEXT: Color = Color::new(0.95, 0.78, 0.4, 1.0);
 pub(crate) const BODY_TEXT: Color = Color::new(0.82, 0.8, 0.78, 1.0);
+/// A cursed curio's name and what it costs.
+pub(crate) const CURSE_TEXT: Color = Color::new(0.95, 0.42, 0.38, 1.0);
 pub(crate) const DIM_TEXT: Color = Color::new(0.55, 0.53, 0.6, 1.0);
 
 /// Keys relevant to menu navigation, sampled once per frame.
@@ -246,6 +257,8 @@ pub struct Menu {
     page: Page,
     /// The page the others return to: the pause menu or the title screen.
     root: Page,
+    /// Opened straight from play at one page, which closes back to it.
+    direct: bool,
     /// The title screen offers to resume the run beneath it.
     resumable: bool,
     /// A line for the player on the title screen, such as why a save couldn't be loaded.
@@ -273,6 +286,7 @@ impl Menu {
             sounds: Vec::new(),
             page: Page::Main,
             root: Page::Main,
+            direct: false,
             resumable: false,
             notice: None,
             selected: 0,
@@ -289,6 +303,7 @@ impl Menu {
     pub fn show(&mut self, page: Page) {
         self.open = true;
         self.page = page;
+        self.direct = false;
         self.root = if matches!(page, Page::Title | Page::Class | Page::Vows | Page::History | Page::Feats) {
             Page::Title
         } else {
@@ -304,6 +319,12 @@ impl Menu {
     pub fn show_title(&mut self, resumable: bool) {
         self.show(Page::Title);
         self.resumable = resumable;
+    }
+
+    /// Opens the trinkets page from play; leaving it goes back to playing.
+    pub fn show_trinkets(&mut self) {
+        self.show(Page::Trinkets);
+        self.direct = true;
     }
 
     /// Opens Edric's records at a tab (0 for the bestiary, 1 for the torn pages).
@@ -366,6 +387,7 @@ impl Menu {
             Page::Main => self.main_page(&keys),
             Page::Class => self.class_page(&keys, tiles, profile),
             Page::Journal => self.journal_page(&keys, game),
+            Page::Trinkets => self.trinkets_page(&keys, tiles, game),
             Page::Feats => self.feats_page(&keys, profile),
             Page::Vows => self.vows_page(&keys),
             Page::History => self.history_page(&keys, profile),
@@ -395,6 +417,7 @@ impl Menu {
         // Reselect the entry that led to this page.
         let from = match self.page {
             Page::Journal => Entry::Journal,
+            Page::Trinkets => Entry::Trinkets,
             Page::Feats => Entry::Feats,
             Page::Help => Entry::Help,
             Page::Controls => Entry::Controls,
@@ -423,6 +446,7 @@ impl Menu {
                 self.goto(Page::Class);
             }
             Entry::Journal => self.goto(Page::Journal),
+            Entry::Trinkets => self.goto(Page::Trinkets),
             Entry::Feats => self.goto(Page::Feats),
             Entry::History => {
                 self.scroll = 0;
@@ -1046,6 +1070,101 @@ impl Menu {
         self.back_row(keys, x, y + HEADER_H + content_h, pw, ph)
     }
 
+    /// The curios carried, seen lying about this run and met before: a list, and beside it
+    /// what the one selected does, what it costs if it is cursed, and a way to put it down.
+    fn trinkets_page(&mut self, keys: &Keys, tiles: &Tileset, game: &Game) -> Action {
+        if keys.back || is_key_pressed(KeyCode::T) {
+            if self.direct {
+                self.open = false;
+            } else {
+                self.back_to_main();
+            }
+            return Action::None;
+        }
+        let known = game.known_curios();
+        let count = known.len();
+        self.selected = self.selected.min(count.saturating_sub(1));
+        if count > 0 {
+            self.navigate(keys, count);
+        }
+
+        let pw = (screen_width() - 32.0).min(900.0);
+        let inner = pw - 2.0 * PAD;
+        let list_w = (inner * 0.45).round();
+        let detail_w = inner - list_w - 28.0;
+        let (sub_h, row_h, size) = (34.0, 34.0, 18.0);
+        // Every curio is laid out up front, so the panel keeps one size as the selection moves.
+        let layouts: Vec<_> = known.iter().map(|&(id, at)| trinket_layout(id, at, game, detail_w, size)).collect();
+        let tallest = layouts.iter().map(|l| l.1).fold(0.0, f32::max);
+        let content_h = (count as f32 * row_h).max(tallest + ROW_H + 8.0).max(200.0);
+        let ph = HEADER_H + sub_h + content_h + 16.0 + FOOTER_H;
+        let (x, y) = panel(pw, ph);
+        page_title("TRINKETS", x, y, pw);
+        let carried = game.curios.len();
+        let tally = format!("Carrying {carried} of {}.  Met {count} of {}.", curio::MAX_CARRIED, curio::ALL.len());
+        centered(&tally, x, pw, y + HEADER_H + 6.0, size, DIM_TEXT);
+        let top = y + HEADER_H + sub_h;
+        if count == 0 {
+            for (i, line) in wrap(lore::NO_TRINKETS, inner, size + 2.0).iter().enumerate() {
+                centered(line, x, pw, top + 60.0 + i as f32 * 28.0, size + 2.0, BODY_TEXT);
+            }
+            footer(x, y, pw, ph, gamepad::hint("Esc: back", "B: back"));
+            return Action::None;
+        }
+
+        let rows: Vec<(String, Option<String>)> = known
+            .iter()
+            .map(|&(id, at)| {
+                let place = match at {
+                    Whereabouts::Carried => Some("carried".to_string()),
+                    Whereabouts::Lying(depth) if depth == game.depth => Some("nearby".to_string()),
+                    Whereabouts::Lying(0) => Some("in town".to_string()),
+                    Whereabouts::Lying(depth) => Some(format!("depth {depth}")),
+                    Whereabouts::Known => None,
+                };
+                (id.curio().name.to_string(), place)
+            })
+            .collect();
+        self.list_sized(x + PAD, top, list_w, &rows, row_h, 18.0);
+        let divider_x = x + PAD + list_w + 14.0;
+        draw_rectangle(divider_x, top + 4.0, 1.0, content_h - 8.0, Color::new(0.95, 0.78, 0.4, 0.2));
+
+        let (id, _) = known[self.selected];
+        let left = divider_x + 14.0;
+        tiles.draw(id.curio().sprite, left, top + 2.0, TRINKET_ICON / TILE, WHITE, false);
+        for op in &layouts[self.selected].0 {
+            shadow_text(&op.text, left + op.x, top + op.y, op.size, op.color);
+        }
+        let droppable = game.can_drop(id);
+        let mut dropped = false;
+        if droppable {
+            let button = Rect::new(left, top + content_h - ROW_H, detail_w, ROW_H - 6.0);
+            let over = button.contains(mouse_position().into());
+            draw_rectangle(
+                button.x,
+                button.y,
+                button.w,
+                button.h,
+                Color::new(1.0, 0.85, 0.5, if over { 0.2 } else { 0.1 }),
+            );
+            centered("Put it down", button.x, button.w, button.y + 23.0, 20.0, GOLD_TEXT);
+            dropped = keys.confirm || (over && is_mouse_button_pressed(MouseButton::Left));
+        }
+        let hint = if droppable {
+            gamepad::hint("W/S: select   Enter: put down   Esc: back", "D-pad: select   A: put down   B: back")
+        } else {
+            gamepad::hint("W/S: select   Esc: back", "D-pad: select   B: back")
+        };
+        footer(x, y, pw, ph, hint);
+        if dropped {
+            // It heads the list of what isn't carried now; follow it there, so that a second
+            // press can't put down another.
+            self.selected = carried - 1;
+            return Action::DropCurio(id);
+        }
+        Action::None
+    }
+
     /// The feats: what each asks, and whether it has been earned.
     fn feats_page(&mut self, keys: &Keys, profile: &Profile) -> Action {
         let notebook = &profile.notebook;
@@ -1349,6 +1468,52 @@ fn page_layout(page: &lore::TornPage, records: &records::Records, width: f32, si
         format!("Lies in a shrine on depths {} to {}.", page.from, page.to)
     };
     put(&mut ops, y, &hint, size * 0.9, DIM_TEXT);
+    (ops, y + size)
+}
+
+/// The curio's picture on the trinkets page, in pixels.
+const TRINKET_ICON: f32 = 56.0;
+
+/// Lays out what the trinkets page says of a curio at font `size`: its name beside its
+/// picture, what it does, what it costs, and where it is. Returns the lines and the height used.
+fn trinket_layout(id: CurioId, at: Whereabouts, game: &Game, width: f32, size: f32) -> (Vec<Op>, f32) {
+    let c = id.curio();
+    let line_h = size * 1.35;
+    let mut ops = Vec::new();
+    let put = |ops: &mut Vec<Op>, x: f32, y: f32, text: &str, size: f32, color: Color| {
+        ops.push(Op { x, y, text: text.to_string(), size, color, center: false });
+    };
+    let beside = TRINKET_ICON + 14.0;
+    put(&mut ops, beside, 26.0, c.name, size * 1.25, if c.curse.is_some() { CURSE_TEXT } else { GOLD_TEXT });
+    let place = match at {
+        Whereabouts::Carried => "In your pouch".to_string(),
+        Whereabouts::Lying(depth) if depth == game.depth => "Lying on this level".to_string(),
+        Whereabouts::Lying(0) => "Lying in Hollowmere".to_string(),
+        Whereabouts::Lying(depth) => format!("Lying on depth {depth}"),
+        Whereabouts::Known => "Not found on this run".to_string(),
+    };
+    put(&mut ops, beside, 48.0, &place, size * 0.9, DIM_TEXT);
+    let mut y = TRINKET_ICON + 8.0;
+    for line in wrap(c.blurb, width, size) {
+        y += line_h;
+        put(&mut ops, 0.0, y, &line, size, BODY_TEXT);
+    }
+    if id == CurioId::PellsFleece && at == Whereabouts::Carried && !game.fleece_ready() {
+        y += line_h;
+        put(&mut ops, 0.0, y, "Spent on this level.", size, DIM_TEXT);
+    }
+    if let Some(cost) = c.curse {
+        y += size * 0.5;
+        for line in wrap(cost, width, size) {
+            y += line_h;
+            put(&mut ops, 0.0, y, &line, size, CURSE_TEXT);
+        }
+        y += size * 0.5;
+        for line in wrap(lore::CURSED, width, size) {
+            y += line_h;
+            put(&mut ops, 0.0, y, &line, size, DIM_TEXT);
+        }
+    }
     (ops, y + size)
 }
 

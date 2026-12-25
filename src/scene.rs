@@ -235,9 +235,14 @@ pub fn build(args: &Args, profile: &profile::Profile, seed: u64) -> Result<Scene
     if args.has("--secret") {
         game.peek_at_secret(args.number("--secret").unwrap_or(0));
     }
-    // `--curios`: carry a full pouch of curios, with another lying underfoot.
+    // `--curios [cursed]`: carry a full pouch of curios, with another lying underfoot; or one
+    // ordinary and one cursed, with a cursed one underfoot.
     if args.has("--curios") {
-        game.show_curios();
+        if args.value("--curios").as_deref() == Some("cursed") {
+            game.show_cursed_curios();
+        } else {
+            game.show_curios();
+        }
     }
     // `--haunt <n>`: stand in the middle of the nth creature's haunt on this level.
     if let Some(n) = args.number("--haunt") {

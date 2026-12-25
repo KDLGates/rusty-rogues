@@ -7,6 +7,7 @@
 //! unlock. They are kept in the profile (see `profile.rs`). Like the rest of the game logic it is headless:
 //! `Game` updates it, and `menu.rs` draws it.
 
+use crate::curio::CurioId;
 use crate::game::Kind;
 use crate::lore::{self, BESTIARY, BeastEntry, TORN_PAGES, TornPage};
 use serde::{Deserialize, Serialize};
@@ -44,6 +45,8 @@ pub struct Records {
     pub kills: BTreeMap<String, u32>,
     /// Torn pages found, by `TornPage::id`.
     pub pages: BTreeSet<String>,
+    /// Curios met, by `CurioId::key`.
+    pub curios: BTreeSet<String>,
     /// Changed since it was last written.
     #[serde(skip)]
     dirty: bool,
@@ -89,6 +92,15 @@ impl Records {
         let new = self.pages.insert(id.to_string());
         self.dirty |= new;
         new
+    }
+
+    pub fn has_curio(&self, id: CurioId) -> bool {
+        self.curios.contains(&id.key())
+    }
+
+    /// Remembers a curio met.
+    pub fn note_curio(&mut self, id: CurioId) {
+        self.dirty |= self.curios.insert(id.key());
     }
 
     /// Whether anything changed since the last call.

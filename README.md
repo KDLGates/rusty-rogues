@@ -105,6 +105,9 @@ A small real-time roguelike prototype built on [macroquad](https://macroquad.rs)
   write down its numbers, and a hundred add a further line (the wardens' own note where they
   knew the creature, Edric's margin where they didn't). Torn pages of the wardens' records lie in
   the middle of some shrines on the crypt levels and are copied into the records once found.
+- **Trinkets page**: press T (or Esc → Trinkets) to read what every curio you carry, have seen lying
+  about or have met on an earlier run does, where it lies, and to put one down. A cursed curio is
+  stronger but has a cost; it is never picked up without asking, and once taken it stays for the run.
 - **Journal, hints and feats**: Esc → Journal states the current objective (find what the Warden
   keeps, take up the clapper, ring the bell) and how the run stands. The first time something
   happens that a newcomer might not know, such as a monster drawing back to strike, a one-line hint
@@ -112,7 +115,7 @@ A small real-time roguelike prototype built on [macroquad](https://macroquad.rs)
   armour, clear a monster closet without being struck, and reach depth 10 without drinking a
   potion. Hints seen and feats earned live in the profile.
 - Shadowcast field of view with torch lighting, monsters that notice and chase you (and lose the trail at their own pace: rats fast, skeletons slowly), potions (carry up to five; one heals up to 32 and the next waits eight seconds),
-  gold, XP and levels, curios (rare trinkets from closets and cracked walls, three carried at a time), a minimap, and an Esc menu with help, controls and options.
+  gold, XP and levels, curios (rare trinkets from closets and cracked walls, three carried at a time; a few are cursed), a minimap, and an Esc menu with help, controls and options.
 
 ## Run
 
@@ -143,8 +146,9 @@ game itself.
 | WASD / arrows / numpad | Move; walk into a monster to attack, or into a person to talk |
 | Q | Drink a healing potion |
 | 1 / 2 / 3 | With a full pouch of curios, leave that one behind for the curio underfoot |
+| T | Trinkets: what each does, where it lies, and put one down |
 | F | Lamp flare: knocks back and staggers everything adjacent (14 s wait) |
-| Space / Enter / E | Use stairs, ladder or rope; kneel to light a brazier beside you |
+| Space / Enter / E | Use stairs, ladder or rope; kneel to light a brazier beside you; take a curio offered |
 | + / - or mouse wheel | Zoom |
 | M / Tab | Toggle minimap |
 | F11 | Toggle fullscreen |
@@ -171,8 +175,8 @@ of the per-user data directory), `--profile <file>` (likewise for the profile; s
 `--flat` (start with the tilt-shift lens off), `--outline` (start with figure outlines on), `--export-tileset`, and for development,
 `--screenshot <file.png>` (render briefly, save a frame, exit), `--warden` (stand in the Warden's
 hall), `--fall <secs>` (lay the Warden to rest and hold the frame that many seconds into its fall;
-add `--take` to then pick up the clapper), `--closet` (stand in the mouth of the first monster closet below), `--flare` (surround yourself and raise the lamp flare), `--haunt <n>` (stand in the middle of the nth haunt on the level), `--page` (stand near the first torn page lying in a shrine), `--slag <secs>` and `--brood <secs>` (face a slagspitter or hollow-mother in the open, that many seconds after its first lob or egg-sac), `--lake` (stand by the first lake with an eel; add `--shock` to wade in and hold the eel half way through a charge), `--secret [hits]` (stand before the first cracked wall below, struck that many times), `--curios` (carry a full pouch of curios, with another underfoot), `--brazier [lit]` (stand beside the first brazier; `lit` lights them all, `--far` stands a few tiles off), `--embers` (stand by an ember crack in the Black Hollows), `--at <x>,<y>` (stand
-on that tile), `--belfry` (climb the bell tower), `--time <secs>` (set the clock, to catch a moment of the ambient motion), `--gear <weapon>,<armor>` (wear those shop tiers, 0 to 5), `--drink` (hold a moment into drinking a potion), `--menu <title|resume|class|daily|vows|history|feats|journal|main|records|pages|help|controls|options|dev>` (`title` as at launch, `resume` with the
+add `--take` to then pick up the clapper), `--closet` (stand in the mouth of the first monster closet below), `--flare` (surround yourself and raise the lamp flare), `--haunt <n>` (stand in the middle of the nth haunt on the level), `--page` (stand near the first torn page lying in a shrine), `--slag <secs>` and `--brood <secs>` (face a slagspitter or hollow-mother in the open, that many seconds after its first lob or egg-sac), `--lake` (stand by the first lake with an eel; add `--shock` to wade in and hold the eel half way through a charge), `--secret [hits]` (stand before the first cracked wall below, struck that many times), `--curios [cursed]` (carry a full pouch of curios, with another underfoot; `cursed` offers a cursed one), `--brazier [lit]` (stand beside the first brazier; `lit` lights them all, `--far` stands a few tiles off), `--embers` (stand by an ember crack in the Black Hollows), `--at <x>,<y>` (stand
+on that tile), `--belfry` (climb the bell tower), `--time <secs>` (set the clock, to catch a moment of the ambient motion), `--gear <weapon>,<armor>` (wear those shop tiers, 0 to 5), `--drink` (hold a moment into drinking a potion), `--menu <title|resume|class|daily|vows|history|feats|journal|trinkets|main|records|pages|help|controls|options|dev>` (`title` as at launch, `resume` with the
 run suspended beneath it, `class` for the class screen, `daily` for its daily-descent version; `vows` shows once the
 profile has rung the bell), `--die` (end the run where it stands), `--dying <secs>` (hold the death scene that long), `--clash <kind>:<stage>` (a monster beside you at a stage of a fight: hit, kill, windup, glint or remains), `--talk <n>`, `--shop` and `--fund` (Edric's window for giving to the restoration; `--restored <names|all>`, with `lanterns`, `winch`, `banners`, `stair`, shows the town restored that far, for screenshots).
 These scene flags, and `--screenshot`, start straight in a new run instead of at the title screen
