@@ -234,10 +234,12 @@ const SIGN_SAFE: Rect = Rect::new(
     SIGN_VIEW.w - 2.0 * SIGN_MARGIN,
     SIGN_VIEW.h - 2.0 * SIGN_MARGIN,
 );
-const SIGN_KEEP_OUT: [Rect; 4] = [
-    view_rect(0.0, 0.0, 304.0, 184.0), // Stats panel, top left (taller while the clapper is carried).
+#[rustfmt::skip]
+const SIGN_KEEP_OUT: [Rect; 5] = [
+    view_rect(0.0, 0.0, 400.0, 260.0),    // Stats panel and curios, top left at the large interface size (taller while the clapper is carried).
     view_rect(1040.0, 0.0, 240.0, 168.0), // Minimap, top right.
-    view_rect(0.0, 656.0, 448.0, 144.0), // Message log, bottom left.
+    view_rect(0.0, 608.0, 448.0, 192.0),  // Message log, bottom left.
+    view_rect(536.0, 640.0, 208.0, 128.0), // Action bar, bottom centre.
     view_rect(688.0, 768.0, 592.0, 32.0), // Controls hint, bottom right.
 ];
 
@@ -308,7 +310,7 @@ pub struct Actor {
     pub windup_dir: IVec2,
     /// Time left in which a hit knocks this monster back: the opening after
     /// its blow whiffs.
-    exposed: f32,
+    pub(crate) exposed: f32,
     /// The opening has already been punished (see `PUNISH`); reset once it closes.
     #[serde(skip)]
     punished: bool,
@@ -903,7 +905,7 @@ pub struct Game {
     pub messages: Vec<Message>,
     /// Distance-to-player field that monsters descend to chase the player.
     #[serde(skip)]
-    flow: Vec<i32>,
+    pub(crate) flow: Vec<i32>,
     #[serde(skip, default = "no_flow")]
     flow_origin: IVec2,
     pub level: i32,
@@ -2306,8 +2308,8 @@ impl Game {
         }
         let c = id.curio();
         self.sound(Sfx::Curio);
-        self.float_text(self.actors[0].draw, c.name, VIOLET);
-        self.log(format!("You take {}: {}", c.name, c.blurb), VIOLET);
+        self.float_text(self.actors[0].draw, c.name, PURPLE);
+        self.log(format!("You take {}: {}", c.name, c.blurb), PURPLE);
     }
 
     /// Works out whether a curio underfoot is waiting on a choice.
@@ -2332,7 +2334,7 @@ impl Game {
         let old = std::mem::replace(&mut self.curios[k], new);
         self.items[i].kind = ItemKind::Curio(old);
         self.sound(Sfx::Curio);
-        self.log(format!("You leave {} behind and take {}.", old.curio().name, new.curio().name), VIOLET);
+        self.log(format!("You leave {} behind and take {}.", old.curio().name, new.curio().name), PURPLE);
     }
 
     /// Sets the creatures that live in water in the lakes (see `Lair`). A lake that
@@ -2953,7 +2955,7 @@ impl Game {
                 if let (true, ItemKind::Curio(id)) = (here, self.items[i].kind) {
                     let c = id.curio();
                     let why = if held { "You already carry one." } else { "Your pouch is full." };
-                    self.log(format!("You find {}: {} {why}", c.name, c.blurb), VIOLET);
+                    self.log(format!("You find {}: {} {why}", c.name, c.blurb), PURPLE);
                 }
                 i += 1;
                 continue;
@@ -3445,7 +3447,7 @@ impl Game {
         } else {
             let pos = self.actors[0].pos;
             self.items.push(Item { kind: ItemKind::Curio(id), pos });
-            self.log(format!("Your pouch is full, so Captain Hask sets {} at your feet.", id.curio().name), VIOLET);
+            self.log(format!("Your pouch is full, so Captain Hask sets {} at your feet.", id.curio().name), PURPLE);
         }
     }
 
@@ -3874,8 +3876,8 @@ impl Game {
         }
         if saved {
             self.fleece_spent.push(self.depth);
-            self.float_text(at, "Lucky!", VIOLET);
-            self.log("Pell's lucky fleece holds. You hang on at 1 HP.", VIOLET);
+            self.float_text(at, "Lucky!", PURPLE);
+            self.log("Pell's lucky fleece holds. You hang on at 1 HP.", PURPLE);
         }
         if hp <= 0 {
             self.kill(t);
