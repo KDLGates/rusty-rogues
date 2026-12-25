@@ -14,6 +14,9 @@
 //!   its captures and not its length: `--screenshot PATH` saves the frame after the last input, `--film DIR --every N`
 //!   a frame every N on the way (6 by default). Per-line paths mean no scene overwrites another.
 //!
+//! A scene says who the lamplighter is and who is about (`--level`, `--hp`, `--carry`, `--spawn`, `--clear`, ...) and
+//! what it is played for (`--until`): see `scene::build`, and `RESULT` says whether the goal was reached.
+//!
 //! A scene with no `--play` is held for `--hold` frames (90 by default). `--menu` pages are the interactive loop's
 //! and aren't run here. The exit status is the number of scenes that couldn't be set up (at most 100).
 
@@ -80,6 +83,9 @@ pub fn headless(args: &Args) -> i32 {
         let length = scene.length(&all);
         for frame in 1..=length {
             scene.step();
+            if scene.finished() {
+                break;
+            }
             if let Some(every) = every
                 && frame % every.max(1) == 0
             {
@@ -129,10 +135,10 @@ pub async fn windowed(args: &Args, tiles: &tileset::Tileset) -> i32 {
         if length == 0 {
             scene.step();
         }
-        while scene.played < length {
+        while scene.played < length && !scene.finished() {
             // Only the frames to be kept are drawn; the ones between are just played.
             let to = (scene.played + every).min(length);
-            while scene.played < to {
+            while scene.played < to && !scene.finished() {
                 scene.step();
             }
             if let Some(dir) = &film {

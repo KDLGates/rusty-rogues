@@ -5,13 +5,20 @@
 //! window or drawing functions: a headless batch runs it without a window.
 
 use crate::game::{Game, Input, Kind};
-use crate::{checkpoint, menu, profile, restore};
+use crate::townsfolk::Milestone;
+use crate::{checkpoint, class, loadout, menu, profile, restore};
+use macroquad::prelude::{IVec2, ivec2};
 
 /// Seconds per simulated frame in a scripted run: 60 a second whatever the machine's speed.
 pub const FRAME: f32 = 1.0 / 60.0;
 
 /// Frames a scene with no `--play` script is held for before it is captured.
 pub const HOLD: usize = 90;
+
+/// Flags that say who the lamplighter is and who is about. A run with any of them starts straight away, and never
+/// writes the profile (nor the save, unless `--save` names one): it wasn't earned.
+pub const SETUP_FLAGS: &[&str] =
+    &["--class", "--level", "--hp", "--potions", "--gold", "--carry", "--milestone", "--clear", "--spawn"];
 
 /// A command line, or one line of a batch file.
 pub struct Args(Vec<String>);
@@ -59,6 +66,11 @@ impl Args {
         self.0.iter().rposition(|a| a == flag).and_then(|i| self.0.get(i + 1).cloned())
     }
 
+    /// Every value following `flag`, in order, for a flag that may be given more than once (`--spawn`).
+    pub fn values(&self, flag: &str) -> Vec<String> {
+        self.0.windows(2).filter(|w| w[0] == flag).map(|w| w[1].clone()).collect()
+    }
+
     pub fn has(&self, flag: &str) -> bool {
         self.0.iter().any(|a| a == flag)
     }
@@ -97,6 +109,51 @@ pub fn parse_script(script: &str) -> Vec<Input> {
     frames
 }
 
+/// What a scene is played for: it ends as soon as this is so (or when its frames run out), and its report says
+/// whether it was reached and how many frames it took. `--until dead|clear|boss|depth:N|level:N`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Goal {
+    /// The lamplighter has died.
+    Dead,
+    /// No creature is left on the level.
+    Clear,
+    /// The Warden has been laid to rest.
+    Boss,
+    /// The lamplighter has reached this depth.
+    Depth(i32),
+    /// The lamplighter has reached this level.
+    Level(i32),
+}
+
+impl Goal {
+    pub fn parse(text: &str) -> Result<Goal, String> {
+        let bad = || format!("--until {text:?}: the goals are dead, clear, boss, depth:N and level:N");
+        match text.split_once(':') {
+            None => match text {
+                "dead" => Ok(Goal::Dead),
+                "clear" => Ok(Goal::Clear),
+                "boss" => Ok(Goal::Boss),
+                _ => Err(bad()),
+            },
+            Some((kind, n)) => match (kind, n.parse()) {
+                ("depth", Ok(n)) => Ok(Goal::Depth(n)),
+                ("level", Ok(n)) => Ok(Goal::Level(n)),
+                _ => Err(bad()),
+            },
+        }
+    }
+
+    pub fn reached(self, g: &Game) -> bool {
+        match self {
+            Goal::Dead => g.dead,
+            Goal::Clear => g.actors[1..].iter().all(|a| !a.alive),
+            Goal::Boss => g.has(crate::content::quest::QUEST.boss.slain),
+            Goal::Depth(n) => g.depth >= n,
+            Goal::Level(n) => g.level >= n,
+        }
+    }
+}
+
 /// A run set up as the flags describe, and what it takes to play it out.
 pub struct Scene {
     pub game: Game,
@@ -109,6 +166,8 @@ pub struct Scene {
     pub dying_at: Option<f32>,
     /// Frames played so far.
     pub played: usize,
+    /// `--until`: what the scene is played for.
+    pub goal: Option<Goal>,
 }
 
 impl Scene {
@@ -118,7 +177,8 @@ impl Scene {
         match (&self.script, self.frozen) {
             (_, true) => 0,
             (Some(script), _) => script.len(),
-            (None, _) => args.number("--hold").unwrap_or(HOLD),
+            // With a goal to reach, a minute unless told otherwise.
+            (None, _) => args.number("--hold").unwrap_or(if self.goal.is_some() { 60 * 60 } else { HOLD }),
         }
     }
 
@@ -138,6 +198,16 @@ impl Scene {
         self.game.events.clear();
     }
 
+    /// Whether the goal, if there is one, has been reached.
+    pub fn done(&self) -> bool {
+        self.goal.is_some_and(|g| g.reached(&self.game))
+    }
+
+    /// Whether there is nothing more to play for: the goal is reached, or it can't be now the lamplighter is dead.
+    pub fn finished(&self) -> bool {
+        self.done() || (self.goal.is_some() && self.game.dead && self.dying_at.is_none())
+    }
+
     /// One line on where the run stands, for a batch's report.
     pub fn result(&self) -> String {
         let g = &self.game;
@@ -146,14 +216,47 @@ impl Scene {
             (true, None) => "dead".to_owned(),
             _ => "alive".to_owned(),
         };
-        format!("{end}, depth {} (deepest {}), level {}, {}", g.depth, g.deepest, g.level, g.status())
+        let goal = match self.goal {
+            Some(goal) if self.done() => format!("goal {goal:?} reached after {} frames, ", self.played),
+            Some(goal) => format!("goal {goal:?} NOT reached in {} frames, ", self.played),
+            None => String::new(),
+        };
+        format!("{goal}{end}, depth {} (deepest {}), level {}, {}", g.depth, g.deepest, g.level, g.status())
     }
+}
+
+/// `kind[*count][@dx,dy]`, as `--spawn` takes it.
+fn parse_spawn(spec: &str) -> Result<(Kind, usize, Option<IVec2>), String> {
+    let (rest, offset) = match spec.split_once('@') {
+        Some((rest, at)) => {
+            let xy = at.split_once(',').and_then(|(x, y)| Some(ivec2(x.parse().ok()?, y.parse().ok()?)));
+            (rest, Some(xy.ok_or_else(|| format!("--spawn {spec}: the offset is @dx,dy"))?))
+        }
+        None => (spec, None),
+    };
+    let (name, count) = match rest.split_once('*') {
+        Some((name, n)) => (name, n.parse().map_err(|_| format!("--spawn {spec}: the count is *N"))?),
+        None => (rest, 1),
+    };
+    let kind = loadout::kind_named(name)
+        .ok_or_else(|| format!("--spawn {spec}: no creature {name:?}; they are: {}", loadout::kind_names()))?;
+    Ok((kind, count, offset))
 }
 
 /// Sets up the scene `args` describe, on `seed`, reading what Hollowmere has been given and Edric's records from
 /// `profile`. Errs with a message for a flag it can't honour.
 pub fn build(args: &Args, profile: &profile::Profile, seed: u64) -> Result<Scene, String> {
-    let mut game = Game::new(seed);
+    // `--class <id>`: play as that class (see `class::ALL`).
+    let mut game = match args.value("--class") {
+        Some(id) => Game::with_class(
+            seed,
+            class::by_id(&id).ok_or_else(|| {
+                let all: Vec<&str> = class::ALL.iter().map(|c| c.id).collect();
+                format!("No class {id:?}; the classes are: {}", all.join(", "))
+            })?,
+        ),
+        None => Game::new(seed),
+    };
     // Edric's records live in the profile; the run works on a copy of them.
     game.records = profile.records.clone();
     // `--depth <n>`: start n levels below town, handy for checking the generators.
@@ -172,11 +275,39 @@ pub fn build(args: &Args, profile: &profile::Profile, seed: u64) -> Result<Scene
     // What Hollowmere has been given lives in the profile, not the run.
     game.set_fund(profile.fund.clone());
     // `--restored <names|all>`: Hollowmere restored as far as the named pieces (lanterns,
-    // winch, banners, stair), for a screenshot.
-    if args.has("--screenshot")
-        && let Some(names) = args.value("--restored")
-    {
+    // winch, banners, stair).
+    if let Some(names) = args.value("--restored") {
         game.set_fund(restore::Fund::from_names(&names));
+    }
+    // The lamplighter, as the goal needs: `--level N` (full health at that level's strength), `--potions N`, `--gold N`,
+    // `--carry curio,curio` (the whole pouch; see `loadout::curio_names`) and `--milestone id,id` (story reached, e.g. bell_rung).
+    // These come after `--kit`, so they adjust it. `--gear W,A` (below) sets weapon and armour tiers.
+    if let Some(level) = args.number::<i32>("--level") {
+        game.set_level(level.max(1));
+    }
+    if let Some(n) = args.number::<i32>("--potions") {
+        game.potions = n.clamp(0, game.potion_cap());
+    }
+    if let Some(n) = args.number("--gold") {
+        game.gold = n;
+    }
+    if args.has("--carry") {
+        game.curios.clear();
+    }
+    for list in args.values("--carry") {
+        for name in list.split(',').filter(|n| !n.is_empty()) {
+            let id = loadout::curio_named(name)
+                .ok_or_else(|| format!("No curio {name:?}; the curios are: {}", loadout::curio_names()))?;
+            if !game.carry_curio(id) {
+                return Err(format!("--carry {name}: named twice, or more than the pouch holds"));
+            }
+        }
+    }
+    for list in args.values("--milestone") {
+        for id in list.split(',').filter(|n| !n.is_empty()) {
+            let m = Milestone::from_id(id).ok_or_else(|| format!("No milestone {id:?}"))?;
+            game.grant_milestone(m);
+        }
     }
     // `--warden`: stand in the Warden's hall, a few paces from the Warden.
     // Without a `--kit`, as a clearing player meets it (level 4, tier 2 gear), not as a level 1 character.
@@ -258,9 +389,13 @@ pub fn build(args: &Args, profile: &profile::Profile, seed: u64) -> Result<Scene
     }
     // `--at <x>,<y>`: stand on that tile instead, e.g. by the shop at 11,20.
     if let Some((x, y)) = args.value("--at").as_deref().and_then(|s| s.split_once(','))
-        && let (Ok(x), Ok(y)) = (x.parse(), y.parse())
+        && let (Ok(x), Ok(y)) = (x.parse::<i32>(), y.parse::<i32>())
     {
-        game.arrive(macroquad::prelude::ivec2(x, y));
+        let at = ivec2(x, y);
+        if !game.map.open(at) {
+            return Err(format!("--at {x},{y}: that tile isn't open ground on depth {}", game.depth));
+        }
+        game.arrive(at);
     }
     // `--lake`: stand by the first lake with an eel, time stopped. `--shock` wades
     // out and holds the eel half way through charging its shock.
@@ -279,6 +414,18 @@ pub fn build(args: &Args, profile: &profile::Profile, seed: u64) -> Result<Scene
     }
     if args.has("--shop") {
         game.open_talk(0, true);
+    }
+    // `--clear`: send every creature on the level away. `--spawn <kind>[*count][@dx,dy]` (repeatable): set that
+    // creature down as near as can be to that offset from the lamplighter (three paces east if none), awake unless
+    // `--unaware`. Names are monster ids (see `loadout::kind_names`). Both act wherever the lamplighter now stands.
+    if args.has("--clear") {
+        game.clear_monsters();
+    }
+    for spec in args.values("--spawn") {
+        let (kind, count, offset) = parse_spawn(&spec)?;
+        if game.place_monsters(kind, count, offset, !args.has("--unaware")) < count {
+            return Err(format!("--spawn {spec}: no room for them on depth {}", game.depth));
+        }
     }
     // `--clash <kind>:<stage>`: a monster beside you, at a stage of a fight (see `Game::stage_clash`).
     if let Some(clash) = args.value("--clash")
@@ -305,10 +452,24 @@ pub fn build(args: &Args, profile: &profile::Profile, seed: u64) -> Result<Scene
     if args.has("--fund") {
         game.open_fund();
     }
+    // `--hp <n|n%>`: start hurt, at that health (or that share of the most there is).
+    if let Some(text) = args.value("--hp") {
+        let max = game.actors[0].max_hp;
+        let hp = match text.strip_suffix('%') {
+            Some(pct) => pct.parse::<i32>().ok().map(|p| max * p / 100),
+            None => text.parse().ok(),
+        };
+        game.set_health(hp.ok_or_else(|| format!("--hp {text:?}: a number of health, or a percentage like 50%"))?);
+    }
     // `--flat`: start with the miniature lens off. `--outline`: draw figures with their dark
     // outline, as the Outlines option does.
-    let settings =
-        menu::Settings { tilt_shift: !args.has("--flat"), outlines: args.has("--outline"), ..Default::default() };
+    // `--text N`: the interface size, an index into `ui::SIZES` (0 normal, 1 large, 2 huge).
+    let settings = menu::Settings {
+        tilt_shift: !args.has("--flat"),
+        outlines: args.has("--outline"),
+        text_size: args.number("--text").unwrap_or(crate::ui::DEFAULT_SIZE),
+        ..Default::default()
+    };
     // `--time <secs>`: set the clock, to catch a moment of the ambient motion on a screenshot.
     if let Some(secs) = args.number("--time") {
         game.time = secs;
@@ -324,7 +485,8 @@ pub fn build(args: &Args, profile: &profile::Profile, seed: u64) -> Result<Scene
     }
     let script = args.value("--play").map(|s| parse_script(&s));
     let frozen = fall.is_some() || deep.is_some() || lake_shot || drinking || flare;
-    Ok(Scene { game, settings, script, frozen, dying_at, played: 0 })
+    let goal = args.value("--until").map(|g| Goal::parse(&g)).transpose()?;
+    Ok(Scene { game, settings, script, frozen, dying_at, played: 0, goal })
 }
 
 #[cfg(test)]
@@ -386,6 +548,72 @@ mod tests {
         let scene = build(&args, &profile::Profile::default(), 1).unwrap();
         assert!(scene.frozen);
         assert_eq!(scene.length(&args), 0);
+    }
+
+    fn scene(line: &str) -> Result<Scene, String> {
+        let args = Args::parse(line);
+        build(&args, &profile::Profile::default(), args.number("--seed").unwrap_or(1))
+    }
+
+    #[test]
+    fn a_scene_states_who_the_lamplighter_is_and_who_is_about() {
+        let s = scene(
+            "--seed 5 --kit mid --level 9 --potions 2 --gold 123 --carry wick-ash --hp 50% --clear \
+             --spawn skeleton*2 --spawn rat@-2,0 --milestone bell_rung",
+        )
+        .unwrap();
+        let g = &s.game;
+        assert_eq!((g.depth, g.level, g.potions, g.gold), (8, 9, 2, 123));
+        assert_eq!(g.curios, [crate::curio::CurioId::WickAsh]);
+        assert_eq!(g.actors[0].hp, g.actors[0].max_hp / 2);
+        assert_eq!(g.actors.len(), 4, "the lamplighter, two skeletons and a rat");
+        assert!(g.has(Milestone::BellRung));
+        // --kit mid gives tier 3 gear; --gear overrides it.
+        let s = scene("--kit mid --gear 1,2").unwrap();
+        assert_eq!((s.game.weapon, s.game.armor), (1, 2));
+    }
+
+    #[test]
+    fn a_scene_that_cannot_be_set_up_says_why() {
+        for (line, words) in [
+            ("--spawn nonsuch", "no creature"),
+            ("--spawn rat@x", "dx,dy"),
+            ("--carry nonsuch", "No curio"),
+            ("--milestone nonsuch", "No milestone"),
+            ("--class nonsuch", "No class"),
+            ("--at 0,0", "open ground"),
+            ("--hp lots", "--hp"),
+            ("--until never", "--until"),
+        ] {
+            let err = scene(line).err().unwrap_or_else(|| panic!("{line} should fail"));
+            assert!(err.contains(words), "{line}: {err}");
+        }
+    }
+
+    #[test]
+    fn a_goal_ends_the_scene_when_it_is_reached() {
+        assert_eq!(Goal::parse("depth:4"), Ok(Goal::Depth(4)));
+        assert!(Goal::parse("depth:x").is_err());
+        let s = scene("--depth 2 --clear --until clear").unwrap();
+        assert!(s.done() && s.finished());
+        assert!(s.result().contains("reached"));
+        let s = scene("--depth 2 --until depth:3").unwrap();
+        assert!(!s.done() && s.result().contains("NOT reached"));
+        // With a goal, a hold longer than a screenshot's.
+        assert_eq!(s.length(&Args::parse("--until depth:3")), 3600);
+        assert_eq!(s.length(&Args::parse("--until depth:3 --hold 50")), 50);
+    }
+
+    #[test]
+    fn a_death_ends_a_scene_that_had_a_goal() {
+        let mut s = scene("--depth 1 --clear --spawn rat*3 --hp 1 --until level:5 --play \".:600\"").unwrap();
+        for _ in 0..600 {
+            if s.finished() {
+                break;
+            }
+            s.step();
+        }
+        assert!(s.game.dead && s.finished() && s.played < 600);
     }
 
     #[test]

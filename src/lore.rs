@@ -148,13 +148,8 @@ pub const BELFRY_SIGN: [&str; 2] = ["THE BELFRY", "The great bell hangs here"];
 
 /// The signs painted into the darkness where the player arrives: a title, then
 /// lines. Each theme says in `content::themes` which of these it uses.
-pub const SIGN_TOWN: &[&str] = &[
-    "HOLLOWMERE",
-    "WASD or arrows to move",
-    "Walk into people to talk",
-    "The abbey stair lies north",
-    "Esc for menu and help",
-];
+pub const SIGN_TOWN: &[&str] =
+    &["HOLLOWMERE", "WASD or arrows to move", "Walk into people to talk", "The abbey stair lies north"];
 pub const SIGN_UNDERCROFT: &[&str] =
     &[TITLE, "Walk into foes to attack", "Space by a cold brazier lights it", "The rope here climbs to town"];
 
@@ -353,6 +348,7 @@ pub fn hint_text(hint: Hint) -> &'static str {
         Hint::Door => "A shut door takes a moment to heave open, and whatever hunts you will open it too.",
         Hint::Closet => "A pack lay waiting in that chamber, sitting on a little gold.",
         Hint::Faint => "Press Q to drink a potion, but you can't move or fight while you drink.",
+        Hint::Trinket => "Press T to read what your trinkets do, or to put one down.",
     }
 }
 

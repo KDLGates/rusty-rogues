@@ -34,6 +34,8 @@ pub struct Settings {
     /// Drifting dust, drips, a passing bat, chimney smoke and moths.
     pub ambient: bool,
     pub fullscreen: bool,
+    /// Interface size: an index into `ui::SIZES`. Larger reads better on a small screen.
+    pub text_size: usize,
     /// Volumes from 0 to 1, in steps of 0.1.
     pub master: f32,
     pub effects: f32,
@@ -50,6 +52,7 @@ impl Default for Settings {
             outlines: false,
             ambient: true,
             fullscreen: false,
+            text_size: crate::ui::DEFAULT_SIZE,
             master: 0.8,
             effects: 0.8,
             ambience: 0.6,
@@ -220,7 +223,7 @@ pub(crate) const GOLD_TEXT: Color = Color::new(0.95, 0.78, 0.4, 1.0);
 pub(crate) const BODY_TEXT: Color = Color::new(0.82, 0.8, 0.78, 1.0);
 /// A cursed curio's name and what it costs.
 pub(crate) const CURSE_TEXT: Color = Color::new(0.95, 0.42, 0.38, 1.0);
-pub(crate) const DIM_TEXT: Color = Color::new(0.55, 0.53, 0.6, 1.0);
+pub(crate) const DIM_TEXT: Color = Color::new(0.72, 0.7, 0.78, 1.0);
 
 /// Keys relevant to menu navigation, sampled once per frame.
 pub(crate) struct Keys {
@@ -575,7 +578,7 @@ impl Menu {
             ),
             _ => gamepad::hint("W/S or arrows: select   Enter: choose", "D-pad: select   A: choose"),
         };
-        centered(hint, 0.0, w, h - 18.0, 16.0, DIM_TEXT);
+        centered(hint, 0.0, w, h - 18.0, 18.0, DIM_TEXT);
 
         match clicked.or(keys.confirm.then_some(self.selected)) {
             Some(i) => {
@@ -793,8 +796,8 @@ impl Menu {
         }
         if max_scroll > 0 {
             let note = format!("{}-{} of {runs}", self.scroll + 1, self.scroll + shown);
-            let nw = measure_text(&note, None, 16, 1.0).width;
-            shadow_text(&note, x + pw - PAD - nw, y + HEADER_H + 22.0, 16.0, DIM_TEXT);
+            let nw = measure_text(&note, None, 18, 1.0).width;
+            shadow_text(&note, x + pw - PAD - nw, y + HEADER_H + 22.0, 18.0, DIM_TEXT);
         }
         let panel_bottom = top + list_h;
         self.selected = 0;
@@ -810,6 +813,7 @@ impl Menu {
     fn goto(&mut self, page: Page) {
         self.page = page;
         self.selected = 0;
+        self.scroll = 0;
     }
 
     fn options_page(&mut self, keys: &Keys, s: &mut Settings) -> Action {
@@ -817,7 +821,7 @@ impl Menu {
             self.back_to_main();
             return Action::None;
         }
-        const BACK: usize = 10;
+        const BACK: usize = 11;
         self.navigate(keys, BACK + 1);
 
         let on_off = |b: bool| Some(if b { "On" } else { "Off" }.to_string());
@@ -833,6 +837,10 @@ impl Menu {
             ("Outlines".to_string(), on_off(s.outlines)),
             ("Ambient motion".to_string(), on_off(s.ambient)),
             ("Fullscreen".to_string(), on_off(s.fullscreen)),
+            (
+                "Text size".to_string(),
+                Some(format!("<  {}  >", crate::ui::SIZES[s.text_size.min(crate::ui::SIZES.len() - 1)].0)),
+            ),
             ("Back".to_string(), None),
         ];
         let pw = 460.0;
@@ -875,6 +883,10 @@ impl Menu {
                 8 => s.ambient = !s.ambient,
                 _ => s.toggle_fullscreen(),
             },
+            10 if step != 0 || activated.is_some() => {
+                let n = crate::ui::SIZES.len() as i32;
+                s.text_size = (s.text_size as i32 + if step != 0 { step } else { 1 }).rem_euclid(n) as usize;
+            }
             BACK if activated.is_some() => self.back_to_main(),
             _ => {}
         }
@@ -1010,64 +1022,65 @@ impl Menu {
     }
 
     fn help_page(&mut self, keys: &Keys) -> Action {
-        let pw = (screen_width() - 32.0).min(760.0);
-        let inner = pw - 2.0 * PAD;
         let sections = [("The Underkeep", lore::SETTING), ("Surviving", lore::TUTORIAL), ("Credits", lore::CREDITS)];
-
-        // Shrink the text until the page fits the window.
-        let mut size = 20.0;
-        let (layout, content_h) = loop {
-            let (layout, h) = layout_sections(&sections, inner, size);
-            if HEADER_H + h + ROW_H + FOOTER_H <= screen_height() - 16.0 || size <= 13.0 {
-                break (layout, h);
-            }
-            size -= 1.0;
-        };
-        let ph = HEADER_H + content_h + ROW_H + FOOTER_H;
-        let (x, y) = panel(pw, ph);
-        page_title("HOW TO PLAY", x, y, pw);
-        for (text, dy, heading) in &layout {
-            let (s, c) = if *heading { (size * 1.15, GOLD_TEXT) } else { (size, BODY_TEXT) };
-            shadow_text(text, x + PAD, y + HEADER_H + dy, s, c);
-        }
-        self.back_row(keys, x, y + HEADER_H + content_h, pw, ph)
+        self.text_page(keys, "HOW TO PLAY", &sections, false)
     }
 
     /// The journal: the objective and how the run stands, as `journal::sections` has it.
     fn journal_page(&mut self, keys: &Keys, game: &Game) -> Action {
-        let pw = (screen_width() - 32.0).min(760.0);
-        let inner = pw - 2.0 * PAD;
         let sections = journal::sections(game);
         let paragraphs: Vec<(&str, Vec<&str>)> =
             sections.iter().map(|s| (s.heading, s.lines.iter().map(String::as_str).collect())).collect();
         let sections: Vec<(&str, &[&str])> = paragraphs.iter().map(|(h, p)| (*h, p.as_slice())).collect();
+        // The objective's first line is the thing to do; the rest is detail.
+        self.text_page(keys, "JOURNAL", &sections, true)
+    }
 
-        // Shrink the text until the page fits the window.
-        let mut size = 20.0;
-        let (layout, content_h) = loop {
-            let (layout, h) = layout_sections(&sections, inner, size);
-            if HEADER_H + h + ROW_H + FOOTER_H <= screen_height() - 16.0 || size <= 13.0 {
-                break (layout, h);
-            }
-            size -= 1.0;
-        };
+    /// Headed text to read, always at a readable size: what doesn't fit the window goes on further
+    /// pages. With `lead`, the first line under each heading stands out.
+    fn text_page(&mut self, keys: &Keys, title: &str, sections: &[(&str, &[&str])], lead: bool) -> Action {
+        let size = 20.0;
+        let pw = (screen_width() - 32.0).min(860.0);
+        let (layout, _) = layout_sections(sections, pw - 2.0 * PAD, size);
+        let room = screen_height() - 16.0 - HEADER_H - ROW_H - FOOTER_H - size * 0.8;
+        let pages = paginate(&layout, room, size * 1.4);
+
+        let wheel = mouse_wheel().1;
+        self.scroll = self.scroll.min(pages.len() - 1);
+        if keys.up || keys.left || wheel > 0.0 {
+            self.scroll = self.scroll.saturating_sub(1);
+        } else if keys.down || keys.right || wheel < 0.0 {
+            self.scroll = (self.scroll + 1).min(pages.len() - 1);
+        }
+
+        // Every page takes the tallest one's height, so the panel holds still as they turn.
+        let page_h = |r: &std::ops::Range<usize>| layout[r.end - 1].1 - layout[r.start].1 + size * 1.4;
+        let content_h = pages.iter().map(page_h).fold(0.0, f32::max) + size * 0.8;
         let ph = HEADER_H + content_h + ROW_H + FOOTER_H;
         let (x, y) = panel(pw, ph);
-        page_title("JOURNAL", x, y, pw);
-        let mut first = true;
-        for (text, dy, heading) in &layout {
-            // The objective's first line is the thing to do; the rest is detail.
+        page_title(title, x, y, pw);
+        let page = pages[self.scroll].clone();
+        let shift = layout[page.start].1 - size * 1.4;
+        for i in page {
+            let (text, dy, heading) = &layout[i];
             let (s, c) = if *heading {
-                first = true;
                 (size * 1.15, GOLD_TEXT)
-            } else if std::mem::take(&mut first) {
+            } else if lead && i > 0 && layout[i - 1].2 {
                 (size * 1.15, WHITE)
             } else {
                 (size, BODY_TEXT)
             };
-            shadow_text(text, x + PAD, y + HEADER_H + dy, s, c);
+            shadow_text(text, x + PAD, y + HEADER_H + dy - shift, s, c);
         }
-        self.back_row(keys, x, y + HEADER_H + content_h, pw, ph)
+        let hint = if pages.len() > 1 {
+            let note = format!("Page {} of {}", self.scroll + 1, pages.len());
+            let nw = measure_text(&note, None, 18, 1.0).width;
+            shadow_text(&note, x + pw - PAD - nw, y + 46.0, 18.0, DIM_TEXT);
+            gamepad::hint("A/D or wheel: turn the page   Enter or Esc: back", "D-pad: turn the page   A or B: back")
+        } else {
+            back_hint()
+        };
+        self.back_row(keys, x, y + HEADER_H + content_h, pw, ph, hint)
     }
 
     /// The curios carried, seen lying about this run and met before: a list, and beside it
@@ -1088,11 +1101,11 @@ impl Menu {
             self.navigate(keys, count);
         }
 
-        let pw = (screen_width() - 32.0).min(900.0);
+        let pw = (screen_width() - 32.0).min(960.0);
         let inner = pw - 2.0 * PAD;
         let list_w = (inner * 0.45).round();
         let detail_w = inner - list_w - 28.0;
-        let (sub_h, row_h, size) = (34.0, 34.0, 18.0);
+        let (sub_h, row_h, size) = (34.0, 36.0, 20.0);
         // Every curio is laid out up front, so the panel keeps one size as the selection moves.
         let layouts: Vec<_> = known.iter().map(|&(id, at)| trinket_layout(id, at, game, detail_w, size)).collect();
         let tallest = layouts.iter().map(|l| l.1).fold(0.0, f32::max);
@@ -1125,7 +1138,7 @@ impl Menu {
                 (id.curio().name.to_string(), place)
             })
             .collect();
-        self.list_sized(x + PAD, top, list_w, &rows, row_h, 18.0);
+        self.list_sized(x + PAD, top, list_w, &rows, row_h, 20.0);
         let divider_x = x + PAD + list_w + 14.0;
         draw_rectangle(divider_x, top + 4.0, 1.0, content_h - 8.0, Color::new(0.95, 0.78, 0.4, 0.2));
 
@@ -1198,33 +1211,34 @@ impl Menu {
             let tx = if *right { x + pw - PAD - measure_text(text, None, *s as u16, 1.0).width } else { x + PAD };
             shadow_text(text, tx, y + HEADER_H + dy, *s, *color);
         }
-        self.back_row(keys, x, y + HEADER_H + content_h, pw, ph)
+        self.back_row(keys, x, y + HEADER_H + content_h, pw, ph, back_hint())
     }
 
     fn controls_page(&mut self, keys: &Keys) -> Action {
-        let pw = (screen_width() - 32.0).min(640.0);
+        let pw = (screen_width() - 32.0).min(800.0);
         let line = 30.0;
         let controls = if gamepad::active() { lore::PAD_CONTROLS } else { lore::CONTROLS };
         let content_h = controls.len() as f32 * line + 8.0;
         let ph = HEADER_H + content_h + ROW_H + FOOTER_H;
         let (x, y) = panel(pw, ph);
         page_title("CONTROLS", x, y, pw);
-        let split = x + PAD + (pw - 2.0 * PAD) * 0.42;
+        let keys_w = controls.iter().map(|(k, _)| measure_text(k, None, 20, 1.0).width).fold(0.0, f32::max);
+        let split = x + PAD + keys_w + 28.0;
         for (i, (keys_text, action)) in controls.iter().enumerate() {
             let row_y = y + HEADER_H + i as f32 * line + 20.0;
             shadow_text(keys_text, x + PAD, row_y, 20.0, GOLD_TEXT);
             shadow_text(action, split, row_y, 20.0, BODY_TEXT);
         }
-        self.back_row(keys, x, y + HEADER_H + content_h, pw, ph)
+        self.back_row(keys, x, y + HEADER_H + content_h, pw, ph, back_hint())
     }
 
     /// A lone "Back" button plus footer, shared by the text pages.
-    fn back_row(&mut self, keys: &Keys, x: f32, row_y: f32, pw: f32, ph: f32) -> Action {
+    fn back_row(&mut self, keys: &Keys, x: f32, row_y: f32, pw: f32, ph: f32, hint: &str) -> Action {
         self.selected = 0;
         let rows = [("Back".to_string(), None)];
         let clicked = self.list(x + PAD, row_y, pw - 2.0 * PAD, &rows);
         let panel_y = row_y + ROW_H + FOOTER_H - ph;
-        footer(x, panel_y, pw, ph, gamepad::hint("Enter or Esc: back", "A or B: back"));
+        footer(x, panel_y, pw, ph, hint);
         if clicked.is_some() || keys.confirm || keys.back {
             self.back_to_main();
         }
@@ -1537,7 +1551,7 @@ fn divider(x: f32, pw: f32, y: f32) {
 }
 
 pub(crate) fn footer(x: f32, y: f32, pw: f32, ph: f32, hint: &str) {
-    centered(hint, x, pw, y + ph - 18.0, 16.0, DIM_TEXT);
+    centered(hint, x, pw, y + ph - 18.0, 18.0, DIM_TEXT);
 }
 
 pub(crate) fn centered(text: &str, x: f32, w: f32, baseline: f32, size: f32, color: Color) {
@@ -1571,6 +1585,28 @@ fn layout_sections(sections: &[(&str, &[&str])], width: f32, size: f32) -> (Vec<
     (out, y + size * 0.8)
 }
 
+/// Splits laid-out lines into pages at most `room` tall, where a page's first line takes `first`.
+/// A heading is never left alone at the foot of a page. Always at least one page.
+fn paginate(lines: &[(String, f32, bool)], room: f32, first: f32) -> Vec<std::ops::Range<usize>> {
+    let mut pages = Vec::new();
+    let mut start = 0;
+    for i in 1..lines.len() {
+        if lines[i].1 - lines[start].1 + first <= room {
+            continue;
+        }
+        let cut = if i - 1 > start && lines[i - 1].2 { i - 1 } else { i };
+        pages.push(start..cut);
+        start = cut;
+    }
+    pages.push(start..lines.len());
+    pages
+}
+
+/// The footer of a page with nothing to do but leave it.
+fn back_hint() -> &'static str {
+    gamepad::hint("Enter or Esc: back", "A or B: back")
+}
+
 pub(crate) fn wrap(text: &str, max_w: f32, size: f32) -> Vec<String> {
     let mut lines = Vec::new();
     let mut line = String::new();
@@ -1586,4 +1622,26 @@ pub(crate) fn wrap(text: &str, max_w: f32, size: f32) -> Vec<String> {
         lines.push(line);
     }
     lines
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn long_text_splits_into_pages_that_keep_every_line_and_no_stranded_heading() {
+        let lines: Vec<_> = (0..40).map(|i| (format!("{i}"), i as f32 * 27.0, i % 7 == 0)).collect();
+        for room in [30.0, 120.0, 216.0, 500.0, 5000.0] {
+            let pages = paginate(&lines, room, 28.0);
+            assert_eq!(pages.first().unwrap().start, 0);
+            assert_eq!(pages.last().unwrap().end, lines.len());
+            assert!(pages.windows(2).all(|w| w[0].end == w[1].start), "no line lost or repeated");
+            for p in &pages {
+                assert!(!p.is_empty());
+                assert!(lines[p.end - 1].1 - lines[p.start].1 + 28.0 <= room.max(28.0), "page fits {room}");
+                assert!(p.len() == 1 || !lines[p.end - 1].2, "heading stranded at {room}");
+            }
+        }
+        assert_eq!(paginate(&lines, 5000.0, 28.0).len(), 1);
+    }
 }
