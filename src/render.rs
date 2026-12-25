@@ -20,7 +20,7 @@ use crate::map::{self, Map, Tile};
 use crate::masonry::{self, Corner, Facing, Lighting, Panel, Pile};
 use crate::menu::{self, Settings};
 use crate::oil::OilId;
-use crate::post::{self, Lens, Post, Style};
+use crate::post::{self, Lens, Post};
 use crate::tileset::{self as ts, Pose, TILE, Tileset};
 use crate::townsfolk::Slot;
 use crate::ui;
@@ -41,7 +41,6 @@ pub struct View {
     cool: f32,
     /// Whether figures get a dark outline (see `outline`).
     outlines: bool,
-    look: Look,
 }
 
 impl View {
@@ -57,121 +56,19 @@ impl View {
 
 /// Seconds before it hatches that an egg-sac starts to quiver.
 const HATCH_WOBBLE: f32 = 1.5;
-/// How the world is seen: the camera, how the walls are built and how the lamp
-/// lights them.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Look {
-    pub name: &'static str,
-    /// Whether ground and walls are built from `masonry`; otherwise from the tileset.
-    pub built: bool,
-    /// How far the ground leans away from the camera under the lens.
-    pub tilt: f32,
-    /// The lens's blur at full strength, as a fraction of the screen height.
-    pub blur: f32,
-    /// How tall walls stand, in tiles, where nothing behind them needs seeing.
-    pub height: f32,
-    /// How much bigger the top of a wall is drawn than its foot, per tile of
-    /// height: it is nearer the camera, so walls show the side facing the middle
-    /// of the screen.
-    pub loom: f32,
-    /// How strongly the lamp picks out each stone, and how warm its pool is
-    /// against the dark (see `masonry::Lighting`).
-    pub relief: f32,
-    pub grade: f32,
-    /// What the finished picture is made to look like.
-    pub style: Style,
-}
-
-/// Carved stone with rising walls of a middling height.
-const MID: Look = Look {
-    name: "mid",
-    built: true,
-    tilt: 0.27,
-    blur: 0.008,
-    height: 1.6,
-    loom: 0.12,
-    relief: 0.0,
-    grade: 0.35,
-    style: Style::Plain,
-};
-
-/// The looks on offer (`--look NAME`). The first is the default.
-pub const LOOKS: [Look; 10] = [
-    Look {
-        name: "classic",
-        built: false,
-        tilt: 0.22,
-        blur: 0.007,
-        height: 1.5,
-        loom: 0.0,
-        relief: 0.0,
-        grade: 0.0,
-        style: Style::Plain,
-    },
-    Look {
-        name: "carved",
-        built: true,
-        tilt: 0.22,
-        blur: 0.007,
-        height: 1.5,
-        loom: 0.0,
-        relief: 0.0,
-        grade: 0.35,
-        style: Style::Plain,
-    },
-    Look {
-        name: "lamplit",
-        built: true,
-        tilt: 0.22,
-        blur: 0.007,
-        height: 1.5,
-        loom: 0.0,
-        relief: 1.5,
-        grade: 1.0,
-        style: Style::Plain,
-    },
-    Look {
-        name: "diorama",
-        built: true,
-        tilt: 0.3,
-        blur: 0.009,
-        height: 2.0,
-        loom: 0.13,
-        relief: 1.5,
-        grade: 1.0,
-        style: Style::Plain,
-    },
-    // Carved stone, with the diorama's rising walls kept lower.
-    Look {
-        name: "low",
-        built: true,
-        tilt: 0.24,
-        blur: 0.007,
-        height: 1.25,
-        loom: 0.1,
-        relief: 0.0,
-        grade: 0.35,
-        style: Style::Plain,
-    },
-    MID,
-    // Styles, all over the medium blend.
-    Look { name: "woodcut", style: Style::Woodcut, blur: 0.0, relief: 0.6, ..MID },
-    Look { name: "gouache", style: Style::Gouache, blur: 0.0, relief: 0.5, grade: 0.7, ..MID },
-    Look { name: "relic", style: Style::Relic, blur: 0.0, relief: 0.8, grade: 0.8, ..MID },
-    Look { name: "mist", style: Style::Mist, relief: 0.6, grade: 0.8, ..MID },
-];
-
-impl Look {
-    pub fn named(name: &str) -> Option<Look> {
-        LOOKS.iter().copied().find(|l| l.name == name)
-    }
-}
-
-impl Default for Look {
-    fn default() -> Self {
-        LOOKS[0]
-    }
-}
+/// How far the ground leans away from the camera under the lens.
+const GROUND_TILT: f32 = 0.27;
+/// The lens's blur at full strength, as a fraction of the screen height.
+const LENS_BLUR: f32 = 0.008;
+/// How tall walls stand, in tiles, where nothing behind them needs seeing.
+const WALL_HEIGHT: f32 = 1.6;
+/// How much bigger the top of a wall is drawn than its foot, per tile of height: it is nearer the
+/// camera, so walls show the side facing the middle of the screen.
+const LOOM: f32 = 0.12;
+/// How strongly the lamp picks out each stone, and how warm its pool is against the dark (see
+/// `masonry::Lighting`).
+const RELIEF: f32 = 0.6;
+const GRADE: f32 = 0.8;
 
 /// How far a prop's top shifts away from the middle of the screen per pixel of
 /// height, per screen height it stands from the middle: a touch of perspective,
@@ -333,16 +230,7 @@ pub fn draw(g: &Game, tiles: &Tileset, settings: &Settings, post: &mut Post, tit
     let cool = trouble(g);
     let pal = &Palette { torch: cooled(pal.torch, cool), ..*pal };
     let glow = Glow::of(g);
-    let view = View {
-        origin,
-        tpx,
-        zoom: settings.zoom,
-        tilt: 0.0,
-        glow,
-        cool,
-        outlines: settings.outlines,
-        look: settings.look,
-    };
+    let view = View { origin, tpx, zoom: settings.zoom, tilt: 0.0, glow, cool, outlines: settings.outlines };
 
     // From the belfry, the town far below goes down first, onto its own layer.
     let below = g.town_below();
@@ -360,16 +248,12 @@ pub fn draw(g: &Game, tiles: &Tileset, settings: &Settings, post: &mut Post, tit
         post.draw_soft();
     }
 
-    if view.look.built {
-        draw_ground(g, tiles, &view, pal);
-        draw_walls(g, tiles, &view, pal, false);
-    } else {
-        draw_terrain(g, tiles, &view, pal);
-    }
+    draw_ground(g, tiles, &view, pal);
+    draw_walls(g, tiles, &view, pal, false);
     draw_remains(g, &view, pal);
     draw_pools(g, &view);
     draw_props(g, tiles, &view, pal);
-    draw_trees(g, tiles, &view, pal);
+    draw_landmarks(g, tiles, &view, pal);
     draw_items(g, tiles, &view);
     if settings.ambient {
         ambient::on_ground(g, &view);
@@ -386,9 +270,7 @@ pub fn draw(g: &Game, tiles: &Tileset, settings: &Settings, post: &mut Post, tit
     draw_actors(g, tiles, &view);
     draw_slag_globs(g, &view);
     draw_props_in_front(g, tiles, &view, pal);
-    if view.look.built {
-        draw_walls(g, tiles, &view, pal, true);
-    }
+    draw_walls(g, tiles, &view, pal, true);
     if settings.ambient {
         ambient::in_air(g, &view);
         draw_motes(g, &view, pal);
@@ -396,14 +278,14 @@ pub fn draw(g: &Game, tiles: &Tileset, settings: &Settings, post: &mut Post, tit
     draw_level_up_halo(g, &view);
     draw_flare_burst(g, &view);
     draw_particles(g, &view);
-    // The styles redraw the ground freely but keep figures legible.
-    if settings.look.style != Style::Plain && settings.tilt_shift {
+    // The mist thins over figures, so a foe wading through it is never lost.
+    if settings.tilt_shift {
         post.begin_figures();
         draw_items(g, tiles, &view);
         draw_townsfolk(g, tiles, &view);
         draw_actors(g, tiles, &view);
     }
-    let tilt = if settings.tilt_shift { settings.look.tilt } else { 0.0 };
+    let tilt = if settings.tilt_shift { GROUND_TILT } else { 0.0 };
     // Words and bars are drawn over the lens, at the world's tilted positions.
     let over = View { tilt, ..view };
     if settings.tilt_shift {
@@ -416,15 +298,14 @@ pub fn draw(g: &Game, tiles: &Tileset, settings: &Settings, post: &mut Post, tit
             focus,
             band: 0.07,
             ramp: 0.34,
-            blur: h * settings.look.blur,
+            blur: h * LENS_BLUR,
             bloom: 1.1,
             tilt,
-            style: settings.look.style,
             lamp,
             anchor,
             texel: settings.zoom * TILE / ts::SIZE as f32,
             time: g.time,
-            night: settings.night,
+            night: settings.night.max(pal.night),
         });
     }
     // Words and bars stay sharp whatever the lens does.
@@ -541,12 +422,7 @@ fn tile_sprites(g: &Game, map: &Map, p: IVec2) -> (usize, Option<usize>) {
     }
 }
 
-/// Whether the tile at `p` has been explored and is of a kind that `is` accepts.
-fn seen(g: &Game, p: IVec2, is: impl Fn(Tile) -> bool) -> bool {
-    seen_on(&g.map, p, is)
-}
-
-/// As `seen`, on `map`.
+/// Whether the tile at `p` of `map` has been explored and is of a kind that `is` accepts.
 fn seen_on(map: &Map, p: IVec2, is: impl Fn(Tile) -> bool) -> bool {
     map.in_bounds(p) && map.explored[map.idx(p)] && is(map.tile(p))
 }
@@ -650,66 +526,6 @@ fn tile_corners(g: &Game, p: IVec2, pal: &Palette, v: &View, k: [f32; 3]) -> [Co
     [ivec2(0, 0), ivec2(1, 0), ivec2(1, 1), ivec2(0, 1)].map(|d| cast(corner_tint(g, p + d, pal, v, solid), k))
 }
 
-fn draw_terrain(g: &Game, tiles: &Tileset, v: &View, pal: &Palette) {
-    let map = &g.map;
-    for p in tiles_in_view(g, v) {
-        let i = map.idx(p);
-        let tint = tile_tint(g, p, pal, v);
-        let s = v.at(p.as_vec2());
-        let (base, overlay) = tile_sprites(g, map, p);
-        let corners = tile_corners(g, p, pal, v, material(map.tiles[i])(pal));
-        tiles.draw_lit(base, s, v.zoom, corners);
-        // Trees, ladders and ropes stand up off the ground; see `draw_trees` and `draw_props`.
-        let stands = matches!(map.tiles[i], Tile::Tree | Tile::StairsUp | Tile::TowerLadder | Tile::Rope);
-        if let Some(top) = overlay
-            && !stands
-        {
-            tiles.draw(top, s.x, s.y, v.zoom, tint, false);
-        }
-        if map.tiles[i] == Tile::Wall {
-            draw_wall_edges(g, p, s, v, tint, pal);
-            if g.depth == 0 && !g.in_belfry() {
-                draw_town_sign(map, p, s, v.zoom, tint, tiles);
-            }
-            let face = matches!(base, ts::WALL_FACE_BRICK | ts::WALL_FACE_ROCK);
-            if face && base == ts::WALL_FACE_BRICK {
-                draw_wall_footing(s, v);
-            }
-            if face && wall_rises(map, p) {
-                draw_wall_rise(tiles, base, s, v, [corners[0], corners[1]]);
-            }
-            // A cracked wall shows its cracks, and more of them once it has been struck.
-            if let Some(secret) = map.secret_at(p).filter(|_| face) {
-                tiles.draw(
-                    if secret.hits == 0 { ts::WALL_CRACK } else { ts::WALL_CRACKED },
-                    s.x,
-                    s.y,
-                    v.zoom,
-                    tint,
-                    false,
-                );
-            }
-            if let Form::Hanging { sprite } = map.decor[i].def().form
-                && face
-            {
-                tiles.draw(sprite, s.x, s.y, v.zoom, tint, false);
-            }
-        } else {
-            let floor = map.tiles[i] == Tile::Floor;
-            // Some things lie flat, so wall shadows fall across them.
-            if matches!(map.tiles[i], Tile::Floor | Tile::Wood)
-                && let Form::Flat { sprite, mirrored, under_shade: true } = map.decor[i].def().form
-            {
-                tiles.draw(sprite, s.x, s.y, v.zoom, tint, mirrored);
-            }
-            draw_wall_shade(map, p, s, v);
-            if floor {
-                draw_decor(g, p, s, v, tiles, tint, map.visible[i]);
-            }
-        }
-    }
-}
-
 /// The panel a tile's ground is cut from, or none for what the tileset draws.
 fn ground_panel(map: &Map, t: Tile) -> Option<Panel> {
     let paved = if map.theme.is_cave() { masonry::CAVE_FLOOR } else { masonry::FLAGS };
@@ -722,9 +538,9 @@ fn ground_panel(map: &Map, t: Tile) -> Option<Panel> {
 }
 
 /// The lamp, as the stone shader wants it.
-fn stone_light(g: &Game, v: &View) -> Lighting {
+fn stone_light(g: &Game) -> Lighting {
     let p = g.player().draw + 0.5;
-    Lighting { lamp: vec3(p.x, p.y, 1.1), relief: v.look.relief, grade: v.look.grade * lamp_level(g).max(0.0) }
+    Lighting { lamp: vec3(p.x, p.y, 1.1), relief: RELIEF, grade: GRADE * lamp_level(g).max(0.0) }
 }
 
 /// The ground, from the seamless panels of `masonry`, with what lies on it.
@@ -752,7 +568,7 @@ fn draw_ground(g: &Game, tiles: &Tileset, v: &View, pal: &Palette) {
             }),
         );
     }
-    tiles.masonry.draw(pile, stone_light(g, v));
+    tiles.masonry.draw(pile, stone_light(g));
     for p in tiles_in_view(g, v) {
         let i = map.idx(p);
         if map.tiles[i] == Tile::Wall {
@@ -764,8 +580,9 @@ fn draw_ground(g: &Game, tiles: &Tileset, v: &View, pal: &Palette) {
         if ground_panel(map, map.tiles[i]).is_none() {
             tiles.draw_lit(base, s, v.zoom, tile_corners(g, p, pal, v, material(map.tiles[i])(pal)));
         }
-        // Trees, ladders and ropes stand up off the ground; see `draw_trees` and `draw_props`.
-        let stands = matches!(map.tiles[i], Tile::Tree | Tile::StairsUp | Tile::TowerLadder | Tile::Rope);
+        // Trees, ladders and ropes stand up off the ground; see `draw_landmarks` and `draw_props`.
+        let ladder = matches!(map.tiles[i], Tile::StairsUp | Tile::TowerLadder | Tile::Rope);
+        let stands = ladder || landmark(g, p).is_some();
         if let Some(top) = overlay.filter(|_| !stands) {
             tiles.draw(top, s.x, s.y, v.zoom, tint, false);
         }
@@ -775,6 +592,9 @@ fn draw_ground(g: &Game, tiles: &Tileset, v: &View, pal: &Palette) {
             tiles.draw(sprite, s.x, s.y, v.zoom, tint, mirrored);
         }
         draw_wall_shade(map, p, s, v);
+        if map.tiles[i] == Tile::Water {
+            draw_bank(map, p, s, v, tint);
+        }
         if map.tiles[i] == Tile::Floor {
             draw_decor(g, p, s, v, tiles, tint, map.visible[i]);
         }
@@ -807,7 +627,7 @@ fn wall_build(map: &Map, p: IVec2, tall: f32) -> (f32, f32) {
 fn raised(v: &View, q: Vec2, h: f32) -> Vec2 {
     let s = v.at(q);
     let middle = vec2(screen_width(), screen_height()) * 0.5;
-    (s + (s - middle) * v.look.loom * h - vec2(0.0, h * v.tpx)).round()
+    (s + (s - middle) * LOOM * h - vec2(0.0, h * v.tpx)).round()
 }
 
 /// The walls, back to front, as blocks of stone with a top and the sides that
@@ -832,7 +652,7 @@ fn draw_walls(g: &Game, tiles: &Tileset, v: &View, pal: &Palette, front: bool) {
         if front && !open(p - ivec2(0, 1)) {
             continue;
         }
-        let (deep, tall) = wall_build(map, p, v.look.height);
+        let (deep, tall) = wall_build(map, p, WALL_HEIGHT);
         let lights = [ivec2(0, 0), ivec2(1, 0), ivec2(1, 1), ivec2(0, 1)].map(|d| corner_light(g, p + d, pal, v, true));
         let (x0, x1) = (p.x as f32, p.x as f32 + 1.0);
         let (y0, y1) = (p.y as f32 + 1.0 - deep, p.y as f32 + 1.0);
@@ -847,7 +667,7 @@ fn draw_walls(g: &Game, tiles: &Tileset, v: &View, pal: &Palette, front: bool) {
         let beside = |d: IVec2| {
             let q = p + d;
             if map.in_bounds(q) && map.explored[map.idx(q)] && map.tile(q) == Tile::Wall {
-                wall_build(map, q, v.look.height).1
+                wall_build(map, q, WALL_HEIGHT).1
             } else {
                 0.0
             }
@@ -873,10 +693,10 @@ fn draw_walls(g: &Game, tiles: &Tileset, v: &View, pal: &Palette, front: bool) {
         let (ax, ay) = (masonry::along(p.x, face.w()), masonry::along(p.y, face.w()));
         let east = raised(v, vec2(x1, y1), tall).x > v.at(vec2(x1, y1)).x;
         let west = raised(v, vec2(x0, y1), tall).x < v.at(vec2(x0, y1)).x;
-        if !east && v.look.loom > 0.0 {
+        if !east {
             side(Facing::East, vec2(x1, y1), vec2(x1, y0), ay, lights[2], lights[1], beside(ivec2(1, 0)));
         }
-        if !west && v.look.loom > 0.0 {
+        if !west {
             side(Facing::West, vec2(x0, y0), vec2(x0, y1), ay, lights[0], lights[3], beside(ivec2(-1, 0)));
         }
         if raised(v, vec2(x0, y0), tall).y > v.at(vec2(x0, y0)).y {
@@ -936,7 +756,7 @@ fn draw_walls(g: &Game, tiles: &Tileset, v: &View, pal: &Palette, front: bool) {
             row.push(p);
         }
     }
-    tiles.masonry.draw(pile, stone_light(g, v));
+    tiles.masonry.draw(pile, stone_light(g));
     // What hangs on the faces.
     for p in row {
         let i = map.idx(p);
@@ -949,19 +769,28 @@ fn draw_walls(g: &Game, tiles: &Tileset, v: &View, pal: &Palette, front: bool) {
                 raised(v, foot + vec2(1.0, 0.0), 0.0),
                 raised(v, foot, 0.0),
             ];
-            tiles.draw_across(sprite, at, tint);
+            (at, sprite)
+        };
+        // Its shadow slides along the wall, away from the lamp.
+        let solid = |sprite: usize| {
+            let (at, _) = hang(sprite);
+            let slide = ((p.x as f32 - g.player().draw.x) * 0.04).clamp(-0.12, 0.12);
+            let shift = vec2(slide, 0.09) * v.tpx;
+            tiles.draw_hung(sprite, at.map(|c| c + shift), Color::new(0.0, 0.0, 0.0, 0.45 * tint.a));
+            tiles.draw_hung(sprite, at, tint);
         };
         if g.depth == 0
             && !g.in_belfry()
             && let Some(&(_, sprite)) = map.signs.iter().find(|&&(at, _)| at == p)
         {
-            hang(sprite);
+            solid(sprite);
         }
         if let Some(secret) = map.secret_at(p) {
-            hang(if secret.hits == 0 { ts::WALL_CRACK } else { ts::WALL_CRACKED });
+            let (at, crack) = hang(if secret.hits == 0 { ts::WALL_CRACK } else { ts::WALL_CRACKED });
+            tiles.draw_across(crack, at, tint);
         }
         if let Form::Hanging { sprite } = map.decor[i].def().form {
-            hang(sprite);
+            solid(sprite);
         }
     }
 }
@@ -1031,7 +860,6 @@ fn draw_town_below(g: &Game, town: &Map, npcs: &[Npc], walkers: &[Walker], tiles
         glow: Glow::none(),
         cool: 0.0,
         outlines: false,
-        look: LOOKS[0],
     };
     let moon = Color::new(0.68, 0.72, 0.86, 1.0);
 
@@ -1052,7 +880,8 @@ fn draw_town_below(g: &Game, town: &Map, npcs: &[Npc], walkers: &[Walker], tiles
                 if !h.is_multiple_of(5) {
                     let nudge = |bits: u32| (((h >> bits) % 5) as f32 - 2.0) * v.zoom;
                     let (x, y) = (s.x + nudge(8), s.y + nudge(12));
-                    tiles.draw(ts::TREE, x, y, v.zoom, moon, (h >> 3).is_multiple_of(2));
+                    let turned = (h >> 3).is_multiple_of(2);
+                    tiles.draw_figure(ts::TREE, x, y, v.zoom * 1.2, moon, turned, Pose::default());
                 }
                 continue;
             }
@@ -1076,7 +905,7 @@ fn draw_town_below(g: &Game, town: &Map, npcs: &[Npc], walkers: &[Walker], tiles
         let sprite = pose(sprite, stride_frame(stride, at, pos));
         let s = v.at(at);
         draw_ellipse(s.x + tpx * 0.5, s.y + tpx * 0.92, tpx * 0.32, tpx * 0.1, 0.0, Color::new(0.0, 0.0, 0.0, 0.35));
-        tiles.draw(sprite, s.x, s.y, v.zoom, Color::new(0.75, 0.75, 0.82, 1.0), flip);
+        tiles.draw_figure(sprite, s.x, s.y, v.zoom, Color::new(0.75, 0.75, 0.82, 1.0), flip, Pose::default());
     }
 
     // Night air between the belfry and the ground.
@@ -1092,103 +921,82 @@ fn draw_town_below(g: &Game, town: &Map, npcs: &[Npc], walkers: &[Walker], tiles
     }
 }
 
-/// Trees stand up off the ground: their shadows go down first, then the trees
-/// over them, so a row of trees shades the grass behind it rather than itself.
-fn draw_trees(g: &Game, tiles: &Tileset, v: &View, pal: &Palette) {
-    let map = &g.map;
-    let trees: Vec<IVec2> = (0..map.tiles.len())
-        .filter(|&i| map.tiles[i] == Tile::Tree && map.explored[i])
-        .map(|i| map.pos(i))
-        .filter(|p| {
-            let s = v.at(p.as_vec2());
-            let pad = vec2(screen_width(), screen_height()) * post::MARGIN + 2.0 * v.tpx;
-            s.x > -pad.x && s.y > -pad.y && s.x < screen_width() + pad.x && s.y < screen_height() + pad.y
-        })
-        .collect();
-    for &p in &trees {
-        draw_shadow(g, tiles, ts::TREE, p.as_vec2(), false, false, 1.0, v);
-    }
-    for &p in &trees {
-        let tint = tile_tint(g, p, pal, v);
-        let s = v.at(p.as_vec2());
-        tiles.draw(ts::TREE, s.x, s.y, v.zoom, tint, false);
+/// What grows or is built on the open ground of a tile and stands up off it, as a modelled figure.
+fn landmark(g: &Game, p: IVec2) -> Option<usize> {
+    match g.map.tile(p) {
+        Tile::Tree => Some(ts::TREE),
+        Tile::Well => Some(ts::WELL),
+        // The bell shows its clapper only once it has been hung again.
+        Tile::Bell if g.has(Milestone::BellRung) => Some(ts::BELL_RUNG),
+        Tile::Bell => Some(ts::BELL),
+        _ => None,
     }
 }
 
-/// How much taller than a tile a wall face stands, in sheet pixels.
-const WALL_RISE: u32 = 8;
-
-/// Whether the face of the wall at `p` stands a half tile taller: only where the
-/// wall behind it is more wall, so the face never covers floor that someone may
-/// be standing on.
-fn wall_rises(map: &Map, p: IVec2) -> bool {
-    map.tile(p - ivec2(0, 1)) == Tile::Wall
+/// How big a landmark is drawn, how far it stands off its tile's middle and whether it is turned
+/// about: no two trees in a row are alike.
+fn growth(sprite: usize, p: IVec2) -> (f32, Vec2, bool) {
+    if sprite != ts::TREE {
+        return (1.15, Vec2::ZERO, false);
+    }
+    let h = hash(p, 0x7EE5);
+    let offset = vec2(nudge(h, 4), nudge(h, 9) * 0.5) * 0.14;
+    (1.15 + 0.4 * (h % 16) as f32 / 15.0, offset, (h >> 16).is_multiple_of(2))
 }
 
-/// Walls stand a tile and a half tall: the face carries on up over the lower
-/// half of the wall top behind it.
-fn draw_wall_rise(tiles: &Tileset, face: usize, s: Vec2, v: &View, top: [Color; 2]) {
-    let c = [top[0], top[1], top[1], top[0]];
-    if face == ts::WALL_FACE_BRICK {
-        // Brick courses repeat every eight rows, so the face's upper half
-        // carries on from its top (its lower rows are the footing).
-        tiles.draw_strip_lit(face, s, v.zoom, c, 0, WALL_RISE);
-    } else {
-        // Rock has a lit lip along its top and a dark footing: cap the middle of
-        // the face with the lip.
-        let lip = 2;
-        let body = WALL_RISE - lip;
-        tiles.draw_strip_lit(face, s, v.zoom, c, 4, body);
-        let up = s - vec2(0.0, body as f32 * v.zoom * TILE / ts::SIZE as f32);
-        tiles.draw_strip_lit(face, up, v.zoom, c, 0, lip);
+fn draw_landmark(g: &Game, tiles: &Tileset, p: IVec2, sprite: usize, v: &View, pal: &Palette) {
+    let (k, offset, flip) = growth(sprite, p);
+    let (s, scale) = sized(v.at(p.as_vec2() + offset), k, v);
+    tiles.draw_figure(sprite, s.x, s.y, scale, tile_tint(g, p, pal, v), flip, Pose::default());
+}
+
+/// Trees, the well and the bell: their shadows go down first, then they stand over them, so a row of
+/// trees shades the grass behind it rather than itself.
+fn draw_landmarks(g: &Game, tiles: &Tileset, v: &View, pal: &Palette) {
+    let all: Vec<(IVec2, usize)> =
+        tiles_in_view(g, v).filter_map(|p| landmark(g, p).map(|sprite| (p, sprite))).collect();
+    for &(p, sprite) in &all {
+        let (k, offset, flip) = growth(sprite, p);
+        draw_shadow(g, tiles, sprite, p.as_vec2() + offset, flip, false, k, v);
+    }
+    for &(p, sprite) in &all {
+        draw_landmark(g, tiles, p, sprite, v, pal);
     }
 }
 
-/// Darkens the foot of a brick wall face towards the ground, so the wall sits on
-/// the floor instead of being pasted onto it. (Rock faces carry their own.)
-fn draw_wall_footing(s: Vec2, v: &View) {
-    let rows = 6;
-    let step = v.tpx / ts::SIZE as f32;
-    for k in 0..rows {
-        let a = FOOTING_ALPHA * ((k + 1) as f32 / rows as f32).powi(2);
-        draw_rectangle(s.x, s.y + v.tpx - (rows - k) as f32 * step, v.tpx, step, Color::new(0.0, 0.0, 0.0, a));
-    }
-}
-
-/// How dark the lowest row of a brick wall's footing is.
-const FOOTING_ALPHA: f32 = 0.5;
-
-/// Wall tops where they meet open ground: a lit lip along the edge, then a
-/// shadowed bevel running back into the stone, so the top reads as the cap of a
-/// thick wall instead of a flat slab with an outline. The bottom side is covered
-/// by the wall face.
-fn draw_wall_edges(g: &Game, p: IVec2, s: Vec2, v: &View, tint: Color, pal: &Palette) {
-    let edge = pal.edge;
+/// Sinks water below the ground round it: the far bank shows its earth and shades the water under
+/// it, the near and side banks a dark lip, and every corner where two banks meet is rounded off.
+fn draw_bank(map: &Map, p: IVec2, s: Vec2, v: &View, tint: Color) {
+    let dry = |d: IVec2| map.in_bounds(p + d) && !matches!(map.tile(p + d), Tile::Water | Tile::Wall);
     let t = v.zoom;
-    let open = |d: IVec2| seen(g, p + d, Tile::walkable);
-    let lip = Color::new(edge.r * tint.r, edge.g * tint.g, edge.b * tint.b, LIP_ALPHA);
-    let bevel = |k: f32| Color::new(0.0, 0.0, 0.0, BEVEL_ALPHA * k);
-    let size = v.tpx;
-    for side in [ivec2(0, -1), ivec2(-1, 0), ivec2(1, 0)] {
-        if !open(side) {
+    let earth = |k: f32| Color::new(0.30 * k * tint.r, 0.22 * k * tint.g, 0.15 * k * tint.b, 1.0);
+    let foam = Color::new(0.62 * tint.r, 0.78 * tint.g, 0.86 * tint.b, 0.5);
+    let shade = |a: f32| Color::new(0.0, 0.0, 0.0, a);
+    let (north, south) = (dry(ivec2(0, -1)), dry(ivec2(0, 1)));
+    if north {
+        draw_rectangle(s.x, s.y, v.tpx, 2.0 * t, earth(1.0));
+        draw_rectangle(s.x, s.y + 2.0 * t, v.tpx, t, earth(0.55));
+        draw_rectangle(s.x, s.y + 3.0 * t, v.tpx, t * 0.5, foam);
+        for k in 0..4 {
+            draw_rectangle(s.x, s.y + (3.5 + k as f32) * t, v.tpx, t, shade(0.34 * (1.0 - k as f32 / 4.0)));
+        }
+    }
+    if south {
+        draw_rectangle(s.x, s.y + v.tpx - t * 0.5, v.tpx, t * 0.5, earth(0.6));
+    }
+    for (side, x, inner) in [(-1, 0.0, 1.0), (1, v.tpx - t, -1.0)] {
+        if !dry(ivec2(side, 0)) {
             continue;
         }
-        for k in 0..=BEVEL_ROWS {
-            let c = if k == 0 { lip } else { bevel(1.0 - (k - 1) as f32 / BEVEL_ROWS as f32) };
-            let d = k as f32 * t;
-            match side.x {
-                0 => draw_rectangle(s.x, s.y + d, size, t, c),
-                -1 => draw_rectangle(s.x + d, s.y, t, size, c),
-                _ => draw_rectangle(s.x + size - t - d, s.y, t, size, c),
+        draw_rectangle(s.x + x, s.y, t, v.tpx, earth(0.7));
+        draw_rectangle(s.x + x + inner * t, s.y, t, v.tpx, shade(0.22));
+        for (meets, y) in [(north, 0.0), (south, v.tpx - 2.0 * t)] {
+            if meets {
+                draw_rectangle(s.x + x.min(v.tpx - 2.0 * t), s.y + y, 2.0 * t, 2.0 * t, earth(0.8));
             }
         }
     }
 }
-
-/// How opaque a wall top's lit lip is, and how dark and deep the bevel under it.
-const LIP_ALPHA: f32 = 0.55;
-const BEVEL_ALPHA: f32 = 0.38;
-const BEVEL_ROWS: u32 = 3;
 
 /// Gives walls height: a soft shadow falls from a wall face onto the ground
 /// below it, and ground hugging a wall's side darkens into the corner.
@@ -1454,6 +1262,16 @@ fn draw_props_in_front(g: &Game, tiles: &Tileset, v: &View, pal: &Palette) {
                 draw_prop(g, tiles, p, &placed, v, pal);
             }
         }
+        // A tree reaches up over the feet of whoever stands behind it.
+        for dx in -1..=1 {
+            let p = tile + ivec2(dx, 1);
+            if let Some(sprite) = landmark(g, p)
+                && g.map.explored[g.map.idx(p)]
+                && (at.x - p.x as f32).abs() < 1.0
+            {
+                draw_landmark(g, tiles, p, sprite, v, pal);
+            }
+        }
     }
 }
 
@@ -1624,7 +1442,7 @@ fn draw_items(g: &Game, tiles: &Tileset, v: &View) {
             }
         };
         let tint = v.torch(light(g, it.pos.as_vec2()), it.pos.as_vec2());
-        draw_solid(tiles, v, sprite, s, v.zoom, tint, false, Pose::default());
+        tiles.draw_figure(sprite, s.x, s.y, v.zoom, tint, false, Pose::default());
     }
 }
 
@@ -1723,20 +1541,7 @@ fn draw_fall(g: &Game, f: &Fall, tiles: &Tileset, v: &View) {
     let tint =
         if age < 0.12 { Color::new(1.0, 0.25, 0.25, 1.0) } else { Color::new(shade, shade * 0.95, shade * 0.9, alpha) };
     let pivot = feet + shove;
-    draw_texture_ex(
-        &tiles.texture,
-        pivot.x - size * 0.5,
-        pivot.y - size,
-        tint,
-        DrawTextureParams {
-            dest_size: Some(vec2(size, size)),
-            source: Some(tiles.source(sprite)),
-            rotation: angle,
-            pivot: Some(pivot),
-            flip_x: f.flip,
-            ..Default::default()
-        },
-    );
+    tiles.draw_toppling(sprite, pivot, size, tint, f.flip, angle);
 
     // Its chain slips from its grip: links drop from overhead to its feet.
     if age < FALL_TOPPLE + 0.3 {
@@ -1774,7 +1579,8 @@ fn draw_fall(g: &Game, f: &Fall, tiles: &Tileset, v: &View) {
         let lift = u * v.tpx * 1.8;
         let sway = (age * 3.0).sin() * texel * 1.5;
         let ghost = Color::new(0.7, 0.85, 1.0, 0.5 * a);
-        tiles.draw(sprite, feet.x - sz * 0.5 + sway, feet.y - sz - lift, grow * v.zoom, ghost, f.flip);
+        let (x, y) = (feet.x - sz * 0.5 + sway, feet.y - sz - lift);
+        tiles.draw_figure(sprite, x, y, grow * v.zoom, ghost, f.flip, Pose::default());
     }
 }
 
@@ -1853,7 +1659,7 @@ fn draw_townsfolk(g: &Game, tiles: &Tileset, v: &View) {
         let s = v.at(draw + lean);
         draw_shadow(g, tiles, sprite, draw, flip, false, 1.0, v);
         outline(tiles, v, sprite, s.x, s.y, v.zoom, flip);
-        draw_solid(tiles, v, sprite, s, v.zoom, v.torch(light(g, draw).max(0.7), draw), flip, Pose::default());
+        tiles.draw_figure(sprite, s.x, s.y, v.zoom, v.torch(light(g, draw).max(0.7), draw), flip, Pose::default());
     }
 }
 
@@ -1930,7 +1736,7 @@ fn draw_actors(g: &Game, tiles: &Tileset, v: &View) {
         let (s, scale) = sized(v.at(ghost.draw), stats.scale, v);
         let fade = (ghost.life / GHOST_LIFE).clamp(0.0, 1.0);
         let tint = Color::new(1.0, 1.0, 1.0, fade);
-        tiles.draw_posed(stats.sprite, s.x, s.y, scale, tint, ghost.flip, Pose { white: fade, ..Pose::default() });
+        tiles.draw_figure(stats.sprite, s.x, s.y, scale, tint, ghost.flip, Pose { white: fade, ..Pose::default() });
     }
     // Reverse so the player (index 0) is drawn on top.
     for (i, a) in g.actors.iter().enumerate().rev() {
@@ -2006,7 +1812,7 @@ fn draw_actors(g: &Game, tiles: &Tileset, v: &View) {
         };
         let (corner, scale) = sized(s, stats.scale, v);
         outline(tiles, v, sprite, corner.x, corner.y, scale, a.flip);
-        draw_solid(tiles, v, sprite, corner, scale, tint, a.flip, pose);
+        tiles.draw_figure(sprite, corner.x, corner.y, scale, tint, a.flip, pose);
         if stats.boss.is_some() {
             draw_glint(&tell, s + vec2(0.0, -v.tpx * 0.25), v);
             continue; // Its health shows in the boss bar instead.
@@ -2038,16 +1844,6 @@ fn outline(tiles: &Tileset, v: &View, sprite: usize, x: f32, y: f32, scale: f32,
         [(-1.0, 0.0), (1.0, 0.0), (0.0, -1.0), (0.0, 1.0), (-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)]
     {
         tiles.draw(sprite, x + dx * d, y + dy * d, scale, ink, flip);
-    }
-}
-
-/// Draws a figure or a find with its feet on the tile at `s`: solid in the built looks, flat in the classic one.
-#[allow(clippy::too_many_arguments)]
-fn draw_solid(tiles: &Tileset, v: &View, sprite: usize, s: Vec2, scale: f32, tint: Color, flip: bool, pose: Pose) {
-    if v.look.built {
-        tiles.draw_figure(sprite, s.x, s.y, scale, tint, flip, pose);
-    } else {
-        tiles.draw_posed(sprite, s.x, s.y, scale, tint, flip, pose);
     }
 }
 
@@ -3012,7 +2808,6 @@ mod tests {
             glow: Glow::none(),
             cool: 0.0,
             outlines: false,
-            look: LOOKS[0],
         };
         let pal = palette(g.map.theme);
         let p = g.player().draw.round().as_ivec2();
@@ -3031,23 +2826,25 @@ mod tests {
         assert!(floor < wall && wall < before, "{floor} {wall} {before}");
     }
 
+    /// Walls stand tall only where there is wall enough behind to be hidden: one with a room right
+    /// behind it is kept low, so it covers no more than the feet of whoever stands there.
     #[test]
-    fn only_thick_walls_rise() {
+    fn walls_never_hide_the_room_behind() {
         let (mut thick, mut thin) = (0, 0);
         for seed in 1..6 {
             let mut g = Game::new(seed);
             g.descend();
+            g.map.explored.fill(true);
             let map = &g.map;
-            for p in (0..map.tiles.len()).map(|i| map.pos(i)) {
-                if map.tile(p) != Tile::Wall || !map.tile(p + ivec2(0, 1)).walkable() {
-                    continue;
-                }
-                let above = map.tile(p - ivec2(0, 1));
-                assert_eq!(wall_rises(map, p), above == Tile::Wall, "a face over {above:?}");
-                if above == Tile::Wall {
-                    thick += 1;
-                } else if above.walkable() {
+            for p in (0..map.tiles.len()).map(|i| map.pos(i)).filter(|&p| map.tile(p) == Tile::Wall) {
+                let behind = map.tile(p - ivec2(0, 1));
+                let (deep, tall) = wall_build(map, p, WALL_HEIGHT);
+                if map.in_bounds(p - ivec2(0, 1)) && behind != Tile::Wall {
+                    let covers = tall - (1.0 - deep) - 1.0;
+                    assert!(covers <= LOW_WALL + 1e-3, "{p} covers {covers} of the {behind:?} behind it");
                     thin += 1;
+                } else if tall > 1.0 {
+                    thick += 1;
                 }
             }
         }

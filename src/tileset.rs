@@ -140,9 +140,6 @@ pub enum Source {
 
 pub struct Tileset {
     pub texture: Texture2D,
-    /// The same sheet with every visible pixel white, drawn over a figure for a
-    /// flash (see `Pose::white`).
-    silhouette: Texture2D,
     pub image: Image,
     pub source: Source,
     /// The voxel props that stand on the floor, sliced for stacking.
@@ -185,17 +182,10 @@ impl Tileset {
     fn from_image(image: Image, source: Source) -> Self {
         let texture = Texture2D::from_image(&image);
         texture.set_filter(FilterMode::Nearest);
-        let mut white = image.clone();
-        for i in (0..white.bytes.len()).step_by(4) {
-            white.bytes[i..i + 3].fill(255);
-        }
-        let silhouette = Texture2D::from_image(&white);
-        silhouette.set_filter(FilterMode::Nearest);
         let figures = crate::figure::Figures::new(&image, |cell| crate::sculpt::of(owner(cell)));
         Self {
             texture,
             figures,
-            silhouette,
             image,
             source,
             props: crate::voxel::Sheet::new(),
@@ -224,15 +214,20 @@ impl Tileset {
     /// right, bottom left) that blends across it: light that falls off smoothly
     /// across a tile instead of stepping at its edge.
     pub fn draw_lit(&self, idx: usize, at: Vec2, scale: f32, corners: [Color; 4]) {
-        let src = self.source(idx);
-        self.draw_lit_rows(idx, at, scale, corners, 0, src.h as u32);
-    }
-
-    /// As `draw_lit`, for `rows` sheet rows starting `from` rows down, standing
-    /// with their bottom left corner at `at` (like `draw_strip`).
-    pub fn draw_strip_lit(&self, idx: usize, at: Vec2, scale: f32, corners: [Color; 4], from: u32, rows: u32) {
-        let h = rows as f32 * TILE * scale / T as f32;
-        self.draw_lit_rows(idx, vec2(at.x, (at.y - h).round()), scale, corners, from, rows);
+        let (src, size) = (self.source(idx), TILE * scale);
+        let sheet = vec2(self.texture.width(), self.texture.height());
+        let square = [vec2(0.0, 0.0), vec2(1.0, 0.0), vec2(1.0, 1.0), vec2(0.0, 1.0)];
+        draw_mesh(&Mesh {
+            vertices: square
+                .iter()
+                .zip(corners)
+                .map(|(&c, tint)| {
+                    Vertex::new2((at + c * size).extend(0.0), (src.point() + c * src.size()) / sheet, tint)
+                })
+                .collect(),
+            indices: vec![0, 1, 2, 0, 2, 3],
+            texture: Some(self.texture.clone()),
+        });
     }
 
     /// Draws a sprite across four screen points (top left, top right, bottom
@@ -244,24 +239,6 @@ impl Tileset {
             .map(|c| (vec2(src.x, src.y) + c * vec2(src.w, src.h)) / sheet);
         draw_mesh(&Mesh {
             vertices: at.iter().zip(uv).map(|(p, uv)| Vertex::new2(p.extend(0.0), uv, tint)).collect(),
-            indices: vec![0, 1, 2, 0, 2, 3],
-            texture: Some(self.texture.clone()),
-        });
-    }
-
-    fn draw_lit_rows(&self, idx: usize, at: Vec2, scale: f32, corners: [Color; 4], from: u32, rows: u32) {
-        let src = self.source(idx);
-        let size = vec2(TILE * scale, rows as f32 * TILE * scale / T as f32);
-        let (u0, u1) = (src.x / self.texture.width(), (src.x + src.w) / self.texture.width());
-        let (v0, v1) = (from as f32 / self.texture.height(), (from + rows) as f32 / self.texture.height());
-        let vertex = |x: f32, y: f32, u: f32, v: f32, c: Color| Vertex::new(x, y, 0.0, u, v, c);
-        draw_mesh(&Mesh {
-            vertices: vec![
-                vertex(at.x, at.y, u0, v0, corners[0]),
-                vertex(at.x + size.x, at.y, u1, v0, corners[1]),
-                vertex(at.x + size.x, at.y + size.y, u1, v1, corners[2]),
-                vertex(at.x, at.y + size.y, u0, v1, corners[3]),
-            ],
             indices: vec![0, 1, 2, 0, 2, 3],
             texture: Some(self.texture.clone()),
         });
@@ -297,33 +274,18 @@ pub struct Pose {
 }
 
 impl Tileset {
-    /// Draws a sprite in `pose`.
-    #[allow(clippy::too_many_arguments)]
-    pub fn draw_posed(&self, idx: usize, x: f32, y: f32, scale: f32, tint: Color, flip_x: bool, pose: Pose) {
-        let stretch = pose.stretch * (TILE / T as f32) * scale;
-        let size = vec2(TILE, TILE) * scale + stretch;
-        // Feet stay put and the sprite stays centred over them.
-        let at = vec2(x - stretch.x * 0.5, y - stretch.y);
-        let sheets = [(&self.texture, tint), (&self.silhouette, Color::new(1.0, 1.0, 1.0, pose.white))];
-        for (texture, color) in sheets.into_iter().take(if pose.white > 0.0 { 2 } else { 1 }) {
-            draw_texture_ex(
-                texture,
-                at.x.round(),
-                at.y.round(),
-                color,
-                DrawTextureParams {
-                    dest_size: Some(size.round()),
-                    source: Some(self.source(idx)),
-                    flip_x,
-                    ..Default::default()
-                },
-            );
-        }
+    /// Hangs a sprite on a wall as a solid thing, its corners at `at`, clockwise from the top left.
+    pub fn draw_hung(&self, idx: usize, at: [Vec2; 4], tint: Color) {
+        self.figures.draw_across(idx, at, tint);
     }
-}
 
-impl Tileset {
-    /// Draws a sprite in `pose` as a solid voxel figure, standing just where `draw_posed` would put it.
+    /// Draws a figure `size` pixels tall with its feet at `feet`, tipped over them by `angle`.
+    pub fn draw_toppling(&self, idx: usize, feet: Vec2, size: f32, tint: Color, flip_x: bool, angle: f32) {
+        let corner = feet - vec2(size * 0.5, size);
+        self.figures.draw_turned(idx, corner, Vec2::splat(size), tint, flip_x, false, Some((angle, feet)));
+    }
+
+    /// Draws a sprite in `pose` as a solid voxel figure, standing on its feet at the bottom of the tile at `x`, `y`.
     #[allow(clippy::too_many_arguments)]
     pub fn draw_figure(&self, idx: usize, x: f32, y: f32, scale: f32, tint: Color, flip_x: bool, pose: Pose) {
         let stretch = pose.stretch * (TILE / T as f32) * scale;
@@ -720,12 +682,12 @@ static HI: [(usize, [&str; 16]); 68] = [
         "...kwkkwwkkWk...",
         "....kwwkkwWk....",
         ".....kwkwkk.....",
-        "...kkkkwwkkkk...",
-        "..kwwwkwwkwwwk..",
-        "..kWkwkkkkwkWk..",
-        "..kwkkwwwwkkwk..",
-        "..kWk.kwwk.kWk..",
-        "..kk.kwwwwk.kk..",
+        "..kkwwwwwwwwkk..",
+        "..kwkkkwwkkkwk..",
+        "..kWkwwwwwwkWk..",
+        "..kwkkkwwkkkwk..",
+        "..kWkwwwwwwkWk..",
+        "..kk.kkwwkk.kk..",
         ".....kwk.kwk....",
         "....kWWk.kWWk...",
     ]),

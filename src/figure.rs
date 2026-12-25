@@ -131,6 +131,10 @@ impl Figure {
                 };
                 let depth = p.depth + p.sweep * (x as f32 - 7.5).abs();
                 let cut = if ink(c) && !p.inked { sculpt.sockets } else { 0.0 };
+                // Clumps two pixels across, each with its own bulge.
+                let clump =
+                    ((x / 2 * 5 + y / 2 * 3 + (x / 2 * (y / 2)) % 3).rem_euclid(5) as f32 / 2.0 - 1.0) * sculpt.rough;
+                let depth = if matches!(p.form, Form::Upright(_)) { depth + clump } else { depth };
                 let fore = (depth + fore - cut).round() as i32;
                 let back = ((depth + back).round() as i32).min(fore);
                 for z in back..=fore {
@@ -276,11 +280,24 @@ impl Figures {
     /// Draws a modelled cell where the flat sprite would stand: the sprite's top left corner at
     /// `corner`, `size` pixels across and down. `white` swaps its colours for the flash of a blow.
     pub fn draw(&self, cell: usize, corner: Vec2, size: Vec2, tint: Color, flip: bool, white: bool) {
+        self.draw_turned(cell, corner, size, tint, flip, white, None);
+    }
+
+    /// As `draw`, swung by an angle about a point on the screen.
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_turned(
+        &self,
+        cell: usize,
+        corner: Vec2,
+        size: Vec2,
+        tint: Color,
+        flip: bool,
+        white: bool,
+        swing: Option<(f32, Vec2)>,
+    ) {
         let texture = if white { &self.white } else { &self.lit };
-        let cell = cell as i32;
         let spare = size * MARGIN as f32 / S as f32;
         let at = (corner - spare).round();
-        let (left, top) = (cell % ACROSS * CELL, cell / ACROSS * CELL);
         draw_texture_ex(
             texture,
             at.x,
@@ -288,11 +305,38 @@ impl Figures {
             tint,
             DrawTextureParams {
                 dest_size: Some((size + spare * 2.0).round()),
-                source: Some(Rect::new(left as f32, top as f32, CELL as f32, CELL as f32)),
+                source: Some(Self::source(cell)),
                 flip_x: flip,
+                rotation: swing.map_or(0.0, |(angle, _)| angle),
+                pivot: swing.map(|(_, pivot)| pivot),
                 ..Default::default()
             },
         );
+    }
+
+    /// Hangs a modelled cell on a wall: the sprite's corners go to `at`, clockwise from the top left.
+    pub fn draw_across(&self, cell: usize, at: [Vec2; 4], tint: Color) {
+        let source = Self::source(cell);
+        let sheet = vec2(self.lit.width(), self.lit.height());
+        let spare = MARGIN as f32 / S as f32;
+        let vertices = [vec2(0.0, 0.0), vec2(1.0, 0.0), vec2(1.0, 1.0), vec2(0.0, 1.0)].map(|c| {
+            let q = c * (1.0 + 2.0 * spare) - spare;
+            let place = at[0].lerp(at[1], q.x).lerp(at[3].lerp(at[2], q.x), q.y);
+            let uv = (source.point() + c * source.size()) / sheet;
+            Vertex::new2(place.extend(0.0), uv, tint)
+        });
+        draw_mesh(&Mesh {
+            vertices: vertices.to_vec(),
+            indices: vec![0, 1, 2, 0, 2, 3],
+            texture: Some(self.lit.clone()),
+        });
+    }
+
+    /// Where a cell's picture is in the baked sheet.
+    fn source(cell: usize) -> Rect {
+        let cell = cell as i32;
+        let (left, top) = (cell % ACROSS * CELL, cell / ACROSS * CELL);
+        Rect::new(left as f32, top as f32, CELL as f32, CELL as f32)
     }
 }
 
@@ -317,7 +361,7 @@ mod tests {
     /// A turned shape is as deep as it is wide, and round: thickest in the middle of the row.
     #[test]
     fn upright_parts_are_turned_round() {
-        const TURNED: Sculpt = Sculpt { parts: &[POT], lumps: &[], sockets: 0.0, edge: 0.6 };
+        const TURNED: Sculpt = Sculpt { parts: &[POT], lumps: &[], sockets: 0.0, edge: 0.6, rough: 0.0 };
         let f = Figure::model(&block(10), &TURNED);
         assert!((9..=11).contains(&thickness(&f, 8, 8)), "{}", thickness(&f, 8, 8));
         assert!(thickness(&f, 3, 8) < thickness(&f, 5, 8) && thickness(&f, 5, 8) < thickness(&f, 8, 8));
@@ -328,7 +372,7 @@ mod tests {
     /// doesn't run through the head and out behind it.
     #[test]
     fn the_front_is_the_sprite_and_the_back_is_not() {
-        const TURNED: Sculpt = Sculpt { parts: &[POT], lumps: &[], sockets: 0.0, edge: 0.6 };
+        const TURNED: Sculpt = Sculpt { parts: &[POT], lumps: &[], sockets: 0.0, edge: 0.6, rough: 0.0 };
         let mut art = block(10);
         art[(8 * S + 7) as usize] = Some(GREEN);
         let f = Figure::model(&art, &TURNED);
@@ -345,6 +389,7 @@ mod tests {
             lumps: &[Lump { at: (8.0, 8.0, 2.0), size: (3.0, 3.0, 7.0), colour: 'b' }],
             sockets: 0.0,
             edge: 0.6,
+            rough: 0.0,
         };
         let f = Figure::model(&block(10), &LUMPY);
         let foremost = (-REACH..=REACH).rev().find_map(|z| f.get(8, 8, z));

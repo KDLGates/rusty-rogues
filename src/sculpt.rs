@@ -54,6 +54,8 @@ pub struct Sculpt {
     pub sockets: f32,
     /// How dark the edge is against the figure, where the sprite has its outline.
     pub edge: f32,
+    /// How far clumps of the surface stand in and out: leaves, not a polished ball.
+    pub rough: f32,
 }
 
 const fn part(cols: (i32, i32), rows: (i32, i32), form: Form, depth: f32) -> Part {
@@ -69,12 +71,17 @@ const fn legs(cols: (i32, i32), rows: (i32, i32), depth: f32) -> Part {
     Part { cols, rows, form: Form::Slab(-0.5, 0.5), depth, sweep: 0.0, inked: true }
 }
 
+/// Bars with dark between them, which stays as wide as it is drawn.
+const fn ribs(cols: (i32, i32), rows: (i32, i32)) -> Part {
+    Part { cols, rows, form: Form::Upright(0.95), depth: 0.2, sweep: 0.0, inked: true }
+}
+
 const fn lump(at: (f32, f32, f32), size: (f32, f32, f32), colour: char) -> Lump {
     Lump { at, size, colour }
 }
 
 const fn sculpt(parts: &'static [Part], lumps: &'static [Lump]) -> Sculpt {
-    Sculpt { parts, lumps, sockets: 0.0, edge: 0.66 }
+    Sculpt { parts, lumps, sockets: 0.0, edge: 0.66, rough: 0.0 }
 }
 
 use Form::{Lying, Slab, Upright};
@@ -85,8 +92,27 @@ const FOOT: Form = Slab(-1.4, 2.0);
 /// Something with no sculpt of its own (a find on the floor): a small rounded relief.
 pub const PLAIN: Sculpt = sculpt(&[part(ALL, ALL, Upright(0.34), 0.0)], &[]);
 
+const BELL: Sculpt = sculpt(
+    &[
+        part(ALL, (0, 2), Slab(-1.4, 1.4), 0.0), // The headstock,
+        part(ALL, (3, 15), Upright(0.9), 0.0),   // and the bell, turned like a pot.
+    ],
+    &[],
+);
+
+/// A board hung from a bracket, a thumb thick, its picture standing out a little.
+const SIGN: Sculpt = sculpt(
+    &[
+        part(ALL, (0, 3), Slab(-0.5, 1.0), 1.0),
+        part(ALL, (4, 4), Slab(-0.5, 0.5), 1.0),
+        part((5, 9), (7, 12), Slab(-0.5, 2.2), 0.6),
+        part(ALL, ALL, Slab(-0.5, 1.2), 0.6),
+    ],
+    &[],
+);
+
 /// The sculpts, by the sprite they shape.
-pub const SCULPTS: [(usize, Sculpt); 24] = [
+pub const SCULPTS: [(usize, Sculpt); 32] = [
     (
         ts::PLAYER,
         Sculpt {
@@ -108,6 +134,7 @@ pub const SCULPTS: [(usize, Sculpt); 24] = [
             lumps: &[lump((6.0, 10.5, -2.4), (3.9, 4.2, 2.4), 'H'), lump((6.0, 4.5, -2.8), (3.4, 3.2, 2.2), 'H')],
             sockets: 0.0,
             edge: 0.42,
+            rough: 0.0,
         },
     ),
     (
@@ -151,7 +178,8 @@ pub const SCULPTS: [(usize, Sculpt); 24] = [
                 part((4, 11), (6, 7), Upright(0.66), 0.8), // and the jaw under it.
                 part((1, 4), (8, 13), Upright(0.8), 0.9),
                 part((11, 14), (8, 13), Upright(0.8), 0.9),
-                part((5, 10), (8, 12), Upright(0.95), 0.0), // Ribs, curving round.
+                part((4, 11), (8, 8), Upright(0.7), 0.2), // The collar bones,
+                ribs((5, 10), (9, 12)),                   // and the ribs, curving round.
                 part((4, 11), (13, 13), Upright(0.6), 0.0),
                 part(ALL, (15, 15), Slab(-0.8, 1.8), 0.2),
                 part(ALL, (14, 14), Upright(0.9), 0.0),
@@ -159,6 +187,7 @@ pub const SCULPTS: [(usize, Sculpt); 24] = [
             lumps: &[lump((7.0, 10.5, -1.6), (0.8, 3.0, 0.8), 'W')],
             sockets: 1.6,
             edge: 0.55,
+            rough: 0.0,
         },
     ),
     (
@@ -378,6 +407,64 @@ pub const SCULPTS: [(usize, Sculpt); 24] = [
     ),
     (ts::GOLD, sculpt(&[part(ALL, ALL, Upright(0.7), 0.0)], &[])),
     (ts::POTION, sculpt(&[part(ALL, ALL, Upright(0.55), 0.0)], &[])),
+    // What stands on open ground.
+    (
+        ts::TREE,
+        Sculpt {
+            parts: &[
+                part(ALL, (0, 10), Upright(0.95), 0.0), // A round crown over
+                part(ALL, (11, 13), Upright(1.0), 0.0), // a slim trunk,
+                part(ALL, (14, 15), Upright(0.8), 0.0), // spreading at the root.
+            ],
+            lumps: &[],
+            sockets: 0.0,
+            edge: 0.6,
+            rough: 1.3,
+        },
+    ),
+    (
+        ts::WELL,
+        sculpt(
+            &[
+                part((2, 3), (0, 6), Slab(-0.8, 0.8), 0.0), // Two posts,
+                part((12, 13), (0, 6), Slab(-0.8, 0.8), 0.0),
+                part(ALL, (0, 3), Lying(1.0), 0.0),      // the winch between them,
+                part((7, 8), ALL, Slab(-0.5, 0.5), 0.0), // the rope,
+                part(ALL, (7, 15), Upright(0.7), 0.0),   // and the ring of stones.
+            ],
+            &[],
+        ),
+    ),
+    (ts::BELL, BELL),
+    (ts::BELL_RUNG, BELL),
+    // What hangs on walls.
+    (
+        ts::BANNER,
+        sculpt(
+            &[
+                part(ALL, (0, 1), Lying(1.0), 1.6), // The rod, and cloth falling from it in folds.
+                part((0, 4), ALL, Slab(-0.5, 0.5), 0.0),
+                part((5, 6), ALL, Slab(-0.5, 0.5), 1.0),
+                part((7, 8), ALL, Slab(-0.5, 0.5), 1.8),
+                part((9, 9), ALL, Slab(-0.5, 0.5), 1.0),
+                part((10, 15), ALL, Slab(-0.5, 0.5), 0.0),
+            ],
+            &[],
+        ),
+    ),
+    (
+        ts::SHELF,
+        sculpt(
+            &[
+                part(ALL, (9, 11), Slab(-0.5, 2.6), 0.0), // The stone shelf juts out;
+                part(ALL, (0, 2), Slab(-0.5, 1.6), 0.0),  // the skulls sit back in the niche.
+                part(ALL, ALL, Slab(-0.5, 0.8), 0.0),
+            ],
+            &[],
+        ),
+    ),
+    (ts::SHOP_SIGN, SIGN),
+    (ts::TAVERN_SIGN, SIGN),
 ];
 
 /// The sculpt for a sprite, or `PLAIN` for one without.
