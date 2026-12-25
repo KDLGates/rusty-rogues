@@ -14,7 +14,9 @@ use crate::notebook;
 use crate::profile::{self, Profile};
 use crate::records;
 use crate::render::shadow_text;
+use crate::slots::{self, Card};
 use crate::sounds::Sfx;
+use crate::start::{self, Start};
 use crate::tileset::{self as ts, TILE, Tileset};
 use crate::vow::{self, Vow};
 use macroquad::prelude::*;
@@ -105,6 +107,12 @@ pub enum Page {
     Main,
     /// Picking a class for a new run.
     Class,
+    /// Picking the act a new run begins in, from the class page.
+    Start,
+    /// Picking which profile to copy the open one to.
+    CopyProfile,
+    /// Making sure before a profile is lost, by being deleted or copied over.
+    Confirm,
     /// The current objective and how the run stands.
     Journal,
     /// The curios carried, seen this run and met before, with what each does.
@@ -129,6 +137,9 @@ impl Page {
             "title" => Page::Title,
             "main" => Page::Main,
             "class" => Page::Class,
+            "act" => Page::Start,
+            "copy" => Page::CopyProfile,
+            "delete" => Page::Confirm,
             "journal" => Page::Journal,
             "trinkets" => Page::Trinkets,
             "feats" => Page::Feats,
@@ -152,6 +163,12 @@ pub enum Action {
     NewRun(usize),
     /// Start today's daily descent as `class::ALL[i]`, under the vows in `Menu::vows`.
     NewDaily(usize),
+    /// Open another save profile, on the title screen.
+    OpenProfile(usize),
+    /// Copy the open profile over the one given.
+    CopyProfile(usize),
+    /// Delete the open profile.
+    DeleteProfile,
     /// Put a carried curio down.
     DropCurio(CurioId),
     SaveAndQuit,
@@ -167,6 +184,8 @@ pub enum Action {
 enum Entry {
     Resume,
     NewRun,
+    CopyProfile,
+    DeleteProfile,
     Journal,
     Trinkets,
     Feats,
@@ -186,6 +205,8 @@ impl Entry {
         match self {
             Entry::Resume => "Resume",
             Entry::NewRun => "New Run",
+            Entry::CopyProfile => "Copy",
+            Entry::DeleteProfile => "Delete",
             Entry::Journal => "Journal",
             Entry::Trinkets => "Trinkets",
             Entry::Feats => "Feats",
@@ -214,6 +235,122 @@ const PAUSE_ENTRIES: [Entry; 9] = [
     Entry::SaveAndQuit,
 ];
 
+/// The title screen's entries below the profiles, in rows of two: what the open profile holds
+/// on the left, the game's own on the right.
+const TITLE_ENTRIES: [[Entry; 2]; 4] = [
+    [Entry::Daily, Entry::Help],
+    [Entry::History, Entry::Controls],
+    [Entry::Records, Entry::Options],
+    [Entry::Feats, Entry::Quit],
+];
+
+/// What can be done with a profile, in rows as they stand on its card.
+fn card_entries(card: &Card) -> Vec<Vec<Entry>> {
+    let mut rows = Vec::new();
+    if card.run.is_some() {
+        rows.push(vec![Entry::Resume]);
+    }
+    rows.push(vec![Entry::NewRun]);
+    if card.used {
+        rows.push(vec![Entry::CopyProfile, Entry::DeleteProfile]);
+    }
+    rows
+}
+
+/// What an entry is called on a profile's card.
+fn card_label(entry: Entry, card: &Card) -> &'static str {
+    match entry {
+        Entry::Resume => "Continue",
+        Entry::NewRun if card.run.is_some() => "Restart",
+        Entry::NewRun if !card.used => "New Game",
+        _ => entry.label(),
+    }
+}
+
+/// Where the selection goes on the title screen.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Step {
+    To(usize),
+    /// To the profile beside the open one, by this much.
+    Profile(i32),
+}
+
+/// Moves the selection `at` by `d` over `rows` of entries, numbered from the first, the top
+/// `card_rows` of them on the open profile's card. Rows wrap round, top to bottom; leaving the
+/// side of the card goes to the next profile.
+fn title_step(rows: &[usize], card_rows: usize, at: usize, d: IVec2) -> Step {
+    let (mut row, mut first) = (0, 0);
+    while row + 1 < rows.len() && at >= first + rows[row] {
+        first += rows[row];
+        row += 1;
+    }
+    let col = (at - first).min(rows[row] - 1);
+    if d.y != 0 {
+        let to = (row as i32 + d.y).rem_euclid(rows.len() as i32) as usize;
+        return Step::To(rows[..to].iter().sum::<usize>() + col.min(rows[to] - 1));
+    }
+    let to = col as i32 + d.x;
+    if (0..rows[row] as i32).contains(&to) {
+        Step::To(first + to as usize)
+    } else if row < card_rows {
+        Step::Profile(d.x)
+    } else {
+        Step::To(first + to.rem_euclid(rows[row] as i32) as usize)
+    }
+}
+
+/// What a profile's card says of it, a line each, most telling first.
+fn card_lines(card: &Card) -> Vec<String> {
+    if !card.used && card.run.is_none() {
+        return vec!["Empty".to_string()];
+    }
+    let mut lines = Vec::new();
+    match &card.run {
+        Some(run) => {
+            let act = start::by_id(&run.start).unwrap_or_default().act;
+            let place = if run.depth > 0 { format!("Depth {}", run.depth) } else { "In town".to_string() };
+            let daily = if run.daily.is_some() { "  -  daily" } else { "" };
+            lines.push(format!("{act}  -  {place}{daily}"));
+            lines.push(format!("Level {}  -  {} gold  -  {}", run.level, run.gold, profile::clock(run.time)));
+        }
+        None => lines.push("No run under way".to_string()),
+    }
+    if card.runs > 0 || card.best_depth > 0 {
+        let runs = if card.runs == 1 { "1 run".to_string() } else { format!("{} runs", card.runs) };
+        lines.push(format!("Best depth {}  -  {runs}", card.best_depth));
+    }
+    if card.bell_rung {
+        lines.push("The bell has been rung".to_string());
+    }
+    lines
+}
+
+fn profile_name(slot: usize) -> String {
+    format!("Profile {}", slot + 1)
+}
+
+/// The rows of the class page.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ClassRow {
+    Begin,
+    Start,
+    Vows,
+    Back,
+}
+
+/// The daily descent is the same for all, so it offers no choice of act; vows wait for the bell.
+fn class_rows(daily: bool, vows_open: bool) -> Vec<ClassRow> {
+    let mut rows = vec![ClassRow::Begin];
+    if !daily {
+        rows.push(ClassRow::Start);
+    }
+    if vows_open {
+        rows.push(ClassRow::Vows);
+    }
+    rows.push(ClassRow::Back);
+    rows
+}
+
 const ROW_H: f32 = 40.0;
 pub(crate) const PAD: f32 = 32.0;
 const HEADER_H: f32 = 84.0;
@@ -224,6 +361,17 @@ pub(crate) const BODY_TEXT: Color = Color::new(0.82, 0.8, 0.78, 1.0);
 /// A cursed curio's name and what it costs.
 pub(crate) const CURSE_TEXT: Color = Color::new(0.95, 0.42, 0.38, 1.0);
 pub(crate) const DIM_TEXT: Color = Color::new(0.72, 0.7, 0.78, 1.0);
+
+/// The least of the choices: there, but not asking to be picked.
+const FAINT_TEXT: Color = Color::new(0.5, 0.48, 0.54, 1.0);
+
+/// A profile's card, top to bottom: its name, room for this many lines about it, its rows, and
+/// copy and delete along the foot.
+const CARD_HEAD_H: f32 = 40.0;
+const CARD_LINES: usize = 4;
+const CARD_LINE_H: f32 = 22.0;
+const CARD_ROW_H: f32 = 36.0;
+const CARD_FOOT_H: f32 = 32.0;
 
 /// Keys relevant to menu navigation, sampled once per frame.
 pub(crate) struct Keys {
@@ -262,8 +410,17 @@ pub struct Menu {
     root: Page,
     /// Opened straight from play at one page, which closes back to it.
     direct: bool,
-    /// The title screen offers to resume the run beneath it.
-    resumable: bool,
+    /// The save profiles, as the title screen shows them.
+    cards: [Card; slots::COUNT],
+    /// The profile open: the run beneath and the history shown are its own.
+    slot: usize,
+    /// Picked on another profile's card, to be done once that profile is open.
+    pending: Option<Entry>,
+    /// The profile the open one is about to be copied over, on the confirming page; with
+    /// `None` the page is about deleting the open one.
+    copy_to: Option<usize>,
+    /// Where the next run begins.
+    pub start: &'static Start,
     /// A line for the player on the title screen, such as why a save couldn't be loaded.
     pub notice: Option<String>,
     selected: usize,
@@ -290,7 +447,11 @@ impl Menu {
             page: Page::Main,
             root: Page::Main,
             direct: false,
-            resumable: false,
+            cards: Default::default(),
+            slot: 0,
+            pending: None,
+            copy_to: None,
+            start: start::DEFAULT,
             notice: None,
             selected: 0,
             class: 0,
@@ -307,7 +468,17 @@ impl Menu {
         self.open = true;
         self.page = page;
         self.direct = false;
-        self.root = if matches!(page, Page::Title | Page::Class | Page::Vows | Page::History | Page::Feats) {
+        self.root = if matches!(
+            page,
+            Page::Title
+                | Page::Class
+                | Page::Start
+                | Page::CopyProfile
+                | Page::Confirm
+                | Page::Vows
+                | Page::History
+                | Page::Feats
+        ) {
             Page::Title
         } else {
             Page::Main
@@ -317,11 +488,21 @@ impl Menu {
         self.last_mouse = None;
     }
 
-    /// Opens the title screen, offering to resume the run beneath it if `resumable`
-    /// (with Resume picked), else to start a new one.
-    pub fn show_title(&mut self, resumable: bool) {
+    /// Opens the title screen on the profile open, with continuing its run picked if it has one
+    /// suspended, else starting a new one.
+    pub fn show_title(&mut self) {
         self.show(Page::Title);
-        self.resumable = resumable;
+    }
+
+    /// Tells the menu which profile is open and how each of them stands.
+    pub fn set_profiles(&mut self, slot: usize, cards: [Card; slots::COUNT]) {
+        self.slot = slot;
+        self.cards = cards;
+    }
+
+    /// The open profile has a run suspended beneath the title screen.
+    fn resumable(&self) -> bool {
+        self.cards[self.slot].run.is_some()
     }
 
     /// Opens the trinkets page from play; leaving it goes back to playing.
@@ -349,21 +530,8 @@ impl Menu {
     fn entries(&self) -> Vec<Entry> {
         match self.root {
             Page::Title => {
-                let resume = self.resumable.then_some(Entry::Resume);
-                resume
-                    .into_iter()
-                    .chain([
-                        Entry::NewRun,
-                        Entry::Daily,
-                        Entry::History,
-                        Entry::Records,
-                        Entry::Feats,
-                        Entry::Help,
-                        Entry::Controls,
-                        Entry::Options,
-                        Entry::Quit,
-                    ])
-                    .collect()
+                let card = card_entries(&self.cards[self.slot]);
+                card.into_iter().flatten().chain(TITLE_ENTRIES.into_iter().flatten()).collect()
             }
             _ => PAUSE_ENTRIES.to_vec(),
         }
@@ -392,6 +560,9 @@ impl Menu {
             Page::Journal => self.journal_page(&keys, game),
             Page::Trinkets => self.trinkets_page(&keys, tiles, game),
             Page::Feats => self.feats_page(&keys, profile),
+            Page::Start => self.start_page(&keys),
+            Page::CopyProfile => self.copy_page(&keys),
+            Page::Confirm => self.confirm_page(&keys),
             Page::Vows => self.vows_page(&keys),
             Page::History => self.history_page(&keys, profile),
             Page::Options => self.options_page(&keys, settings),
@@ -430,7 +601,10 @@ impl Menu {
             Page::Class if self.daily => Entry::Daily,
             Page::Class => Entry::NewRun,
             Page::History => Entry::History,
-            Page::Vows | Page::Main | Page::Title => Entry::Resume,
+            Page::CopyProfile => Entry::CopyProfile,
+            Page::Confirm if self.copy_to.is_some() => Entry::CopyProfile,
+            Page::Confirm => Entry::DeleteProfile,
+            Page::Start | Page::Vows | Page::Main | Page::Title => Entry::Resume,
         };
         self.page = self.root;
         self.selected = self.entries().iter().position(|&e| e == from).unwrap_or(0);
@@ -447,6 +621,11 @@ impl Menu {
                 self.class = self.class.min(class::ALL.len() - 1);
                 self.daily = entry == Entry::Daily;
                 self.goto(Page::Class);
+            }
+            Entry::CopyProfile => self.goto(Page::CopyProfile),
+            Entry::DeleteProfile => {
+                self.copy_to = None;
+                self.goto(Page::Confirm);
             }
             Entry::Journal => self.goto(Page::Journal),
             Entry::Trinkets => self.goto(Page::Trinkets),
@@ -510,16 +689,36 @@ impl Menu {
         }
     }
 
-    /// The title screen: the game's name over the run beneath, which is suspended
-    /// (and can be resumed), fresh, or ended in death.
+    /// The title screen: the game's name over the run beneath, which is suspended (and can be
+    /// continued), fresh, or ended in death; the three profiles, one of them open; and the rest.
     fn title_page(&mut self, keys: &Keys, game: &Game, profile: &Profile) -> Action {
         // Esc returns to a run there is to return to: a suspended one, or the death screen.
-        if keys.back && (self.resumable || game.dead) {
+        if keys.back && (self.resumable() || game.dead) {
             self.open = false;
-            return if self.resumable { Action::Resume } else { Action::None };
+            return if self.resumable() { Action::Resume } else { Action::None };
         }
         let entries = self.entries();
-        self.navigate(keys, entries.len());
+        // Something picked on a card that has since been opened.
+        if let Some(entry) = self.pending.take()
+            && let Some(at) = entries.iter().position(|&e| e == entry)
+        {
+            self.selected = at;
+            return self.choose(entry);
+        }
+        self.selected = self.selected.min(entries.len() - 1);
+        let card_rows = card_entries(&self.cards[self.slot]);
+        let mut open = None;
+        let d = ivec2(keys.right as i32 - keys.left as i32, keys.down as i32 - keys.up as i32);
+        if d != IVec2::ZERO {
+            let rows: Vec<usize> =
+                card_rows.iter().map(Vec::len).chain(TITLE_ENTRIES.iter().map(|row| row.len())).collect();
+            match title_step(&rows, card_rows.len(), self.selected, d) {
+                Step::To(at) => self.selected = at,
+                Step::Profile(by) => {
+                    open = Some((self.slot as i32 + by).rem_euclid(slots::COUNT as i32) as usize);
+                }
+            }
+        }
 
         let (w, h) = (screen_width(), screen_height());
         // Darker towards the top, behind the name.
@@ -528,65 +727,299 @@ impl Menu {
             let a = 0.3 * (1.0 - i as f32 / 12.0);
             draw_rectangle(0.0, i as f32 * band, w, band + 1.0, Color::new(0.0, 0.0, 0.02, a));
         }
+
+        // Everything from the name to the last row is one block, centred in the window; the name
+        // and the rows give way when the window is short.
+        const GAP: f32 = 24.0;
+        let tight = h < 760.0;
+        let row_h = if tight { 32.0 } else { ROW_H };
         let name = lore::GAME_NAME.to_uppercase();
-        let size = (96.0f32).min(96.0 * (w - 48.0) / measure_text(&name, None, 96, 1.0).width).floor();
-        let mut y = (h * 0.24).max(size + 8.0);
+        let want: f32 = if tight { 60.0 } else { 96.0 };
+        let size = want.min(want * (w - 48.0) / measure_text(&name, None, want as u16, 1.0).width).floor();
+        let death_h = if game.dead { 72.0 } else { 0.0 };
+        let card_h = CARD_HEAD_H + CARD_LINES as f32 * CARD_LINE_H + 2.0 * CARD_ROW_H + CARD_FOOT_H;
+        let list_h = TITLE_ENTRIES.len() as f32 * row_h;
+        let block = size + 32.0 + death_h + GAP + card_h + GAP + list_h;
+        let mut y = ((h - FOOTER_H - block) * 0.5).max(4.0) + size * 0.8;
         centered(&name, 0.0, w, y, size, GOLD_TEXT);
-        y += 40.0;
+        y += size * 0.2 + 16.0;
         centered(lore::TITLE, 0.0, w, y, 22.0, DIM_TEXT);
+        y += 16.0;
 
         // What became of the run beneath.
-        let summary =
-            format!("Depth {}  -  Level {}  -  {} gold  -  {} kills", game.depth, game.level, game.gold, game.kills);
-        y += 52.0;
         if game.dead {
-            centered("YOU DIED", 0.0, w, y, 40.0, Color::new(0.9, 0.2, 0.2, 1.0));
-            if let Some(cause) = game.cause_of_death() {
-                centered(&cause, 0.0, w, y + 30.0, 22.0, BODY_TEXT);
-            }
-            centered(&summary, 0.0, w, y + 56.0, 20.0, DIM_TEXT);
-            if profile.best_depth > 0 {
-                let best = if game.deepest >= profile.best_depth {
-                    format!("A new best: depth {}", game.deepest)
-                } else {
-                    format!("Best depth {}", profile.best_depth)
-                };
-                centered(&best, 0.0, w, y + 80.0, 18.0, GOLD_TEXT);
-            }
-        } else if self.resumable {
-            centered("Run suspended", 0.0, w, y, 24.0, BODY_TEXT);
-            centered(&summary, 0.0, w, y + 30.0, 20.0, DIM_TEXT);
+            let cause = game.cause_of_death().unwrap_or_default();
+            centered(&cause, 0.0, w, y + 28.0, 30.0, Color::new(0.9, 0.25, 0.22, 1.0));
+            let best = if game.deepest >= profile.best_depth && game.deepest > 0 {
+                format!("  -  a new best: depth {}", game.deepest)
+            } else {
+                String::new()
+            };
+            let summary = format!("Level {}  -  {} gold  -  {} kills{best}", game.level, game.gold, game.kills);
+            centered(&summary, 0.0, w, y + 56.0, 20.0, BODY_TEXT);
+            y += death_h;
         }
 
-        let lw = 300.0;
-        let list_y = (y + 100.0).max(h * 0.5).min(h - FOOTER_H - entries.len() as f32 * ROW_H - 24.0);
-        let today = profile::date_string(profile::today());
-        let rows: Vec<(String, Option<String>)> =
-            entries.iter().map(|e| (e.label().to_string(), (*e == Entry::Daily).then(|| today.clone()))).collect();
-        let clicked = self.list(((w - lw) / 2.0).round(), list_y, lw, &rows);
-        if let Some(notice) = &self.notice {
-            centered(notice, 0.0, w, list_y + entries.len() as f32 * ROW_H + 28.0, 18.0, GOLD_TEXT);
+        y += GAP;
+        let between = 16.0;
+        let card_w = ((w - 32.0 - 2.0 * between) / 3.0).min(330.0).floor();
+        let left = ((w - 3.0 * card_w - 2.0 * between) / 2.0).round();
+        let mut picked = keys.confirm.then_some(self.selected);
+        for slot in 0..slots::COUNT {
+            let x = left + slot as f32 * (card_w + between);
+            let Some(clicked) = self.profile_card(slot, Rect::new(x, y, card_w, card_h)) else { continue };
+            if slot == self.slot {
+                picked = clicked.or(picked);
+            } else {
+                open = Some(slot);
+                self.pending = clicked.map(|at| card_entries(&self.cards[slot]).concat()[at]);
+            }
         }
-        let hint = match (self.resumable, game.dead) {
+        y += card_h + GAP;
+
+        let first = card_rows.iter().map(Vec::len).sum::<usize>();
+        let today = profile::date_string(profile::today());
+        let col_w = ((3.0 * card_w + 2.0 * between) / 2.0).min(340.0);
+        // A dark ground, so the HUD beneath doesn't show through between the rows.
+        let ground = Color::new(0.02, 0.02, 0.04, 0.7);
+        draw_rectangle(w / 2.0 - col_w - 8.0, y - 4.0, 2.0 * col_w + 16.0, list_h + 8.0, ground);
+        for (i, row) in TITLE_ENTRIES.iter().enumerate() {
+            for (j, &entry) in row.iter().enumerate() {
+                let x = (w / 2.0 + (j as f32 - 1.0) * col_w).round();
+                let rect = Rect::new(x, y + i as f32 * row_h, col_w, row_h);
+                let value = (entry == Entry::Daily).then_some(today.as_str());
+                if self.row(first + i * 2 + j, rect, entry.label(), value, if tight { 20.0 } else { 24.0 }) {
+                    picked = Some(first + i * 2 + j);
+                }
+            }
+        }
+        if let Some(notice) = &self.notice {
+            centered(notice, 0.0, w, h - 40.0, 18.0, GOLD_TEXT);
+        }
+        let hint = match (self.resumable(), game.dead) {
             (true, _) => gamepad::hint(
-                "W/S or arrows: select   Enter: choose   Esc: resume",
-                "D-pad: select   A: choose   B: resume",
+                "WASD or arrows: select or change profile   Enter: choose   Esc: continue",
+                "D-pad: select or change profile   A: choose   B: continue",
             ),
             (_, true) => gamepad::hint(
-                "W/S or arrows: select   Enter: choose   Esc: back",
-                "D-pad: select   A: choose   B: back",
+                "WASD or arrows: select or change profile   Enter: choose   Esc: back",
+                "D-pad: select or change profile   A: choose   B: back",
             ),
-            _ => gamepad::hint("W/S or arrows: select   Enter: choose", "D-pad: select   A: choose"),
+            _ => gamepad::hint(
+                "WASD or arrows: select or change profile   Enter: choose",
+                "D-pad: select or change profile   A: choose",
+            ),
         };
-        centered(hint, 0.0, w, h - 18.0, 18.0, DIM_TEXT);
+        centered(hint, 0.0, w, h - 16.0, 18.0, DIM_TEXT);
 
-        match clicked.or(keys.confirm.then_some(self.selected)) {
+        if let Some(slot) = open {
+            self.notice = None;
+            self.selected = 0;
+            return Action::OpenProfile(slot);
+        }
+        match picked {
             Some(i) => {
                 self.notice = None;
                 self.choose(entries[i])
             }
             None => Action::None,
         }
+    }
+
+    /// Draws a profile's card. `None` if it wasn't clicked, else which of its entries was, if
+    /// it was one of them.
+    fn profile_card(&mut self, slot: usize, r: Rect) -> Option<Option<usize>> {
+        let open = slot == self.slot;
+        let card = self.cards[slot].clone();
+        let mouse: Vec2 = mouse_position().into();
+        let over = r.contains(mouse);
+        draw_rectangle(r.x, r.y, r.w, r.h, Color::new(0.07, 0.065, 0.09, if open { 0.95 } else { 0.8 }));
+        let edge = match (open, over) {
+            (true, _) => 0.85,
+            (_, true) => 0.45,
+            _ => 0.18,
+        };
+        draw_rectangle_lines(r.x, r.y, r.w, r.h, if open { 3.0 } else { 2.0 }, Color::new(0.95, 0.78, 0.4, edge));
+        let (head, body) = if open { (GOLD_TEXT, BODY_TEXT) } else { (DIM_TEXT, DIM_TEXT) };
+        centered(&profile_name(slot), r.x, r.w, r.y + 30.0, 26.0, head);
+        for (i, line) in card_lines(&card).iter().enumerate() {
+            // A narrow window gets smaller lines rather than ones that leave the card.
+            let mut size = 18.0;
+            while size > 12.0 && crate::ui::width(line, size) > r.w - 16.0 {
+                size -= 1.0;
+            }
+            let color = if i == 0 { body } else { DIM_TEXT };
+            centered(line, r.x, r.w, r.y + CARD_HEAD_H + (i as f32 + 0.75) * CARD_LINE_H, size, color);
+        }
+
+        // The rows stand on the card's foot, so they line up from card to card.
+        let rows = card_entries(&card);
+        let main: Vec<Entry> = rows.iter().filter(|row| row.len() == 1).map(|row| row[0]).collect();
+        let foot = r.y + r.h - CARD_FOOT_H;
+        let top = foot - main.len() as f32 * CARD_ROW_H;
+        let click = over && is_mouse_button_pressed(MouseButton::Left);
+        let mut clicked = None;
+        for (i, &entry) in main.iter().enumerate() {
+            let rect = Rect::new(r.x + 12.0, top + i as f32 * CARD_ROW_H, r.w - 24.0, CARD_ROW_H);
+            let label = card_label(entry, &card);
+            if open {
+                if self.row(i, rect, label, None, 24.0) {
+                    clicked = Some(i);
+                }
+            } else {
+                let on = rect.contains(mouse);
+                shadow_text(label, rect.x + 18.0, rect.y + 26.0, 24.0, if on { GOLD_TEXT } else { DIM_TEXT });
+                clicked = clicked.or((on && click).then_some(i));
+            }
+        }
+        // Copying and deleting are small and dim, out of the way of playing.
+        if let Some(minor) = rows.iter().find(|row| row.len() > 1) {
+            let each = (r.w - 24.0) / minor.len() as f32;
+            for (j, &entry) in minor.iter().enumerate() {
+                let at = main.len() + j;
+                let rect = Rect::new(r.x + 12.0 + j as f32 * each, foot, each, CARD_FOOT_H - 4.0);
+                let on = rect.contains(mouse);
+                if on && open && self.last_mouse.is_some_and(|last| last != mouse) {
+                    self.selected = at;
+                }
+                let lit = if open { self.selected == at } else { on };
+                let color = if lit { GOLD_TEXT } else { FAINT_TEXT };
+                centered(card_label(entry, &card), rect.x, rect.w, rect.y + 18.0, 17.0, color);
+                clicked = clicked.or((on && click).then_some(at));
+            }
+        }
+        click.then_some(clicked)
+    }
+
+    /// Picking the profile to copy the open one to.
+    fn copy_page(&mut self, keys: &Keys) -> Action {
+        if keys.back {
+            self.back_to_main();
+            return Action::None;
+        }
+        let others: Vec<usize> = (0..slots::COUNT).filter(|&s| s != self.slot).collect();
+        self.navigate(keys, others.len() + 1);
+        let pw = (screen_width() - 32.0).min(560.0);
+        let ph = HEADER_H + (others.len() + 1) as f32 * ROW_H + FOOTER_H;
+        let (x, y) = panel(pw, ph);
+        page_title(&format!("COPY {} TO", profile_name(self.slot).to_uppercase()), x, y, pw);
+        let mut rows: Vec<(String, Option<String>)> =
+            others.iter().map(|&s| (profile_name(s), card_lines(&self.cards[s]).into_iter().next())).collect();
+        rows.push(("Cancel".to_string(), None));
+        let clicked = self.list_sized(x + PAD, y + HEADER_H, pw - 2.0 * PAD, &rows, ROW_H, 22.0);
+        footer(x, y, pw, ph, choose_hint());
+        match clicked.or(keys.confirm.then_some(self.selected)) {
+            Some(i) if i < others.len() => {
+                if self.cards[others[i]].used {
+                    self.copy_to = Some(others[i]);
+                    self.goto(Page::Confirm);
+                    return Action::None;
+                }
+                self.back_to_main();
+                Action::CopyProfile(others[i])
+            }
+            Some(_) => {
+                self.back_to_main();
+                Action::None
+            }
+            None => Action::None,
+        }
+    }
+
+    /// Says what is about to be lost, and does it only if the second row is picked.
+    fn confirm_page(&mut self, keys: &Keys) -> Action {
+        if keys.back {
+            self.back_to_main();
+            return Action::None;
+        }
+        self.navigate(keys, 2);
+        let losing = self.copy_to.unwrap_or(self.slot);
+        let name = profile_name(losing);
+        let (title, act) = match self.copy_to {
+            Some(_) => (format!("REPLACE {}?", name.to_uppercase()), format!("Replace {name}")),
+            None => (format!("DELETE {}?", name.to_uppercase()), format!("Delete {name}")),
+        };
+        let text = format!(
+            "Everything in {name} will be lost for good: its run, history, records, feats and what it has given \
+             to Hollowmere."
+        );
+        let pw = (screen_width() - 32.0).min(560.0);
+        let inner = pw - 2.0 * PAD;
+        let lines = wrap(&text, inner, 20.0);
+        let told = card_lines(&self.cards[losing]);
+        let text_h = (lines.len() + told.len()) as f32 * 26.0 + 28.0;
+        let ph = HEADER_H + text_h + 2.0 * ROW_H + FOOTER_H;
+        let (x, y) = panel(pw, ph);
+        page_title(&title, x, y, pw);
+        for (i, line) in told.iter().enumerate() {
+            centered(line, x, pw, y + HEADER_H + 14.0 + i as f32 * 26.0, 20.0, GOLD_TEXT);
+        }
+        let below = y + HEADER_H + 26.0 + told.len() as f32 * 26.0;
+        for (i, line) in lines.iter().enumerate() {
+            shadow_text(line, x + PAD, below + i as f32 * 26.0, 20.0, BODY_TEXT);
+        }
+        let rows = [("Cancel".to_string(), None), (act, None)];
+        let clicked = self.list(x + PAD, y + HEADER_H + text_h, inner, &rows);
+        footer(x, y, pw, ph, choose_hint());
+        match clicked.or(keys.confirm.then_some(self.selected)) {
+            Some(1) => {
+                let action = self.copy_to.map_or(Action::DeleteProfile, Action::CopyProfile);
+                self.back_to_main();
+                action
+            }
+            Some(_) => {
+                self.back_to_main();
+                Action::None
+            }
+            None => Action::None,
+        }
+    }
+
+    /// The acts a new run can begin in, with what each means below.
+    fn start_page(&mut self, keys: &Keys) -> Action {
+        let back_to = class_rows(false, false).iter().position(|&r| r == ClassRow::Start).unwrap_or(0);
+        if keys.back {
+            self.goto(Page::Class);
+            self.selected = back_to;
+            return Action::None;
+        }
+        let count = start::ALL.len();
+        self.navigate(keys, count);
+        let pw = (screen_width() - 32.0).min(640.0);
+        let inner = pw - 2.0 * PAD;
+        let blurb_h = start::ALL.iter().map(|s| wrap(s.blurb, inner, 18.0).len()).max().unwrap_or(1) as f32 * 24.0;
+        let ph = HEADER_H + count as f32 * ROW_H + blurb_h + 40.0 + FOOTER_H;
+        let (x, y) = panel(pw, ph);
+        page_title("STARTING ACT", x, y, pw);
+        let rows: Vec<(String, Option<String>)> = start::ALL
+            .iter()
+            .map(|s| {
+                let mark = if !s.ready {
+                    Some("Not ready yet".to_string())
+                } else if s.id == start::DEFAULT.id {
+                    Some("Recommended".to_string())
+                } else {
+                    None
+                };
+                (format!("{}: {}", s.act, s.name), mark)
+            })
+            .collect();
+        let clicked = self.list_sized(x + PAD, y + HEADER_H, inner, &rows, ROW_H, 20.0);
+        let blurb_y = y + HEADER_H + count as f32 * ROW_H + 30.0;
+        for (i, line) in wrap(start::ALL[self.selected].blurb, inner, 18.0).iter().enumerate() {
+            shadow_text(line, x + PAD, blurb_y + i as f32 * 24.0, 18.0, DIM_TEXT);
+        }
+        footer(x, y, pw, ph, choose_hint());
+        if let Some(i) = clicked.or(keys.confirm.then_some(self.selected)) {
+            if start::ALL[i].ready {
+                self.start = &start::ALL[i];
+                self.goto(Page::Class);
+                self.selected = back_to;
+            } else {
+                self.sounds.push(Sfx::Denied);
+            }
+        }
+        Action::None
     }
 
     /// The class page: an overview of each class and what it starts with, and the
@@ -600,11 +1033,18 @@ impl Menu {
         self.class = (self.class + keys.right as usize + count - keys.left as usize) % count;
         // Vows open once the bell has been rung, between beginning and going back.
         let vows_open = profile.bell_rung;
-        let row_count = if vows_open { 3 } else { 2 };
+        let which = class_rows(self.daily, vows_open);
+        let row_count = which.len();
         self.navigate(keys, row_count);
         let class = &class::ALL[self.class];
         // The daily descent says which day's dungeon it is.
-        let note_h = if self.daily { 44.0 } else { 0.0 };
+        let daily_h = if self.daily { 44.0 } else { 0.0 };
+        // Starting over a suspended run says so before it is lost.
+        let ends = self.cards[self.slot].run.as_ref().map(|run| match run.depth {
+            0 => "This ends the run you have suspended in town. The rest of the profile is kept.".to_string(),
+            d => format!("This ends the run you have suspended on depth {d}. The rest of the profile is kept."),
+        });
+        let note_h = daily_h + if ends.is_some() { 36.0 } else { 0.0 };
 
         let pw = (screen_width() - 32.0).min(720.0);
         let inner = pw - 2.0 * PAD;
@@ -654,12 +1094,19 @@ impl Menu {
                 format!("{}  -  the same dungeon for all, today  -  your best: {best}", profile::date_string(day));
             centered(&line, x, pw, top + content_h + 24.0, 18.0, BODY_TEXT);
         }
-        let vows = if self.vows.is_empty() { "None".to_string() } else { format!("{} sworn", self.vows.len()) };
-        let mut rows = vec![("Begin".to_string(), None)];
-        if vows_open {
-            rows.push(("Vows".to_string(), Some(vows)));
+        if let Some(line) = &ends {
+            centered(line, x, pw, top + content_h + daily_h + 20.0, 18.0, GOLD_TEXT);
         }
-        rows.push(("Back".to_string(), None));
+        let vows = if self.vows.is_empty() { "None".to_string() } else { format!("{} sworn", self.vows.len()) };
+        let rows: Vec<(String, Option<String>)> = which
+            .iter()
+            .map(|row| match row {
+                ClassRow::Begin => ("Begin".to_string(), None),
+                ClassRow::Start => ("Starting act".to_string(), Some(self.start.act.to_string())),
+                ClassRow::Vows => ("Vows".to_string(), Some(vows.clone())),
+                ClassRow::Back => ("Back".to_string(), None),
+            })
+            .collect();
         let clicked = self.list(x + PAD, top + content_h + note_h, inner, &rows);
         let hint = if count > 1 {
             gamepad::hint(
@@ -670,16 +1117,21 @@ impl Menu {
             gamepad::hint("W/S: select   Enter: choose   Esc: back", "D-pad: select   A: choose   B: back")
         };
         footer(x, y, pw, ph, hint);
-        match clicked.or(keys.confirm.then_some(self.selected)) {
-            Some(0) => {
+        match clicked.or(keys.confirm.then_some(self.selected)).map(|i| which[i]) {
+            Some(ClassRow::Begin) => {
                 self.open = false;
                 if self.daily { Action::NewDaily(self.class) } else { Action::NewRun(self.class) }
             }
-            Some(1) if vows_open => {
+            Some(ClassRow::Start) => {
+                self.goto(Page::Start);
+                self.selected = start::ALL.iter().position(|s| s.id == self.start.id).unwrap_or(0);
+                Action::None
+            }
+            Some(ClassRow::Vows) => {
                 self.goto(Page::Vows);
                 Action::None
             }
-            Some(_) => {
+            Some(ClassRow::Back) => {
                 self.back_to_main();
                 Action::None
             }
@@ -693,7 +1145,7 @@ impl Menu {
         let back = |menu: &mut Self| {
             // Return to the class page, on its Vows row.
             menu.goto(Page::Class);
-            menu.selected = 1;
+            menu.selected = class_rows(menu.daily, true).iter().position(|&r| r == ClassRow::Vows).unwrap_or(0);
         };
         if keys.back {
             back(self);
@@ -1261,32 +1713,38 @@ impl Menu {
         row_h: f32,
         size: f32,
     ) -> Option<usize> {
-        let mouse: Vec2 = mouse_position().into();
-        let moved = self.last_mouse.is_some_and(|last| last != mouse);
         let mut clicked = None;
         for (i, (label, value)) in rows.iter().enumerate() {
-            let rect = Rect::new(x, y + i as f32 * row_h, w, row_h);
-            if rect.contains(mouse) {
-                if moved {
-                    self.selected = i;
-                }
-                if is_mouse_button_pressed(MouseButton::Left) {
-                    self.selected = i;
-                    clicked = Some(i);
-                }
+            if self.row(i, Rect::new(x, y + i as f32 * row_h, w, row_h), label, value.as_deref(), size) {
+                clicked = Some(i);
             }
-            let selected = self.selected == i;
-            if selected {
-                draw_rectangle(rect.x, rect.y + 3.0, rect.w, rect.h - 6.0, Color::new(1.0, 0.85, 0.5, 0.08));
-                draw_rectangle(rect.x, rect.y + 3.0, 3.0, rect.h - 6.0, GOLD_TEXT);
+        }
+        clicked
+    }
+
+    /// Draws the selectable row numbered `i` and handles the mouse over it. Returns whether it
+    /// was clicked this frame.
+    fn row(&mut self, i: usize, rect: Rect, label: &str, value: Option<&str>, size: f32) -> bool {
+        let mouse: Vec2 = mouse_position().into();
+        let moved = self.last_mouse.is_some_and(|last| last != mouse);
+        let mut clicked = false;
+        if rect.contains(mouse) {
+            clicked = is_mouse_button_pressed(MouseButton::Left);
+            if moved || clicked {
+                self.selected = i;
             }
-            let color = if selected { GOLD_TEXT } else { BODY_TEXT };
-            let baseline = rect.y + rect.h * 0.5 + size / 3.0;
-            shadow_text(label, rect.x + 18.0, baseline, size, color);
-            if let Some(value) = value {
-                let vw = measure_text(value, None, size as u16, 1.0).width;
-                shadow_text(value, rect.x + rect.w - vw - 12.0, baseline, size, color);
-            }
+        }
+        let selected = self.selected == i;
+        if selected {
+            draw_rectangle(rect.x, rect.y + 3.0, rect.w, rect.h - 6.0, Color::new(1.0, 0.85, 0.5, 0.08));
+            draw_rectangle(rect.x, rect.y + 3.0, 3.0, rect.h - 6.0, GOLD_TEXT);
+        }
+        let color = if selected { GOLD_TEXT } else { BODY_TEXT };
+        let baseline = rect.y + rect.h * 0.5 + size / 3.0;
+        shadow_text(label, rect.x + 18.0, baseline, size, color);
+        if let Some(value) = value {
+            let vw = measure_text(value, None, size as u16, 1.0).width;
+            shadow_text(value, rect.x + rect.w - vw - 12.0, baseline, size, color);
         }
         clicked
     }
@@ -1607,6 +2065,10 @@ fn back_hint() -> &'static str {
     gamepad::hint("Enter or Esc: back", "A or B: back")
 }
 
+fn choose_hint() -> &'static str {
+    gamepad::hint("W/S: select   Enter: choose   Esc: back", "D-pad: select   A: choose   B: back")
+}
+
 pub(crate) fn wrap(text: &str, max_w: f32, size: f32) -> Vec<String> {
     let mut lines = Vec::new();
     let mut line = String::new();
@@ -1627,6 +2089,53 @@ pub(crate) fn wrap(text: &str, max_w: f32, size: f32) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::save::Brief;
+
+    /// A profile with a run suspended.
+    fn suspended() -> Card {
+        let run =
+            Brief { depth: 6, level: 7, gold: 120, kills: 40, time: 754.0, daily: None, start: "hollowmere".into() };
+        Card { used: true, run: Some(run), best_depth: 9, runs: 4, bell_rung: true }
+    }
+
+    #[test]
+    fn each_profile_offers_what_it_can_do_playing_first() {
+        let labels =
+            |card: &Card| card_entries(card).concat().into_iter().map(|e| card_label(e, card)).collect::<Vec<_>>();
+        assert_eq!(labels(&suspended()), ["Continue", "Restart", "Copy", "Delete"]);
+        assert_eq!(labels(&Card { run: None, ..suspended() }), ["New Run", "Copy", "Delete"]);
+        assert_eq!(labels(&Card::default()), ["New Game"], "nothing to copy or delete");
+    }
+
+    #[test]
+    fn cards_have_room_for_all_they_say() {
+        assert_eq!(card_lines(&suspended()).len(), CARD_LINES);
+        assert_eq!(card_lines(&Card::default()), ["Empty"]);
+    }
+
+    #[test]
+    fn the_title_selection_moves_through_rows_and_off_the_card_to_the_next_profile() {
+        // Continue; Restart; Copy, Delete; then two rows of two.
+        let rows = [1, 1, 2, 2, 2];
+        let step = |at, x, y| title_step(&rows, 3, at, ivec2(x, y));
+        assert_eq!(step(0, 0, 1), Step::To(1));
+        assert_eq!(step(1, 0, 1), Step::To(2));
+        assert_eq!(step(3, 0, 1), Step::To(5), "keeps to its column");
+        assert_eq!(step(3, 0, -1), Step::To(1));
+        assert_eq!(step(0, 0, -1), Step::To(6), "wraps to the last row");
+        assert_eq!(step(7, 0, 1), Step::To(0));
+        assert_eq!(step(0, 1, 0), Step::Profile(1));
+        assert_eq!(step(2, 1, 0), Step::To(3));
+        assert_eq!(step(3, 1, 0), Step::Profile(1));
+        assert_eq!(step(2, -1, 0), Step::Profile(-1));
+        assert_eq!(step(5, 1, 0), Step::To(4), "below the cards it stays in its row");
+    }
+
+    #[test]
+    fn the_daily_descent_offers_no_choice_of_act() {
+        assert!(class_rows(false, false).contains(&ClassRow::Start));
+        assert!(!class_rows(true, true).contains(&ClassRow::Start));
+    }
 
     #[test]
     fn long_text_splits_into_pages_that_keep_every_line_and_no_stranded_heading() {

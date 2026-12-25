@@ -69,7 +69,7 @@ Run the game to render a frame and save it, then view the PNG:
 cargo run -- --seed 7 [--depth N | --kit NAME | --play SCRIPT [--film DIR [--every N]] | --warden | --fall SECS [--take] | --closet | --flare | --haunt N | --page | --slag SECS | --brood SECS | --brazier [lit] [--far] | --embers | --secret [HITS] | --curios [cursed] | --chest | --belfry | --gear W,A | --drink | --deeds FACT,.. | --at X,Y | --time SECS | --outline | --menu PAGE | --die | --dying SECS | --clash KIND:STAGE | --talk N | --shop] [--profile FILE] [--restored all|lanterns,winch,banners,stair | --fund] --screenshot out.png
 ```
 
-`PAGE` is one of title, resume, class, daily, vows, history, journal, trinkets, feats, main, records, pages, help, controls, options or dev (`title` is the launch screen
+`PAGE` is one of title, resume, copy, delete, class, act, daily, vows, history, journal, trinkets, feats, main, records, pages, help, controls, options or dev (`title` is the launch screen
 over a fresh run, `resume` over a suspended one; add `--die` for the death screen's version); `N`
 for `--talk` is an index into `townsfolk::ALL`. `--dying SECS` holds the lamplighter's death scene that long
 after the killing blow, and `--clash KIND:STAGE` stages a fight (`KIND` a monster's name; `STAGE` one of hit,
@@ -187,6 +187,15 @@ A chest is a prop whose `PropDef::opens` names what it becomes; `map::chest` sta
 `#[serde(skip)]`. A new field on a saved type needs `#[serde(default)]` or old saves are
 discarded on load, and a change that would load wrongly rather than fail needs `save::VERSION`
 bumped.
+
+## Save profiles and starting acts
+
+The title screen offers `slots::COUNT` profiles (`src/slots.rs`), each a save and a profile file of its own; the first uses
+the original file names, so never rename those. The profile whose card is selected is the one open: the main loop holds its
+run and `Profile`, and `menu` only asks for a change through an `Action`. Look at a profile that isn't open with `peek`,
+which leaves unreadable files alone (`load` clears them away).
+A place a run may begin is a row in `start::ALL` (`src/start.rs`); one that can't be played yet is `ready: false`. Saves
+and the history keep its id, and `Game::restart_with` is where a new one sets the run up.
 
 ## Profile
 

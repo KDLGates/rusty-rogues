@@ -7,6 +7,8 @@
 //! crashing the game.
 
 use crate::game::Game;
+use crate::slots::write_whole;
+use crate::start;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
@@ -14,7 +16,7 @@ use std::path::PathBuf;
 /// load; saves of any other version are discarded.
 const VERSION: u32 = 4;
 
-const FILE_NAME: &str = "save.json";
+pub const FILE_NAME: &str = "save.json";
 
 #[derive(Serialize)]
 struct Out<'a> {
@@ -49,6 +51,45 @@ pub fn from_json(json: &str) -> Result<Game, String> {
     Ok(run.game)
 }
 
+/// How a run stands, in the few numbers the title screen shows. The fields are named as
+/// `Game`'s are, so they can be read out of a save without loading the rest.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct Brief {
+    pub depth: i32,
+    pub level: i32,
+    pub gold: i32,
+    pub kills: i32,
+    pub time: f32,
+    #[serde(default)]
+    pub daily: Option<u32>,
+    #[serde(default = "start::default_id")]
+    pub start: String,
+}
+
+impl Brief {
+    pub fn of(g: &Game) -> Self {
+        Self {
+            depth: g.depth,
+            level: g.level,
+            gold: g.gold,
+            kills: g.kills,
+            time: g.time,
+            daily: g.daily,
+            start: g.start.clone(),
+        }
+    }
+}
+
+fn brief_from_json(json: &str) -> Option<Brief> {
+    #[derive(Deserialize)]
+    struct Peek {
+        version: u32,
+        game: Brief,
+    }
+    let peek: Peek = serde_json::from_str(json).ok()?;
+    (peek.version == VERSION).then_some(peek.game)
+}
+
 /// What was found where the save should be.
 pub enum Load {
     Nothing,
@@ -63,9 +104,14 @@ pub struct SaveFile {
 }
 
 impl SaveFile {
-    /// The save at `path`, or in the per-user data directory if `None`.
-    pub fn new(path: Option<String>) -> Self {
-        Self { path: path.map(PathBuf::from).unwrap_or_else(|| data_dir().join(FILE_NAME)) }
+    pub fn at(path: PathBuf) -> Self {
+        Self { path }
+    }
+
+    /// How the run saved here stands, if there is one this build can resume. Unlike `load`
+    /// it never removes a file it can't read.
+    pub fn peek(&self) -> Option<Brief> {
+        brief_from_json(&std::fs::read_to_string(&self.path).ok()?)
     }
 
     pub fn load(&self) -> Load {
@@ -82,12 +128,7 @@ impl SaveFile {
 
     /// Writes the run, replacing any earlier save only once the new one is complete.
     pub fn write(&self, game: &Game) -> std::io::Result<()> {
-        if let Some(dir) = self.path.parent() {
-            std::fs::create_dir_all(dir)?;
-        }
-        let partial = self.path.with_extension("json.part");
-        std::fs::write(&partial, to_json(game))?;
-        std::fs::rename(&partial, &self.path)
+        write_whole(&self.path, &to_json(game))
     }
 
     pub fn delete(&self) {
@@ -154,6 +195,20 @@ mod tests {
         let loaded = from_json(&json).expect("loads");
         assert_eq!(to_json(&loaded), json, "nothing kept is lost or changed on the way through");
         assert_eq!((loaded.depth, loaded.player().pos, loaded.gold), (g.depth, g.player().pos, g.gold));
+    }
+
+    #[test]
+    fn a_save_can_be_summed_up_without_loading_it() {
+        let g = run_in_progress();
+        let json = to_json(&g);
+        assert_eq!(brief_from_json(&json), Some(Brief::of(&g)));
+        let mut v: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert!(v["game"].as_object_mut().unwrap().remove("start").is_some());
+        let old = v.to_string();
+        assert_eq!(brief_from_json(&old), Some(Brief::of(&g)), "older saves began where the first start does");
+        assert_eq!(from_json(&old).expect("an older save loads").start, start::DEFAULT.id);
+        v["version"] = 0.into();
+        assert_eq!(brief_from_json(&v.to_string()), None, "another version's run can't be resumed");
     }
 
     #[test]
@@ -244,7 +299,7 @@ mod tests {
     #[test]
     fn the_save_file_is_written_read_and_deleted() {
         let dir = std::env::temp_dir().join(format!("rusty-rogues-save-test-{}", std::process::id()));
-        let file = SaveFile::new(Some(dir.join("nested/save.json").to_string_lossy().into_owned()));
+        let file = SaveFile::at(dir.join("nested/save.json"));
         assert!(matches!(file.load(), Load::Nothing));
         let g = run_in_progress();
         file.write(&g).expect("writes");
