@@ -84,9 +84,15 @@ A small real-time roguelike prototype built on [macroquad](https://macroquad.rs)
   the shock fizzles, leaving the eel open to a blow. Dry ground is never shocked.
 - **A calling for each run**: New Run opens a class screen with an overview of the class and
   what it starts with. The lamplighter, a generalist, is the only one for now.
+- **Three save profiles**: the title screen shows three, each with its own suspended run, history, records,
+  feats and town repairs. Continue picks up the run; Restart begins a new one and keeps the rest; Copy and Delete
+  sit small beneath, and ask before anything is lost. The game opens on the profile played last. A save from
+  before there were profiles is the first one.
+- **Starting act**: a new game can choose the act it begins in. Act I is the recommended start and, for now, the only
+  one ready to play.
 - **Runs carry over**: the game opens on a title screen. Esc → Save & Quit (or just closing
   the window) suspends the run, which also saves itself whenever you arrive somewhere new; next
-  time it waits beneath the title screen, ready to resume. Death ends it for good: the save is
+  time it waits beneath the title screen, ready to continue. Death ends it for good: the save is
   deleted, and Esc brings up the title screen over the fallen run to start a new one.
 - **Daily descent and run history**: the title screen's Daily Descent seeds the run from the
   date (UTC), so everyone who plays that day gets the same dungeon, with results kept on your
@@ -177,12 +183,13 @@ A gamepad works too, for play and every menu (buttons are named by position, as 
 Y is held for the lamp flare. On Linux, building needs the udev headers (`libudev-dev`) for the gamepad library.
 
 Command-line flags: `--seed <n>` (seeds a new run), `--save <file>` (keep the save there instead
-of the per-user data directory), `--profile <file>` (likewise for the profile; screenshots only read it), `--depth <n>` (start n levels down),
+of the per-user data directory), `--profile <file>` (likewise for the profile; screenshots only read it; either flag names the first save profile's
+file, with the others numbered beside it), `--depth <n>` (start n levels down),
 `--flat` (start with the tilt-shift lens off), `--outline` (start with figure outlines on), `--export-tileset`, and for development,
 `--screenshot <file.png>` (render briefly, save a frame, exit), `--warden` (stand in the Warden's
 hall), `--fall <secs>` (lay the Warden to rest and hold the frame that many seconds into its fall;
 add `--take` to then pick up the clapper), `--closet` (stand before the first walled-up monster closet below, as its pack springs), `--flare` (surround yourself and raise the lamp flare), `--haunt <n>` (stand in the middle of the nth haunt on the level), `--page` (stand near the first torn page lying in a shrine), `--slag <secs>` and `--brood <secs>` (face a slagspitter or hollow-mother in the open, that many seconds after its first lob or egg-sac), `--lake` (stand by the first lake with an eel; add `--shock` to wade in and hold the eel half way through a charge), `--secret [hits]` (stand before the first cracked wall below, struck that many times), `--curios [cursed]` (carry a full pouch of curios, with another underfoot; `cursed` offers a cursed one), `--brazier [lit]` (stand beside the first brazier; `lit` lights them all, `--far` stands a few tiles off), `--chest` (stand beside the first chest below), `--oil <name>` (with ember, frost, storm or grave oil in the lamp), `--embers` (stand by an ember crack in the Black Hollows), `--at <x>,<y>` (stand
-on that tile), `--belfry` (climb the bell tower), `--time <secs>` (set the clock, to catch a moment of the ambient motion), `--gear <weapon>,<armor>` (wear those shop tiers, 0 to 5), `--drink` (hold a moment into drinking a potion), `--menu <title|resume|class|daily|vows|history|feats|journal|trinkets|main|records|pages|help|controls|options|dev>` (`title` as at launch, `resume` with the
+on that tile), `--belfry` (climb the bell tower), `--time <secs>` (set the clock, to catch a moment of the ambient motion), `--gear <weapon>,<armor>` (wear those shop tiers, 0 to 5), `--drink` (hold a moment into drinking a potion), `--menu <title|resume|copy|delete|class|act|daily|vows|history|feats|journal|trinkets|main|records|pages|help|controls|options|dev>` (`title` as at launch, `resume` with the
 run suspended beneath it, `class` for the class screen, `daily` for its daily-descent version; `vows` shows once the
 profile has rung the bell), `--die` (end the run where it stands), `--dying <secs>` (hold the death scene that long), `--clash <kind>:<stage>` (a monster beside you at a stage of a fight: hit, kill, windup, glint or remains), `--talk <n>`, `--shop` and `--fund` (Edric's window for giving to the restoration; `--restored <names|all>`, with `lanterns`, `winch`, `banners`, `stair`, shows the town restored that far, for screenshots).
 These scene flags, and `--screenshot`, start straight in a new run instead of at the title screen
@@ -192,7 +199,8 @@ Saves go in `%APPDATA%\Rusty Rogues` on Windows, `~/Library/Application Support/
 macOS, and `$XDG_DATA_HOME/rusty-rogues` (usually `~/.local/share/rusty-rogues`) elsewhere. A save
 from an older, incompatible build is discarded with a note on the title screen. The profile
 (`profile.json`) sits beside the save; one this build can't read is set aside as
-`profile.json.unreadable` rather than deleted.
+`profile.json.unreadable` rather than deleted. Those two files are the first save profile; the others are
+`save-2.json` and `profile-2.json`, `save-3.json` and `profile-3.json`, and `slots.json` notes which was open last.
 
 ## Assets
 
@@ -264,6 +272,8 @@ palette, ambience and signs) plus a place in `BANDS`; a new prop or room dressin
 | `src/oil.rs` | Lamp oils as data: what each does to the flare |
 | `src/class.rs` | Player classes as data (the lamplighter): overview, starting template and level-up growth |
 | `src/save.rs` | Saving and loading a run, and where the save lives |
+| `src/slots.rs` | The three save profiles: which files are whose, what the title screen shows of each, copying and deleting |
+| `src/start.rs` | Where a run may begin, as data: the starting acts |
 | `src/profile.rs` | The profile kept across runs (history, best depth, vows unlocked), the daily seed and date helpers |
 | `src/records.rs` | Edric's records: kill tallies, torn pages found, and what each kill unlocks in the bestiary |
 | `src/notebook.rs` | Hints shown and feats earned (a profile section), and the events a run reports to it |

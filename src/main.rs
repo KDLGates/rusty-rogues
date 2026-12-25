@@ -28,8 +28,10 @@ mod restore;
 mod rng;
 mod save;
 mod scene;
+mod slots;
 mod sound_file;
 mod sounds;
+mod start;
 mod talk;
 mod tileset;
 mod townsfolk;
@@ -93,6 +95,30 @@ fn save_screenshot(path: &str) {
     img.export_png(path);
 }
 
+/// Puts the run saved in a profile in play beneath the title screen, or leaves `game`, a fresh
+/// one, there. Returns whether what's there is unplayed.
+fn open_run(
+    file: &save::SaveFile,
+    profile: &profile::Profile,
+    game: &mut game::Game,
+    notice: &mut Option<String>,
+) -> bool {
+    match file.load() {
+        save::Load::Run(saved) => {
+            let records = std::mem::take(&mut game.records);
+            *game = *saved;
+            game.records = records;
+            game.set_fund(profile.fund.clone());
+            false
+        }
+        save::Load::Discarded(why) => {
+            *notice = Some(why);
+            true
+        }
+        save::Load::Nothing => true,
+    }
+}
+
 fn main() {
     let args = scene::Args::from_env();
     // `--headless`: scenes are played and reported with no window at all (see `batch`).
@@ -128,7 +154,9 @@ async fn window_main() {
     let save_path = arg_value("--save");
     let scene = SCENE_FLAGS.iter().chain(scene::SETUP_FLAGS).any(|f| std::env::args().any(|a| a == *f))
         || (auto_shot.is_some() && save_path.is_none());
-    let saves = save::SaveFile::new(save_path.clone());
+    // Three profiles, each a run and what is kept between runs. `--save` and `--profile` name the first one's files.
+    let slots = slots::Slots::new(save_path.clone(), arg_value("--profile"));
+    let mut slot = slots.last();
     // `--kit`, `--play` and a stated setup are for trying a fight, not for keeping: the run leaves the save and the profile alone unless
     // `--save` names a place for the run.
     let kit_run = arg_value("--kit").is_some()
@@ -137,13 +165,10 @@ async fn window_main() {
     let can_save = auto_shot.is_none() && (!kit_run || save_path.is_some());
     // `--profile <path>`: keep the profile (run history, records) there instead of beside the
     // save. Screenshots read it but never write it.
-    let profile_file = profile::ProfileFile::new(arg_value("--profile"));
-    let mut profile = profile_file.load();
-    let save_profile = |profile: &profile::Profile| {
-        if can_save
-            && !kit_run
-            && let Err(e) = profile_file.write(profile)
-        {
+    let mut profile = slots.profile(slot).load();
+    let writes_profile = can_save && !kit_run;
+    let save_profile = |slot: usize, profile: &profile::Profile| {
+        if writes_profile && let Err(e) = slots.profile(slot).write(profile) {
             eprintln!("Couldn't save the profile: {e}");
         }
     };
@@ -168,7 +193,14 @@ async fn window_main() {
     // dev), or
     // the title screen: `title` as for a fresh run, `resume` over a suspended one.
     match arg_value("--menu").as_deref() {
-        Some("resume") => menu.show_title(true),
+        Some("resume") => {
+            menu.set_profiles(slot, slots.cards(slot, &profile, Some(&game)));
+            menu.show_title();
+        }
+        Some(name @ ("title" | "copy" | "delete" | "class" | "act")) => {
+            menu.set_profiles(slot, slots.cards(slot, &profile, None));
+            menu.show(menu::Page::from_name(name).unwrap_or(menu::Page::Title));
+        }
         Some("daily") => menu.show_daily(),
         Some("pages") => menu.show_records(1),
         Some(name) => menu.show(menu::Page::from_name(name).unwrap_or(menu::Page::Main)),
@@ -178,30 +210,15 @@ async fn window_main() {
     let mut fresh = false;
     if !scene {
         // A normal launch opens on the title screen, over the saved run if there is one.
-        match saves.load() {
-            save::Load::Run(saved) => {
-                let records = std::mem::take(&mut game.records);
-                game = *saved;
-                game.records = records;
-                game.set_fund(profile.fund.clone());
-                menu.show_title(true);
-            }
-            save::Load::Discarded(why) => {
-                menu.notice = Some(why);
-                fresh = true;
-                menu.show_title(false);
-            }
-            save::Load::Nothing => {
-                fresh = true;
-                menu.show_title(false);
-            }
-        }
+        fresh = open_run(&slots.save(slot), &profile, &mut game, &mut menu.notice);
+        menu.set_profiles(slot, slots.cards(slot, &profile, (!fresh).then_some(&game)));
+        menu.show_title();
     }
-    let save_run = |game: &game::Game| -> Result<(), String> {
+    let save_run = |slot: usize, game: &game::Game| -> Result<(), String> {
         if !can_save {
             return Ok(());
         }
-        saves.write(game).map_err(|e| {
+        slots.save(slot).write(game).map_err(|e| {
             eprintln!("Couldn't save the run: {e}");
             format!("Couldn't save the run: {e}")
         })
@@ -217,6 +234,8 @@ async fn window_main() {
         if auto_shot.is_none() {
             gamepad::poll(get_frame_time());
         }
+        // A profile was opened, or emptied: load it, and what lies beneath the title screen with it.
+        let mut reopen = false;
         if menu.open {
             // The game is paused while the menu is up.
             render::draw(&game, &tiles, &settings, &mut post, menu.on_title());
@@ -236,20 +255,57 @@ async fn window_main() {
                         profile.record_run(game.run_record(profile::today()));
                     }
                     profile.vows = vows.clone();
-                    save_profile(&profile);
+                    save_profile(slot, &profile);
                     // An unplayed run is kept if it's already as the class chosen.
-                    if !fresh || game.class().id != class.id || daily.is_some() || !vows.is_empty() {
-                        game.restart_with(class, game::Setup { daily, vows });
+                    if !fresh
+                        || game.class().id != class.id
+                        || game.start != menu.start.id
+                        || daily.is_some()
+                        || !vows.is_empty()
+                    {
+                        game.restart_with(class, game::Setup { start: menu.start, daily, vows });
                     }
                     fresh = false;
                     if can_save {
-                        saves.delete();
+                        slots.save(slot).delete();
                     }
+                }
+                menu::Action::OpenProfile(_) | menu::Action::CopyProfile(_) | menu::Action::DeleteProfile
+                    if !writes_profile =>
+                {
+                    menu.notice = Some("Profiles are left alone in a run set up from the command line.".to_string());
+                }
+                menu::Action::OpenProfile(to) => {
+                    // The run left behind is normally saved already; make sure, or stay with it.
+                    let left = if fresh || game.dead { Ok(()) } else { save_run(slot, &game) };
+                    if let Err(why) = left {
+                        menu.notice = Some(why);
+                    } else {
+                        slot = to;
+                        slots.set_last(slot);
+                        reopen = true;
+                    }
+                }
+                menu::Action::CopyProfile(to) => {
+                    menu.notice = Some(match slots.copy(slot, to) {
+                        Ok(()) => format!("Copied to profile {}.", to + 1),
+                        Err(e) => format!("Couldn't copy the profile: {e}"),
+                    });
+                    let run = (!fresh && !game.dead).then_some(&game);
+                    menu.set_profiles(slot, slots.cards(slot, &profile, run));
+                }
+                menu::Action::DeleteProfile => {
+                    menu.notice = Some(match slots.delete(slot) {
+                        Ok(()) => format!("Profile {} deleted.", slot + 1),
+                        Err(e) => format!("Couldn't delete the profile: {e}"),
+                    });
+                    reopen = true;
                 }
                 menu::Action::SaveAndQuit => {
                     // Back to the title screen, with the run suspended beneath it.
-                    menu.show_title(true);
-                    menu.notice = save_run(&game).err();
+                    menu.notice = save_run(slot, &game).err();
+                    menu.set_profiles(slot, slots.cards(slot, &profile, Some(&game)));
+                    menu.show_title();
                 }
                 menu::Action::DropCurio(id) => game.drop_curio(id),
                 menu::Action::ReloadSounds => {
@@ -260,7 +316,7 @@ async fn window_main() {
                     tiles = tileset::Tileset::regenerate();
                     if !fresh && !game.dead && game.deepest > 0 {
                         profile.record_run(game.run_record(profile::today()));
-                        save_profile(&profile);
+                        save_profile(slot, &profile);
                     }
                     game.restart();
                 }
@@ -275,7 +331,8 @@ async fn window_main() {
             if is_key_pressed(KeyCode::Escape) || gamepad::pressed(gamepad::Button::Menu) {
                 // After death, Esc brings up the title screen over the ended run.
                 if game.dead {
-                    menu.show_title(false);
+                    menu.set_profiles(slot, slots.cards(slot, &profile, None));
+                    menu.show_title();
                 } else {
                     menu.show(menu::Page::Main);
                 }
@@ -306,6 +363,18 @@ async fn window_main() {
             render::draw(&game, &tiles, &settings, &mut post, false);
         }
 
+        if reopen {
+            profile = slots.profile(slot).load();
+            game.records = profile.records.clone();
+            game.set_fund(profile.fund.clone());
+            game.restart_with(class::DEFAULT, game::Setup::default());
+            fresh = open_run(&slots.save(slot), &profile, &mut game, &mut menu.notice);
+            menu.vows = profile.vows.clone();
+            menu.start = start::DEFAULT;
+            menu.set_profiles(slot, slots.cards(slot, &profile, (!fresh).then_some(&game)));
+            menu.show_title();
+        }
+
         // Hints and feats the run came to, weighed against what this player has seen and done.
         for event in std::mem::take(&mut game.events) {
             match event {
@@ -322,38 +391,38 @@ async fn window_main() {
             }
         }
         if profile.notebook.take_dirty() {
-            save_profile(&profile);
+            save_profile(slot, &profile);
         }
 
         // Death ends the run for good; arriving somewhere new saves it.
         if game.dead && !was_dead && can_save {
-            saves.delete();
+            slots.save(slot).delete();
         }
         if game.dead && !was_dead && !fresh {
             profile.record_run(game.run_record(profile::today()));
-            save_profile(&profile);
+            save_profile(slot, &profile);
         }
         was_dead = game.dead;
         // What was given to Hollowmere stays given, so it goes to the profile at once.
         if std::mem::take(&mut game.fund_changed) {
             profile.fund = game.fund.clone();
-            save_profile(&profile);
+            save_profile(slot, &profile);
         }
         // Edric's records are kept in the profile; the run works on a copy, written back as it changes.
         if game.records.take_dirty() {
             profile.records = game.records.clone();
-            save_profile(&profile);
+            save_profile(slot, &profile);
         }
         // Ringing the great bell opens the vows, for this run and every one after.
         if game.has(townsfolk::Milestone::BellRung) && profile.note_bell() {
-            save_profile(&profile);
+            save_profile(slot, &profile);
         }
         if std::mem::take(&mut game.checkpoint) && !fresh && !game.dead {
-            let _ = save_run(&game);
+            let _ = save_run(slot, &game);
         }
         if is_quit_requested() {
             if !fresh && !game.dead {
-                let _ = save_run(&game);
+                let _ = save_run(slot, &game);
             }
             break;
         }

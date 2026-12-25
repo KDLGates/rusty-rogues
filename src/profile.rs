@@ -21,6 +21,8 @@
 use crate::notebook::Notebook;
 use crate::records::Records;
 use crate::restore::Fund;
+use crate::slots::write_whole;
+use crate::start;
 use crate::vow::Vow;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -28,7 +30,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 pub const VERSION: u32 = 1;
 
-const FILE_NAME: &str = "profile.json";
+pub const FILE_NAME: &str = "profile.json";
 
 /// Runs kept in the history; older ones fall off the end (the best depth is kept apart).
 pub const MAX_HISTORY: usize = 200;
@@ -116,6 +118,8 @@ pub struct RunRecord {
     /// A daily descent.
     pub daily: bool,
     pub vows: Vec<Vow>,
+    /// Key of where it began (see `start::ALL`); empty for runs from before there was a choice.
+    pub start: String,
 }
 
 impl RunRecord {
@@ -132,6 +136,10 @@ impl RunRecord {
     /// Short marks for the history line: daily, the bell, and each vow.
     pub fn tags(&self) -> Vec<&'static str> {
         let mut tags = Vec::new();
+        // A run begun further on is marked, since its depth came easier.
+        if let Some(from) = start::by_id(&self.start).filter(|s| s.id != start::DEFAULT.id) {
+            tags.push(from.act);
+        }
         if self.daily {
             tags.push("daily");
         }
@@ -161,9 +169,18 @@ pub struct ProfileFile {
 }
 
 impl ProfileFile {
-    /// The profile at `path`, or in the per-user data directory (beside the save) if `None`.
+    /// The profile at `path`, or the first one in the per-user data directory (beside the save) if `None`.
     pub fn new(path: Option<String>) -> Self {
-        Self { path: path.map(PathBuf::from).unwrap_or_else(|| crate::save::data_dir().join(FILE_NAME)) }
+        Self::at(path.map(PathBuf::from).unwrap_or_else(|| crate::save::data_dir().join(FILE_NAME)))
+    }
+
+    pub fn at(path: PathBuf) -> Self {
+        Self { path }
+    }
+
+    /// The stored profile if there is one this build can read, leaving the file alone either way.
+    pub fn peek(&self) -> Option<Profile> {
+        from_json(&std::fs::read_to_string(&self.path).ok()?).ok()
     }
 
     /// The stored profile, or a fresh one if there is none. A file this build can't read is
@@ -180,12 +197,7 @@ impl ProfileFile {
 
     /// Writes the profile, replacing the earlier one only once the new one is complete.
     pub fn write(&self, profile: &Profile) -> std::io::Result<()> {
-        if let Some(dir) = self.path.parent() {
-            std::fs::create_dir_all(dir)?;
-        }
-        let partial = self.path.with_extension("json.part");
-        std::fs::write(&partial, to_json(profile))?;
-        std::fs::rename(&partial, &self.path)
+        write_whole(&self.path, &to_json(profile))
     }
 }
 
@@ -283,6 +295,8 @@ mod tests {
             RunRecord { daily: true, bell: true, vows: vec![Vow::DryFlask, Vow::WakingChain], ..Default::default() };
         assert_eq!(r.tags(), ["daily", "bell rung", "dry flask", "roused Warden"]);
         assert!(RunRecord::default().tags().is_empty());
+        assert!(RunRecord { start: start::default_id(), ..Default::default() }.tags().is_empty());
+        assert_eq!(RunRecord { start: start::ALL[1].id.to_string(), ..Default::default() }.tags(), ["Act II"]);
     }
 
     #[test]
