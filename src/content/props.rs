@@ -111,7 +111,7 @@ impl Decor {
         PROPS.iter().position(|p| p.id == id).map(|i| Decor(i as u8))
     }
 
-    /// Whether this is furniture that stops anyone walking onto its tile.
+    /// Whether this stands in the way: furniture, a headstone, a boulder, a post. Nobody walks onto its tile.
     pub fn blocks(self) -> bool {
         self.def().blocks
     }
@@ -229,6 +229,12 @@ const fn fixed(id: &'static str, model: Prop) -> PropDef {
     prop(id, Form::Standing { model, loose: false, mirror: false })
 }
 
+/// Something solid that stands in the way though it isn't furniture: a headstone, a boulder, a post.
+/// Anything a lamplighter would expect to bump into belongs here; the generators only stand it where there is room to step round it.
+const fn solid(def: PropDef) -> PropDef {
+    PropDef { blocks: true, ..def }
+}
+
 /// A fixture of the town's restoration: it stands on grass as readily as on flagstones.
 const fn fixture(id: &'static str, model: Prop) -> PropDef {
     PropDef { anywhere: true, ..fixed(id, model) }
@@ -266,22 +272,22 @@ pub static PROPS: [PropDef; 40] = [
     furniture("rack", Prop::Rack, false),
     furniture("pew", Prop::Pew, false),
     furniture("altar", Prop::Altar, false),
-    fixed("headstone", Prop::Headstone),
-    clutter("bone_pile", Prop::BonePile),
+    solid(fixed("headstone", Prop::Headstone)),
+    solid(clutter("bone_pile", Prop::BonePile)),
     prop("bones", Form::Strewn { models: BONES }),
     fixed("chest", Prop::Chest),
     clutter("coins", Prop::Coins),
     clutter("goblets", Prop::Goblets),
     clutter("sack", Prop::Sack),
     clutter("nest", Prop::Nest),
-    clutter("urn", Prop::Urn),
+    solid(clutter("urn", Prop::Urn)),
     clutter("ooze", Prop::Ooze),
-    clutter("stalagmite", Prop::Stalagmite),
-    clutter("boulder", Prop::Boulder),
-    fixture("lantern_cold", Prop::LanternCold),
-    PropDef { glows: true, halo: true, ..fixture("lantern_lit", Prop::LanternLit) },
-    fixture("winch_broken", Prop::WinchBroken),
-    fixture("winch_mended", Prop::WinchMended),
+    solid(clutter("stalagmite", Prop::Stalagmite)),
+    solid(clutter("boulder", Prop::Boulder)),
+    solid(fixture("lantern_cold", Prop::LanternCold)),
+    PropDef { glows: true, halo: true, ..solid(fixture("lantern_lit", Prop::LanternLit)) },
+    solid(fixture("winch_broken", Prop::WinchBroken)),
+    solid(fixture("winch_mended", Prop::WinchMended)),
     fixture("steps", Prop::Steps),
     PropDef { burns: true, light: Some(EMBER_LIGHT), ..prop("embers", Form::Nothing) },
     furniture("brazier_cold", Prop::Brazier, false),
@@ -422,14 +428,14 @@ pub static CELLAR: Dressing = Dressing {
         Part::Strew { decor: Decor::Sack, base: 1, per: 0, cap: 0, by_wall: true },
     ],
 };
-/// A larder the rats have got into: split sacks, a straw nest, gnawed bones. Nothing in it stands in the way,
-/// so that no closet it fills can be shut off by its own furnishing.
+/// A larder the rats have got into: split sacks, a straw nest, gnawed bones. Nothing in it is solid: the
+/// floor of a closet is for the pack that holds it.
 pub static LARDER: Dressing = Dressing {
     id: "larder",
     parts: &[
         Part::Strew { decor: Decor::Sack, base: 2, per: 4, cap: 3, by_wall: false },
         Part::Strew { decor: Decor::Nest, base: 1, per: 0, cap: 0, by_wall: true },
-        Part::Strew { decor: Decor::Urn, base: 1, per: 0, cap: 0, by_wall: true },
+        Part::Strew { decor: Decor::Sack, base: 1, per: 0, cap: 0, by_wall: true },
         Part::Strew { decor: Decor::Bones, base: 1, per: 5, cap: 0, by_wall: false },
     ],
 };
