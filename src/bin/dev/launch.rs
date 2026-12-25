@@ -18,7 +18,7 @@ pub struct Scene {
 pub const SCENES: &[Scene] = &[
     Scene { label: "None (play on from the start)", args: &[] },
     Scene { label: "Warden's hall, a few paces off", args: &["--warden"] },
-    Scene { label: "Mouth of the first monster closet", args: &["--closet"] },
+    Scene { label: "Ambush at the first monster closet", args: &["--closet"] },
     Scene { label: "Beside a cold brazier", args: &["--brazier"] },
     Scene { label: "Beside a lit brazier", args: &["--brazier", "lit"] },
     Scene { label: "Beside a chest", args: &["--chest"] },

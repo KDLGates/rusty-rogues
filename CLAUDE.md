@@ -164,6 +164,13 @@ A cursed curio states its cost in `curse`: it is offered rather than picked up, 
 swapped out, and is rolled at `curio::CURSED_SHARE` (Hask's rewards are never cursed). The trinkets page (T)
 lists `Game::known_curios`; what has been met on any run is kept in `Records::curios`.
 
+## Closets
+
+A monster closet (`map::closet`) is cut open, furnished with the rest of the level, then walled up (`map::wall_up`)
+as a `map::Ambush`: plain wall until the lamplighter passes within `AMBUSH_REACH` steps, when `Game::spring_ambush` takes
+the whole false wall down and rouses all of the pack. Until then what's inside can't be reached: `Map::walled_up(p)` says so. A
+theme's stash (the Undercroft's larder) is not walled up: it is a guarded room, open on purpose.
+
 ## Chests and lamp oils
 
 A chest is a prop whose `PropDef::opens` names what it becomes; `map::chest` stands at most one on a level and

@@ -135,6 +135,19 @@ fn roaming_monsters(depth: i32) -> i32 {
 
 /// A closet's pack holds at most this many monsters plus its depth, however big the closet is.
 const CLOSET_PACK_BASE: i32 = 2;
+/// A walled-up closet's pack springs once the lamplighter is this few steps from the
+/// floor in front of its wall: passing by, not only walking up to it.
+const AMBUSH_REACH: i32 = 2;
+/// From this many steps off, with the wall in view, the pack can be heard at it and
+/// dust sifts down: the warning a careful player gets.
+const AMBUSH_TELL: i32 = 8;
+/// Seconds between one stir behind the wall and the next.
+const AMBUSH_STIR: f32 = 1.6;
+/// Once the wall is down, seconds before the pack moves (least, and how much more at
+/// most, so that they don't move as one): time to see what's coming.
+const AMBUSH_START: (f32, f32) = (0.25, 0.35);
+/// How many times a closet's usual gold a walled-up one holds: springing it should pay.
+const AMBUSH_HOARD: i32 = 2;
 /// Chance a closet's pack has dressed it as their haunt.
 const CLOSET_DRESSED: f32 = 0.75;
 /// Share of potion spawns kept, on the floor and in monster drops (the shop is unaffected).
@@ -918,6 +931,9 @@ pub struct Game {
     pub(crate) flow: Vec<i32>,
     #[serde(skip, default = "no_flow")]
     flow_origin: IVec2,
+    /// When the packs behind false walls were last given a chance to stir.
+    #[serde(skip)]
+    last_stir: f32,
     pub level: i32,
     pub xp: i32,
     pub gold: i32,
@@ -1120,6 +1136,7 @@ impl Game {
             messages: Vec::new(),
             flow: Vec::new(),
             flow_origin: no_flow(),
+            last_stir: 0.0,
             level: 1,
             xp: 0,
             gold: class.start.gold,
@@ -1274,6 +1291,7 @@ impl Game {
         if !self.dead {
             self.update_player(dt, input);
             self.refresh_view();
+            self.update_ambushes();
             self.update_oiled(dt);
             self.update_monsters(dt);
             self.update_embers(dt);
@@ -1837,16 +1855,13 @@ impl Game {
         }
     }
 
-    /// Goes down to the first level with a monster closet and stands in its
-    /// mouth, face to face with the pack (for `--closet` screenshots).
+    /// Goes down to the first level with a walled-up monster closet and stands before
+    /// its wall, which comes down at the next update (for `--closet` screenshots).
     pub fn peek_into_closet(&mut self) {
-        while self.map.closets.is_empty() && self.depth < 12 {
+        while self.map.ambushes.is_empty() && self.depth < 12 {
             self.descend();
         }
-        let Some(&(min, size)) = self.map.closets.first() else { return };
-        let ring = (min.y - 1..=min.y + size.y).flat_map(|y| (min.x - 1..=min.x + size.x).map(move |x| ivec2(x, y)));
-        let mouth = ring.filter(|&p| !self.map.in_closet(p)).find(|&p| self.map.tile(p).walkable());
-        if let Some(p) = mouth {
+        if let Some(p) = self.map.ambushes.first().map(|a| a.front[a.front.len() / 2]) {
             let player = &mut self.actors[0];
             player.pos = p;
             player.draw = p.as_vec2();
@@ -2177,7 +2192,9 @@ impl Game {
                 self.actors.push(a);
             }
             let pos = spots[self.rng.range(0, spots.len() as i32) as usize];
-            let amount = self.rng.range(5, 15) + self.depth * 4;
+            // A pack that springs out at you sat on a better hoard than one you can see from the door.
+            let hoard = if self.map.walled_up(min) { AMBUSH_HOARD } else { 1 };
+            let amount = (self.rng.range(5, 15) + self.depth * 4) * hoard;
             self.items.push(Item { kind: ItemKind::Gold(amount), pos });
             for _ in 0..stash.map_or(0, |stash| stash.potions) {
                 let at = if spots.is_empty() {
@@ -4461,6 +4478,81 @@ impl Game {
     }
 
     // ---------------------------------------------------------------- monsters
+
+    /// Walled-up closets: a pack stirs behind its wall while the lamplighter is near,
+    /// and brings the wall down when they pass close by.
+    fn update_ambushes(&mut self) {
+        let mut k = 0;
+        while k < self.map.ambushes.len() {
+            let ambush = &self.map.ambushes[k];
+            let near = ambush.front.iter().map(|&p| self.flow[self.map.idx(p)]).min().unwrap_or(i32::MAX);
+            if near <= AMBUSH_REACH {
+                self.spring_ambush(k);
+                continue;
+            }
+            let stirs = (self.time / AMBUSH_STIR) as i32 != (self.last_stir / AMBUSH_STIR) as i32;
+            if near <= AMBUSH_TELL && stirs {
+                // Only a wall in view, and only if anything is left alive behind it.
+                let closet = ambush.closet;
+                let seen: Vec<IVec2> = ambush.wall.iter().copied().filter(|&p| self.map.is_visible(p)).collect();
+                if !seen.is_empty() && self.actors[1..].iter().any(|a| a.alive && a.closet == Some(closet)) {
+                    self.sound_at(Sfx::WallCrack, seen[0]);
+                    for p in seen {
+                        self.sift_dust(p);
+                    }
+                }
+            }
+            k += 1;
+        }
+        self.last_stir = self.time;
+    }
+
+    /// Dust runs down the face of the wall at `at`. It rolls on `fx`, so it never
+    /// changes the run.
+    fn sift_dust(&mut self, at: IVec2) {
+        for _ in 0..7 {
+            let from = at.as_vec2() + vec2(0.1 + 0.8 * self.fx.f32(), 0.3 + 0.5 * self.fx.f32());
+            let fall = vec2((self.fx.f32() - 0.5) * 0.4, 0.4 + 0.6 * self.fx.f32());
+            let life = 0.6 + 0.5 * self.fx.f32();
+            self.particles.push(Particle::dot(from, fall, Color::from_rgba(190, 180, 165, 255), life));
+        }
+    }
+
+    /// Brings down the false wall of the level's `k`th ambush. The whole pack behind it
+    /// is roused together, unless the Warden's keys hold them drowsing a while.
+    fn spring_ambush(&mut self, k: usize) {
+        let map::Ambush { closet, wall, .. } = self.map.ambushes.remove(k);
+        for &p in &wall {
+            self.map.set(p, Tile::Floor);
+            let i = self.map.idx(p);
+            self.map.decor[i] = map::Decor::Rubble;
+            self.burst(p.as_vec2(), Color::from_rgba(150, 150, 160, 255), 16);
+        }
+        self.sound_at(Sfx::WallBreak, wall[0]);
+        self.shake = self.shake.max(0.35);
+        // The way in is open now: the pack needs it in the flow it follows.
+        self.flow_origin = no_flow();
+        self.refresh_view();
+        let pack: Vec<usize> =
+            (1..self.actors.len()).filter(|&i| self.actors[i].alive && self.actors[i].closet == Some(closet)).collect();
+        if pack.is_empty() {
+            return;
+        }
+        self.log("The wall comes down. Something was waiting behind it!", ORANGE);
+        if self.has_curio(CurioId::WardensKeys) {
+            return;
+        }
+        self.sound_at(Sfx::Alert, wall[0]);
+        for &i in &pack {
+            let wait = AMBUSH_START.0 + AMBUSH_START.1 * self.rng.f32();
+            let a = &mut self.actors[i];
+            (a.lurking, a.alert, a.lost, a.cooldown) = (false, true, 0.0, wait);
+            let at = a.draw - vec2(0.0, 0.3);
+            self.float_text(at, "!", YELLOW);
+        }
+        self.begin_closet_fight(pack[0]);
+        self.events.push(Event::Hint(Hint::Closet));
+    }
 
     fn update_monsters(&mut self, dt: f32) {
         let ppos = self.actors[0].pos;
@@ -7541,6 +7633,125 @@ mod tests {
             }
         }
         assert!(checked >= 3, "only {checked} closets on depth 3 over 30 seeds");
+    }
+
+    /// A level with a pack of three or more walled up, nothing else about, and the
+    /// lamplighter too hardy to die, `steps` from the false wall.
+    fn before_an_ambush(steps: i32) -> (Game, Vec<usize>) {
+        for seed in 0..200 {
+            let mut g = Game::new(seed);
+            for _ in 0..3 {
+                g.descend();
+            }
+            let Some(ambush) = g.map.ambushes.first().cloned() else { continue };
+            let mut k = 0;
+            g.actors.retain(|a| {
+                k += 1;
+                k == 1 || a.closet == Some(ambush.closet)
+            });
+            let fields: Vec<Vec<i32>> = ambush.front.iter().map(|&p| g.map.distances(p)).collect();
+            let near = |i: usize| fields.iter().map(|f| f[i]).min() == Some(steps);
+            let at = (0..g.map.tiles.len()).find(|&i| near(i) && g.map.tiles[i] == Tile::Floor);
+            let Some(at) = at.filter(|_| g.actors.len() > 3 && ambush.wall.len() > 1) else { continue };
+            let at = g.map.pos(at);
+            put_player(&mut g, at);
+            (g.actors[0].max_hp, g.actors[0].hp) = (9999, 9999);
+            g.events.clear();
+            let pack = (1..g.actors.len()).collect();
+            return (g, pack);
+        }
+        panic!("no level with an ambush");
+    }
+
+    #[test]
+    fn a_walled_up_pack_stays_put_and_unseen_until_you_pass_close_by() {
+        let (mut g, pack) = before_an_ambush(AMBUSH_REACH + 1);
+        for _ in 0..(6.0 / DT) as usize {
+            g.update(DT, &Input::default());
+        }
+        assert_eq!(g.map.ambushes.len(), 1, "sprung from too far off");
+        for &i in &pack {
+            assert!(!g.actors[i].alert && !g.map.is_visible(g.actors[i].pos), "monster {i} showed itself");
+        }
+    }
+
+    #[test]
+    fn a_sprung_pack_is_all_up_at_once_and_comes_through_the_whole_wall() {
+        let (mut g, pack) = before_an_ambush(AMBUSH_REACH);
+        let wall = g.map.ambushes[0].wall.clone();
+        g.update(DT, &Input::default());
+        assert!(g.map.ambushes.is_empty() && wall.iter().all(|&p| g.map.tile(p).walkable()), "the wall still stands");
+        assert!(pack.iter().all(|&i| g.actors[i].alert), "some of the pack slept through it");
+        assert!(raised(&g, Event::Hint(Hint::Closet)));
+        // There is a moment to see them coming, and then they are out in the open around you.
+        assert_eq!(g.hits_taken, 0);
+        let mut out = 0;
+        for _ in 0..(4.0 / DT) as usize {
+            g.update(DT, &Input::default());
+            out = out.max(pack.iter().filter(|&&i| !g.map.in_closet(g.actors[i].pos)).count());
+        }
+        assert!(out >= 3 && g.hits_taken > 0, "only {out} of {} came out", pack.len());
+    }
+
+    #[test]
+    fn a_pack_behind_its_wall_gives_itself_away_with_dust() {
+        let (mut g, pack) = before_an_ambush(AMBUSH_REACH + 1);
+        let front = g.map.ambushes[0].front[0];
+        // Stand in view of the wall, out of reach.
+        let dist = g.map.distances(front);
+        let wall = g.map.ambushes[0].wall[0];
+        let spots: Vec<IVec2> = (0..dist.len()).filter(|&i| (4..=6).contains(&dist[i])).map(|i| g.map.pos(i)).collect();
+        let seen = spots.into_iter().any(|p| {
+            put_player(&mut g, p);
+            g.refresh_view();
+            g.map.is_visible(wall)
+        });
+        assert!(seen, "the wall can't be seen from a few steps off");
+        let dusty = |g: &mut Game| {
+            g.particles.clear();
+            (0..(AMBUSH_STIR * 1.5 / DT) as usize).any(|_| {
+                g.update(DT, &Input::default());
+                !g.particles.is_empty()
+            })
+        };
+        assert!(dusty(&mut g), "no warning");
+        for &i in &pack {
+            g.actors[i].alive = false;
+        }
+        assert!(!dusty(&mut g), "dust with nothing left behind the wall");
+    }
+
+    #[test]
+    fn a_fallen_wall_lets_the_whole_pack_out_and_you_in() {
+        let mut checked = 0;
+        for seed in 0..60 {
+            let mut g = Game::new(seed);
+            for _ in 0..1 + seed % 9 {
+                g.descend();
+            }
+            while let Some(a) = g.map.ambushes.first().cloned() {
+                g.spring_ambush(0);
+                let dist = g.map.distances(g.map.start);
+                for &p in a.wall.iter().chain(&a.front) {
+                    assert_ne!(dist[g.map.idx(p)], i32::MAX, "seed {seed}: the breach at {p} is blocked");
+                }
+                let pack = g.actors.iter().filter(|x| x.closet == Some(a.closet)).map(|x| x.pos);
+                // A level's other closet may be walled up yet.
+                let hoard = g.items.iter().map(|it| it.pos).filter(|&p| g.map.in_closet(p) && !g.map.walled_up(p));
+                for p in pack.chain(hoard) {
+                    assert_ne!(dist[g.map.idx(p)], i32::MAX, "seed {seed}: {p} is shut in");
+                }
+                checked += 1;
+            }
+        }
+        assert!(checked >= 10, "only {checked} ambushes");
+    }
+
+    #[test]
+    fn a_saved_run_keeps_its_closets_walled_up() {
+        let (g, _) = before_an_ambush(6);
+        let loaded = crate::save::from_json(&crate::save::to_json(&g)).expect("loads");
+        assert_eq!(loaded.map.ambushes, g.map.ambushes);
     }
 
     /// A depth-1 game with the monsters cleared, a shut door, and the two tiles
