@@ -1,0 +1,19 @@
+{
+  "name": "The Rat War",
+  "omen": "The rats have had enough of sharing.",
+  "floors": {
+    "1": [{ "scheme": "quarrel", "cast": ["rat", "slime"] }],
+    "2": [
+      { "scheme": "quarrel", "cast": ["rat", "goblin"] },
+      { "scheme": "sleepers", "cast": ["slime"] }
+    ],
+    "3": [
+      { "scheme": "horn", "cast": ["goblin", "rat"] },
+      { "scheme": "quarrel", "cast": ["goblin", "skeleton"] }
+    ],
+    "4": [
+      { "scheme": "errand", "cast": ["rat"] },
+      { "scheme": "sleepers", "cast": ["skeleton"] }
+    ]
+  }
+}

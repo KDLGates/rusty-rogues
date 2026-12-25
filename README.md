@@ -69,6 +69,10 @@ A small real-time roguelike prototype built on [macroquad](https://macroquad.rs)
   whiff, has consequences where it lands: a wall costs the monster 2 damage and a longer
   stagger, another monster is staggered along with it, and water slows it for 2 s. The Warden
   gives no ground, and the flare dazzles its chain cast away but not its cleave.
+- **Nights**: each run is one of seven kinds of night, and no two hold the same fights in the same order.
+  Rival packs brawl with each other as you come near, a lookout calls a second pack unless you stop it
+  in time, a bloodied pack sends a runner for help, and sleepers guard gold until something wakes them.
+  They act on each other too: a brawl can wake sleepers, and a runner fetches whoever is nearest.
 - **Chests and lamp oils**: about two levels in five hold a chest, off the straight way and for choice
   in a goblin's hoard. Walk into it to open it, for gold, a curio or, rarely, a lamp oil. An oil
   changes what the flare does until you find another: ember sets what it drives back alight, frost
@@ -191,7 +195,7 @@ file, with the others numbered beside it), `--depth <n>` (start n levels down),
 `--flat` (start with the tilt-shift lens off), `--outline` (start with figure outlines on), `--export-tileset`, and for development,
 `--screenshot <file.png>` (render briefly, save a frame, exit), `--warden` (stand in the Warden's
 hall), `--fall <secs>` (lay the Warden to rest and hold the frame that many seconds into its fall;
-add `--take` to then pick up the clapper), `--closet` (stand before the first walled-up monster closet below, as its pack springs), `--flare` (surround yourself and raise the lamp flare), `--haunt <n>` (stand in the middle of the nth haunt on the level), `--page` (stand near the first torn page lying in a shrine), `--slag <secs>` and `--brood <secs>` (face a slagspitter or hollow-mother in the open, that many seconds after its first lob or egg-sac), `--lake` (stand by the first lake with an eel; add `--shock` to wade in and hold the eel half way through a charge), `--secret [hits]` (stand before the first cracked wall below, struck that many times), `--curios [cursed]` (carry a full pouch of curios, with another underfoot; `cursed` offers a cursed one), `--brazier [lit]` (stand beside the first brazier; `lit` lights them all, `--far` stands a few tiles off), `--chest` (stand beside the first chest below), `--oil <name>` (with ember, frost, storm or grave oil in the lamp), `--embers` (stand by an ember crack in the Black Hollows), `--at <x>,<y>` (stand
+add `--take` to then pick up the clapper), `--closet` (stand before the first walled-up monster closet below, as its pack springs), `--flare` (surround yourself and raise the lamp flare), `--haunt <n>` (stand in the middle of the nth haunt on the level), `--page` (stand near the first torn page lying in a shrine), `--slag <secs>` and `--brood <secs>` (face a slagspitter or hollow-mother in the open, that many seconds after its first lob or egg-sac), `--lake` (stand by the first lake with an eel; add `--shock` to wade in and hold the eel half way through a charge), `--secret [hits]` (stand before the first cracked wall below, struck that many times), `--curios [cursed]` (carry a full pouch of curios, with another underfoot; `cursed` offers a cursed one), `--brazier [lit]` (stand beside the first brazier; `lit` lights them all, `--far` stands a few tiles off), `--night <id or file.json>` (which night the run is; see `src/night.rs`), `--pack <scheme>` (stand near the first quarrel, horn, errand or sleepers below), `--chest` (stand beside the first chest below), `--oil <name>` (with ember, frost, storm or grave oil in the lamp), `--embers` (stand by an ember crack in the Black Hollows), `--at <x>,<y>` (stand
 on that tile), `--belfry` (climb the bell tower), `--time <secs>` (set the clock, to catch a moment of the ambient motion), `--gear <weapon>,<armor>` (wear those shop tiers, 0 to 5), `--drink` (hold a moment into drinking a potion), `--menu <title|resume|copy|delete|class|act|daily|vows|history|feats|journal|trinkets|main|records|pages|help|controls|options|dev>` (`title` as at launch, `resume` with the
 run suspended beneath it, `class` for the class screen, `daily` for its daily-descent version; `vows` shows once the
 profile has rung the bell), `--die` (end the run where it stands), `--dying <secs>` (hold the death scene that long), `--clash <kind>:<stage>` (a monster beside you at a stage of a fight: hit, kill, windup, glint or remains), `--talk <n>`, `--shop` and `--fund` (Edric's window for giving to the restoration; `--restored <names|all>`, with `lanterns`, `winch`, `banners`, `stair`, shows the town restored that far, for screenshots).
@@ -263,6 +267,8 @@ palette, ambience and signs) plus a place in `BANDS`; a new prop or room dressin
 | File | Contents |
 | --- | --- |
 | `src/game.rs` | Game state, real-time simulation, combat, monster AI, town, shop logic |
+| `src/night.rs` | The plan of a run's encounters, dealt from the seed or read from a written night |
+| `src/packs.rs` | How those encounters are laid out, and the rules their creatures follow |
 | `src/map.rs` | Tiles, and the generators that build the town, rooms-and-corridors levels and caves from the definitions |
 | `src/content/` | The content as data: creatures (`monsters`), themes and which depths use them (`themes`), props and room dressings (`props`), the creatures' haunts (`haunts`), the quest (`quest`) and the town layout (`town`) |
 | `src/bounty.rs` | Captain Hask's bounties: the tasks, their rewards and his words |

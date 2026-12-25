@@ -21,6 +21,7 @@ mod lore;
 mod map;
 mod masonry;
 mod menu;
+mod night;
 mod notebook;
 mod oil;
 mod post;

@@ -14,6 +14,7 @@ use crate::fov;
 use crate::gamepad::{self, Button};
 use crate::lore;
 use crate::map::{self, DIRS8, Map, Tile};
+use crate::night::Night;
 use crate::notebook::{self, Event, Feat, Hint};
 use crate::oil::{self, Effect, Might, OilId};
 use crate::profile::{self, RunRecord};
@@ -398,6 +399,12 @@ pub struct Actor {
     step_speed: f32,
     /// Steps walked, counting part-way through the current one; picks the walk frame.
     pub stride: f32,
+    /// Its place in one of the night's encounters, if it has one (see `packs.rs`).
+    #[serde(default)]
+    pub part: Option<Part>,
+    /// Remaining time of a lookout's call for the rest of its pack.
+    #[serde(default)]
+    pub call: f32,
 }
 
 impl Actor {
@@ -453,6 +460,8 @@ impl Actor {
             shock_ready: s.traits.shock.map_or(0.0, |c| c.first),
             step_speed: 1.0 / s.move_delay,
             stride: 0.0,
+            part: None,
+            call: 0.0,
         }
     }
 }
@@ -1123,6 +1132,9 @@ pub struct Game {
     /// Key of where the run began (see `start::ALL`).
     #[serde(default = "start::default_id")]
     pub start: String,
+    /// Where the run's encounters come from (see `night.rs`).
+    #[serde(default)]
+    pub night: Night,
 }
 
 /// How a new run differs from the default: where it begins, the daily descent and the vows sworn.
@@ -1239,6 +1251,7 @@ impl Game {
             slain_by: None,
             scorched: false,
             start: start::default_id(),
+            night: Night::Dealt,
         };
         game.enter_level(0, Arrival::Ladder);
         game.log("Welcome to Hollowmere. The abbey stair to the north leads down.", GOLD);
@@ -1572,6 +1585,7 @@ impl Game {
         self.remains.clear();
         self.actors.truncate(1);
         self.items.clear();
+        let fresh = depth > 0 && !self.levels.contains_key(&depth);
         self.depth = depth;
         self.deepest = self.deepest.max(depth);
         if depth >= notebook::DRY_DESCENT_DEPTH && self.potions_drunk == 0 {
@@ -1643,6 +1657,9 @@ impl Game {
         };
         self.sign = Sign::place(&self.map, at, lines);
         self.level_start = self.time;
+        if fresh {
+            self.tell_night();
+        }
         self.refresh_view();
         self.checkpoint = true;
     }
@@ -1676,6 +1693,7 @@ impl Game {
             a.cleave_arc.clear();
             a.lob = 0.0;
             a.lay = 0.0;
+            a.call = 0.0;
             a.shock = 0.0;
             a.shock_area.clear();
             a.exposed = 0.0;
@@ -2277,6 +2295,8 @@ impl Game {
         if let Some(sig) = signature {
             self.lay_purse(sig.purse, &dist);
         }
+        // Those who could be anywhere, from whom the night's encounters are cast.
+        let mut roamers = Vec::new();
         for n in 0..monsters {
             // Some keep watch near the way down, so it can't be reached unopposed.
             let guard = n < monsters / GUARD_SHARE;
@@ -2302,6 +2322,9 @@ impl Game {
                 let mut a = Actor::new(kind, p, self.depth);
                 // Some of those who roam walk a round instead.
                 a.patrol = !guard && self.rng.chance(PATROL_SHARE);
+                if !guard {
+                    roamers.push(self.actors.len());
+                }
                 self.actors.push(a);
             }
         }
@@ -2323,6 +2346,7 @@ impl Game {
         }
         self.place_page();
         self.stock_hideaways();
+        self.stage_night(roamers, &dist);
     }
 
     /// Stands the theme's first foe on the straight way from the ladder to the stair, about
@@ -2819,6 +2843,7 @@ impl Game {
         self.shake = self.shake.max(0.2);
         let effect = self.oil.map(|id| id.oil().effect);
         self.burst(at, self.oil.map_or(GOLD, |id| id.oil().colour), 14);
+        self.flare_heard();
         let mut driven = 0;
         for i in 1..self.actors.len() {
             if !self.actors[i].alive {
@@ -2838,6 +2863,9 @@ impl Game {
                 }
                 _ => None,
             };
+            if range <= 1 || frozen.is_some() {
+                self.struck(i);
+            }
             let a = &mut self.actors[i];
             if range <= 1 || frozen.is_some() {
                 // Dazzled: whatever it was winding up is gone (all but a cleave).
@@ -2951,6 +2979,7 @@ impl Game {
         let (at, hp) = (a.draw, a.hp);
         self.float_text(at, dmg.to_string(), colour);
         self.burst(at, colour, 5);
+        self.struck(i);
         if hp <= 0 {
             self.kill(i);
         }
@@ -4017,8 +4046,8 @@ impl Game {
         }
         let stats = self.actors[i].kind.stats();
         match self.occupant(to) {
-            // Only the player and monsters fight each other; monsters don't infight.
-            Some(j) if (i == 0) != (j == 0) => {
+            // Monsters fight the player, and each other only across a quarrel.
+            Some(j) if self.hostile(i, j) => {
                 if i == 0 {
                     self.stride = None;
                 }
@@ -4162,6 +4191,9 @@ impl Game {
     }
 
     fn attack(&mut self, a: usize, t: usize) {
+        if a != 0 && t != 0 {
+            return self.rival_blow(a, t);
+        }
         self.attack_for(a, t, (1, 1));
     }
 
@@ -4178,6 +4210,9 @@ impl Game {
         if punish {
             self.actors[t].punished = true;
         }
+        // So is the first blow on a sleeper.
+        let unaware = a == 0 && self.asleep(t);
+        let punish = punish || unaware;
         let mut dmg = self.rng.range(lo, hi + 1) * if crit { 2 } else { 1 } * if punish { PUNISH } else { 1 };
         dmg = dmg * num / den;
         let block = if t == 0 { self.gear_bonus(Slot::Armor) } else { self.actors[t].kind.shell() };
@@ -4232,7 +4267,7 @@ impl Game {
         };
         self.float_text(at, text, color);
         if punish {
-            self.float_text(at, lore::OPENING_STRUCK, GOLD);
+            self.float_text(at, if unaware { lore::SLEEPER_STRUCK } else { lore::OPENING_STRUCK }, GOLD);
         }
         self.burst(at, kind.blood(), 6);
         if t == 0 {
@@ -4254,6 +4289,9 @@ impl Game {
             self.fleece_spent.push(self.depth);
             self.float_text(at, "Lucky!", PURPLE);
             self.log("Pell's lucky fleece holds. You hang on at 1 HP.", PURPLE);
+        }
+        if a == 0 {
+            self.struck(t);
         }
         if hp <= 0 {
             self.kill(t);
@@ -4409,6 +4447,17 @@ impl Game {
     }
 
     fn kill(&mut self, t: usize) {
+        self.fell_by(t, true);
+    }
+
+    /// Monster `t` dies at the hands of its own kind's rivals: it drops what it carried, but the
+    /// lamplighter learns nothing by it.
+    fn fell(&mut self, t: usize) {
+        self.fell_by(t, false);
+    }
+
+    /// `t` dies; `mine` says whether that is the lamplighter's doing.
+    fn fell_by(&mut self, t: usize, mine: bool) {
         if t == 0 {
             if !self.dead {
                 self.dead = true;
@@ -4420,6 +4469,7 @@ impl Game {
         let (kind, pos, at) = (self.actors[t].kind, self.actors[t].pos, self.actors[t].draw);
         let stats = kind.stats();
         self.actors[t].alive = false;
+        self.pack_lost_one(t);
         self.finish_closet_fight(t);
         self.sound_at(kind.death_sound(), pos);
         if self.actors[t].oiled.marked > 0.0 {
@@ -4429,7 +4479,7 @@ impl Game {
             self.burst(at, kind.blood(), 10);
             return;
         }
-        if !kind.is_brood() {
+        if mine && !kind.is_brood() {
             self.kills += 1;
             self.note_kill(kind);
             self.log(format!("You slay the {}.", stats.name), LIGHTGRAY);
@@ -4464,6 +4514,9 @@ impl Game {
             self.items.push(Item { kind: ItemKind::Gold(amount), pos });
         }
 
+        if !mine {
+            return;
+        }
         self.xp += stats.xp;
         while self.xp >= self.xp_next() {
             self.xp -= self.xp_next();
@@ -4736,6 +4789,9 @@ impl Game {
                 self.eel_lurk(i, dt);
                 continue;
             }
+            if self.sleep_on(i, dt) {
+                continue;
+            }
             let stats = self.actors[i].kind.stats();
             let pos = self.actors[i].pos;
             let to_player = ppos - pos;
@@ -4826,6 +4882,9 @@ impl Game {
                 if self.actors[i].lay <= 0.0 {
                     self.lay_sac(i);
                 }
+                continue;
+            }
+            if self.play_part(i, sees, dt) {
                 continue;
             }
             // The rat-bone charm: rats keep their distance, and fight only cornered.
@@ -5179,7 +5238,12 @@ impl Game {
             let ok = map.tile(p).walkable() && !map.in_closet(p) && (p - from).abs().max_element() >= 8;
             ok.then_some(p)
         });
-        let Some(stop) = stop else { return Vec::new() };
+        stop.map_or_else(Vec::new, |stop| self.way_to(from, stop))
+    }
+
+    /// The way from `from` to `stop`, next step first; empty if there is none.
+    fn way_to(&self, from: IVec2, stop: IVec2) -> Vec<IVec2> {
+        let map = &self.map;
         let dist = map.distances(stop);
         if dist[map.idx(from)] == i32::MAX {
             return Vec::new();
@@ -5203,7 +5267,8 @@ impl Game {
         let a = &mut self.actors[i];
         a.windup = 0.0;
         let (d, at) = (a.windup_dir, a.pos + a.windup_dir);
-        if self.actors[0].pos == at && self.try_act(i, d) {
+        // Whoever stands there now, if it is anyone it would strike: a quarrel's blow may find the lamplighter.
+        if self.occupant(at).is_some_and(|j| self.hostile(i, j)) && self.try_act(i, d) {
             if self.actors[i].alive && self.actors[i].kind.flits() {
                 self.flit_away(i);
             }
@@ -5777,6 +5842,10 @@ fn eel_shock() -> ShockSpec {
 fn warden_cleave() -> crate::content::monsters::CleaveSpec {
     Kind::Warden.stats().traits.cleave.expect("the Warden cleaves")
 }
+
+#[path = "packs.rs"]
+mod packs;
+pub use packs::{Part, Role};
 
 #[cfg(test)]
 #[path = "balance.rs"]
