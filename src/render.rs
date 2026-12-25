@@ -442,6 +442,48 @@ fn tile_tint(g: &Game, p: IVec2, pal: &Palette, v: &View) -> Color {
     }
 }
 
+/// How the grid corner `c` (the top left corner of tile `c`) is lit: the torch's
+/// falloff worked out at the corner itself, blended with the remembered dimness
+/// by how many of the four tiles meeting there are in sight, and dimmed where
+/// they are unexplored, so light and fog fade across tiles instead of stepping at
+/// their edges.
+fn corner_tint(g: &Game, c: IVec2, pal: &Palette, v: &View, solid: bool) -> Color {
+    let map = &g.map;
+    let (mut seen, mut known, mut glow) = (0.0f32, 0.0f32, [0.0f32; 3]);
+    for t in [c + ivec2(-1, -1), c + ivec2(0, -1), c + ivec2(-1, 0), c] {
+        if !map.in_bounds(t) {
+            continue;
+        }
+        if map.explored[map.idx(t)] {
+            known += 0.25;
+        }
+        if map.is_visible(t) {
+            seen += 0.25;
+        }
+        for (sum, k) in glow.iter_mut().zip(v.glow.at(t)) {
+            *sum += k * 0.25;
+        }
+    }
+    let lit = lit_by(torch_in(pal, light(g, c.as_vec2())), glow);
+    let remembered = lit_by(pal.remembered, glow.map(|k| k * 0.5));
+    let c = mix(remembered, lit, seen);
+    // Corners at the edge of what has been explored fade towards the dark.
+    // Walls bounding the explored map stay legible: their far side is rock, not fog.
+    let known = if solid { 0.5 + known * 0.5 } else { known };
+    let fade = FOG_EDGE + (1.0 - FOG_EDGE) * ((known - 0.5) * 2.0).clamp(0.0, 1.0);
+    Color::new(c.r * fade, c.g * fade, c.b * fade, 1.0)
+}
+
+/// How much light is left at a corner on the very edge of the explored map.
+const FOG_EDGE: f32 = 0.1;
+
+/// The four corners of tile `p`, lit (top left, top right, bottom right, bottom
+/// left), each cast by `k`.
+fn tile_corners(g: &Game, p: IVec2, pal: &Palette, v: &View, k: [f32; 3]) -> [Color; 4] {
+    let solid = g.map.tile(p) == Tile::Wall;
+    [ivec2(0, 0), ivec2(1, 0), ivec2(1, 1), ivec2(0, 1)].map(|d| cast(corner_tint(g, p + d, pal, v, solid), k))
+}
+
 fn draw_terrain(g: &Game, tiles: &Tileset, v: &View, pal: &Palette) {
     let map = &g.map;
     for p in tiles_in_view(g, v) {
@@ -449,7 +491,8 @@ fn draw_terrain(g: &Game, tiles: &Tileset, v: &View, pal: &Palette) {
         let tint = tile_tint(g, p, pal, v);
         let s = v.at(p.as_vec2());
         let (base, overlay) = tile_sprites(g, map, p);
-        tiles.draw(base, s.x, s.y, v.zoom, cast(tint, material(map.tiles[i])(pal)), false);
+        let corners = tile_corners(g, p, pal, v, material(map.tiles[i])(pal));
+        tiles.draw_lit(base, s, v.zoom, corners);
         // Trees, ladders and ropes stand up off the ground; see `draw_trees` and `draw_props`.
         let stands = matches!(map.tiles[i], Tile::Tree | Tile::StairsUp | Tile::TowerLadder | Tile::Rope);
         if let Some(top) = overlay
@@ -463,8 +506,11 @@ fn draw_terrain(g: &Game, tiles: &Tileset, v: &View, pal: &Palette) {
                 draw_town_sign(map, p, s, v.zoom, tint, tiles);
             }
             let face = matches!(base, ts::WALL_FACE_BRICK | ts::WALL_FACE_ROCK);
+            if face && base == ts::WALL_FACE_BRICK {
+                draw_wall_footing(s, v);
+            }
             if face && wall_rises(map, p) {
-                draw_wall_rise(tiles, base, s, v, cast(tint, pal.wall));
+                draw_wall_rise(tiles, base, s, v, [corners[0], corners[1]]);
             }
             // A cracked wall shows its cracks, and more of them once it has been struck.
             if let Some(secret) = map.secret_at(p).filter(|_| face) {
@@ -503,21 +549,31 @@ fn draw_terrain(g: &Game, tiles: &Tileset, v: &View, pal: &Palette) {
 /// read as coloured light.
 fn draw_pools(g: &Game, v: &View) {
     for p in tiles_in_view(g, v) {
-        let light = v.glow.at(p);
-        let strength = light[0].max(light[1]).max(light[2]);
-        if strength < 0.04 {
+        let at = |d: IVec2| -> ([f32; 3], f32) {
+            // A corner takes the light of the four tiles meeting there.
+            let mut light = [0.0f32; 3];
+            let mut seen = 0.0;
+            for t in [p + d + ivec2(-1, -1), p + d + ivec2(0, -1), p + d + ivec2(-1, 0), p + d] {
+                for (sum, k) in light.iter_mut().zip(v.glow.at(t)) {
+                    *sum += k * 0.25;
+                }
+                seen += if g.map.is_visible(t) { 0.125 } else { 0.0625 };
+            }
+            (light, seen)
+        };
+        let corners = [ivec2(0, 0), ivec2(1, 0), ivec2(1, 1), ivec2(0, 1)].map(|d| {
+            let (light, seen) = at(d);
+            let strength = light[0].max(light[1]).max(light[2]);
+            (light, strength, (strength * 0.34).min(0.4) * seen * 2.0)
+        });
+        if corners.iter().all(|c| c.1 < 0.02) {
             continue;
         }
-        let seen = if g.map.is_visible(p) { 1.0 } else { 0.5 };
-        let alpha = (strength * 0.34).min(0.4) * seen;
+        // Colour comes from the strongest corner, so a fading edge keeps its hue.
+        let heart = corners.iter().max_by(|a, b| a.1.total_cmp(&b.1)).unwrap();
+        let hue = [heart.0[0] / heart.1, heart.0[1] / heart.1, heart.0[2] / heart.1];
         let s = v.at(p.as_vec2());
-        draw_rectangle(
-            s.x,
-            s.y,
-            v.tpx,
-            v.tpx,
-            Color::new(light[0] / strength, light[1] / strength, light[2] / strength, alpha),
-        );
+        ts::gradient_rect(s.x, s.y, v.tpx, v.tpx, corners.map(|c| Color::new(hue[0], hue[1], hue[2], c.2)));
     }
 }
 
@@ -648,38 +704,73 @@ fn wall_rises(map: &Map, p: IVec2) -> bool {
 
 /// Walls stand a tile and a half tall: the face carries on up over the lower
 /// half of the wall top behind it.
-fn draw_wall_rise(tiles: &Tileset, face: usize, s: Vec2, v: &View, tint: Color) {
+fn draw_wall_rise(tiles: &Tileset, face: usize, s: Vec2, v: &View, top: [Color; 2]) {
+    let c = [top[0], top[1], top[1], top[0]];
     if face == ts::WALL_FACE_BRICK {
-        // Brick courses repeat every eight rows, so the face's lower half
-        // carries on from its top.
-        tiles.draw_strip(face, s, v.zoom, tint, ts::SIZE - WALL_RISE, WALL_RISE);
+        // Brick courses repeat every eight rows, so the face's upper half
+        // carries on from its top (its lower rows are the footing).
+        tiles.draw_strip_lit(face, s, v.zoom, c, 0, WALL_RISE);
     } else {
         // Rock has a lit lip along its top and a dark footing: cap the middle of
         // the face with the lip.
         let lip = 2;
         let body = WALL_RISE - lip;
-        tiles.draw_strip(face, s, v.zoom, tint, 4, body);
-        tiles.draw_strip(face, s - vec2(0.0, body as f32 * v.zoom * TILE / ts::SIZE as f32), v.zoom, tint, 0, lip);
+        tiles.draw_strip_lit(face, s, v.zoom, c, 4, body);
+        let up = s - vec2(0.0, body as f32 * v.zoom * TILE / ts::SIZE as f32);
+        tiles.draw_strip_lit(face, up, v.zoom, c, 0, lip);
     }
 }
 
-/// One-texel highlight on wall sides that border open ground, so wall masses
-/// stand out from the floor. The bottom side is covered by the wall face.
-fn draw_wall_edges(g: &Game, p: IVec2, s: Vec2, v: &View, tint: Color, pal: &Palette) {
-    let edge = pal.edge;
-    let c = Color::new(edge.r * tint.r, edge.g * tint.g, edge.b * tint.b, 1.0);
-    let t = v.zoom;
-    let open = |d: IVec2| seen(g, p + d, Tile::walkable);
-    if open(ivec2(0, -1)) {
-        draw_rectangle(s.x, s.y, v.tpx, t, c);
-    }
-    if open(ivec2(-1, 0)) {
-        draw_rectangle(s.x, s.y, t, v.tpx, c);
-    }
-    if open(ivec2(1, 0)) {
-        draw_rectangle(s.x + v.tpx - t, s.y, t, v.tpx, c);
+/// Darkens the foot of a brick wall face towards the ground, so the wall sits on
+/// the floor instead of being pasted onto it. (Rock faces carry their own.)
+fn draw_wall_footing(s: Vec2, v: &View) {
+    let rows = 6;
+    let step = v.tpx / ts::SIZE as f32;
+    for k in 0..rows {
+        let a = FOOTING_ALPHA * ((k + 1) as f32 / rows as f32).powi(2);
+        draw_rectangle(s.x, s.y + v.tpx - (rows - k) as f32 * step, v.tpx, step, Color::new(0.0, 0.0, 0.0, a));
     }
 }
+
+/// How dark the lowest row of a brick wall's footing is.
+const FOOTING_ALPHA: f32 = 0.5;
+
+/// Wall tops where they meet open ground: a lit lip along the edge, then a
+/// shadowed bevel running back into the stone, so the top reads as the cap of a
+/// thick wall instead of a flat slab with an outline. The bottom side is covered
+/// by the wall face.
+fn draw_wall_edges(g: &Game, p: IVec2, s: Vec2, v: &View, tint: Color, pal: &Palette) {
+    let edge = pal.edge;
+    let t = v.zoom;
+    let open = |d: IVec2| seen(g, p + d, Tile::walkable);
+    let lip = Color::new(edge.r * tint.r, edge.g * tint.g, edge.b * tint.b, LIP_ALPHA);
+    let bevel = |k: f32| Color::new(0.0, 0.0, 0.0, BEVEL_ALPHA * k);
+    // (side open?, rectangle of the lip, step towards the stone)
+    let (w, h) = (v.tpx, v.tpx);
+    if open(ivec2(0, -1)) {
+        draw_rectangle(s.x, s.y, w, t, lip);
+        for k in 1..=BEVEL_ROWS {
+            draw_rectangle(s.x, s.y + k as f32 * t, w, t, bevel(1.0 - (k - 1) as f32 / BEVEL_ROWS as f32));
+        }
+    }
+    if open(ivec2(-1, 0)) {
+        draw_rectangle(s.x, s.y, t, h, lip);
+        for k in 1..=BEVEL_ROWS {
+            draw_rectangle(s.x + k as f32 * t, s.y, t, h, bevel(1.0 - (k - 1) as f32 / BEVEL_ROWS as f32));
+        }
+    }
+    if open(ivec2(1, 0)) {
+        draw_rectangle(s.x + w - t, s.y, t, h, lip);
+        for k in 1..=BEVEL_ROWS {
+            draw_rectangle(s.x + w - (k + 1) as f32 * t, s.y, t, h, bevel(1.0 - (k - 1) as f32 / BEVEL_ROWS as f32));
+        }
+    }
+}
+
+/// How opaque a wall top's lit lip is, and how dark and deep the bevel under it.
+const LIP_ALPHA: f32 = 0.55;
+const BEVEL_ALPHA: f32 = 0.38;
+const BEVEL_ROWS: u32 = 3;
 
 /// Gives walls height: a soft shadow falls from a wall face onto the ground
 /// below it, and ground hugging a wall's side darkens into the corner.
@@ -691,6 +782,13 @@ fn draw_wall_shade(map: &Map, p: IVec2, s: Vec2, v: &View) {
         // Strongest against the face, fading over most of a tile.
         for k in 0..12 {
             draw_rectangle(s.x, s.y + k as f32 * t, v.tpx, t, shade(0.6 * (1.0 - k as f32 / 12.0).powi(2)));
+        }
+    }
+    // Ground meeting the foot of a wall below it, which is seen from above: a
+    // thin contact shadow along the edge.
+    if wall(ivec2(0, 1)) {
+        for k in 0..4 {
+            draw_rectangle(s.x, s.y + v.tpx - (k + 1) as f32 * t, v.tpx, t, shade(0.32 * (1.0 - k as f32 / 4.0)));
         }
     }
     for (side, x) in [(-1, 0.0), (1, 1.0)] {
