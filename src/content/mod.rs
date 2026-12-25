@@ -35,6 +35,7 @@
 pub mod haunts;
 pub mod hearsay;
 pub mod monsters;
+pub mod nights;
 pub mod props;
 pub mod quest;
 pub mod themes;

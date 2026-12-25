@@ -19,6 +19,7 @@ mod loadout;
 mod lore;
 mod map;
 mod menu;
+mod night;
 mod notebook;
 mod oil;
 mod post;

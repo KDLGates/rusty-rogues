@@ -146,9 +146,23 @@ when the lamplighter arrived means nothing to it. Like the rest, a patroller tha
 lamplighter is roused for good. Now and
 then a pack of one kind lies in wait in a small dead-end chamber, sitting on a little gold,
 and does not stir until it sees the lamplighter in the doorway. They notice the lamplighter by sight and lose the trail
-a few seconds after line of sight breaks. They never fight each other. Every creature draws
+a few seconds after line of sight breaks. Unless two packs have fallen out (see The nights), they never fight each other. Every creature draws
 back before it strikes, so a quick step aside makes it miss and leaves it open, and a blow
 then (or a lucky heavy one) drives it back a pace. The Warden alone gives no ground.
+
+## The nights
+
+No two nights below are alike. Some packs keep to a purpose of their own, and which purposes are
+common makes each night (each run) what it is: the Restless Night, the Quarrelling Night, the Hunting
+Night, the Still Night, the Telltale Night, the False Calm, the Long Truce. Four are known:
+
+- **Quarrels**: two packs of different kinds have met and mean to settle it. They look to each
+  other first, and to the lamplighter only when the lamplighter is the nearer.
+- **Lookouts**: one of a pack watches, and on seeing the lamplighter throws back its head to call
+  the rest of it from elsewhere. A blow or the lamp's flare in time stops the call.
+- **Runners**: when a pack is bloodied, one that hangs back may run to fetch whoever is nearest.
+- **Sleepers**: a pack asleep around a little gold. The lamp's light doesn't wake it; a blow, a
+  flare, a call or a step too close does.
 
 ## Phenomena
 

@@ -576,6 +576,35 @@ fn gap_report() {
     }
 }
 
+/// How deep the bot gets on each night (`content::nights`): a night should change what a run is like, not decide
+/// how far it goes. `NIGHT_SEEDS=96 cargo test night_report -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn night_report() {
+    let seeds: u64 = std::env::var("NIGHT_SEEDS").ok().and_then(|s| s.parse().ok()).unwrap_or(48);
+    std::thread::scope(|scope| {
+        for night in crate::content::nights::NIGHTS {
+            scope.spawn(move || {
+                let mean = |style: Style, policy: Policy| {
+                    let run = |s| {
+                        let mut g = Game::new(s);
+                        g.night = Night::named(night.id).unwrap();
+                        play_game(g, style, policy, None).depth
+                    };
+                    (0..seeds).map(run).sum::<i32>() as f32 / seeds as f32
+                };
+                println!(
+                    "NIGHT {:<11} ({seeds} seeds): explore {:.1}, clear {:.1}, skilled clear {:.1}",
+                    night.id,
+                    mean(Style::Explore, TUNED),
+                    mean(Style::Clear, TUNED),
+                    mean(Style::Clear, SKILLED)
+                );
+            });
+        }
+    });
+}
+
 /// How deep the bot gets carrying each cursed curio from the first step, against nothing: a curse should be a
 /// trade, not a gift or a sentence. `CURSE_SEEDS=64 cargo test curse_report -- --ignored --nocapture`
 #[test]

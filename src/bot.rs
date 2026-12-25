@@ -7,7 +7,7 @@
 //!
 //! Headless like `game.rs`: nothing here may call macroquad input, window or drawing functions.
 
-use crate::game::{Game, Input, ItemKind, Stock, Ware};
+use crate::game::{Game, Input, ItemKind, Kind, Stock, Ware};
 use crate::map::DIRS8;
 use crate::townsfolk::{self, Slot};
 use macroquad::prelude::IVec2;
@@ -47,7 +47,8 @@ pub struct Policy {
     /// Raise the lamp flare when crowded, or when hurt enough to want a potion with a foe at hand.
     pub flare: bool,
     /// Play the openings: step out of a blow once it is seen winding up (after `REACTION`), then hit
-    /// the monster that whiffed first. What a player who reads the telegraphs does.
+    /// the monster that whiffed first; and get to a lookout in time to cut its call short. What a player who
+    /// reads the telegraphs does.
     pub dodge: bool,
 }
 
@@ -202,9 +203,28 @@ impl Bot {
                     .min_by_key(|&d| in_reach(g, p + d))
             })
             .flatten();
+        // A lookout calling its pack in: whoever reads the telegraphs gets to it while there is time, or lets it be.
+        let caller = self
+            .policy
+            .dodge
+            .then(|| {
+                g.actors[1..]
+                    .iter()
+                    .filter(|a| a.alive && a.call > REACTION && g.map.is_visible(a.pos))
+                    .map(|a| a.pos)
+                    .filter(|&at| steps(at) as f32 * Kind::Player.stats().move_delay < 1.2)
+                    .min_by_key(|&at| steps(at))
+            })
+            .flatten();
+        let to_caller = caller.and_then(|at| {
+            let next = |d: &IVec2| g.map.can_step(p, *d) && g.occupant(p + *d).is_none_or(|i| g.actors[i].pos == at);
+            DIRS8.into_iter().filter(next).min_by_key(|&d| ((p + d - at).length_squared(), d.x, d.y))
+        });
         if let Some(d) = sidestep {
             input.dir = d;
         } else if let Some(d) = dodge {
+            input.dir = d;
+        } else if let Some(d) = to_caller {
             input.dir = d;
         } else if let Some(d) = escape {
             input.dir = d;
