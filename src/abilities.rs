@@ -16,6 +16,11 @@ use std::f32::consts::{FRAC_PI_2, TAU};
 const GOLD: Color = Color::new(1.0, 0.82, 0.38, 1.0);
 const GLASS: Color = Color::new(0.62, 0.78, 0.86, 1.0);
 
+/// A slot's side and the gap between slots, in design pixels. The lettering shrinks less than the
+/// frame would have it, to stay readable.
+const SLOT: f32 = 36.0;
+const GAP: f32 = 24.0;
+
 /// What a slot shows besides its icon.
 struct Slot<'a> {
     label: &'a str,
@@ -152,36 +157,36 @@ fn draw_slot(x: f32, y: f32, s: f32, slot: &Slot, time: f32, icon: impl Fn(f32, 
         );
     }
     // The key's cap sits on the frame's bottom edge.
-    let ksize = ui::px(15.0);
-    let kw = ui::width(slot.key, ksize).max(ksize) + ui::px(8.0);
-    let kh = ksize + ui::px(5.0);
+    let ksize = ui::px(12.0);
+    let kw = ui::width(slot.key, ksize).max(ksize * 0.8) + ui::px(5.0);
+    let kh = ksize + ui::px(3.0);
     let (kx, ky) = (x + (s - kw) * 0.5, y + s - kh * 0.5);
     draw_rectangle(kx, ky, kw, kh, Color::new(0.1, 0.09, 0.12, 0.96));
     draw_rectangle_lines(kx, ky, kw, kh, 1.0, if slot.glow > 0.0 { GOLD } else { Color::new(0.75, 0.72, 0.7, 0.8) });
     ui::text(
         slot.key,
         (kx + (kw - ui::width(slot.key, ksize)) * 0.5).round(),
-        (ky + kh - ui::px(4.5)).round(),
+        (ky + kh - ui::px(3.5)).round(),
         ksize,
         WHITE,
     );
 
     if let Some((n, color)) = &slot.count {
-        let csize = ui::px(17.0);
-        let cw = ui::width(n, csize) + ui::px(8.0);
-        let ch = csize + ui::px(4.0);
-        draw_rectangle(x + s - cw * 0.8, y - ch * 0.35, cw, ch, Color::new(0.06, 0.05, 0.08, 0.95));
-        draw_rectangle_lines(x + s - cw * 0.8, y - ch * 0.35, cw, ch, 1.0, *color);
+        let csize = ui::px(13.0);
+        let cw = ui::width(n, csize) + ui::px(5.0);
+        let ch = csize + ui::px(2.0);
+        draw_rectangle(x + s - cw * 0.65, y - ch * 0.35, cw, ch, Color::new(0.06, 0.05, 0.08, 0.95));
+        draw_rectangle_lines(x + s - cw * 0.65, y - ch * 0.35, cw, ch, 1.0, *color);
         ui::text(
             n,
-            (x + s - cw * 0.8 + ui::px(4.0)).round(),
-            (y - ch * 0.35 + csize + ui::px(1.0)).round(),
+            (x + s - cw * 0.65 + ui::px(2.5)).round(),
+            (y - ch * 0.35 + csize - ui::px(1.0)).round(),
             csize,
             *color,
         );
     }
     // The ability's name under the slot.
-    let lsize = ui::px(17.0);
+    let lsize = ui::px(13.0);
     let lw = ui::width(slot.label, lsize);
     let ink = if slot.spent { GRAY } else { Color::new(0.93, 0.9, 0.84, 1.0) };
     ui::text(slot.label, (x + (s - lw) * 0.5).round(), (y + s + kh * 0.5 + lsize).round(), lsize, ink);
@@ -190,7 +195,7 @@ fn draw_slot(x: f32, y: f32, s: f32, slot: &Slot, time: f32, icon: impl Fn(f32, 
 /// How tall the bar stands, in pixels, from the top of its slots to the foot of its labels, at
 /// interface scale `u`.
 fn bar_height_at(u: f32) -> f32 {
-    (54.0 + 10.0 + 17.0 + 6.0) * u
+    (SLOT + 7.5 + 13.0 + 5.0) * u
 }
 
 /// The bar's height at the current interface size.
@@ -205,15 +210,13 @@ pub fn left_edge(g: &Game) -> f32 {
 
 /// The slots and the gap between them, in pixels: the flare has a slot only below ground.
 fn bar_width(g: &Game) -> f32 {
-    let (s, gap) = (ui::px(54.0).round(), ui::px(16.0).round());
+    let (s, gap) = (ui::px(SLOT).round(), ui::px(GAP).round());
     if g.depth > 0 { 2.0 * s + gap } else { s }
 }
 
 /// Draws the bar bottom-centre: the potion everywhere, and the lamp flare below ground.
 pub fn draw_action_bar(g: &Game) {
-    let u = ui::scale();
-    let s = (54.0 * u).round();
-    let gap = (16.0 * u).round();
+    let (s, gap) = (ui::px(SLOT).round(), ui::px(GAP).round());
     let flare = g.depth > 0;
     // Clear of the controls hint along the foot of the screen.
     let y = screen_height() - bar_height() - ui::px(30.0);
