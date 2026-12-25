@@ -59,7 +59,7 @@ impl Decor {
     pub const BonePile: Decor = Decor(21);
     /// A stray bone or skull.
     pub const Bones: Decor = Decor(22);
-    /// A goblin's iron-bound chest.
+    /// An iron-bound chest, shut, with a find inside (see `Game::open_chest`)...
     pub const Chest: Decor = Decor(23);
     /// A heap of coin.
     pub const Coins: Decor = Decor(24);
@@ -90,6 +90,8 @@ impl Decor {
     pub const BrazierCold: Decor = Decor(38);
     /// ...and the same once lit.
     pub const BrazierLit: Decor = Decor(39);
+    /// ...and a chest once opened.
+    pub const ChestOpen: Decor = Decor(40);
 }
 
 impl fmt::Debug for Decor {
@@ -181,6 +183,8 @@ pub struct PropDef {
     /// Flares on a rhythm and burns whoever stands on it, monster or lamplighter
     /// (see `map::ember_phase`); its light follows the flare.
     pub burns: bool,
+    /// Holds a find: what it turns into once the lamplighter has opened it.
+    pub opens: Option<Decor>,
 }
 
 /// A pool of coloured light: its colour, how far it reaches (in tiles) and how bright it
@@ -204,6 +208,7 @@ const fn prop(id: &'static str, form: Form) -> PropDef {
         light: None,
         flame: 1.0,
         burns: false,
+        opens: None,
     }
 }
 
@@ -243,7 +248,7 @@ const fn fixture(id: &'static str, model: Prop) -> PropDef {
 /// Bones, and now and then a skull, lie where they fell.
 pub const BONES: &[Prop] = &[Prop::Skull, Prop::Bone, Prop::BoneSlant];
 
-pub static PROPS: [PropDef; 40] = [
+pub static PROPS: [PropDef; 41] = [
     prop("none", Form::Nothing),
     prop("slab", Form::Standing { model: Prop::Slab, loose: false, mirror: false }),
     PropDef {
@@ -275,7 +280,7 @@ pub static PROPS: [PropDef; 40] = [
     solid(fixed("headstone", Prop::Headstone)),
     solid(clutter("bone_pile", Prop::BonePile)),
     prop("bones", Form::Strewn { models: BONES }),
-    fixed("chest", Prop::Chest),
+    PropDef { opens: Some(Decor::ChestOpen), ..solid(fixed("chest", Prop::Chest)) },
     clutter("coins", Prop::Coins),
     clutter("goblets", Prop::Goblets),
     clutter("sack", Prop::Sack),
@@ -298,6 +303,7 @@ pub static PROPS: [PropDef; 40] = [
         flame: 1.9,
         ..furniture("brazier_lit", Prop::BrazierLit, false)
     },
+    solid(fixed("chest_open", Prop::ChestOpen)),
 ];
 
 /// Where in a room a prop goes.

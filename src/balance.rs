@@ -55,7 +55,11 @@ fn play(seed: u64, style: Style, policy: Policy) -> Outcome {
 
 /// Plays a run from the first level, or from `start`'s checkpoint.
 fn play_from(seed: u64, style: Style, policy: Policy, start: Option<&checkpoint::Checkpoint>) -> Outcome {
-    let mut g = Game::new(seed);
+    play_game(Game::new(seed), style, policy, start)
+}
+
+/// Plays a run already set up in town, as `play_from` does.
+fn play_game(mut g: Game, style: Style, policy: Policy, start: Option<&checkpoint::Checkpoint>) -> Outcome {
     match start {
         Some(at) => g.start_at(at),
         None => g.descend(),
@@ -156,6 +160,31 @@ fn diving_is_hard_exploring_middling_and_clearing_a_little_easier() {
     assert!(e - d >= 2.5, "exploring (mean {e:.1}) should go well past diving (mean {d:.1})");
     assert!(a - e >= 0.5, "clearing everything (mean {a:.1}) should go a little past exploring (mean {e:.1})");
     assert!(median(&all) <= 14, "even clearing everything should be hard, but its median run reached {}", median(&all));
+}
+
+/// How far clearing and exploring runs get plain, and with each lamp oil from the first level on, which is far
+/// more of it than a real run sees. `cargo test oil_report -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn oil_report() {
+    const RUNS: u64 = 48;
+    let oils = std::iter::once(None).chain(crate::oil::ALL.iter().map(|o| Some(o.id)));
+    let cases: Vec<(Style, Option<OilId>)> =
+        oils.flat_map(|oil| [Style::Explore, Style::Clear].map(|style| (style, oil))).collect();
+    std::thread::scope(|s| {
+        for (style, oil) in cases {
+            s.spawn(move || {
+                let run = |seed| {
+                    let mut g = Game::new(seed);
+                    g.oil = oil;
+                    play_game(g, style, TUNED, None).depth
+                };
+                let depths: Vec<i32> = (0..RUNS).map(run).collect();
+                let mean = depths.iter().sum::<i32>() as f32 / RUNS as f32;
+                println!("{style:?} with {oil:?}: mean depth {mean:.1}, median {}", median(&depths));
+            });
+        }
+    });
 }
 
 /// Random search over the bot's knobs, scored by mean clearing depth on seeds

@@ -14,6 +14,7 @@ use crate::gamepad::{self, Button};
 use crate::lore;
 use crate::map::{self, DIRS8, Map, Tile};
 use crate::notebook::{self, Event, Feat, Hint};
+use crate::oil::{self, Effect, Might, OilId};
 use crate::profile::{self, RunRecord};
 use crate::records::{self, Records, Unlocked};
 use crate::restore::{self, Fund, Restoration};
@@ -68,6 +69,9 @@ const SLAM_STAGGER: f32 = 0.4;
 const SLAM_DAMAGE: i32 = 2;
 /// Seconds a monster knocked into water is slowed, on top of the wading itself.
 const WATER_SLOW_TIME: f32 = 2.0;
+/// Sparks for each tile of a storm oil's bolt, and in the ring of a grave oil's burst.
+const BOLT_SPARKS: f32 = 9.0;
+const GRAVE_SPARKS: usize = 24;
 /// The lamp flare: seconds before it can be raised again, how long it staggers
 /// everything it drives back, the beat it costs the lamplighter, and how long its
 /// burst of light shows.
@@ -75,6 +79,13 @@ pub const FLARE_COOLDOWN: f32 = 14.0;
 const FLARE_STAGGER: f32 = 0.9;
 const FLARE_RECOVERY: f32 = 0.3;
 pub const FLARE_GLOW: f32 = 0.45;
+/// The beat it costs to throw a chest open.
+const CHEST_TIME: f32 = 0.35;
+/// What a chest holds, by weight: gold, a curio or a lamp oil.
+const CHEST_FINDS: [(Find, i32); 3] = [(Find::Gold, 45), (Find::Curio, 30), (Find::Oil, 25)];
+/// Gold in a chest: a base between these, and so much more for each level down.
+const CHEST_GOLD: (i32, i32) = (15, 30);
+const CHEST_GOLD_PER_DEPTH: i32 = 8;
 /// How long the simulation freezes as a blow lands, so it has weight: on a hit, a crit and a kill.
 const HITSTOP_HIT: f32 = 0.05;
 const HITSTOP_CRIT: f32 = 0.09;
@@ -232,6 +243,25 @@ const SIGN_KEEP_OUT: [Rect; 5] = [
     view_rect(688.0, 768.0, 592.0, 32.0), // Controls hint, bottom right.
 ];
 
+/// What a chest can hold.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Find {
+    Gold,
+    Curio,
+    Oil,
+}
+
+/// What the lamp's oil has done to a monster (see `oil::Effect`): seconds left of each.
+#[derive(Clone, Copy, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Oiled {
+    pub burning: f32,
+    /// Until the fire next hurts it.
+    next_burn: f32,
+    pub frozen: f32,
+    pub marked: f32,
+}
+
 #[derive(Serialize, Deserialize)]
 pub struct Actor {
     pub kind: Kind,
@@ -288,6 +318,8 @@ pub struct Actor {
     /// wading does, wherever they lead.
     #[serde(default)]
     pub slowed: f32,
+    #[serde(default)]
+    pub oiled: Oiled,
     /// Remaining wind-up of a cast chain, which lashes along `chain_path` when it
     /// runs out. Stepping off the path dodges it.
     pub chain: f32,
@@ -367,6 +399,7 @@ impl Actor {
             exposed: 0.0,
             punished: false,
             slowed: 0.0,
+            oiled: Oiled::default(),
             chain: 0.0,
             chain_path: Vec::new(),
             chain_ready: s.traits.chain.map_or(0.0, |c| c.first),
@@ -396,6 +429,8 @@ pub enum ItemKind {
     /// What the quest's boss drops, carried home (see `content::quest::Relic`).
     Relic,
     Curio(CurioId),
+    /// A flask of lamp oil. Stepping on it pours it into the lamp, and the oil it replaces is left there.
+    Oil(OilId),
     /// A torn page of the wardens' records, lying in a shrine. Which page it is
     /// is settled on picking it up (see `Records::next_page`).
     Page,
@@ -888,6 +923,9 @@ pub struct Game {
     /// Seconds until the lamp flare can be raised again.
     #[serde(default)]
     pub flare_ready: f32,
+    /// The oil in the lamp, which changes what the flare does (see `oil.rs`).
+    #[serde(default)]
+    pub oil: Option<OilId>,
     /// Seconds left of the flare's burst of light, for the renderer.
     #[serde(skip)]
     pub flare_glow: f32,
@@ -1070,6 +1108,7 @@ impl Game {
             queasy: 0.0,
             kneeling: None,
             flare_ready: 0.0,
+            oil: None,
             flare_glow: 0.0,
             kills: 0,
             dead: false,
@@ -1212,6 +1251,7 @@ impl Game {
         if !self.dead {
             self.update_player(dt, input);
             self.refresh_view();
+            self.update_oiled(dt);
             self.update_monsters(dt);
             self.update_embers(dt);
             self.update_doors(dt);
@@ -2459,6 +2499,12 @@ impl Game {
                 Tile::TowerLadder => self.climb_tower(),
                 Tile::Hatch => self.leave_belfry(),
                 Tile::Well => return self.descend_well(),
+                _ if self.map.chest_near(pos).is_some() => {
+                    if let (true, Some(at)) = (ready, self.map.chest_near(pos)) {
+                        self.open_chest(at);
+                        return;
+                    }
+                }
                 _ => match self.map.cold_brazier_near(pos) {
                     Some(at) if ready => {
                         self.kneeling = Some((at, KNEEL_TIME));
@@ -2498,7 +2544,8 @@ impl Game {
     /// Raises the lamp in a burst of light. Everything next to the lamplighter is
     /// driven back a tile and staggered, and loses any blow it was winding up.
     /// The Warden gives no ground, and its chain cast is dazzled away but its
-    /// cleave comes down regardless. Returns how many foes it drove back.
+    /// cleave comes down regardless. The oil in the lamp, if any, adds its own
+    /// effect. Returns how many foes it drove back or froze.
     fn flare(&mut self) -> usize {
         if self.depth == 0 {
             self.log("There is nothing here to drive off.", GRAY);
@@ -2517,7 +2564,8 @@ impl Game {
         self.stride = None;
         self.sound(Sfx::Flare);
         self.shake = self.shake.max(0.2);
-        self.burst(at, GOLD, 14);
+        let effect = self.oil.map(|id| id.oil().effect);
+        self.burst(at, self.oil.map_or(GOLD, |id| id.oil().colour), 14);
         let mut driven = 0;
         for i in 1..self.actors.len() {
             if !self.actors[i].alive {
@@ -2525,8 +2573,20 @@ impl Game {
             }
             let (pos, chain) = (self.actors[i].pos, self.actors[i].kind.stats().traits.chain);
             let range = (pos - ppos).abs().max_element();
+            // Neither the Warden, which gives no ground, nor an eel under the surface can be frozen.
+            let frozen = match effect {
+                Some(Effect::Freeze { reach, secs })
+                    if range <= reach
+                        && !self.actors[i].kind.holds_ground()
+                        && !self.actors[i].submerged
+                        && self.map.clear_line(ppos, pos) =>
+                {
+                    Some(secs)
+                }
+                _ => None,
+            };
             let a = &mut self.actors[i];
-            if range <= 1 {
+            if range <= 1 || frozen.is_some() {
                 // Dazzled: whatever it was winding up is gone (all but a cleave).
                 a.windup = 0.0;
                 a.chain = 0.0;
@@ -2537,7 +2597,19 @@ impl Game {
                 a.alert = true;
                 a.lost = 0.0;
                 a.cooldown = a.cooldown.max(FLARE_STAGGER);
-                self.knock_back(i, (pos - ppos).signum(), FLARE_STAGGER);
+                if let Some(secs) = frozen {
+                    a.cooldown = a.cooldown.max(secs);
+                    a.oiled.frozen = secs;
+                    let (at, frost) = (a.draw, OilId::Frost.oil().colour);
+                    self.burst(at, frost, 8);
+                    self.sound_at(Sfx::WallCrack, pos);
+                } else {
+                    self.knock_back(i, (pos - ppos).signum(), FLARE_STAGGER);
+                }
+                if let Some(Effect::Burn { secs, every, .. }) = effect {
+                    let oiled = &mut self.actors[i].oiled;
+                    (oiled.burning, oiled.next_burn) = (secs, every);
+                }
                 driven += 1;
             } else if a.chain > 0.0 && chain.is_some_and(|c| range <= c.reach) && self.map.clear_line(ppos, pos) {
                 a.chain = 0.0;
@@ -2555,7 +2627,205 @@ impl Game {
                 self.float_text(at, format!("+{heal}"), GREEN);
             }
         }
+        match effect {
+            Some(Effect::Arc { reach, leap, foes, stagger, damage }) => {
+                self.arc(ppos, (reach, leap), foes, stagger, damage)
+            }
+            Some(Effect::Mark { reach, secs, .. }) => {
+                for i in 1..self.actors.len() {
+                    let a = &self.actors[i];
+                    let near = (a.pos - ppos).abs().max_element() <= reach;
+                    if a.alive && !a.submerged && near && self.map.clear_line(ppos, a.pos) {
+                        self.actors[i].oiled.marked = secs;
+                    }
+                }
+            }
+            _ => {}
+        }
         driven
+    }
+
+    /// Lightning from `from` to the nearest foe within `reach`, and on from foe to foe within
+    /// `leap`, striking each once and `foes` at most.
+    fn arc(&mut self, from: IVec2, (reach, leap): (i32, i32), foes: usize, stagger: f32, damage: Might) {
+        let colour = OilId::Storm.oil().colour;
+        let (mut at, mut reach, mut struck) = (from, reach, Vec::new());
+        while struck.len() < foes {
+            let next = (1..self.actors.len())
+                .filter(|i| !struck.contains(i))
+                .filter(|&i| {
+                    let a = &self.actors[i];
+                    a.alive
+                        && !a.submerged
+                        && (a.pos - at).abs().max_element() <= reach
+                        && self.map.clear_line(at, a.pos)
+                })
+                .min_by_key(|&i| (self.actors[i].pos - at).length_squared());
+            let Some(i) = next else { break };
+            let to = self.actors[i].pos;
+            // A ragged line of sparks along the bolt.
+            let (a, b) = (at.as_vec2() + 0.5, to.as_vec2() + 0.5);
+            let sparks = ((b - a).length() * BOLT_SPARKS) as i32;
+            for k in 0..=sparks {
+                let stray = vec2(self.fx.f32() - 0.5, self.fx.f32() - 0.5) * 0.3;
+                let p = a.lerp(b, k as f32 / sparks.max(1) as f32) + stray;
+                self.particles.push(Particle { size: 2.0, ..Particle::dot(p, Vec2::ZERO, colour, 0.25) });
+            }
+            self.oil_blow(i, damage.at(self.depth), colour);
+            let foe = &mut self.actors[i];
+            foe.cooldown = foe.cooldown.max(stagger);
+            struck.push(i);
+            (at, reach) = (to, leap);
+        }
+        if !struck.is_empty() {
+            self.sound(Sfx::EelShock);
+        }
+    }
+
+    /// Monster `i` is hurt by the lamp's oil, which no hide keeps out.
+    fn oil_blow(&mut self, i: usize, dmg: i32, colour: Color) {
+        self.begin_closet_fight(i);
+        let a = &mut self.actors[i];
+        a.hp -= dmg;
+        a.flash = FLASH_RED;
+        a.alert = true;
+        a.lost = 0.0;
+        let (at, hp) = (a.draw, a.hp);
+        self.float_text(at, dmg.to_string(), colour);
+        self.burst(at, colour, 5);
+        if hp <= 0 {
+            self.kill(i);
+        }
+    }
+
+    /// Runs down what the lamp's oil has done to each monster: fire hurts as it burns.
+    fn update_oiled(&mut self, dt: f32) {
+        for i in 1..self.actors.len() {
+            let a = &mut self.actors[i];
+            let wet = self.map.tile(a.pos) == Tile::Water;
+            let o = &mut a.oiled;
+            o.frozen = (o.frozen - dt).max(0.0);
+            o.marked = (o.marked - dt).max(0.0);
+            if !a.alive || o.burning <= 0.0 {
+                continue;
+            }
+            o.burning = if wet { 0.0 } else { o.burning - dt };
+            o.next_burn -= dt;
+            if wet || o.next_burn > 0.0 {
+                continue;
+            }
+            let ember = OilId::Ember.oil();
+            if let Effect::Burn { every, damage, .. } = ember.effect {
+                o.next_burn += every;
+                self.oil_blow(i, damage.at(self.depth), ember.colour);
+            }
+        }
+    }
+
+    /// A monster slain with the grave oil's mark on it bursts, hurting the other monsters beside it.
+    fn grave_burst(&mut self, pos: IVec2) {
+        let grave = OilId::Grave.oil();
+        let Effect::Mark { damage, .. } = grave.effect else { return };
+        for k in 0..GRAVE_SPARKS {
+            let angle = k as f32 / GRAVE_SPARKS as f32 * std::f32::consts::TAU;
+            let vel = vec2(angle.cos(), angle.sin()) * 6.0;
+            self.particles.push(Particle::dot(pos.as_vec2() + 0.5, vel, grave.colour, 0.45));
+        }
+        self.sound_at(Sfx::EggBreak, pos);
+        self.shake = self.shake.max(0.15);
+        for i in 1..self.actors.len() {
+            let a = &self.actors[i];
+            if a.alive && !a.submerged && (a.pos - pos).abs().max_element() <= 1 {
+                self.oil_blow(i, damage.at(self.depth), grave.colour);
+            }
+        }
+    }
+
+    /// Throws open the chest at `at`. What it holds is rolled from the level and the spot alone,
+    /// so a daily descent's chests hold the same for everyone.
+    fn open_chest(&mut self, at: IVec2) {
+        let Some(opened) = self.map.decor(at).def().opens else { return };
+        self.map.set_decor(at, opened);
+        self.stride = None;
+        self.actors[0].cooldown = CHEST_TIME;
+        self.sound(Sfx::ChestOpen);
+        self.burst(at.as_vec2(), GOLD, 12);
+        let spot = ((self.depth as u64) << 32) + self.map.idx(at) as u64;
+        let mut rng = Rng::new(self.town_seed ^ spot.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ 0xC4E5);
+        let mut roll = rng.range(0, CHEST_FINDS.iter().map(|f| f.1).sum());
+        let mut find = Find::Gold;
+        for (f, weight) in CHEST_FINDS {
+            if roll < weight {
+                find = f;
+                break;
+            }
+            roll -= weight;
+        }
+        // Gold either way, if less of it beside a rarer find; and in full once no curio is left to find.
+        let gold = rng.range(CHEST_GOLD.0, CHEST_GOLD.1 + 1) + self.depth * CHEST_GOLD_PER_DEPTH;
+        let rare = match find {
+            Find::Gold => None,
+            Find::Curio => self.roll_curio(&mut rng).map(ItemKind::Curio),
+            Find::Oil => {
+                let k = rng.range(0, oil::ALL.len() as i32) as usize;
+                // Never the one already burning: the next along instead.
+                let k = if self.oil == Some(oil::ALL[k].id) { (k + 1) % oil::ALL.len() } else { k };
+                Some(ItemKind::Oil(oil::ALL[k].id))
+            }
+        };
+        let gold = if rare.is_some() { gold / 3 } else { gold };
+        self.gold += gold;
+        self.sound(Sfx::Coin);
+        self.float_text(at.as_vec2(), format!("+{gold}g"), GOLD);
+        self.log(format!("You open the chest: {gold} gold."), GOLD);
+        let me = self.actors[0].pos;
+        match rare {
+            // Into the lamp at once if it burns plain. Otherwise it's the lamplighter's choice, so it is
+            // set down a step away: walking onto it swaps the two.
+            Some(ItemKind::Oil(id)) if self.oil.is_none() => self.pour_oil(id),
+            Some(ItemKind::Oil(id)) => {
+                let free = |p: &IVec2| {
+                    self.map.can_step(me, *p - me)
+                        && self.map.tile(*p) == Tile::Floor
+                        && !self.items.iter().any(|it| it.pos == *p)
+                };
+                let pos = DIRS8.into_iter().map(|d| me + d).find(free).unwrap_or(me);
+                self.items.push(Item { kind: ItemKind::Oil(id), pos });
+                let o = id.oil();
+                self.log(format!("{}: {} Step on it to swap.", o.name, o.blurb), o.colour);
+            }
+            Some(kind) => {
+                self.items.push(Item { kind, pos: me });
+                self.gather();
+            }
+            None => {}
+        }
+    }
+
+    /// Pours an oil into the lamp, and returns the one it replaces.
+    fn swap_oil(&mut self, id: OilId) -> Option<OilId> {
+        let o = id.oil();
+        self.sound(Sfx::Curio);
+        self.float_text(self.actors[0].draw, o.name, o.colour);
+        self.log(format!("You fill the lamp with {}. {}", o.name.to_lowercase(), o.blurb), o.colour);
+        self.oil.replace(id)
+    }
+
+    /// Pours a newly found oil into a lamp that burned plain, with a banner to mark it.
+    pub fn pour_oil(&mut self, id: OilId) {
+        self.swap_oil(id);
+        self.banner = Some(Banner { lines: id.oil().banner, icon: Some(id.oil().sprite), at: self.time });
+    }
+
+    /// Goes down to the first level with a chest and stands beside it (for `--chest`).
+    pub fn peek_at_chest(&mut self) {
+        while self.depth < 12 {
+            let chest = (0..self.map.decor.len()).find(|&i| self.map.decor[i].def().opens.is_some());
+            if let Some(i) = chest {
+                return self.stand_beside(self.map.pos(i));
+            }
+            self.descend();
+        }
     }
 
     /// Starts drinking a potion. It heals once it's down, `DRINK_TIME` later.
@@ -2667,8 +2937,14 @@ impl Game {
     }
 
     fn on_player_moved(&mut self) {
-        let pos = self.actors[0].pos;
         self.scorch_if_flaring(0);
+        self.gather();
+        self.note_tile();
+    }
+
+    /// Picks up what lies underfoot.
+    fn gather(&mut self) {
+        let pos = self.actors[0].pos;
         let mut i = 0;
         while i < self.items.len() {
             // A full pouch leaves the curio where it lies, to choose over (`offer`), and
@@ -2702,11 +2978,22 @@ impl Game {
                     self.float_text(pos.as_vec2(), format!("+{n}g"), GOLD);
                 }
                 ItemKind::Curio(id) => self.take_curio(id),
+                ItemKind::Oil(id) => {
+                    if let Some(old) = self.swap_oil(id) {
+                        // At the front, where this pass has already been.
+                        self.items.insert(0, Item { kind: ItemKind::Oil(old), pos });
+                        i += 1;
+                    }
+                }
                 ItemKind::Relic => self.take_relic(),
                 ItemKind::Page => self.take_page(),
             }
         }
-        match self.map.tile(pos) {
+    }
+
+    /// Says what the tile underfoot is for, if it is a way somewhere.
+    fn note_tile(&mut self) {
+        match self.map.tile(self.actors[0].pos) {
             Tile::Stairs if self.depth == 0 => {
                 self.log("The abbey stair leads into the Underkeep. Press [Space] to descend.", GOLD)
             }
@@ -3315,6 +3602,10 @@ impl Game {
         if i == 0 && d.x * d.y == 0 && self.map.secret_at(to).is_some() {
             return self.strike_wall(to, d);
         }
+        if i == 0 && self.map.decor(to).def().opens.is_some() {
+            self.open_chest(to);
+            return true;
+        }
         if self.map.tile(to) == Tile::Door && self.map.can_path(from, d) {
             return self.opens_doors(i) && self.open_door(i, to);
         }
@@ -3755,6 +4046,9 @@ impl Game {
         self.actors[t].alive = false;
         self.finish_closet_fight(t);
         self.sound_at(kind.death_sound(), pos);
+        if self.actors[t].oiled.marked > 0.0 {
+            self.grave_burst(pos);
+        }
         if stats.traits.hatch.is_some() {
             self.burst(at, kind.blood(), 10);
             return;
@@ -4030,6 +4324,10 @@ impl Game {
                 self.sound_at(Sfx::Alert, pos);
             } else if !alert && self.actors[i].patrol {
                 self.check_doors(i, stats.sight);
+            }
+            // Frozen by the lamp's frost, though what it has already thrown still lands.
+            if self.actors[i].oiled.frozen > 0.0 && self.actors[i].lob <= 0.0 {
+                continue;
             }
             if self.actors[i].windup > 0.0 {
                 self.actors[i].windup -= dt;
@@ -9640,5 +9938,196 @@ mod tests {
         ask_hask(&mut g);
         g.talk_choose(0);
         assert_eq!(g.gold, gold + Task::LightBraziers { depth: 1 }.reward());
+    }
+
+    // -------------------------------------------------------------- chests and lamp oils
+
+    /// A corridor with a shut chest just east of the lamplighter.
+    fn beside_a_chest(seed: u64) -> (Game, IVec2) {
+        let (mut g, c) = corridor();
+        g.town_seed = seed;
+        let chest = c + ivec2(1, 0);
+        g.map.set_decor(chest, Decor::Chest);
+        (g, chest)
+    }
+
+    fn step(g: &mut Game, dir: IVec2) {
+        g.actors[0].cooldown = 0.0;
+        g.update(DT, &Input { dir, ..Default::default() });
+    }
+
+    #[test]
+    fn a_chest_opens_once_to_a_shove_or_to_use_and_always_pays() {
+        for by_use in [false, true] {
+            let (mut g, chest) = beside_a_chest(1);
+            let (me, gold) = (g.actors[0].pos, g.gold);
+            let input =
+                Input { dir: if by_use { IVec2::ZERO } else { ivec2(1, 0) }, descend: by_use, ..Default::default() };
+            g.update(DT, &input);
+            assert_eq!(g.map.decor(chest), Decor::ChestOpen);
+            assert_eq!(g.actors[0].pos, me, "it stands in the way");
+            assert!(g.gold > gold);
+            assert!(g.sounds.iter().any(|&(s, _)| s == Sfx::ChestOpen));
+            // It is empty now, and stays so in a save.
+            let gold = g.gold;
+            g.actors[0].cooldown = 0.0;
+            g.update(DT, &input);
+            assert_eq!((g.gold, g.map.chest_near(me)), (gold, None));
+            let json = serde_json::to_string(&g).unwrap();
+            let loaded: Game = serde_json::from_str(&json).unwrap();
+            assert_eq!(loaded.map.decor(chest), Decor::ChestOpen);
+            assert_eq!(loaded.oil, g.oil);
+        }
+    }
+
+    #[test]
+    fn chests_hold_gold_curios_and_now_and_then_an_oil() {
+        let (mut plain, mut curios, mut oils) = (0, 0, 0);
+        for seed in 0..400 {
+            let (mut g, _) = beside_a_chest(seed);
+            step(&mut g, ivec2(1, 0));
+            let (mut again, _) = beside_a_chest(seed);
+            step(&mut again, ivec2(1, 0));
+            assert_eq!((g.gold, &g.curios, g.oil), (again.gold, &again.curios, again.oil), "the seed settles it");
+            match (g.curios.len(), g.oil) {
+                (0, None) => plain += 1,
+                (1, None) => curios += 1,
+                (0, Some(_)) => oils += 1,
+                other => panic!("too generous: {other:?}"),
+            }
+        }
+        assert!(plain > curios && curios > 60 && (60..140).contains(&oils), "{plain} {curios} {oils}");
+    }
+
+    #[test]
+    fn a_curio_from_a_chest_waits_underfoot_for_a_full_pouch() {
+        let full = vec![CurioId::WickAsh, CurioId::RatBoneCharm, CurioId::CloversCollar];
+        let g = (0..100)
+            .map(|seed| {
+                let (mut g, _) = beside_a_chest(seed);
+                (g.curios, g.curios_found) = (full.clone(), full.clone());
+                step(&mut g, ivec2(1, 0));
+                g.update_offer();
+                g
+            })
+            .find(|g| g.offer.is_some())
+            .expect("no chest held a curio");
+        assert_eq!(g.curios, full);
+    }
+
+    #[test]
+    fn a_second_oil_is_set_down_and_swaps_both_ways() {
+        let (mut g, me) = (0..100)
+            .map(|seed| {
+                let (mut g, _) = beside_a_chest(seed);
+                g.oil = Some(OilId::Ember);
+                step(&mut g, ivec2(1, 0));
+                let me = g.actors[0].pos;
+                (g, me)
+            })
+            .find(|(g, _)| !g.items.is_empty() && matches!(g.items[0].kind, ItemKind::Oil(_)))
+            .expect("no chest held an oil");
+        assert_eq!(g.oil, Some(OilId::Ember), "the choice is the lamplighter's");
+        let (ItemKind::Oil(new), at) = (g.items[0].kind, g.items[0].pos) else { unreachable!() };
+        assert!(new != OilId::Ember && at != me);
+        step(&mut g, at - me);
+        assert_eq!(g.oil, Some(new));
+        assert_eq!((g.items.len(), g.items[0].kind, g.items[0].pos), (1, ItemKind::Oil(OilId::Ember), at));
+        // Off and on again takes the old one back.
+        step(&mut g, me - at);
+        step(&mut g, at - me);
+        assert_eq!(g.oil, Some(OilId::Ember));
+    }
+
+    #[test]
+    fn ember_oil_burns_what_the_flare_drives_back_until_water_puts_it_out() {
+        let run = |wet: bool| {
+            let (mut g, c) = corridor();
+            g.oil = Some(OilId::Ember);
+            let goblin = add(&mut g, Kind::Goblin, c + ivec2(1, 0));
+            let far = add(&mut g, Kind::Goblin, c + ivec2(3, 0));
+            (g.actors[goblin].hp, g.actors[far].hp) = (500, 500);
+            if wet {
+                g.map.set(c + ivec2(2, 0), Tile::Water);
+            }
+            g.actors[0].hp = 10_000;
+            raise_flare(&mut g);
+            let after = g.actors[goblin].hp;
+            for _ in 0..(4.0 / DT) as usize {
+                g.update(DT, &Input::default());
+            }
+            assert_eq!(g.actors[far].hp, 500, "it doesn't spread");
+            after - g.actors[goblin].hp
+        };
+        let burned = run(false);
+        assert!((5..=6).contains(&burned), "a point each half second for three: {burned}");
+        assert_eq!(run(true), 0);
+    }
+
+    #[test]
+    fn frost_oil_freezes_two_tiles_out_without_a_shove_but_not_the_warden() {
+        let (mut g, c) = corridor();
+        g.oil = Some(OilId::Frost);
+        let (near, off) = (add(&mut g, Kind::Goblin, c + ivec2(1, 0)), add(&mut g, Kind::Rat, c + ivec2(-2, 0)));
+        g.actors[near].windup = 0.2;
+        g.actors[near].windup_dir = ivec2(-1, 0);
+        raise_flare(&mut g);
+        let hp = g.actors[0].hp;
+        for _ in 0..(2.0 / DT) as usize {
+            g.update(DT, &Input::default());
+        }
+        assert_eq!((g.actors[near].pos, g.actors[off].pos), (c + ivec2(1, 0), c + ivec2(-2, 0)), "held in place");
+        assert_eq!(g.actors[0].hp, hp, "and harmless");
+        for _ in 0..(3.0 / DT) as usize {
+            g.update(DT, &Input::default());
+        }
+        assert_ne!(g.actors[off].pos, c + ivec2(-2, 0), "until it thaws");
+
+        let (mut g, c) = corridor();
+        g.oil = Some(OilId::Frost);
+        let warden = add(&mut g, Kind::Warden, c + ivec2(1, 0));
+        raise_flare(&mut g);
+        assert_eq!(g.actors[warden].oiled.frozen, 0.0);
+    }
+
+    #[test]
+    fn storm_oil_leaps_from_foe_to_foe_but_not_through_walls() {
+        let (mut g, c) = corridor();
+        g.oil = Some(OilId::Storm);
+        // Two in a chain, and one behind the corridor's wall.
+        let a = add(&mut g, Kind::Goblin, c + ivec2(2, 0));
+        let b = add(&mut g, Kind::Goblin, c + ivec2(3, 0));
+        g.map.set(c + ivec2(0, -2), Tile::Floor);
+        let walled = add(&mut g, Kind::Goblin, c + ivec2(0, -2));
+        for i in [a, b, walled] {
+            g.actors[i].hp = 100;
+        }
+        raise_flare(&mut g);
+        assert_eq!([a, b, walled].map(|i| 100 - g.actors[i].hp), [5, 5, 0]);
+    }
+
+    #[test]
+    fn grave_oils_mark_bursts_the_slain_among_the_rest_and_can_chain() {
+        let (mut g, c) = corridor();
+        g.oil = Some(OilId::Grave);
+        let foes: Vec<usize> = (1..=3).map(|x| add(&mut g, Kind::Goblin, c + ivec2(x, 0))).collect();
+        g.actors[foes[2]].hp = 100;
+        raise_flare(&mut g);
+        assert!(foes.iter().all(|&i| g.actors[i].oiled.marked > 0.0));
+        // The first falls; its burst finishes the second, whose own burst reaches the third.
+        (g.actors[foes[0]].pos, g.actors[foes[1]].pos) = (c + ivec2(1, 0), c + ivec2(2, 0));
+        (g.actors[foes[1]].hp, g.actors[foes[2]].hp) = (3, 100);
+        let (hp, kills) = (g.actors[0].hp, g.kills);
+        g.kill(foes[0]);
+        assert_eq!(g.kills, kills + 2);
+        assert_eq!(g.actors[foes[2]].hp, 100 - 7);
+        assert_eq!(g.actors[0].hp, hp, "never the lamplighter");
+
+        // Once the mark has faded a death is only a death.
+        let (mut g, c) = corridor();
+        let (a, b) = (add(&mut g, Kind::Goblin, c + ivec2(1, 0)), add(&mut g, Kind::Goblin, c + ivec2(2, 0)));
+        let hp = g.actors[b].hp;
+        g.kill(a);
+        assert_eq!(g.actors[b].hp, hp);
     }
 }

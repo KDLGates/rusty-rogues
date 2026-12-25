@@ -7,7 +7,7 @@
 use crate::bot::Bot;
 use crate::game::{Game, Input, Kind};
 use crate::townsfolk::Milestone;
-use crate::{checkpoint, class, loadout, menu, profile, restore};
+use crate::{checkpoint, class, loadout, menu, oil, profile, restore};
 use macroquad::prelude::{IVec2, ivec2};
 
 /// Seconds per simulated frame in a scripted run: 60 a second whatever the machine's speed.
@@ -18,8 +18,19 @@ pub const HOLD: usize = 90;
 
 /// Flags that say who the lamplighter is, who is about and who plays. A run with any of them starts straight away, and never
 /// writes the profile (nor the save, unless `--save` names one): it wasn't earned.
-pub const SETUP_FLAGS: &[&str] =
-    &["--class", "--level", "--hp", "--potions", "--gold", "--carry", "--milestone", "--clear", "--spawn", "--bot"];
+pub const SETUP_FLAGS: &[&str] = &[
+    "--class",
+    "--level",
+    "--hp",
+    "--potions",
+    "--gold",
+    "--carry",
+    "--oil",
+    "--milestone",
+    "--clear",
+    "--spawn",
+    "--bot",
+];
 
 /// A command line, or one line of a batch file.
 pub struct Args(Vec<String>);
@@ -292,6 +303,13 @@ pub fn build(args: &Args, profile: &profile::Profile, seed: u64) -> Result<Scene
         game.set_fund(restore::Fund::from_names(&names));
     }
     // The lamplighter, as the goal needs: `--level N` (full health at that level's strength), `--potions N`, `--gold N`,
+    // `--oil NAME`: that oil in the lamp (ember, frost, storm or grave).
+    if let Some(name) = args.value("--oil") {
+        game.oil = Some(
+            oil::OilId::named(&name)
+                .ok_or_else(|| format!("No oil {name:?}; the oils are: {:?}", oil::ALL.map(|o| o.id)))?,
+        );
+    }
     // `--carry curio,curio` (the whole pouch; see `loadout::curio_names`) and `--milestone id,id` (story reached, e.g. bell_rung).
     // These come after `--kit`, so they adjust it. `--gear W,A` (below) sets weapon and armour tiers.
     if let Some(level) = args.number::<i32>("--level") {
@@ -364,6 +382,10 @@ pub fn build(args: &Args, profile: &profile::Profile, seed: u64) -> Result<Scene
     // tiles off), cold or with every one on the level lit.
     if args.has("--brazier") {
         game.peek_at_brazier(args.value("--brazier").as_deref() == Some("lit"), args.has("--far"));
+    }
+    // `--chest`: stand beside the first chest below.
+    if args.has("--chest") {
+        game.peek_at_chest();
     }
     // `--embers`: stand beside the Black Hollows' nearest ember crack.
     if args.has("--embers") {

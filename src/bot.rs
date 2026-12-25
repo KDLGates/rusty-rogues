@@ -205,7 +205,13 @@ impl Bot {
         {
             // Fight anything in reach first (a diver only if it blocks the way, below).
             input.dir = g.actors[i].pos - p;
+        } else if let Some(chest) = g.map.chest_near(p) {
+            input.dir = chest - p;
         } else {
+            let chests: Vec<IVec2> = (0..g.map.decor.len())
+                .filter(|&i| g.map.decor[i].def().opens.is_some())
+                .map(|i| g.map.pos(i))
+                .collect();
             let loot = g
                 .items
                 .iter()
@@ -213,7 +219,11 @@ impl Bot {
                 .filter(|it| it.kind != ItemKind::Potion || g.potions < g.potion_cap())
                 // Torn pages are for the records, not the run: the bot has no use for them.
                 .filter(|it| it.kind != ItemKind::Page)
+                // One oil is as good as another to it, and swapping them would never end.
+                .filter(|it| !matches!(it.kind, ItemKind::Oil(_)))
                 .map(|it| it.pos)
+                // A chest is opened from beside it.
+                .chain(chests.iter().flat_map(|&c| DIRS8.map(|d| c + d)).filter(|&at| g.map.open(at)))
                 .filter(|&at| steps(at) <= self.policy.loot_range)
                 .min_by_key(|&at| steps(at));
             // An explorer also looks into each closet it hasn't seen inside.

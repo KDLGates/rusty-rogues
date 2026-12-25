@@ -66,7 +66,7 @@ there. `SIGN_KEEP_OUT` in `game.rs` lists the HUD's footprint at the large size;
 Run the game to render a frame and save it, then view the PNG:
 
 ```
-cargo run -- --seed 7 [--depth N | --kit NAME | --play SCRIPT [--film DIR [--every N]] | --warden | --fall SECS [--take] | --closet | --flare | --haunt N | --page | --slag SECS | --brood SECS | --brazier [lit] [--far] | --embers | --secret [HITS] | --curios | --belfry | --gear W,A | --drink | --at X,Y | --time SECS | --outline | --menu PAGE | --die | --dying SECS | --clash KIND:STAGE | --talk N | --shop] [--profile FILE] [--restored all|lanterns,winch,banners,stair | --fund] --screenshot out.png
+cargo run -- --seed 7 [--depth N | --kit NAME | --play SCRIPT [--film DIR [--every N]] | --warden | --fall SECS [--take] | --closet | --flare | --haunt N | --page | --slag SECS | --brood SECS | --brazier [lit] [--far] | --embers | --secret [HITS] | --curios | --chest | --belfry | --gear W,A | --drink | --at X,Y | --time SECS | --outline | --menu PAGE | --die | --dying SECS | --clash KIND:STAGE | --talk N | --shop] [--profile FILE] [--restored all|lanterns,winch,banners,stair | --fund] --screenshot out.png
 ```
 
 `PAGE` is one of title, resume, class, daily, vows, history, journal, feats, main, records, pages, help, controls, options or dev (`title` is the launch screen
@@ -160,6 +160,13 @@ A curio is an entry in `curio::ALL` (`src/curio.rs`) keyed by a `CurioId`; its r
 game logic asks `Game::has_curio`. Anything that hands curios out (closets, cracked-wall caches,
 bounties) draws from `Game::roll_curio` with its own `Rng`, so none turns up twice in a run. A curio
 whose rule needs a mechanic that hasn't landed is `live: false` and stays out of the pool.
+
+## Chests and lamp oils
+
+A chest is a prop whose `PropDef::opens` names what it becomes; `map::chest` stands at most one on a level and
+`Game::open_chest` rolls its find from the seed and the spot. A lamp oil is an entry in `oil::ALL` (`src/oil.rs`) whose
+`Effect` is carried out by `Game::flare`; `--oil NAME` starts a scene with one, and `cargo test oil_report -- --ignored
+--nocapture` measures what each is worth to the bot.
 
 ## Saves
 

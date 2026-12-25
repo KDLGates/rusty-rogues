@@ -47,7 +47,7 @@ and writes a record. Everything is real time; only the Esc menu pauses.
 
 - **Headless logic.** `Game::update` takes an `Input`; `game.rs`, `map.rs`, `fov.rs` and `townsfolk.rs` never call
   macroquad input, window or drawing code. Game logic asks for sounds by pushing to `Game::sounds`.
-- **Content is data.** A creature, theme, prop, haunt, curio, class, vow, restoration or bounty is a row in a
+- **Content is data.** A creature, theme, prop, haunt, curio, lamp oil, class, vow, restoration or bounty is a row in a
   table; add the row and run `cargo test content`. Do not match on a particular creature, theme or prop in
   `game.rs`, `map.rs` or `render.rs`: give the definition a field for what differs.
 - **Saves and profile.** Saves store content ids, never handle numbers. A new field on a saved type needs
@@ -69,6 +69,7 @@ and writes a record. Everything is real time; only the Esc menu pauses.
 | Level and town generation | `src/map.rs` | `MAP_W`, `MAP_H`, theme layout specs |
 | Gear tiers and shop stock, townsfolk, dialogue | `src/townsfolk.rs` | `GEAR`, `POTION_PRICE`, `WARDEN_DISCOUNT` |
 | Classes, curios, vows | `src/class.rs`, `src/curio.rs`, `src/vow.rs` | `class::ALL`, `curio::ALL`, `MAX_CARRIED` |
+| Lamp oils (what the flare does) and chests | `src/oil.rs`; `open_chest` in `src/game.rs`; `chest` in `src/map.rs` | `oil::ALL`, `CHEST_FINDS`, `CHEST_CHANCE` |
 | Bounties and Hollowmere's restorations | `src/bounty.rs`, `src/restore.rs` | `bounty::Task`, `restore::ALL` |
 | Profile, daily seed, history | `src/profile.rs` | `Profile`, `VERSION` |
 | Bestiary and torn pages; hints and feats; journal | `src/records.rs`, `src/notebook.rs`, `src/journal.rs` | `notebook::HINTS`, `journal::sections` |
