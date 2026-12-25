@@ -1,6 +1,7 @@
 {
   "name": "The Rat War",
   "omen": "The rats have had enough of sharing.",
+  "shapes": { "1": "halls", "3": "ring" },
   "floors": {
     "1": [{ "scheme": "quarrel", "cast": ["rat", "slime"] }],
     "2": [

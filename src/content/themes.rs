@@ -9,6 +9,7 @@
 use super::haunts::Haunt;
 use super::monsters::Kind;
 use super::props::{BARE, BONES, CELLAR, Decor, Dressing, HOLLOW_FUNGUS_LIGHT, LARDER, Light, RUNNER, SHRINE, WEBBED};
+use super::shapes::Shape;
 use crate::lore;
 use crate::sounds::Ambience;
 use crate::voxel::Prop;
@@ -108,6 +109,8 @@ pub struct ThemeDef {
     pub id: &'static str,
     pub name: &'static str,
     pub layout: Layout,
+    /// The shapes its floors take, by weight (none for the town).
+    pub shapes: &'static [(Shape, i32)],
     pub furnish: Furnish,
     pub palette: Palette,
     /// The background loop for the place.
@@ -358,6 +361,7 @@ pub static THEMES: [ThemeDef; 7] = [
         id: "town",
         name: "Hollowmere",
         layout: Layout::Town,
+        shapes: &[],
         furnish: Furnish::Nothing,
         palette: Palette {
             background: rgb(10, 9, 14), ambient: 0.6, torch: [1.0, 0.92, 0.8],
@@ -383,6 +387,7 @@ pub static THEMES: [ThemeDef; 7] = [
             pillars: Some(Pillars { inset: 2, step: 3, min_room: (7, 6) }),
             moss: Some(0.15), flood: None, niches: None, doors: DOORS, secrets: SECRETS,
         }),
+        shapes: &[(Shape::Scattered, 2), (Shape::Gallery, 3), (Shape::Ring, 2), (Shape::Halls, 2), (Shape::Wings, 1)],
         furnish: Furnish::Rooms {
             styles: &[
                 (Style::Dress(&RUNNER), 4),
@@ -423,6 +428,7 @@ pub static THEMES: [ThemeDef; 7] = [
             max: 14, w: (5, 13), h: (4, 9), winding: false,
             pillars: None, moss: Some(0.25), flood: Some(0.2), niches: Some(0.35), doors: DOORS, secrets: SECRETS,
         }),
+        shapes: &[(Shape::Scattered, 2), (Shape::Gallery, 2), (Shape::Ring, 2), (Shape::Wings, 2), (Shape::Warren, 1)],
         furnish: Furnish::Rooms {
             styles: &[
                 (Style::Haunt(Haunt::Dead), 4),
@@ -458,6 +464,7 @@ pub static THEMES: [ThemeDef; 7] = [
             max: 22, w: (3, 8), h: (3, 6), winding: true,
             pillars: None, moss: None, flood: None, niches: Some(0.6), doors: DOORS, secrets: SECRETS,
         }),
+        shapes: &[(Shape::Scattered, 2), (Shape::Warren, 3), (Shape::Ring, 2), (Shape::Wings, 2), (Shape::Gallery, 1)],
         furnish: Furnish::Rooms {
             styles: &[
                 (Style::Haunt(Haunt::Dead), 5),
@@ -491,6 +498,7 @@ pub static THEMES: [ThemeDef; 7] = [
         id: "caverns",
         name: "Caverns",
         layout: Layout::Caves(CAVERNS),
+        shapes: &[(Shape::Open, 2), (Shape::Gorge, 2), (Shape::Chambers, 2), (Shape::Round, 2), (Shape::Mere, 1)],
         furnish: Furnish::Ground {
             min_walls: 3,
             scatter: &[(Decor::Mushrooms, 0.05), (Decor::Rubble, 0.025)],
@@ -525,6 +533,7 @@ pub static THEMES: [ThemeDef; 7] = [
         id: "drowned_caves",
         name: "Drowned Caves",
         layout: Layout::Caves(DROWNED),
+        shapes: &[(Shape::Open, 1), (Shape::Mere, 3), (Shape::Chambers, 2), (Shape::Gorge, 2)],
         furnish: Furnish::Ground {
             min_walls: 3,
             scatter: &[(Decor::Mushrooms, 0.02), (Decor::Rubble, 0.025)],
@@ -561,6 +570,7 @@ pub static THEMES: [ThemeDef; 7] = [
         name: "Black Hollows",
         layout: Layout::Caves(HOLLOWS),
         // No mushrooms grow here, but the entry stays at zero so the dice fall as they always have.
+        shapes: &[(Shape::Open, 2), (Shape::Round, 2), (Shape::Gorge, 2), (Shape::Chambers, 2), (Shape::Mere, 1)],
         furnish: Furnish::Ground {
             min_walls: 3,
             scatter: &[(Decor::Mushrooms, 0.0), (Decor::Rubble, 0.025)],

@@ -5,8 +5,9 @@
 //! window or drawing functions: a headless batch runs it without a window.
 
 use crate::bot::Bot;
+use crate::content::shapes::Shape;
 use crate::game::{Game, Input, Kind};
-use crate::night::{Night, Scheme, Script};
+use crate::night::{Night, Scheme, Script, shape_fits};
 use crate::townsfolk::Milestone;
 use crate::{checkpoint, class, loadout, menu, oil, profile, restore};
 use macroquad::prelude::{IVec2, ivec2};
@@ -33,6 +34,7 @@ pub const SETUP_FLAGS: &[&str] = &[
     "--bot",
     "--night",
     "--pack",
+    "--shape",
 ];
 
 /// A command line, or one line of a batch file.
@@ -292,6 +294,15 @@ pub fn build(args: &Args, profile: &profile::Profile, seed: u64) -> Result<Scene
         } else {
             Night::named(&name)?
         };
+    }
+    // `--shape <id>`: lay out every floor it suits that way (see `content::shapes`).
+    if let Some(name) = args.value("--shape") {
+        let ids: Vec<&str> = Shape::all().map(|s| s.id()).collect();
+        let shape = Shape::from_id(&name).ok_or(format!("No shape {name:?}; the shapes are: {}", ids.join(", ")))?;
+        if let Some(depth) = args.number::<i32>("--depth") {
+            shape_fits(shape, depth).map_err(|e| format!("--shape {name}: {e}"))?;
+        }
+        game.shape = Some(shape);
     }
     // Edric's records live in the profile; the run works on a copy of them.
     game.records = profile.records.clone();
