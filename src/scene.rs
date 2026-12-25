@@ -268,6 +268,11 @@ pub fn build(args: &Args, profile: &profile::Profile, seed: u64) -> Result<Scene
     if args.has("--belfry") {
         game.climb_tower();
     }
+    // `--deeds <a,b>`: home from a trip the town has something to say about (see `deeds::Fact`: `near_death`,
+    // `lit`, `known_bold`, ...). `--at` then stands you by whoever should say it.
+    if let Some(deeds) = args.value("--deeds") {
+        game.stage_deeds(&deeds)?;
+    }
     // `--talk <n>` / `--shop`: open a conversation with townsperson n, or Mara's shop.
     if let Some(who) = args.number("--talk") {
         game.open_talk(who, false);

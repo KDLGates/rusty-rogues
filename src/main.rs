@@ -8,6 +8,7 @@ mod checkpoint_tests;
 mod class;
 mod content;
 mod curio;
+mod deeds;
 mod fov;
 mod game;
 mod gamepad;

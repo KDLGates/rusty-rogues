@@ -13,6 +13,9 @@ A small real-time roguelike prototype built on [macroquad](https://macroquad.rs)
   in the abbey's nave. Furniture is made of voxels and stops you walking through it. The ruined abbey's stair leads
   down. On every dungeon level a ladder climbs to the level above, and a rope beside it
   climbs straight back to town.
+- **A town that notices**: come home nearly dead, unhurt, laden with gold or with a floor's braziers lit, and people
+  call out about it as you pass, without stopping you, or say so when you talk to them. Do a thing often enough in a
+  run and they know you for it.
 - **Hask's bounties**: ask Captain Hask for work and he posts one job for the next trip down:
   clear the pack out of a closet or light every brazier on the deepest level you've reached (he never sends you back above it), or reach a new depth and
   come back without drinking a potion. He pays in gold when you're back and have told him, and the hard jobs (a closet on depth 3 or deeper, a dry trip to depth 4 or deeper) come with a curio from the old watch's stores. Mending the
@@ -245,6 +248,7 @@ palette, ambience and signs) plus a place in `BANDS`; a new prop or room dressin
 | `src/map.rs` | Tiles, and the generators that build the town, rooms-and-corridors levels and caves from the definitions |
 | `src/content/` | The content as data: creatures (`monsters`), themes and which depths use them (`themes`), props and room dressings (`props`), the creatures' haunts (`haunts`), the quest (`quest`) and the town layout (`town`) |
 | `src/bounty.rs` | Captain Hask's bounties: the tasks, their rewards and his words |
+| `src/deeds.rs` | What the town knows of your trips and what you are known for; who remarks on it (lines in `src/content/hearsay.rs`) |
 | `src/townsfolk.rs` | Townsfolk, progress-keyed dialogue topics, shop stock |
 | `src/lore.rs` | How to Play text, control legend, level signs, Edric's bestiary entries and the torn pages |
 | `src/talk.rs` | Dialogue and shop windows |
