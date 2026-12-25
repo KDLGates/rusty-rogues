@@ -219,6 +219,11 @@ resamples, trims, levels and loops them itself. Any sound without a file is sile
 are in **Esc → Options**, and **Esc → Developer → Reload sounds** picks up new files
 without restarting.
 
+## Design
+
+[docs/design.md](docs/design.md) states what the game is trying to be, the rules every change is held to,
+and which module and constants own each system. Keep it current when a pillar, rule or system changes.
+
 ## Writing content
 
 [resources/lore.md](resources/lore.md) is the world bible: setting, people, creatures,
