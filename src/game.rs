@@ -31,6 +31,14 @@ use crate::content::monsters::{HatchSpec, LaySpec, LobSpec, ShockSpec, Spray};
 /// Sight radius in town, which is lit by lanterns and windows.
 const TOWN_LIGHT: i32 = 18;
 pub const TEXT_LIFE: f32 = 0.9;
+/// How fast floating words climb, in tiles a second.
+const TEXT_RISE: f32 = 0.8;
+/// How long a word keeps its line to itself, and how close (in tiles) another
+/// has to be born to count as crowding it.
+const TEXT_LANE_HOLD: f32 = 0.6;
+const TEXT_LANE_REACH: f32 = 0.9;
+/// Lines of floating words that can stack at one spot.
+pub const TEXT_LANES: u8 = 4;
 const MAX_MESSAGES: usize = 6;
 const WATER_SLOWDOWN: f32 = 1.8;
 /// Each level costs this much XP times the current level.
@@ -434,6 +442,9 @@ pub struct FloatText {
     pub text: String,
     pub color: Color,
     pub age: f32,
+    /// Which line it floats on: words born together at one spot stack upward a
+    /// line each (the renderer knows how tall a line is) instead of overprinting.
+    pub lane: u8,
 }
 
 pub struct Particle {
@@ -3538,7 +3549,7 @@ impl Game {
         };
         self.float_text(at, text, color);
         if punish {
-            self.float_text(at - vec2(0.0, 0.35), lore::OPENING_STRUCK, GOLD);
+            self.float_text(at, lore::OPENING_STRUCK, GOLD);
         }
         self.burst(at, kind.blood(), 6);
         if t == 0 {
@@ -3558,7 +3569,7 @@ impl Game {
         }
         if saved {
             self.fleece_spent.push(self.depth);
-            self.float_text(at - vec2(0.0, 0.4), "Lucky!", VIOLET);
+            self.float_text(at, "Lucky!", VIOLET);
             self.log("Pell's lucky fleece holds. You hang on at 1 HP.", VIOLET);
         }
         if hp <= 0 {
@@ -4839,7 +4850,7 @@ impl Game {
 
         for t in &mut self.texts {
             t.age += dt;
-            t.pos.y -= dt * 0.8;
+            t.pos.y -= dt * TEXT_RISE;
         }
         self.texts.retain(|t| t.age < TEXT_LIFE);
 
@@ -4904,7 +4915,18 @@ impl Game {
     }
 
     fn float_text(&mut self, at: Vec2, text: impl Into<String>, color: Color) {
-        self.texts.push(FloatText { pos: at + vec2(0.5, 0.0), text: text.into(), color, age: 0.0 });
+        let pos = at + vec2(0.5, 0.0);
+        // The lowest line that no word still crowding this spot is already on.
+        let taken = |lane: u8| {
+            self.texts.iter().any(|t| {
+                t.lane == lane
+                    && t.age < TEXT_LANE_HOLD
+                    && (t.pos.x - pos.x).abs() < TEXT_LANE_REACH
+                    && (t.pos.y + t.age * TEXT_RISE - pos.y).abs() < TEXT_LANE_REACH
+            })
+        };
+        let lane = (0..TEXT_LANES).find(|&l| !taken(l)).unwrap_or(0);
+        self.texts.push(FloatText { pos, text: text.into(), color, age: 0.0, lane });
     }
 
     fn burst(&mut self, at: Vec2, color: Color, n: usize) {
@@ -5832,7 +5854,7 @@ mod tests {
     fn the_lamplighter_dies_in_slow_motion_then_the_lamp_gutters_out() {
         let mut g = Game::new(11);
         g.hit_feel = true;
-        g.texts.push(FloatText { pos: Vec2::ZERO, text: "9".into(), color: RED, age: 0.0 });
+        g.texts.push(FloatText { pos: Vec2::ZERO, text: "9".into(), color: RED, age: 0.0, lane: 0 });
         g.die();
         assert!(g.dead && g.gutter() == 0.0 && g.death_card() == 0.0);
         // Slow: a quarter second of the world's time is a fraction of that on the clock.
@@ -5858,7 +5880,7 @@ mod tests {
 
         // With the effects off, nothing is slowed.
         let mut g = Game::new(11);
-        g.texts.push(FloatText { pos: Vec2::ZERO, text: "9".into(), color: RED, age: 0.0 });
+        g.texts.push(FloatText { pos: Vec2::ZERO, text: "9".into(), color: RED, age: 0.0, lane: 0 });
         g.die();
         for _ in 0..15 {
             g.update(DT, &Input::default());
@@ -6855,6 +6877,40 @@ mod tests {
         g.actors[1].exposed = 0.01;
         g.update(0.05, &Input::default());
         assert!(!g.actors[1].punished, "a closed opening forgets it was punished");
+    }
+
+    #[test]
+    fn words_floating_from_one_spot_stack_on_their_own_lines() {
+        let mut g = Game::new(5);
+        let at = vec2(4.0, 4.0);
+        g.float_text(at, "28!", GOLD);
+        g.float_text(at, lore::OPENING_STRUCK, GOLD);
+        g.float_text(at, "miss", LIGHTGRAY);
+        g.float_text(at, "9", RED);
+        let lanes: Vec<u8> = g.texts.iter().map(|t| t.lane).collect();
+        assert_eq!(lanes, [0, 1, 2, 3], "four words at once take four lines");
+        // A fifth has no line left and shares the first rather than climbing off.
+        g.float_text(at, "x", WHITE);
+        assert_eq!(g.texts[4].lane, 0);
+        // Words elsewhere, or once the earlier ones have drifted away, start at the bottom again.
+        g.float_text(at + vec2(5.0, 0.0), "elsewhere", WHITE);
+        assert_eq!(g.texts[5].lane, 0);
+        g.texts.clear();
+        g.float_text(at, "first", WHITE);
+        for _ in 0..((TEXT_LANE_HOLD / DT) as usize + 2) {
+            g.update(DT, &Input::default());
+        }
+        g.float_text(at, "later", WHITE);
+        assert_eq!(g.texts.last().map(|t| t.lane), Some(0));
+        // The one blow that finds an opening says so on its own line above the number.
+        let mut g = duel(Kind::Slime, 1);
+        g.actors[1].hp = 100_000;
+        g.actors[1].exposed = 2.0;
+        line_up(&mut g);
+        g.attack(0, 1);
+        let num = g.texts.iter().find(|t| t.text.trim_end_matches('!').parse::<i32>().is_ok()).expect("a number");
+        let tag = g.texts.iter().find(|t| t.text == lore::OPENING_STRUCK).expect("the tag");
+        assert!(tag.lane > num.lane, "the tag sits above the number");
     }
 
     #[test]

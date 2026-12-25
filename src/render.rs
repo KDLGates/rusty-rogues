@@ -1950,7 +1950,8 @@ fn draw_floating_text(g: &Game, v: &View) {
         let dim = measure_text(&t.text, None, size as u16, 1.0);
         let mut c = t.color;
         c.a = 1.0 - (t.age / TEXT_LIFE).powi(2);
-        shadow_text(&t.text, s.x - dim.width * 0.5, s.y, size, c);
+        // Each line up from the first sits a line's height higher.
+        shadow_text(&t.text, s.x - dim.width * 0.5, s.y - t.lane as f32 * size * 1.1, size, c);
     }
 }
 

@@ -189,6 +189,15 @@ thread_local! {
     static SHELL: RefCell<Shell> = RefCell::new(Shell { pad: Pad::default(), gilrs: None });
 }
 
+/// Lets go of the gamepad context. Call it before the main loop ends: gilrs stops and joins its reader thread when
+/// dropped, and left to the thread-local's own destructor as the process winds down that join can panic (on Windows
+/// it aborted with 0xC0000409 after `--play`, the one run that polls pads and then leaves by itself).
+pub fn close() {
+    // Taken out first so that the drop (a thread join) runs outside the borrow.
+    let gilrs = SHELL.with_borrow_mut(|s| s.gilrs.replace(None));
+    drop(gilrs);
+}
+
 fn button_of(b: gilrs::Button) -> Option<Button> {
     use gilrs::Button as B;
     Some(match b {
@@ -399,5 +408,15 @@ mod tests {
         p.set_dpad(2, true);
         p.clear();
         assert_eq!(p.dir(), IVec2::ZERO);
+    }
+
+    #[test]
+    fn closing_lets_go_of_the_context_and_may_be_repeated() {
+        // `poll` needs a window, so stand in for it: a context that was opened, or never was.
+        SHELL.with_borrow_mut(|s| s.gilrs = Some(Gilrs::new().ok()));
+        close();
+        assert!(SHELL.with_borrow(|s| matches!(s.gilrs, Some(None))), "nothing is held once closed");
+        close();
+        assert!(SHELL.with_borrow(|s| matches!(s.gilrs, Some(None))));
     }
 }
