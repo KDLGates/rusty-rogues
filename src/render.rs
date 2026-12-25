@@ -2266,7 +2266,7 @@ fn draw_curio_offer(g: &Game, tiles: &Tileset) {
     } else if g.curios.iter().all(|c| c.cursed()) {
         "Pouch full, and nothing in it will be left behind."
     } else {
-        "Pouch full: press a number to leave one behind, or step away."
+        "Pouch full: press a number to swap, or step away."
     };
     let rows = if room { &[][..] } else { &g.curios[..] };
     let text_h = px(40.0 + lines.len() as f32 * 22.0);
