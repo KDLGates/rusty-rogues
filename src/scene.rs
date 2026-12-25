@@ -470,8 +470,13 @@ pub fn build(args: &Args, profile: &profile::Profile, seed: u64) -> Result<Scene
     }
     // `--flat`: start with the miniature lens off. `--outline`: draw figures with their dark
     // outline, as the Outlines option does.
-    let settings =
-        menu::Settings { tilt_shift: !args.has("--flat"), outlines: args.has("--outline"), ..Default::default() };
+    // `--text N`: the interface size, an index into `ui::SIZES` (0 normal, 1 large, 2 huge).
+    let settings = menu::Settings {
+        tilt_shift: !args.has("--flat"),
+        outlines: args.has("--outline"),
+        text_size: args.number("--text").unwrap_or(crate::ui::DEFAULT_SIZE),
+        ..Default::default()
+    };
     // `--time <secs>`: set the clock, to catch a moment of the ambient motion on a screenshot.
     if let Some(secs) = args.number("--time") {
         game.time = secs;
