@@ -34,7 +34,8 @@ pub struct Town {
     pub nave: Area,
     pub pillars: &'static [IVec2],
     pub stair: IVec2,
-    /// Stretches of the abbey's wall within this many tiles of this column are kept whole.
+    /// Stretches of the abbey's wall within this many tiles of this column are kept whole (as is
+    /// all of its north wall).
     pub whole_wall: (i32, i32),
     /// The bell tower, and its ladder up to the belfry.
     pub tower: Building,
@@ -268,8 +269,7 @@ pub static TOWN: Town = Town {
             facing: None,
             at: &[ivec2(32, 22)],
         },
-        // Banners on the abbey's north wall, wherever the wall still stands (the stretch within
-        // two tiles of the middle never crumbles).
+        // Banners on the abbey's north wall, which never crumbles.
         Fixture {
             by: Restoration::Banners,
             undone: Decor::None,
