@@ -46,7 +46,7 @@ pub enum Effect {
 pub struct Oil {
     pub id: OilId,
     pub name: &'static str,
-    /// What the HUD calls the flare while this burns in the lamp.
+    /// What the action bar calls the flare while this burns in the lamp: short, to fit under its slot.
     pub flare: &'static str,
     /// What it does, in a short sentence.
     pub blurb: &'static str,
@@ -62,7 +62,7 @@ pub const ALL: [Oil; 4] = [
     Oil {
         id: OilId::Ember,
         name: "Ember oil",
-        flare: "Ember flare",
+        flare: "Ember",
         blurb: "Your flare sets the foes it drives back alight. Water puts them out.",
         banner: &["EMBER OIL", "Your flare sets foes alight"],
         colour: Color::new(1.0, 0.45, 0.15, 1.0),
@@ -72,7 +72,7 @@ pub const ALL: [Oil; 4] = [
     Oil {
         id: OilId::Frost,
         name: "Frost oil",
-        flare: "Frost flare",
+        flare: "Frost",
         blurb: "Your flare reaches two tiles and freezes foes in place instead of driving them back.",
         banner: &["FROST OIL", "Your flare freezes foes where they stand"],
         colour: Color::new(0.55, 0.85, 1.0, 1.0),
@@ -82,7 +82,7 @@ pub const ALL: [Oil; 4] = [
     Oil {
         id: OilId::Storm,
         name: "Storm oil",
-        flare: "Storm flare",
+        flare: "Storm",
         blurb: "Your flare also throws lightning that leaps from foe to foe.",
         banner: &["STORM OIL", "Your flare throws lightning from foe to foe"],
         colour: Color::new(0.98, 0.95, 0.45, 1.0),
@@ -92,7 +92,7 @@ pub const ALL: [Oil; 4] = [
     Oil {
         id: OilId::Grave,
         name: "Grave oil",
-        flare: "Grave flare",
+        flare: "Grave",
         blurb: "Your flare marks foes nearby. Slay one while the mark lasts and it bursts among the rest.",
         banner: &["GRAVE OIL", "Foes your flare marks burst when slain"],
         colour: Color::new(0.5, 0.95, 0.6, 1.0),
