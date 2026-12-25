@@ -458,8 +458,13 @@ pub fn build(args: &Args, profile: &profile::Profile, seed: u64) -> Result<Scene
     }
     // `--flat`: start with the miniature lens off. `--outline`: draw figures with their dark
     // outline, as the Outlines option does.
-    let settings =
-        menu::Settings { tilt_shift: !args.has("--flat"), outlines: args.has("--outline"), ..Default::default() };
+    let settings = menu::Settings {
+        tilt_shift: !args.has("--flat"),
+        outlines: args.has("--outline"),
+        // `--look NAME`: how the world is seen (see `render::LOOKS`).
+        look: args.value("--look").and_then(|n| crate::render::Look::named(&n)).unwrap_or_default(),
+        ..Default::default()
+    };
     // `--time <secs>`: set the clock, to catch a moment of the ambient motion on a screenshot.
     if let Some(secs) = args.number("--time") {
         game.time = secs;

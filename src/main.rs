@@ -15,6 +15,7 @@ mod journal;
 mod loadout;
 mod lore;
 mod map;
+mod masonry;
 mod menu;
 mod notebook;
 mod post;

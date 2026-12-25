@@ -138,6 +138,8 @@ pub struct Tileset {
     pub source: Source,
     /// The voxel props that stand on the floor, sliced for stacking.
     pub props: crate::voxel::Sheet,
+    /// The stone of the ground and walls.
+    pub masonry: crate::masonry::Masonry,
 }
 
 impl Tileset {
@@ -178,7 +180,14 @@ impl Tileset {
         }
         let silhouette = Texture2D::from_image(&white);
         silhouette.set_filter(FilterMode::Nearest);
-        Self { texture, silhouette, image, source, props: crate::voxel::Sheet::new() }
+        Self {
+            texture,
+            silhouette,
+            image,
+            source,
+            props: crate::voxel::Sheet::new(),
+            masonry: crate::masonry::Masonry::new(),
+        }
     }
 
     pub fn describe(&self) -> &'static str {
@@ -211,6 +220,20 @@ impl Tileset {
     pub fn draw_strip_lit(&self, idx: usize, at: Vec2, scale: f32, corners: [Color; 4], from: u32, rows: u32) {
         let h = rows as f32 * TILE * scale / T as f32;
         self.draw_lit_rows(idx, vec2(at.x, (at.y - h).round()), scale, corners, from, rows);
+    }
+
+    /// Draws a sprite across four screen points (top left, top right, bottom
+    /// right, bottom left), for what hangs on a wall seen at an angle.
+    pub fn draw_across(&self, idx: usize, at: [Vec2; 4], tint: Color) {
+        let src = self.source(idx);
+        let sheet = vec2(self.texture.width(), self.texture.height());
+        let uv = [vec2(0.0, 0.0), vec2(1.0, 0.0), vec2(1.0, 1.0), vec2(0.0, 1.0)]
+            .map(|c| (vec2(src.x, src.y) + c * vec2(src.w, src.h)) / sheet);
+        draw_mesh(&Mesh {
+            vertices: at.iter().zip(uv).map(|(p, uv)| Vertex::new2(p.extend(0.0), uv, tint)).collect(),
+            indices: vec![0, 1, 2, 0, 2, 3],
+            texture: Some(self.texture.clone()),
+        });
     }
 
     fn draw_lit_rows(&self, idx: usize, at: Vec2, scale: f32, corners: [Color; 4], from: u32, rows: u32) {
