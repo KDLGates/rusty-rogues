@@ -605,6 +605,35 @@ fn night_report() {
     });
 }
 
+/// How deep the bot gets when every floor that can takes one shape (`content::shapes`): shapes should ask for
+/// different play, and none should be a gift or a sentence. `SHAPE_SEEDS=96 cargo test shape_depths -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn shape_depths() {
+    let seeds: u64 = std::env::var("SHAPE_SEEDS").ok().and_then(|s| s.parse().ok()).unwrap_or(48);
+    std::thread::scope(|scope| {
+        for shape in Shape::all() {
+            scope.spawn(move || {
+                let mean = |style: Style| {
+                    let run = |s| {
+                        let mut g = Game::new(s);
+                        g.shape = Some(shape);
+                        play_game(g, style, TUNED, None).depth
+                    };
+                    (0..seeds).map(run).sum::<i32>() as f32 / seeds as f32
+                };
+                println!(
+                    "SHAPE {:<10} ({seeds} seeds): dive {:.1}, explore {:.1}, clear {:.1}",
+                    shape.id(),
+                    mean(Style::Dive),
+                    mean(Style::Explore),
+                    mean(Style::Clear)
+                );
+            });
+        }
+    });
+}
+
 /// How deep the bot gets carrying each cursed curio from the first step, against nothing: a curse should be a
 /// trade, not a gift or a sentence. `CURSE_SEEDS=64 cargo test curse_report -- --ignored --nocapture`
 #[test]

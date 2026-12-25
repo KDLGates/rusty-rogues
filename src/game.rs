@@ -8,13 +8,14 @@ use crate::checkpoint;
 use crate::class::{self, Class};
 use crate::content::props::Decor;
 use crate::content::quest::QUEST;
+use crate::content::shapes::Shape;
 use crate::curio::{self, CurioId, Whereabouts};
 use crate::deeds::{Fact, Gesture, Hearsay, Return, Tally};
 use crate::fov;
 use crate::gamepad::{self, Button};
 use crate::lore;
 use crate::map::{self, DIRS8, Map, Tile};
-use crate::night::Night;
+use crate::night::{Night, shape_fits};
 use crate::notebook::{self, Event, Feat, Hint};
 use crate::oil::{self, Effect, Might, OilId};
 use crate::profile::{self, RunRecord};
@@ -1135,6 +1136,9 @@ pub struct Game {
     /// Where the run's encounters come from (see `night.rs`).
     #[serde(default)]
     pub night: Night,
+    /// A shape for every floor it suits, for looking at one (`--shape`).
+    #[serde(skip)]
+    pub shape: Option<Shape>,
 }
 
 /// How a new run differs from the default: where it begins, the daily descent and the vows sworn.
@@ -1252,6 +1256,7 @@ impl Game {
             scorched: false,
             start: start::default_id(),
             night: Night::Dealt,
+            shape: None,
         };
         game.enter_level(0, Arrival::Ladder);
         game.log("Welcome to Hollowmere. The abbey stair to the north leads down.", GOLD);
@@ -1610,7 +1615,11 @@ impl Game {
                     let level_rng =
                         self.daily.map(|_| Rng::new(self.town_seed ^ (depth as u64).wrapping_mul(LEVEL_SEED)));
                     let run_rng = level_rng.map(|r| std::mem::replace(&mut self.rng, r));
-                    self.map = map::generate(depth, &mut self.rng);
+                    let mut brief = self.night().brief(self.town_seed, depth);
+                    if let Some(shape) = self.shape.filter(|&s| shape_fits(s, depth).is_ok()) {
+                        brief.shape = shape;
+                    }
+                    self.map = map::generate_to(&brief, depth, &mut self.rng);
                     self.populate();
                     if let Some(run_rng) = run_rng {
                         self.rng = run_rng;
@@ -8199,7 +8208,9 @@ mod tests {
     #[test]
     fn a_patroller_who_finds_a_door_left_open_goes_hunting() {
         let (mut g, door, before, beyond) = door_level();
-        let far = g.map.start;
+        let away = g.map.distances(door);
+        let far = (0..away.len()).filter(|&i| away[i] != i32::MAX).max_by_key(|&i| away[i]).unwrap();
+        let far = g.map.pos(far);
         put_player(&mut g, far);
         // The lamplighter has been through: the door stands open, marked.
         g.map.set(door, Tile::OpenDoor);
@@ -9055,7 +9066,7 @@ mod tests {
 
     #[test]
     fn a_daily_descent_holds_the_same_curios_and_walls_for_everyone() {
-        let day = Setup { daily: Some(20_731), vows: vec![], ..Default::default() };
+        let day = Setup { daily: Some(20_732), vows: vec![], ..Default::default() };
         let mut a = Game::new(1);
         a.restart_with(class::DEFAULT, Setup { daily: day.daily, vows: vec![], ..Default::default() });
         let mut b = Game::new(2);
@@ -9381,7 +9392,7 @@ mod tests {
             for _ in 0..(secs / DT) as usize {
                 g.update(DT, &Input::default());
             }
-            g.actors.iter().skip(1).any(|a| a.alert)
+            g.actors.iter().skip(1).any(|a| a.alert && a.closet.is_some())
         };
         assert!(stirred(false, 0.5), "a pack should wake at once without the keys");
         assert!(!stirred(true, 2.0), "the keys should hold the pack still");

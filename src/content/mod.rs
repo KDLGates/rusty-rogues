@@ -10,6 +10,7 @@
 //! | --- | --- |
 //! | `monsters` | `MonsterDef`: stats, spawning, movement, abilities, looks, for every creature |
 //! | `themes` | `ThemeDef`: layout, furnishing, palette, ambience, signs; `BANDS` says which depths use which |
+//! | `shapes` | `ShapeDef`: how a floor's rooms or caves are arranged; `ThemeDef::shapes` says which suit a theme |
 //! | `props` | `PropDef`: how each furnishing is drawn; `Dressing`: recipes for furnishing a room |
 //! | `haunts` | `HauntDef`: how an area is furnished as some creature's home, so its look hints at who lives there |
 //! | `quest` | `Quest`: the boss and its hall, the relic it drops, the ending, and the `Milestone`s |
@@ -38,6 +39,7 @@ pub mod monsters;
 pub mod nights;
 pub mod props;
 pub mod quest;
+pub mod shapes;
 pub mod themes;
 pub mod town;
 

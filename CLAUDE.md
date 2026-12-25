@@ -184,6 +184,17 @@ A night can be written instead: a JSON `night::Script` (example: `resources/nigh
 against the game's tables, for a person or a language model to write. `--night ID|FILE.json` plays one, `--pack SCHEME` stands near
 the first such encounter, and `cargo test night_report -- --ignored --nocapture` measures how far the bot gets on each night.
 
+## Shapes and places
+
+A floor's rooms or caves are arranged to a `content::shapes` row (gallery, ring, wings, gorge, mere, ...); `ThemeDef::shapes` says which
+suit a theme. `Night::shape(seed, depth)` plans it, never the last floor's again, and `Night::brief` adds the places the floor's encounters
+need (`Scheme::wants`). `ground.rs` (a child of `map.rs`) makes floors until one has them, and `survey` records every roomy
+part as a `map::Place` in `Map::places`: ways in, on a circuit or not, whether the way down must cross it, steps from the ladder. To set
+something on a floor (an encounter, a goal), ask `Place::suits(Want)` rather than searching tiles, and add a `Want` if none fits.
+`--shape ID` lays out every floor it suits that way; a script's `"shapes": {"1": "ring"}` does it for one. To look and measure, all
+`-- --ignored --nocapture`: `cargo test floor_plans` (drawn in letters, `SHAPE=ring` for one), `shape_report` (steps, arenas, nooks),
+`shape_depths` (how far the bot gets on each).
+
 ## Chests and lamp oils
 
 A chest is a prop whose `PropDef::opens` names what it becomes; `map::chest` stands at most one on a level and

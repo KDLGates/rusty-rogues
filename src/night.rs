@@ -1,4 +1,5 @@
-//! The night's plan: which encounters each floor of a run holds, decided before the floor is laid out.
+//! The night's plan: what shape each floor of a run takes and which encounters it holds, decided before the floor is
+//! laid out, so that the floor can be made to suit (`Night::brief`).
 //!
 //! A `Beat` is one encounter: a `Scheme` (what the creatures are up to) and its cast. A floor's beats come from the
 //! run's `Night`, one of:
@@ -16,12 +17,17 @@
 
 use crate::content::monsters::Kind;
 use crate::content::nights::{NIGHTS, NightDef};
+use crate::content::shapes::Shape;
+use crate::content::themes::Theme;
+use crate::map::{Brief, Want};
 use crate::rng::Rng;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 /// Keeps the plan's dice apart from everything else rolled from the run's seed.
 const SALT: u64 = 0x4E16_4817;
+/// Keeps the dice for the shapes of floors apart from those for encounters.
+const SHAPE_SALT: u64 = 0x5A4E_0F10;
 /// Most encounters a floor may hold.
 pub const MOST_BEATS: usize = 3;
 /// Deepest floor a script may write.
@@ -51,6 +57,20 @@ impl Scheme {
             Scheme::Horn => &["the lookout's pack", "the pack that answers"],
             Scheme::Errand => &["the pack"],
             Scheme::Sleepers => &["the pack"],
+        }
+    }
+
+    /// The kind of place it plays out best in, which its floor is made to have.
+    pub fn wants(self) -> Want {
+        match self {
+            // Room to fight, and a way to slip past or come at them from behind.
+            Scheme::Quarrel => Want::Arena,
+            // A second way in, for those who answer.
+            Scheme::Horn => Want::Arena,
+            // A way round, to cut the runner off.
+            Scheme::Errand => Want::Loop,
+            // Out of the way, so that going in is a choice.
+            Scheme::Sleepers => Want::Nook,
         }
     }
 
@@ -95,7 +115,8 @@ impl Beat {
 }
 
 /// A night written out by hand or by a language model, floor by floor. As JSON:
-/// `{"name": "...", "omen": "...", "floors": {"1": [{"scheme": "quarrel", "cast": ["rat", "slime"]}]}}`
+/// `{"name": "...", "omen": "...", "shapes": {"1": "ring"},
+/// "floors": {"1": [{"scheme": "quarrel", "cast": ["rat", "slime"]}]}}`
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Script {
@@ -103,6 +124,9 @@ pub struct Script {
     /// Told as the lamplighter first goes below.
     pub omen: String,
     pub floors: BTreeMap<i32, Vec<Beat>>,
+    /// The shape each floor takes, where it matters to the tale (see `content::shapes`).
+    #[serde(default)]
+    pub shapes: BTreeMap<i32, Shape>,
 }
 
 /// Longest omen the message log shows on one line.
@@ -126,8 +150,24 @@ impl Script {
                 return Err(format!("floor {depth}: {fault}"));
             }
         }
+        for (&depth, &shape) in &script.shapes {
+            if !(1..=DEEPEST).contains(&depth) {
+                return Err(format!("floor {depth}: floors run from 1 to {DEEPEST}"));
+            }
+            shape_fits(shape, depth)?;
+        }
         Ok(script)
     }
+}
+
+/// Says why a floor at `depth` can't take `shape`, if it can't.
+pub fn shape_fits(shape: Shape, depth: i32) -> Result<(), String> {
+    let fit = Theme::for_depth(depth).def().shapes;
+    if fit.iter().any(|&(s, _)| s == shape) {
+        return Ok(());
+    }
+    let names: Vec<&str> = fit.iter().map(|(s, _)| s.id()).collect();
+    Err(format!("floor {depth}: no {} floors at that depth; there are: {}", shape.id(), names.join(", ")))
 }
 
 /// Where a run's encounters come from.
@@ -191,6 +231,40 @@ impl Night {
         }
         here
     }
+
+    /// The shape of the floor at `depth`: one the run has met least so far, and never the last floor's again while
+    /// the theme has another.
+    pub fn shape(&self, seed: u64, depth: i32) -> Shape {
+        let mut met: Vec<Shape> = Vec::new();
+        for floor in 1..=depth.max(1) {
+            let written = match self {
+                Night::Written(script) => script.shapes.get(&floor).copied(),
+                _ => None,
+            };
+            met.push(written.unwrap_or_else(|| {
+                let mut rng = floor_dice(seed ^ SHAPE_SALT, floor);
+                let fit = Theme::for_depth(floor).def().shapes;
+                let times = |s: Shape| met.iter().filter(|&&m| m == s).count();
+                let others: Vec<(Shape, i32)> =
+                    fit.iter().copied().filter(|&(s, _)| met.last() != Some(&s) || fit.len() == 1).collect();
+                let least = others.iter().map(|&(s, _)| times(s)).min().unwrap_or(0);
+                let fresh: Vec<(Shape, i32)> = others.into_iter().filter(|&(s, _)| times(s) == least).collect();
+                draw(&mut rng, &fresh).expect("a theme has shapes")
+            }));
+        }
+        met[met.len() - 1]
+    }
+
+    /// What the floor at `depth` is to be: its shape, and the places its encounters need.
+    pub fn brief(&self, seed: u64, depth: i32) -> Brief {
+        let wants = self.beats(seed, depth).iter().map(|b| b.scheme.wants()).collect();
+        Brief { shape: self.shape(seed, depth), wants }
+    }
+}
+
+/// Dice for one floor alone.
+fn floor_dice(seed: u64, depth: i32) -> Rng {
+    Rng::new(seed ^ (depth as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15))
 }
 
 /// How many encounters the dice give a floor. The rest of its creatures roam as ever.
@@ -205,7 +279,7 @@ fn beats_at(depth: i32) -> usize {
 /// Deals a floor's encounters, each a different scheme where the night allows it, and none that the run has `seen`
 /// while there is a cast it hasn't.
 fn deal(night: &NightDef, seed: u64, depth: i32, seen: &[Beat]) -> Vec<Beat> {
-    let mut rng = Rng::new(seed ^ SALT ^ (depth as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15));
+    let mut rng = floor_dice(seed ^ SALT, depth);
     let lean = night.turns.iter().rev().find(|t| depth >= t.from).map_or(&[][..], |t| t.lean);
     let mut left: Vec<(Scheme, i32)> = lean.to_vec();
     let mut beats = Vec::new();
@@ -335,6 +409,41 @@ mod tests {
         // A night that turns holds none of what it has put behind it.
         let calm = Night::named("false-calm").unwrap();
         assert!((0..100).flat_map(|s| calm.beats(s, 5)).all(|b| b.scheme != Scheme::Sleepers));
+    }
+
+    #[test]
+    fn floors_change_shape_as_a_run_goes_down() {
+        let mut runs: HashSet<Vec<&str>> = HashSet::new();
+        for seed in 0..200 {
+            let shapes: Vec<Shape> = (1..=12).map(|d| Night::Dealt.shape(seed, d)).collect();
+            for (n, &s) in shapes.iter().enumerate() {
+                assert_eq!(shape_fits(s, n as i32 + 1), Ok(()));
+                assert!(n == 0 || shapes[n - 1] != s, "seed {seed}: two floors running are {s:?}");
+            }
+            runs.insert(shapes[..5].iter().map(|s| s.id()).collect());
+        }
+        println!("{} of 200 runs differ in the shapes of their first five floors", runs.len());
+        assert!(runs.len() >= 100);
+    }
+
+    #[test]
+    fn a_written_night_can_say_how_a_floor_is_laid_out() {
+        let night = |shapes: &str| {
+            Script::parse(&format!(r#"{{"name": "x", "omen": "y", "floors": {{}}, "shapes": {{{shapes}}}}}"#))
+        };
+        let written = Night::Written(night(r#""1": "ring", "6": "mere""#).unwrap());
+        for seed in 0..20 {
+            assert_eq!((written.shape(seed, 1), written.shape(seed, 6)), (Shape::Ring, Shape::Mere));
+            assert_ne!(written.shape(seed, 2), Shape::Ring);
+        }
+        for (shapes, why) in [
+            (r#""1": "mere""#, "no mere floors at that depth"),
+            (r#""1": "maze""#, "unknown Shape"),
+            (r#""0": "ring""#, "floors run from 1"),
+        ] {
+            let e = night(shapes).expect_err(why);
+            assert!(e.contains(why), "{e:?} should say {why:?}");
+        }
     }
 
     const WRITTEN: &str = include_str!("../resources/nights/rat-war.json");

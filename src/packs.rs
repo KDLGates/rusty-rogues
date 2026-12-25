@@ -10,6 +10,7 @@
 //! top, so they change what a fight is like more than how much of it there is.
 
 use super::*;
+use crate::map::{Place, Want};
 use crate::night::{Beat, Scheme};
 
 /// Steps between one encounter and the next, and from where the lamplighter arrives.
@@ -95,7 +96,7 @@ impl Game {
     }
 
     /// The night this run is. A daily descent is always dealt from its seed.
-    fn night(&self) -> Night {
+    pub(super) fn night(&self) -> Night {
         if self.daily.is_some() { Night::Dealt } else { self.night.clone() }
     }
 
@@ -123,16 +124,19 @@ impl Game {
         };
         // A quarrel's two sides share a room; the lookout and those who answer it don't.
         let together = beat.scheme == Scheme::Quarrel;
-        let Some(first) = self.camp(if together { need + 2 } else { sizes[0] + 1 }, taken, rng, |i| {
-            dist[i] != i32::MAX && dist[i] >= FROM_START && off_way(i)
-        }) else {
+        let size = if together { need + 2 } else { sizes[0] + 1 };
+        let ok = |i: usize| dist[i] != i32::MAX && dist[i] >= FROM_START && off_way(i);
+        // In the sort of place the scheme is best played in, which the floor was made to have; else wherever it fits.
+        let Some(first) =
+            self.camp_in(beat.scheme.wants(), size, taken, rng, ok).or_else(|| self.camp(size, taken, rng, None, ok))
+        else {
             return false;
         };
         let mut camps = vec![first];
         if beat.scheme == Scheme::Horn {
             let from = self.map.distances(camps[0][0]);
             let (near, far) = ANSWER_AWAY;
-            let Some(second) = self.camp(sizes[1] + 1, taken, rng, |i| {
+            let Some(second) = self.camp(sizes[1] + 1, taken, rng, None, |i| {
                 (near..=far).contains(&from[i]) && dist[i] != i32::MAX && dist[i] >= FROM_START
             }) else {
                 return false;
@@ -181,9 +185,35 @@ impl Game {
         true
     }
 
+    /// A `camp` in one of the level's places that suits `want`.
+    fn camp_in(
+        &self,
+        want: Want,
+        size: usize,
+        taken: &[IVec2],
+        rng: &mut Rng,
+        ok: impl Fn(usize) -> bool,
+    ) -> Option<Vec<IVec2>> {
+        let mut places: Vec<&Place> = self.map.places.iter().filter(|p| p.suits(want)).collect();
+        while !places.is_empty() {
+            let place = places.swap_remove(rng.range(0, places.len() as i32) as usize);
+            if let Some(camp) = self.camp(size, taken, rng, Some(place), &ok) {
+                return Some(camp);
+            }
+        }
+        None
+    }
+
     /// Open floor for `size` creatures in one another's sight, the middle of it first: somewhere `ok` with room to
-    /// spare, clear of the other encounters.
-    fn camp(&self, size: usize, taken: &[IVec2], rng: &mut Rng, ok: impl Fn(usize) -> bool) -> Option<Vec<IVec2>> {
+    /// spare, clear of the other encounters, and `within` a place if one is given.
+    fn camp(
+        &self,
+        size: usize,
+        taken: &[IVec2],
+        rng: &mut Rng,
+        within: Option<&Place>,
+        ok: impl Fn(usize) -> bool,
+    ) -> Option<Vec<IVec2>> {
         let free = |p: IVec2| {
             self.map.tile(p) == Tile::Floor
                 && self.map.open(p)
@@ -195,8 +225,9 @@ impl Game {
                 // Out on the floor, not plugging a doorway or a passage.
                 && DIRS8.into_iter().filter(|&d| self.map.open(p + d)).count() >= ELBOW_ROOM
         };
-        for _ in 0..600 {
-            let at = ivec2(rng.range(0, self.map.w), rng.range(0, self.map.h));
+        let (min, span) = within.map_or((IVec2::ZERO, ivec2(self.map.w, self.map.h)), |p| (p.min, p.size));
+        for _ in 0..if within.is_some() { 60 } else { 600 } {
+            let at = min + ivec2(rng.range(0, span.x), rng.range(0, span.y));
             if !free(at) || !ok(self.map.idx(at)) || taken.iter().any(|&t| (t - at).abs().max_element() < APART) {
                 continue;
             }
@@ -212,11 +243,14 @@ impl Game {
         None
     }
 
-    /// Told on first coming to a level: what sort of night it is, on the way in, then what can be heard of it.
+    /// Told on first coming to a level: what sort of night it is, on the way in, or how the floor lies, then what
+    /// can be heard on it.
     pub(super) fn tell_night(&mut self) {
         if self.depth == 1 {
             let night = self.night();
             self.log(format!("{}. {}", night.name(self.town_seed), night.omen(self.town_seed)), GOLD);
+        } else if let Some(shape) = self.map.shape {
+            self.log(shape.def().told, LIGHTGRAY);
         }
         let mut packs: Vec<(u8, &str)> = self.actors[1..]
             .iter()
@@ -797,7 +831,7 @@ mod tests {
 
     #[test]
     fn most_planned_encounters_find_room_and_cost_the_level_nothing() {
-        let (mut planned, mut staged) = (0, 0);
+        let (mut planned, mut staged, mut suited) = (0, 0, 0);
         for seed in 0..24 {
             let mut g = Game::new(seed);
             for depth in 1..=9 {
@@ -807,13 +841,21 @@ mod tests {
                 packs.sort_unstable();
                 packs.dedup();
                 staged += packs.len();
+                for (n, beat) in g.night().beats(g.town_seed, depth).iter().enumerate() {
+                    let at = g.actors[1..].iter().find(|a| a.part.is_some_and(|p| p.pack as usize == n)).map(|a| a.pos);
+                    suited += at.is_some_and(|at| {
+                        let near = |p: &Place| at.cmpge(p.min - 3).all() && at.cmplt(p.min + p.size + 3).all();
+                        g.map.places.iter().any(|p| p.suits(beat.scheme.wants()) && near(p))
+                    }) as usize;
+                }
                 for (i, a) in g.actors.iter().enumerate() {
                     assert!(g.map.open(a.pos), "seed {seed} depth {depth}: {:?} in a wall", a.kind);
                     assert!(g.actors[i + 1..].iter().all(|b| b.pos != a.pos), "two on a tile");
                 }
             }
         }
-        println!("{staged} of {planned} planned encounters staged");
+        println!("{staged} of {planned} planned encounters staged, {suited} in the sort of place they need");
+        assert!(suited * 100 >= planned * 75, "only {suited} of {planned} are where they play out best");
         assert!(staged * 100 >= planned * 85, "only {staged} of {planned} encounters found room");
     }
 
