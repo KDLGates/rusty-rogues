@@ -54,9 +54,9 @@ A small real-time roguelike prototype built on [macroquad](https://macroquad.rs)
 - **Miniature look**: a tilt-shift lens keeps a band around you sharp and blurs towards the top
   and bottom of the screen, the ground tilts slightly away as if seen from an angle, bright
   light glows, and figures, trees and walls cast shadows, so the dungeon reads like a model on
-  a table. Candles, bones, headstones, chests, nests, stalagmites and the like are small voxel models that stand
-  up off the floor and show a side as you walk past, while the figures stay flat sprites. Walls
-  of the dungeon stand a tile and a half tall, so the rooms read as rooms.
+  a table. Walls are carved stone that the lamp picks out block by block, tall at the back of a room and cut low
+  at the front; people, monsters and trees are solid figures modelled from their pixel art; candles, bones, chests
+  and the like are small voxel models; and mist drifts in the dark beyond the lamp.
   Turn the lens off in Esc → Options → Tilt-shift.
 - **Ambient motion**: dust glints in the lamp's light, caverns drip and ring the floor, a bat
   now and then crosses the edge of the light, chimneys smoke in Hollowmere and moths circle its
@@ -296,7 +296,10 @@ palette, ambience and signs) plus a place in `BANDS`; a new prop or room dressin
 | `src/ui.rs` | Heavy, outlined interface text and the Text size scale |
 | `src/abilities.rs` | The action bar: icons, key caps and cooldown wedges for the potion and lamp flare |
 | `src/ambient.rs` | Cosmetic ambient motion drawn over the world: cavern drips, a passing bat, chimney smoke, moths |
-| `src/post.rs` | Tilt-shift lens: blur, tilt, glow and colour applied to the drawn world |
+| `src/post.rs` | Tilt-shift lens: blur, tilt, glow, mist and colour applied to the drawn world |
+| `src/masonry.rs` | The stone, earth and turf of the ground and walls, and the shader that lights them |
+| `src/figure.rs` | Models every sprite as a solid voxel figure and draws it |
+| `src/sculpt.rs` | How each figure is shaped behind its sprite, as data |
 | `src/fov.rs` | Recursive shadowcasting |
 | `src/tileset.rs` | Procedural tileset and its cache |
 | `src/voxel.rs` | Voxel models for the props on the floor (candles, bones, slabs, rubble, mushrooms), drawn as stacked slices |

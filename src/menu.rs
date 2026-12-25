@@ -42,6 +42,8 @@ pub struct Settings {
     pub master: f32,
     pub effects: f32,
     pub ambience: f32,
+    /// How far the picture is darkened to night beyond the lamp, from 0 to 1.
+    pub night: f32,
 }
 
 impl Default for Settings {
@@ -58,6 +60,7 @@ impl Default for Settings {
             master: 0.8,
             effects: 0.8,
             ambience: 0.6,
+            night: 0.0,
         }
     }
 }

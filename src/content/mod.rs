@@ -202,7 +202,7 @@ mod tests {
         let deep: Vec<Kind> = Kind::spawnable(8).collect();
         assert_eq!(deep, [Kind::Rat, Kind::Slime, Kind::Goblin, Kind::Skeleton, Kind::Gloamwing, Kind::Cragback]);
         for m in &MONSTERS {
-            assert_eq!(m.boss.is_some(), m.scale > 1.0, "{}: bosses are the big ones", m.id);
+            assert_eq!(m.boss.is_some(), m.scale >= 1.4, "{}: bosses tower over everyone else", m.id);
             if let Some(s) = m.spawn {
                 assert!(s.weight > 0 && m.boss.is_none(), "{}", m.id);
             }

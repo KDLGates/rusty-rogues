@@ -29,7 +29,8 @@ and memorable.
 4. **A town worth protecting.** Hollowmere reacts to progress and is mended by the player's gold, for good.
 5. **Blows you can feel.** Hitstop, flashes, lunges, sprays and floor stains on every hit; telegraphs on every
    monster; a dodge earns an opening that the next blow punishes.
-6. **A miniature you could hold.** 16x16 pixel art, a tilt-shift lens, floor props stood up as voxel models.
+6. **A miniature you could hold.** 16x16 pixel art given real shape: carved stone, modelled figures and props, one warm
+   lamp and drifting mist under a tilt-shift lens. The rules are in [art-style.md](art-style.md).
 7. **Variety, never power, across runs.** What carries between runs is records, unlocks and the town's repairs.
 8. **Modular over hardcoded.** Content is data; the simulation never names a particular creature or theme.
 
@@ -67,6 +68,7 @@ and writes a record. Everything is real time; only the Esc menu pauses.
   strength for a standing cost, say so before they are taken, and stay for the run.
 - **Canon first.** Read `resources/lore.md` before writing text; update it in the same PR when canon changes;
   never resolve its Open threads without the owner.
+- **One look.** New art follows [art-style.md](art-style.md), in every act.
 - **Original content only**, and audio credited as in `assets/sounds/CREDITS.md` (see LICENSE).
 - **Pull requests** land on `main` in ascending number order after the local checks in CLAUDE.md pass.
 
@@ -90,6 +92,8 @@ and writes a record. Everything is real time; only the Esc menu pauses.
 | Saves | `src/save.rs` | `VERSION` |
 | The three save profiles; starting acts | `src/slots.rs`, `src/start.rs` | `slots::COUNT`, `start::ALL` |
 | Drawing, lens, ambient motion | `src/render.rs`, `src/post.rs`, `src/ambient.rs` | per-theme `motion`, palette |
+| How figures, hangings and landmarks are modelled from their sprites | `src/sculpt.rs`, `src/figure.rs` | `SCULPTS` |
+| Stone and ground: panels and how the lamp lights them | `src/masonry.rs` | `Panel` constants |
 | Tileset, gear art, voxel props | `src/tileset.rs`, `src/voxel.rs` | `COUNT`, `GEAR_TIERS`, `WEAPON_ART`, `ARMOR_ART` |
 | Menus, dialogue windows, gamepad | `src/menu.rs`, `src/talk.rs`, `src/gamepad.rs` | |
 | Sound | `src/sounds.rs`, `src/audio.rs`, `src/sound_file.rs`; prompts in `resources/audio.md` | `Sfx`, `Ambience` |

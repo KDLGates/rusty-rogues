@@ -6,7 +6,7 @@ A real-time roguelike in Rust on macroquad. See README.md for features, controls
 
 `docs/design.md` is the design spec: pillars, rules for changes and a map from each system to its module. Read it
 before a change that touches a system, and update it in the same PR when a pillar, a rule or the map changes. It carries no tuning
-numbers; those live in the code it names.
+numbers; those live in the code it names. `docs/art-style.md` holds the rules for anything drawn: read it before adding art.
 
 ## Workflow
 
@@ -31,7 +31,7 @@ numbers; those live in the code it names.
 - Keep game logic headless so it can be tested. `Game::update` takes an `Input` struct rather
   than reading the keyboard, and nothing in `game.rs`, `map.rs`, `fov.rs`, `bot.rs` or `townsfolk.rs`
   may call macroquad input, window or drawing functions. Rendering and UI live in `render.rs`,
-  `ambient.rs`, `post.rs`, `menu.rs`, `talk.rs`, `ui.rs`, `abilities.rs` and
+  `ambient.rs`, `post.rs`, `masonry.rs`, `figure.rs`, `menu.rs`, `talk.rs`, `ui.rs`, `abilities.rs` and
   `batch.rs`. `scene.rs` (flags to a ready run, stepping it) is headless too.
 - Content is data. Creatures, themes, props, room dressings, the quest and the town are definitions in
   `src/content/` (read its module docs), reached through handles (`Kind`, `Theme`, `Decor`, `Haunt`, `Milestone`).
@@ -48,6 +48,8 @@ numbers; those live in the code it names.
   ElevenLabs API (key in `ELEVENLABS_API_KEY`; never write the key to a file).
 - Adding a tileset cell means appending a constant and bumping `COUNT` in `tileset.rs`. Caches
   and custom sheets of the old size are then ignored and regenerated automatically.
+- A new monster or townsperson needs a row in `SCULPTS` (`src/sculpt.rs`), which says what solid stands behind each region
+  of its sprite; a test fails until it has one. `figure.rs` bakes the model. See `docs/art-style.md`.
 - Gear shows on the lamplighter: `tileset::geared` picks a pre-composed cell for each weapon and armour
   tier (`WEAPON_ART` and `ARMOR_ART` are drawn over the sprite and its walk frames when the sheet is built).
   A new shop tier needs a row in both, and a test fails until it has them.
@@ -66,7 +68,7 @@ there. `SIGN_KEEP_OUT` in `game.rs` lists the HUD's footprint at the large size;
 Run the game to render a frame and save it, then view the PNG:
 
 ```
-cargo run -- --seed 7 [--depth N | --kit NAME | --play SCRIPT [--film DIR [--every N]] | --warden | --fall SECS [--take] | --closet | --flare | --haunt N | --page | --slag SECS | --brood SECS | --brazier [lit] [--far] | --embers | --secret [HITS] | --curios [cursed] | --chest | --belfry | --gear W,A | --drink | --deeds FACT,.. | --at X,Y | --time SECS | --outline | --menu PAGE | --die | --dying SECS | --clash KIND:STAGE | --talk N | --shop] [--profile FILE] [--restored all|lanterns,winch,banners,stair | --fund] --screenshot out.png
+cargo run -- --seed 7 [--depth N | --kit NAME | --play SCRIPT [--film DIR [--every N]] | --warden | --fall SECS [--take] | --closet | --flare | --haunt N | --page | --slag SECS | --brood SECS | --brazier [lit] [--far] | --embers | --secret [HITS] | --curios [cursed] | --chest | --belfry | --gear W,A | --drink | --deeds FACT,.. | --at X,Y | --time SECS | --outline | --dark K | --menu PAGE | --die | --dying SECS | --clash KIND:STAGE | --talk N | --shop] [--profile FILE] [--restored all|lanterns,winch,banners,stair | --fund] --screenshot out.png
 ```
 
 `PAGE` is one of title, resume, copy, delete, class, act, daily, vows, history, journal, trinkets, feats, main, records, pages, help, controls, options or dev (`title` is the launch screen
