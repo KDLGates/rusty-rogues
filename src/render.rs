@@ -2089,8 +2089,12 @@ fn bar(x: f32, y: f32, w: f32, h: f32, frac: f32, fill: Color) {
 const LOG_WIDTH: f32 = 424.0;
 const LOG_ROWS: usize = 6;
 
+/// How big the top-left corner (stats and curios) is drawn against the rest of the HUD: a little
+/// smaller, so it stays readable without crowding the view.
+const CORNER: f32 = 0.885;
+
 fn draw_hud(g: &Game, tiles: &Tileset, titled: bool) {
-    let u = ui::scale();
+    let u = ui::scale() * CORNER;
     let p = g.player();
     // While the relic is carried, the panel grows a line to say so.
     let carrying = g.carrying_relic();
@@ -2159,6 +2163,7 @@ fn draw_hud(g: &Game, tiles: &Tileset, titled: bool) {
         shadow_text(line, 24.0, stats_y + k as f32 * row_h, text, color);
     }
 
+    let u = ui::scale();
     abilities::draw_action_bar(g);
 
     // The potion and flare keys are on the action bar, so the hint keeps to the rest.
@@ -2210,7 +2215,7 @@ fn draw_curios(g: &Game, tiles: &Tileset, top: f32) {
     if g.curios.is_empty() {
         return;
     }
-    let u = ui::scale();
+    let u = ui::scale() * CORNER;
     let (row, icon) = (38.0 * u, 32.0 * u);
     let width = 308.0 * u;
     draw_rectangle(12.0, top, width, g.curios.len() as f32 * row + 6.0, Color::new(0.0, 0.0, 0.0, 0.68));
