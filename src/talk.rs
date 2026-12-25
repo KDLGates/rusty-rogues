@@ -153,7 +153,7 @@ fn shop(g: &mut Game, tiles: &Tileset) {
     let mut chosen = keys.confirm.then_some(selected);
 
     let sw = screen_width();
-    let w = (sw - 32.0).min(720.0);
+    let w = (sw - 32.0).min(800.0);
     // The shelf is long enough now that rows shrink to fit a short window.
     let row_h = ((screen_height() - 240.0) / WARES.len() as f32).clamp(40.0, 58.0);
     let k = row_h / 58.0;
@@ -208,7 +208,7 @@ fn shop(g: &mut Game, tiles: &Tileset) {
             BODY_TEXT
         };
         shadow_text(ware.name(), rect.x + 62.0 * k.max(0.8), rect.y + 26.0 * k, 22.0, name_color);
-        shadow_text(ware.blurb(), rect.x + 62.0 * k.max(0.8), rect.y + 47.0 * k, 16.0, DIM_TEXT);
+        shadow_text(ware.blurb(), rect.x + 62.0 * k.max(0.8), rect.y + 47.0 * k, 18.0, DIM_TEXT);
 
         let (status, color) = match stock {
             Stock::Owned => ("Owned".to_string(), Color::new(0.5, 0.8, 0.5, 1.0)),
@@ -223,8 +223,8 @@ fn shop(g: &mut Game, tiles: &Tileset) {
         shadow_text(&status, sx, rect.y + 35.0 * k, 20.0, color);
         if ware == Ware::Potion {
             let held = format!("Carrying {}/{}", g.potions, g.potion_cap());
-            let hw = measure_text(&held, None, 16, 1.0).width;
-            shadow_text(&held, rect.x + rect.w - hw - 12.0, rect.y + 52.0 * k, 16.0, DIM_TEXT);
+            let hw = measure_text(&held, None, 18, 1.0).width;
+            shadow_text(&held, rect.x + rect.w - hw - 12.0, rect.y + 52.0 * k, 18.0, DIM_TEXT);
         }
         // After the Warden, the list price sits struck through beside Mara's discounted one.
         if matches!(stock, Stock::TooDear | Stock::Available) && g.price(ware) != ware.price() {
@@ -284,7 +284,7 @@ fn fund(g: &mut Game) {
     let mut chosen = keys.confirm.then_some(selected);
 
     let sw = screen_width();
-    let w = (sw - 32.0).min(720.0);
+    let w = (sw - 32.0).min(800.0);
     let row_h = 52.0;
     let about = format!("{} {}", restore::ALL[selected].blurb, restore::ALL[selected].unlocks.line());
     let blurb_lines = wrap(&about, w - 2.0 * PAD, 18.0);

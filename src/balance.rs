@@ -1,81 +1,21 @@
 //! Simulated runs that measure the difficulty curve. A simple bot plays the real
-//! simulation in one of two styles, and the tests check that a player who clears
+//! simulation (its decisions are in `bot.rs`) in one of a few styles, and the tests check that a player who clears
 //! most of each level descends steadily while one who runs from stairs to stairs
 //! falls behind. Run `cargo test balance -- --nocapture` to see the numbers.
 
 use super::*;
+use crate::bot::{Bot, Policy, REACTION, SKILLED, Style, TUNED};
 use crate::checkpoint;
 
 const SIM_DT: f32 = 1.0 / 30.0;
 const SEEDS: u64 = 32;
+/// Seeds for telling the styles apart: a style's mean over 32 runs swings by about half a level
+/// either way on luck alone, as much as the gaps the test looks for.
+const STYLE_SEEDS: u64 = 96;
 /// Sim seconds a run may last before it is cut off.
 const RUN_TIME: f32 = 3000.0;
 /// Deepest level a run aims for.
 const GOAL: i32 = 20;
-/// Seconds a player takes to react to a telegraph.
-const REACTION: f32 = 0.2;
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Style {
-    /// Hunts down every monster on each level, then takes the stairs.
-    ClearAll,
-    /// Hunts down most of the monsters on each level, then takes the stairs.
-    Clear,
-    /// Looks into every corner, closet and side room for loot on the way to
-    /// the stairs, fighting whatever it meets there but hunting nothing down.
-    Explore,
-    /// Heads straight for the stairs, fighting only what gets in the way.
-    Dive,
-}
-
-/// How the bot plays. `TUNED`'s reflexes came from `tune_bot`, a random search
-/// that keeps whichever knobs play clearing runs deepest on a separate set of
-/// seeds. `clear_share` is fixed at "most but not all" of each level.
-#[derive(Clone, Copy, Debug)]
-struct Policy {
-    /// Drink a potion below this fraction of health.
-    quaff_below: f32,
-    /// Fraction of a level's starting monsters a clearer kills before moving on.
-    clear_share: f32,
-    /// Detour for gold and potions up to this many steps away.
-    loot_range: i32,
-    /// Below this fraction of health with no potions left, stop hunting and make
-    /// for the stairs (and the shop).
-    disengage_below: f32,
-    /// When two or more monsters are in reach, step to where fewer can reach.
-    back_off: bool,
-    /// Raise the lamp flare when crowded, or when hurt enough to want a potion with a foe at hand.
-    flare: bool,
-    /// Play the openings: step out of a blow once it is seen winding up (after `REACTION`), then hit
-    /// the monster that whiffed first. What a player who reads the telegraphs does.
-    dodge: bool,
-}
-
-const TUNED: Policy = Policy {
-    quaff_below: 0.57,
-    clear_share: 0.75,
-    loot_range: 7,
-    disengage_below: 0.48,
-    back_off: false,
-    flare: true,
-    dodge: false,
-};
-
-/// `TUNED`'s reflexes, with the telegraphs read: the play a good player is capable of, and the bound on how
-/// far skill alone takes a run.
-const SKILLED: Policy = Policy { dodge: true, ..TUNED };
-
-impl Policy {
-    fn for_style(self, style: Style) -> Self {
-        match style {
-            Style::Clear => self,
-            Style::ClearAll => Self { clear_share: 1.0, ..self },
-            Style::Explore => Self { clear_share: 0.0, loot_range: 1000, ..self },
-            // A diver uses the same reflexes but never hunts, and only grabs loot on its way.
-            Style::Dive => Self { clear_share: 0.0, loot_range: self.loot_range.min(3), ..self },
-        }
-    }
-}
-
 struct Outcome {
     /// Deepest level reached.
     depth: i32,
@@ -111,11 +51,6 @@ struct Arrival {
     drunk: u32,
 }
 
-/// Monsters within reach of `at`.
-fn in_reach(g: &Game, at: IVec2) -> usize {
-    g.actors[1..].iter().filter(|a| (a.pos - at).abs().max_element() <= 1).count()
-}
-
 /// Plays one run in `style` and reports how deep it got.
 fn play(seed: u64, style: Style, policy: Policy) -> Outcome {
     play_from(seed, style, policy, None)
@@ -123,17 +58,18 @@ fn play(seed: u64, style: Style, policy: Policy) -> Outcome {
 
 /// Plays a run from the first level, or from `start`'s checkpoint.
 fn play_from(seed: u64, style: Style, policy: Policy, start: Option<&checkpoint::Checkpoint>) -> Outcome {
-    let policy = policy.for_style(style);
-    let mut g = Game::new(seed);
+    play_game(Game::new(seed), style, policy, start)
+}
+
+/// Plays a run already set up in town, as `play_from` does.
+fn play_game(mut g: Game, style: Style, policy: Policy, start: Option<&checkpoint::Checkpoint>) -> Outcome {
     match start {
         Some(at) => g.start_at(at),
         None => g.descend(),
     }
     let first_depth = g.depth;
-    let mut target_field: Option<(IVec2, Vec<i32>)> = None;
-    let mut level_monsters = g.actors.len() - 1;
+    let mut bot = Bot::new(style, policy, &g);
     let mut level_depth = g.depth;
-    let mut repath = 0;
     let (mut found, mut at_warden) = (0, None);
     let mut arrivals: Vec<Arrival> = Vec::new();
     while g.time < RUN_TIME && !g.dead && g.depth < GOAL {
@@ -142,8 +78,6 @@ fn play_from(seed: u64, style: Style, policy: Policy, start: Option<&checkpoint:
             if g.depth == QUEST.boss.depth && at_warden.is_none() {
                 at_warden = Some(g.potions);
             }
-            level_monsters = g.actors.len() - 1;
-            target_field = None;
             if arrivals.last().is_none_or(|a| a.depth < g.depth) {
                 arrivals.push(Arrival {
                     depth: g.depth,
@@ -160,120 +94,7 @@ fn play_from(seed: u64, style: Style, policy: Policy, start: Option<&checkpoint:
                 });
             }
         }
-        let p = g.actors[0].pos;
-        let mut input = Input::default();
-        let health = g.actors[0].hp as f32 / g.actors[0].max_hp as f32;
-        let (pressed, hurt) = (in_reach(&g, p), health < policy.quaff_below);
-        input.flare =
-            policy.flare && (pressed >= 2 || (hurt && pressed >= 1)) && g.flare_ready <= 0.0 && g.drinking <= 0.0;
-        input.quaff = health < policy.quaff_below && g.potions > 0 && g.drinking <= 0.0 && g.queasy <= 0.0;
-
-        let remaining = g.actors.len() - 1;
-        let cleared = level_monsters - remaining.min(level_monsters);
-        let spent = g.potions == 0 && health < policy.disengage_below;
-        let hunting = !spent && (cleared as f32) < policy.clear_share * level_monsters as f32 && remaining > 0;
-        // `flow` is the distance to the player along open ground.
-        let steps = |at: IVec2| g.flow[g.map.idx(at)];
-
-        // Next to something: the one left open by a whiffed blow first.
-        let adjacent = (1..g.actors.len())
-            .filter(|&i| (g.actors[i].pos - p).abs().max_element() <= 1)
-            .max_by_key(|&i| g.actors[i].exposed > 0.0);
-        let crowded = policy.back_off && in_reach(&g, p) >= 2;
-        let escape = crowded
-            .then(|| {
-                DIRS8
-                    .into_iter()
-                    .filter(|&d| g.map.can_step(p, d) && g.occupant(p + d).is_none())
-                    .min_by_key(|&d| in_reach(&g, p + d))
-                    .filter(|&d| in_reach(&g, p + d) < in_reach(&g, p))
-            })
-            .flatten();
-        // A chain's path, a cleave's arc and an eel's lake redden before they land: once a player
-        // would have reacted, step out of them.
-        let marked = |at: IVec2| {
-            g.actors[1..].iter().any(|a| {
-                (a.chain > 0.0 && a.chain < warden_chain().windup - REACTION && a.chain_path.contains(&at))
-                    || (a.cleave > 0.0 && a.cleave < warden_cleave().windup - REACTION && a.cleave_arc.contains(&at))
-                    || (a.shock > 0.0 && a.shock < eel_shock().windup - REACTION && a.shock_area.contains(&at))
-            })
-        };
-        let sidestep = marked(p)
-            .then(|| DIRS8.into_iter().find(|&d| g.map.can_step(p, d) && g.occupant(p + d).is_none() && !marked(p + d)))
-            .flatten();
-        // A blow seen winding up at this tile, once there is time to react: step out of its way, to
-        // somewhere no other blow is aimed, preferring the spot fewest foes can reach.
-        let aimed = |at: IVec2| g.actors[1..].iter().any(|a| a.windup > 0.0 && a.pos + a.windup_dir == at);
-        let seen = g.actors[1..]
-            .iter()
-            .any(|a| a.windup > 0.0 && a.pos + a.windup_dir == p && a.windup < a.kind.stats().windup - REACTION);
-        let dodge = (policy.dodge && seen)
-            .then(|| {
-                DIRS8
-                    .into_iter()
-                    .filter(|&d| g.map.can_step(p, d) && g.occupant(p + d).is_none() && !aimed(p + d) && !marked(p + d))
-                    .min_by_key(|&d| in_reach(&g, p + d))
-            })
-            .flatten();
-        if let Some(d) = sidestep {
-            input.dir = d;
-        } else if let Some(d) = dodge {
-            input.dir = d;
-        } else if let Some(d) = escape {
-            input.dir = d;
-        } else if style != Style::Dive
-            && let Some(i) = adjacent
-        {
-            // Fight anything in reach first (a diver only if it blocks the way, below).
-            input.dir = g.actors[i].pos - p;
-        } else {
-            let loot = g
-                .items
-                .iter()
-                // A full pack leaves potions where they lie.
-                .filter(|it| it.kind != ItemKind::Potion || g.potions < g.potion_cap())
-                // Torn pages are for the records, not the run: the bot has no use for them.
-                .filter(|it| it.kind != ItemKind::Page)
-                .map(|it| it.pos)
-                .filter(|&at| steps(at) <= policy.loot_range)
-                .min_by_key(|&at| steps(at));
-            // An explorer also looks into each closet it hasn't seen inside.
-            let closet = (style == Style::Explore)
-                .then(|| {
-                    g.map
-                        .closets
-                        .iter()
-                        .map(|&(min, size)| min + size / 2)
-                        .filter(|&at| !g.map.explored[g.map.idx(at)] && steps(at) != i32::MAX)
-                        .min_by_key(|&at| steps(at))
-                })
-                .flatten();
-            let target = if let Some(at) = loot.or(closet) {
-                at
-            } else if hunting {
-                g.actors[1..].iter().map(|a| a.pos).min_by_key(|&m| steps(m)).unwrap()
-            } else {
-                g.map.exit
-            };
-            if p == g.map.exit && target == g.map.exit {
-                shop(&mut g);
-                input.descend = true;
-            } else {
-                repath -= 1;
-                let stale = target_field.as_ref().is_none_or(|(t, _)| *t != target && (repath <= 0 || !hunting));
-                if stale {
-                    target_field = Some((target, g.map.distances(target)));
-                    repath = 15;
-                }
-                let field = &target_field.as_ref().unwrap().1;
-                // Through shut doors too: walking into one opens it.
-                input.dir = DIRS8
-                    .into_iter()
-                    .filter(|&d| g.map.can_path(p, d))
-                    .min_by_key(|&d| field[g.map.idx(p + d)])
-                    .unwrap_or(IVec2::ZERO);
-            }
-        }
+        let input = bot.decide(&mut g);
         let (potions, drinking) = (g.potions, g.drinking > 0.0);
         g.update(SIM_DT, &input);
         let drank = !drinking && g.drinking > 0.0;
@@ -292,35 +113,27 @@ fn play_from(seed: u64, style: Style, policy: Policy, start: Option<&checkpoint:
     }
 }
 
-/// Buys the next gear tier when affordable, then tops up potions. Shopping is
-/// done in place at each stairs, standing in for a trip up the rope.
-fn shop(g: &mut Game) {
-    loop {
-        let next = [Slot::Weapon, Slot::Armor]
-            .into_iter()
-            .filter_map(|slot| {
-                let tier = if slot == Slot::Weapon { g.weapon } else { g.armor };
-                townsfolk::GEAR.iter().position(|gear| gear.slot == slot && gear.tier == tier + 1)
-            })
-            .min_by_key(|&i| townsfolk::GEAR[i].price);
-        match next {
-            Some(i) if g.stock(Ware::Gear(i)) == Stock::Available => {
-                let _ = g.buy(Ware::Gear(i));
-            }
-            _ => break,
-        }
-    }
-    while g.potions < 3 && g.stock(Ware::Potion) == Stock::Available {
-        let _ = g.buy(Ware::Potion);
-    }
+fn report(style: Style) -> (Vec<i32>, Vec<i32>) {
+    report_over(style, SEEDS)
 }
 
-fn report(style: Style) -> (Vec<i32>, Vec<i32>) {
-    let runs: Vec<Outcome> = (0..SEEDS).map(|s| play(s, style, TUNED)).collect();
+/// `report` over any number of seeds, shared out between a few threads.
+fn report_over(style: Style, seeds: u64) -> (Vec<i32>, Vec<i32>) {
+    let share = seeds.div_ceil(4).max(1);
+    let runs: Vec<Outcome> = std::thread::scope(|scope| {
+        let hands: Vec<_> = (0..seeds)
+            .step_by(share as usize)
+            .map(|from| {
+                let mine = from..(from + share).min(seeds);
+                scope.spawn(move || mine.map(|s| play(s, style, TUNED)).collect::<Vec<Outcome>>())
+            })
+            .collect();
+        hands.into_iter().flat_map(|h| h.join().expect("a run panicked")).collect()
+    });
     let depths: Vec<i32> = runs.iter().map(|o| o.depth).collect();
     let levels: Vec<i32> = runs.iter().map(|o| o.level).collect();
     let deaths = runs.iter().filter(|o| o.died).count();
-    println!("{style:?}: depths {depths:?}, levels {levels:?}, {deaths}/{SEEDS} died");
+    println!("{style:?}: depths {depths:?}, levels {levels:?}, {deaths}/{seeds} died");
     let found = runs.iter().map(|o| o.found).sum::<i32>() as f32 / runs.iter().map(|o| o.depth).sum::<i32>() as f32;
     let held: Vec<i32> = runs.iter().filter_map(|o| o.at_warden).collect();
     let held = held.iter().sum::<i32>() as f32 / held.len().max(1) as f32;
@@ -358,13 +171,39 @@ fn clearing_levels_pays_and_diving_falls_behind() {
 /// them is easy: every style dies in the caverns at the latest.
 #[test]
 fn diving_is_hard_exploring_middling_and_clearing_a_little_easier() {
-    let ((all, _), (explore, _), (dive, _)) = (report(Style::ClearAll), report(Style::Explore), report(Style::Dive));
+    let ((all, _), (explore, _), (dive, _)) =
+        (report_over(Style::ClearAll, STYLE_SEEDS), report_over(Style::Explore, STYLE_SEEDS), report(Style::Dive));
     let mean = |depths: &[i32]| depths.iter().sum::<i32>() as f32 / depths.len() as f32;
     let (a, e, d) = (mean(&all), mean(&explore), mean(&dive));
     println!("mean depth: clear all {a:.1}, explore {e:.1}, dive {d:.1}");
     assert!(e - d >= 2.5, "exploring (mean {e:.1}) should go well past diving (mean {d:.1})");
     assert!(a - e >= 0.5, "clearing everything (mean {a:.1}) should go a little past exploring (mean {e:.1})");
     assert!(median(&all) <= 14, "even clearing everything should be hard, but its median run reached {}", median(&all));
+}
+
+/// How far clearing and exploring runs get plain, and with each lamp oil from the first level on, which is far
+/// more of it than a real run sees. `cargo test oil_report -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn oil_report() {
+    const RUNS: u64 = 48;
+    let oils = std::iter::once(None).chain(crate::oil::ALL.iter().map(|o| Some(o.id)));
+    let cases: Vec<(Style, Option<OilId>)> =
+        oils.flat_map(|oil| [Style::Explore, Style::Clear].map(|style| (style, oil))).collect();
+    std::thread::scope(|s| {
+        for (style, oil) in cases {
+            s.spawn(move || {
+                let run = |seed| {
+                    let mut g = Game::new(seed);
+                    g.oil = oil;
+                    play_game(g, style, TUNED, None).depth
+                };
+                let depths: Vec<i32> = (0..RUNS).map(run).collect();
+                let mean = depths.iter().sum::<i32>() as f32 / RUNS as f32;
+                println!("{style:?} with {oil:?}: mean depth {mean:.1}, median {}", median(&depths));
+            });
+        }
+    });
 }
 
 /// Random search over the bot's knobs, scored by mean clearing depth on seeds
@@ -735,6 +574,30 @@ fn gap_report() {
             mean(&skilled) - mean(&plain)
         );
     }
+}
+
+/// How deep the bot gets carrying each cursed curio from the first step, against nothing: a curse should be a
+/// trade, not a gift or a sentence. `CURSE_SEEDS=64 cargo test curse_report -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn curse_report() {
+    let seeds: u64 = std::env::var("CURSE_SEEDS").ok().and_then(|s| s.parse().ok()).unwrap_or(48);
+    let cursed = curio::ALL.iter().filter(|c| c.curse.is_some()).map(|c| vec![c.id]);
+    std::thread::scope(|scope| {
+        for held in std::iter::once(Vec::new()).chain(cursed) {
+            scope.spawn(move || {
+                let mean = |policy: Policy| {
+                    let run = |s| {
+                        let mut g = Game::new(s);
+                        g.curios = held.clone();
+                        play_game(g, Style::Clear, policy, None).depth
+                    };
+                    (0..seeds).map(run).sum::<i32>() as f32 / seeds as f32
+                };
+                println!("CURSE {held:?} ({seeds} seeds): plain {:.1}, skilled {:.1}", mean(TUNED), mean(SKILLED));
+            });
+        }
+    });
 }
 
 /// `--play` without a window, for machines that can't open one: plays `SCRIPT` (see `parse_script` in main.rs) from

@@ -1,6 +1,8 @@
+mod abilities;
 mod ambient;
 mod audio;
 mod batch;
+mod bot;
 mod bounty;
 mod checkpoint;
 #[cfg(test)]
@@ -18,6 +20,7 @@ mod map;
 mod masonry;
 mod menu;
 mod notebook;
+mod oil;
 mod post;
 mod profile;
 mod records;
@@ -31,6 +34,7 @@ mod sounds;
 mod talk;
 mod tileset;
 mod townsfolk;
+mod ui;
 mod vow;
 mod voxel;
 
@@ -74,6 +78,7 @@ const SCENE_FLAGS: &[&str] = &[
     "--flare",
     "--secret",
     "--curios",
+    "--chest",
     "--slag",
     "--brood",
     "--brazier",
@@ -145,8 +150,8 @@ async fn window_main() {
     };
     let args = scene::Args::from_env();
     // `--depth`, `--kit`, `--warden` and the other scene flags set the run up (see `scene::build`).
-    let scene::Scene { mut game, mut settings, script, frozen, dying_at, .. } = scene::build(&args, &profile, seed)
-        .unwrap_or_else(|why| {
+    let scene::Scene { mut game, mut settings, script, mut bot, frozen, dying_at, .. } =
+        scene::build(&args, &profile, seed).unwrap_or_else(|why| {
             eprintln!("{why}");
             std::process::exit(2);
         });
@@ -160,7 +165,7 @@ async fn window_main() {
     let mut played = 0usize;
     let mut menu = menu::Menu::new();
     menu.vows = profile.vows.clone();
-    // `--menu <page>`: open the menu at a page (main, class, journal, feats, records, pages, help, controls, options,
+    // `--menu <page>`: open the menu at a page (main, class, journal, trinkets, feats, records, pages, help, controls, options,
     // dev), or
     // the title screen: `title` as for a fresh run, `resume` over a suspended one.
     match arg_value("--menu").as_deref() {
@@ -247,6 +252,7 @@ async fn window_main() {
                     menu.show_title(true);
                     menu.notice = save_run(&game).err();
                 }
+                menu::Action::DropCurio(id) => game.drop_curio(id),
                 menu::Action::ReloadSounds => {
                     audio.stop_all();
                     audio = audio::Audio::load().await;
@@ -262,7 +268,7 @@ async fn window_main() {
                 menu::Action::Quit => break,
                 menu::Action::None => {}
             }
-        } else if game.talk.is_some() {
+        } else if game.talk.is_some() && bot.is_none() {
             // Conversations and the shop pause the game too.
             render::draw(&game, &tiles, &settings, &mut post, false);
             talk::frame(&mut game, &tiles);
@@ -275,15 +281,24 @@ async fn window_main() {
                     menu.show(menu::Page::Main);
                 }
                 menu.sounds.push(sounds::Sfx::MenuConfirm);
+            } else if !game.dead && !frozen && script.is_none() && is_key_pressed(KeyCode::T) {
+                menu.show_trinkets();
+                menu.sounds.push(sounds::Sfx::MenuConfirm);
             } else if !frozen {
                 settings.hotkeys();
                 game.hit_feel = settings.screen_shake;
-                match &script {
-                    Some(frames) => {
+                match (&mut bot, &script) {
+                    // `--bot`: watch the bot play, at the pace a scene is simulated (see `Scene::step`).
+                    (Some(bot), _) => {
+                        game.talk = None;
+                        let input = bot.decide(&mut game);
+                        game.update(scene::FRAME, &input);
+                    }
+                    (None, Some(frames)) => {
                         game.update(1.0 / 60.0, frames.get(played).unwrap_or(&game::Input::default()));
                         played += 1;
                     }
-                    None => game.update(dt, &game::Input::read()),
+                    (None, None) => game.update(dt, &game::Input::read()),
                 }
             }
             if let Some(age) = dying_at {

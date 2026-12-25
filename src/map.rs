@@ -103,6 +103,19 @@ pub struct Doorway {
     pub closing: f32,
 }
 
+/// A monster closet walled up from the room or passage it opens on, its pack
+/// inside. It is plain `Tile::Wall` until the lamplighter passes close by; then all
+/// of `wall` comes down at once and the pack is out (see `Game::update_ambushes`).
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+pub struct Ambush {
+    /// The closet, as an index into `Map::closets`.
+    pub closet: usize,
+    /// The false wall: every tile between the chamber and open floor.
+    pub wall: Vec<IVec2>,
+    /// The open floor in front of each tile of `wall`.
+    pub front: Vec<IVec2>,
+}
+
 /// A cracked stretch of crypt wall. It is a plain `Tile::Wall` until it has taken
 /// `SECRET_BLOWS` blows, then it crumbles and opens on the little cache behind it.
 /// Floor lies just south of it, so its face shows the cracks (see `render.rs`).
@@ -155,8 +168,9 @@ pub struct Map {
     pub hall: Option<(IVec2, IVec2)>,
     /// Worked-stone levels only: the rooms, as (min corner, size).
     pub rooms: Vec<(IVec2, IVec2)>,
-    /// Monster closets, as (min corner, size): small dead-end chambers behind a
-    /// one-tile mouth where a pack lies in wait (see `Game::populate`).
+    /// Monster closets, as (min corner, size): small dead-end chambers where a
+    /// pack lies in wait (see `Game::populate`), walled up (see `ambushes`) but for
+    /// a theme's stash, which stands open behind a one-tile mouth.
     pub closets: Vec<(IVec2, IVec2)>,
     /// The closet, among `closets`, that the theme's signature stash fills (see `themes::Stash`).
     #[serde(default)]
@@ -170,6 +184,10 @@ pub struct Map {
     /// Crypt levels only: cracked walls that break open onto a small cache.
     #[serde(default)]
     pub secrets: Vec<Secret>,
+    /// The closets still walled up, their packs not yet sprung. Levels saved from
+    /// before closets were walled up load with none, their closets standing open.
+    #[serde(default)]
+    pub ambushes: Vec<Ambush>,
     /// Areas furnished as a creature's haunt, as (min corner, size, whose):
     /// themed rooms in the crypts, lairs in the caves, and dressed closets.
     /// Saves from before haunts existed load with none.
@@ -210,6 +228,7 @@ impl Map {
             decor: vec![Decor::None; n],
             braziers: Vec::new(),
             secrets: Vec::new(),
+            ambushes: Vec::new(),
             haunts: Vec::new(),
         }
     }
@@ -235,6 +254,14 @@ impl Map {
             let i = self.idx(p);
             self.tiles[i] = t;
         }
+    }
+
+    /// Whether `p` lies in a closet still walled up.
+    pub fn walled_up(&self, p: IVec2) -> bool {
+        self.ambushes.iter().any(|a| {
+            let (min, size) = self.closets[a.closet];
+            p.cmpge(min).all() && p.cmplt(min + size).all()
+        })
     }
 
     /// Whether `p` lies in the Warden's hall.
@@ -292,6 +319,11 @@ impl Map {
     /// A cold brazier within arm's reach of `p`, if there is one.
     pub fn cold_brazier_near(&self, p: IVec2) -> Option<IVec2> {
         self.braziers.iter().copied().find(|&b| self.decor(b) == Decor::BrazierCold && (b - p).abs().max_element() <= 1)
+    }
+
+    /// An unopened chest within arm's reach of `p`, if there is one.
+    pub fn chest_near(&self, p: IVec2) -> Option<IVec2> {
+        DIRS8.into_iter().map(|d| p + d).find(|&q| self.decor(q).def().opens.is_some())
     }
 
     /// Whether `p` stands in the light of a lit brazier: close enough, and in
@@ -592,10 +624,7 @@ pub fn generate(depth: i32, rng: &mut Rng) -> Map {
         if let Some(chance) = *secrets {
             // Seeded from the layout rather than drawn from `rng`, so adding secrets
             // leaves everything else rolled from the run's stream where it was.
-            let seed = [map.start, map.exit].iter().fold(depth as u64, |h, p| {
-                h.wrapping_mul(0x9E37_79B9_7F4A_7C15).wrapping_add((p.x * MAP_H + p.y) as u64)
-            });
-            let mut rng = Rng::new(seed);
+            let mut rng = Rng::new(layout_seed(&map, depth));
             if rng.chance(chance) {
                 secret_wall(&mut map, &mut rng, &dist);
             }
@@ -603,6 +632,14 @@ pub fn generate(depth: i32, rng: &mut Rng) -> Map {
     }
     // Last, so that a brazier never stands in a doorway or crowds a door.
     braziers(&mut map, rng);
+    let mut rng = Rng::new(layout_seed(&map, depth) ^ 0xC4E5);
+    chest(&mut map, &mut rng);
+    // The closets are walled up once all else is laid out; the stash keeps its open mouth.
+    for n in 0..map.closets.len() {
+        if map.stashed != Some(n) {
+            wall_up(&mut map, n);
+        }
+    }
     map
 }
 
@@ -665,13 +702,21 @@ fn town(rng: &mut Rng) -> Map {
     for &p in t.pillars {
         m.set(p, Tile::Wall);
     }
+    // Stretches of the ruin have fallen: a breach in a side or south wall, or a toppled pillar, leaves its
+    // footing strewn with the fallen blocks. The north wall, which only backs onto forest, still stands
+    // whole, so every breach is a way in.
     let (min, max) = (t.abbey.min, t.abbey.max);
     for y in min.y..=max.y {
         for x in min.x..=max.x {
             let p = ivec2(x, y);
             let corner = (x == min.x || x == max.x) && (y == min.y || y == max.y);
-            if m.tile(p) == Tile::Wall && !corner && (x - t.whole_wall.0).abs() > t.whole_wall.1 && rng.chance(0.12) {
-                m.set(p, Tile::Grass); // Crumbled stretches of wall.
+            if m.tile(p) != Tile::Wall || corner || (x - t.whole_wall.0).abs() <= t.whole_wall.1 {
+                continue;
+            }
+            // The dice are rolled for the north wall too, so that the rest of the town keeps its shape.
+            if rng.chance(0.12) && y > min.y {
+                m.set(p, Tile::Floor);
+                m.set_decor(p, Decor::Rubble);
             }
         }
     }
@@ -770,7 +815,7 @@ pub fn belfry() -> Map {
 
 /// Dresses the town for what Hollowmere has been given. Safe to run again as more is
 /// given, and on a town already dressed: each fixture is set outright from `fund`.
-/// Everything is decor, so nothing here is in anyone's way.
+/// Everything is decor, and the solid pieces (posts, the winch) stand on open grass where nobody is shut off.
 pub fn restore_town(m: &mut Map, fund: &Fund) {
     if m.theme != Theme::Town {
         return;
@@ -779,8 +824,9 @@ pub fn restore_town(m: &mut Map, fund: &Fund) {
         let decor = if fund.restored(fixture.by) { fixture.done } else { fixture.undone };
         for &p in fixture.at {
             let faces = fixture.facing.is_none_or(|below| m.tile(p + ivec2(0, 1)) == below);
-            // Only on `on` tiles that hold nothing that stands in the way.
-            if faces && m.tile(p) == fixture.on && !m.decor(p).blocks() {
+            // Only on `on` tiles that hold nothing that stands in the way but the fixture itself.
+            let ours = [fixture.undone, fixture.done].contains(&m.decor(p));
+            if faces && m.tile(p) == fixture.on && (ours || !m.decor(p).blocks()) {
                 let i = m.idx(p);
                 m.decor[i] = decor;
             }
@@ -1015,12 +1061,14 @@ const CLOSET_CHANCE: f32 = 0.35;
 const STASH_TRIES: usize = 4;
 /// A closet's mouth is at least this many steps from the arrival point.
 const CLOSET_MIN_DIST: i32 = 14;
+/// Spots tried for a closet before giving up on it.
+const CLOSET_TRIES: i32 = 400;
 
 /// Cuts a monster closet into solid rock beside open floor: a chamber of two or
 /// three tiles each way behind a one-tile mouth, out of sight until the player
 /// stands in the doorway. Gives up quietly if no spot fits.
 fn closet(m: &mut Map, rng: &mut Rng, dist: &[i32], min_area: i32) {
-    for _ in 0..400 {
+    for attempt in 0..CLOSET_TRIES {
         let Some(at) = m.random_tile(rng, |t| t == Tile::Floor) else {
             return;
         };
@@ -1044,6 +1092,11 @@ fn closet(m: &mut Map, rng: &mut Rng, dist: &[i32], min_area: i32) {
         if !solid || m.tile(mouth) != Tile::Wall || size.x * size.y < min_area {
             continue;
         }
+        // Where a pack is to burst out, look first for a place with room to come two abreast.
+        let abreast = (0..wide).filter(|&k| m.tile(first + side * k - out * 2) == Tile::Floor).count();
+        if min_area == 0 && abreast < 2 && attempt < CLOSET_TRIES * 3 / 4 {
+            continue;
+        }
         for y in min.y..min.y + size.y {
             for x in min.x..min.x + size.x {
                 m.set(ivec2(x, y), Tile::Floor);
@@ -1053,6 +1106,39 @@ fn closet(m: &mut Map, rng: &mut Rng, dist: &[i32], min_area: i32) {
         m.closets.push((min, size));
         return;
     }
+}
+
+/// Walls up closet `n`, so that nothing shows until its pack springs. The false
+/// wall takes in the mouth and whatever of the wall either side of it has the chamber
+/// behind and open floor in front: when it comes down the pack isn't left to file
+/// out through one doorway. Done last of all, so that the level is laid out and
+/// furnished with the closet open.
+fn wall_up(m: &mut Map, n: usize) {
+    let (min, size) = m.closets[n];
+    let mid = min + size / 2;
+    // The mouth is the one open tile beside the chamber.
+    let mouth = (min.y - 1..=min.y + size.y)
+        .flat_map(|y| (min.x - 1..=min.x + size.x).map(move |x| ivec2(x, y)))
+        .find(|&p| !m.in_closet(p) && m.tile(p).walkable());
+    let Some(mouth) = mouth else { return };
+    let out = if mouth.x < min.x || mouth.x >= min.x + size.x {
+        ivec2((mouth.x - mid.x).signum(), 0)
+    } else {
+        ivec2(0, (mouth.y - mid.y).signum())
+    };
+    let side = ivec2(out.y, out.x).abs();
+    let wall: Vec<IVec2> = (-2..=2)
+        .map(|k| mouth + side * k)
+        .filter(|&p| m.in_closet(p - out) && m.tile(p + out) == Tile::Floor && m.open(p + out) && m.open(p - out))
+        .filter(|&p| p == mouth || (m.tile(p) == Tile::Wall && m.secret_at(p).is_none()))
+        .collect();
+    // Behind a door, say: it stays as it is, with the door to hide it.
+    if !wall.contains(&mouth) {
+        return;
+    }
+    let front = wall.iter().map(|&p| p + out).collect();
+    m.set(mouth, Tile::Wall);
+    m.ambushes.push(Ambush { closet: n, wall, front });
 }
 
 /// Cracks a stretch of wall beside open floor and hollows out a cache of one or
@@ -1065,7 +1151,11 @@ fn secret_wall(m: &mut Map, rng: &mut Rng, dist: &[i32]) {
             return;
         };
         let below = at + ivec2(0, 1);
-        if m.tile(below) != Tile::Floor || dist[m.idx(below)] == i32::MAX || m.decor(at) != Decor::None {
+        if m.tile(below) != Tile::Floor
+            || !m.open(below)
+            || dist[m.idx(below)] == i32::MAX
+            || m.decor(at) != Decor::None
+        {
             continue;
         }
         if m.in_hall(below) || m.in_closet(below) || m.secret_at(at).is_some() {
@@ -1161,7 +1251,7 @@ const BRAZIER_OFF_ROUTE: i32 = 3;
 /// Stands two to four cold braziers against the walls, mostly well off the
 /// straight way from the ladder to the stair so that divers pass them by. Each
 /// goes in a room on worked-stone levels, or a nook in the caves, and never
-/// where it would cut the level in two. Skips quietly where nothing fits.
+/// where it would cut the level in two or plug a passage. Skips quietly where nothing fits.
 fn braziers(m: &mut Map, rng: &mut Rng) {
     let dist = m.distances(m.start);
     // The way a diver takes: from the stair back down the distance field.
@@ -1172,7 +1262,7 @@ fn braziers(m: &mut Map, rng: &mut Rng) {
     }
     let want = rng.range(BRAZIERS.0, BRAZIERS.1 + 1);
     for n in 0..want {
-        // What can be reached before this one goes in, which it must leave reachable.
+        // What can be reached with those before it in place.
         let dist = m.distances(m.start);
         // The first two are always a side trip if one can be had; the rest are as likely not.
         let side = n < 2 || rng.chance(0.5);
@@ -1193,22 +1283,72 @@ fn braziers(m: &mut Map, rng: &mut Rng) {
                     && !near(m.rope, BRAZIER_ROOM)
                     && !m.braziers.iter().any(|&b| near(b, BRAZIER_APART))
                     && DIRS8.iter().filter(|&&d| m.tile(p + d) == Tile::Wall).count() >= 3
-                    && DIRS8.iter().all(|&d| !matches!(m.tile(p + d), Tile::Door | Tile::OpenDoor));
+                    && DIRS8.iter().all(|&d| !matches!(m.tile(p + d), Tile::Door | Tile::OpenDoor))
+                    && m.secret_at(p - ivec2(0, 1)).is_none()
+                    && !plugs(m, p);
                 if !spot || (strict && !off_route(p)) {
                     continue;
                 }
                 let i = m.idx(p);
                 m.decor[i] = Decor::BrazierCold;
-                // It must not close off any room, passage or stretch of cave.
-                let after = m.distances(m.start);
-                if (0..dist.len()).any(|i| dist[i] != i32::MAX && i != m.idx(p) && after[i] == i32::MAX) {
-                    m.decor[i] = Decor::None;
-                    continue;
-                }
                 m.braziers.push(p);
                 break 'placed;
             }
         }
+    }
+}
+
+/// A seed made from where a level's stairs lie, for what is rolled apart from the run's stream.
+fn layout_seed(map: &Map, depth: i32) -> u64 {
+    [map.start, map.exit]
+        .iter()
+        .fold(depth as u64, |h, p| h.wrapping_mul(0x9E37_79B9_7F4A_7C15).wrapping_add((p.x * MAP_H + p.y) as u64))
+}
+
+/// Share of levels with a chest somewhere on them.
+const CHEST_CHANCE: f32 = 0.4;
+/// Tiles (each way) a chest keeps from the stairs and the rope, and from any brazier.
+const CHEST_ROOM: i32 = 4;
+const CHEST_CLEAR: i32 = 2;
+
+/// Now and then stands a chest against a wall: in a hoarding creature's haunt for choice, else
+/// off the straight way to the stair, so that it is a side trip. It never plugs a
+/// way through, and it is skipped quietly where nothing fits.
+fn chest(m: &mut Map, rng: &mut Rng) {
+    if !rng.chance(CHEST_CHANCE) {
+        return;
+    }
+    let dist = m.distances(m.start);
+    let route = m.route(&dist);
+    let mut spots: Vec<IVec2> = (0..m.tiles.len())
+        .map(|i| m.pos(i))
+        .filter(|&p| {
+            let near = |q: IVec2, k: i32| (q - p).abs().max_element() < k;
+            m.tile(p) == Tile::Floor
+                && dist[m.idx(p)] != i32::MAX
+                && m.decor(p) == Decor::None
+                && !matches!(m.decor(p - ivec2(0, 1)), Decor::Banner | Decor::Shelf)
+                && !m.in_hall(p)
+                && !m.in_closet(p)
+                && (m.theme.is_cave() || m.rooms.iter().any(|&(o, s)| p.cmpge(o).all() && p.cmplt(o + s).all()))
+                && ![m.start, m.exit, m.rope].iter().any(|&q| near(q, CHEST_ROOM))
+                && !m.braziers.iter().any(|&b| near(b, CHEST_CLEAR))
+                && !m.secrets.iter().any(|s| near(s.pos, CHEST_CLEAR))
+                && DIRS8.iter().filter(|&&d| m.tile(p + d) == Tile::Wall).count() >= 3
+                && DIRS8.iter().all(|&d| !matches!(m.tile(p + d), Tile::Door | Tile::OpenDoor))
+        })
+        .collect();
+    for i in (1..spots.len()).rev() {
+        spots.swap(i, rng.range(0, i as i32 + 1) as usize);
+    }
+    // Stable, so the shuffle still decides among equals.
+    spots.sort_by_key(|&p| {
+        let hoard = m.haunt(p).is_some_and(|h| h.def().hoard);
+        let on_route = route.iter().any(|&r| (r - p).abs().max_element() <= BRAZIER_OFF_ROUTE);
+        (!hoard, on_route)
+    });
+    if let Some(p) = spots.into_iter().find(|&p| !plugs(m, p)) {
+        m.set_decor(p, Decor::Chest);
     }
 }
 
@@ -1220,7 +1360,6 @@ const LANDING_BRAZIER: (i32, i32) = (3, 6);
 /// first thing a lamplighter can do is light something. Skips quietly where nothing fits.
 fn landing_brazier(m: &mut Map, rng: &mut Rng) {
     let Some(&(min, size)) = m.rooms.first() else { return };
-    let dist = m.distances(m.start);
     for _ in 0..200 {
         let p = min + ivec2(rng.range(0, size.x), rng.range(0, size.y));
         let reach = (p - m.start).abs().max_element();
@@ -1230,17 +1369,14 @@ fn landing_brazier(m: &mut Map, rng: &mut Rng) {
             && !matches!(m.decor(p - ivec2(0, 1)), Decor::Banner | Decor::Shelf)
             && (p - m.rope).abs().max_element() >= LANDING_BRAZIER.0
             && DIRS8.iter().filter(|&&d| m.tile(p + d) == Tile::Wall).count() >= 3
-            && DIRS8.iter().all(|&d| !matches!(m.tile(p + d), Tile::Door | Tile::OpenDoor));
+            && DIRS8.iter().all(|&d| !matches!(m.tile(p + d), Tile::Door | Tile::OpenDoor))
+            && m.secret_at(p - ivec2(0, 1)).is_none()
+            && !plugs(m, p);
         if !spot {
             continue;
         }
         let i = m.idx(p);
         m.decor[i] = Decor::BrazierCold;
-        let after = m.distances(m.start);
-        if (0..dist.len()).any(|j| dist[j] != i32::MAX && j != i && after[j] == i32::MAX) {
-            m.decor[i] = Decor::None;
-            continue;
-        }
         m.braziers.push(p);
         return;
     }
@@ -1466,22 +1602,34 @@ fn strew(m: &mut Map, rng: &mut Rng, min: IVec2, size: IVec2, d: Decor, n: i32, 
     }
 }
 
+/// Whether something standing at `p` would plug a way through: a hallway, a doorway or the mouth of a room, a
+/// closet or a niche. It plugs nothing if everyone who could have crossed `p` can still step round it, that is, if
+/// the open tiles beside it are all joined through those at its corners. Nothing is ever cut off then, and nobody
+/// is sent the long way round either.
+fn plugs(m: &Map, p: IVec2) -> bool {
+    // The eight tiles round `p` in order, each a straight step from the next.
+    const RING: [IVec2; 8] =
+        [ivec2(0, -1), ivec2(1, -1), ivec2(1, 0), ivec2(1, 1), ivec2(0, 1), ivec2(-1, 1), ivec2(-1, 0), ivec2(-1, -1)];
+    let open = RING.map(|d| m.tile(p + d).passable() && !m.decor(p + d).blocks());
+    let sides = (0..8).step_by(2).filter(|&k| open[k]).count();
+    // Neighbouring sides joined by an open corner. Four such joins make a full ring, of which one is spare.
+    let joins = (0..8).step_by(2).filter(|&k| open[k] && open[k + 1] && open[(k + 2) % 8]).count();
+    sides > joins + 1
+}
+
 /// Lays floor decor on bare floor outside the boss's hall.
 fn put(m: &mut Map, p: IVec2, d: Decor) {
     if m.tile(p) == Tile::Floor && m.decor(p) == Decor::None && !m.in_hall(p) {
         let i = m.idx(p);
         if d.blocks() {
-            // Furniture keeps clear of the ladder, the rope and the stair, and stands where it can't shut anything off.
+            // Furniture keeps clear of the ladder, the rope and the stair, and stands where everyone can step round it.
             if [m.start, m.rope, m.exit].iter().any(|&q| (q - p).abs().max_element() <= 1) {
                 return;
             }
-            let before = m.distances(m.start);
-            m.decor[i] = d;
-            let after = m.distances(m.start);
-            if (0..before.len()).any(|j| j != i && before[j] != i32::MAX && after[j] == i32::MAX) {
-                m.decor[i] = Decor::None;
+            // A closet's few tiles are for the pack that lies in wait there.
+            if m.in_closet(p) || plugs(m, p) {
+                return;
             }
-            return;
         }
         m.decor[i] = d;
     }
@@ -1746,7 +1894,7 @@ mod tests {
                 let dist = m.distances(m.start);
                 let stairs = m.tiles.iter().position(|&t| t == Tile::Stairs).expect("stairs placed");
                 assert!(dist[stairs] >= 10, "seed {seed} depth {depth}: stairs too close");
-                let sealed = |p: IVec2| m.secrets.iter().any(|s| s.cache.contains(&p));
+                let sealed = |p: IVec2| m.walled_up(p) || m.secrets.iter().any(|s| s.cache.contains(&p));
                 for (i, t) in m.tiles.iter().enumerate() {
                     assert!(
                         !t.walkable() || m.decor[i].blocks() || dist[i] != i32::MAX || sealed(m.pos(i)),
@@ -1756,6 +1904,89 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn nothing_solid_plugs_a_passage() {
+        let mut solid = 0;
+        for seed in 0..40 {
+            let mut rng = Rng::new(seed);
+            for depth in 1..=12 {
+                let m = generate(depth, &mut rng);
+                for p in (0..m.tiles.len()).map(|i| m.pos(i)).filter(|&p| m.decor(p).blocks()) {
+                    solid += 1;
+                    let ways: Vec<IVec2> = DIRS8.iter().map(|&d| p + d).filter(|&q| m.can_path(q, p - q)).collect();
+                    assert!(ways.is_empty(), "seed {seed} depth {depth}: {:?} can be walked onto", m.decor(p));
+                    // Everyone beside it can get to its other sides without leaving its surroundings.
+                    let sides: Vec<IVec2> =
+                        DIRS8.iter().filter(|d| d.x == 0 || d.y == 0).map(|&d| p + d).filter(|&q| m.open(q)).collect();
+                    let Some(&first) = sides.first() else { continue };
+                    let mut seen = vec![first];
+                    let mut next = 0;
+                    while next < seen.len() {
+                        let at = seen[next];
+                        next += 1;
+                        for q in DIRS8.iter().filter(|&&d| m.can_path(at, d)).map(|&d| at + d) {
+                            if (q - p).abs().max_element() <= 2 && !seen.contains(&q) {
+                                seen.push(q);
+                            }
+                        }
+                    }
+                    assert!(
+                        sides.iter().all(|q| seen.contains(q)),
+                        "seed {seed} depth {depth}: {:?} plugs the way at {p}",
+                        m.decor(p)
+                    );
+                }
+                for s in &m.secrets {
+                    assert!(m.open(s.pos + ivec2(0, 1)), "seed {seed} depth {depth}: a cracked wall is blocked");
+                }
+            }
+        }
+        assert!(solid > 1000, "only {solid} solid props");
+    }
+
+    #[test]
+    fn a_prop_plugs_a_hallway_but_not_a_room() {
+        let mut m = Map::filled_sized(12, 9, Theme::for_depth(1));
+        fill(&mut m, ivec2(1, 1), ivec2(4, 7), Tile::Floor);
+        fill(&mut m, ivec2(5, 4), ivec2(10, 4), Tile::Floor);
+        assert!(plugs(&m, ivec2(7, 4)), "the middle of a hallway");
+        assert!(plugs(&m, ivec2(4, 4)), "a hallway's mouth");
+        for p in [ivec2(1, 1), ivec2(1, 4), ivec2(2, 4), ivec2(10, 4)] {
+            assert!(!plugs(&m, p), "a corner, a wall, open floor or a dead end at {p}");
+        }
+        // Two abreast fill a hall between them, though either alone leaves room.
+        fill(&mut m, ivec2(5, 5), ivec2(10, 5), Tile::Floor);
+        assert!(!plugs(&m, ivec2(7, 4)));
+        m.set_decor(ivec2(7, 5), Decor::Boulder);
+        assert!(plugs(&m, ivec2(7, 4)));
+    }
+
+    #[test]
+    fn every_breach_in_the_abbey_is_a_way_in_strewn_with_its_stones() {
+        let (abbey, nave, road) = (&TOWN.abbey, &TOWN.nave, &TOWN.lanes[0]);
+        let mut breaches = 0;
+        for seed in 0..60 {
+            let m = generate(0, &mut Rng::new(seed));
+            let dist = m.distances(m.start);
+            for y in abbey.min.y..=abbey.max.y {
+                for x in abbey.min.x..=abbey.max.x {
+                    let p = ivec2(x, y);
+                    assert_ne!(m.tile(p), Tile::Grass, "seed {seed}: grass in the abbey at {p}");
+                    let inside = p.cmpge(nave.min).all() && p.cmple(nave.max).all();
+                    let on_road = p.cmpge(road.min).all() && p.cmple(road.max).all();
+                    if inside || on_road || m.tile(p) == Tile::Wall {
+                        continue;
+                    }
+                    breaches += 1;
+                    assert!(y > abbey.min.y, "seed {seed}: a gap onto the forest at {p}");
+                    assert_eq!(m.decor(p), Decor::Rubble, "seed {seed}: an unexplained gap at {p}");
+                    assert_ne!(dist[m.idx(p)], i32::MAX, "seed {seed}: a breach nobody can use at {p}");
+                }
+            }
+        }
+        assert!(breaches > 60, "only {breaches} breaches: the ruin looks whole");
     }
 
     /// Share of levels (over many seeds and every theme) whose stairs lie across the map.
@@ -1823,6 +2054,31 @@ mod tests {
     }
 
     #[test]
+    fn some_levels_hold_a_chest_that_can_be_reached_and_shuts_nothing_off() {
+        let (mut chests, mut hoarded, mut levels) = (0, 0, 0);
+        for seed in 0..40 {
+            for depth in 1..=12 {
+                let m = generate(depth, &mut Rng::new(seed));
+                levels += 1;
+                let here: Vec<IVec2> =
+                    (0..m.decor.len()).filter(|&i| m.decor[i] == Decor::Chest).map(|i| m.pos(i)).collect();
+                assert!(here.len() <= 1, "seed {seed} depth {depth}: {} chests", here.len());
+                let Some(&c) = here.first() else { continue };
+                chests += 1;
+                hoarded += m.haunt(c).is_some_and(|h| h.def().hoard) as i32;
+                assert!(!m.open(c), "a chest is in the way");
+                let dist = m.distances(m.start);
+                assert!(DIRS8.iter().any(|&d| m.open(c + d) && dist[m.idx(c + d)] != i32::MAX), "out of reach");
+                assert!(dist[m.idx(m.exit)] != i32::MAX && dist[m.idx(m.rope)] != i32::MAX);
+                assert!(m.braziers.iter().all(|&b| dist[m.idx(b)] == i32::MAX && b != c));
+            }
+        }
+        let share = chests as f32 / levels as f32;
+        assert!((0.3..0.5).contains(&share), "chests are uncommon, not on {share} of levels");
+        assert!(hoarded * 5 > chests, "only {hoarded} of {chests} are in a hoard");
+    }
+
+    #[test]
     fn levels_hold_a_few_braziers_mostly_off_the_straight_way() {
         let (mut total, mut off) = (0, 0);
         for seed in 0..25 {
@@ -1860,7 +2116,7 @@ mod tests {
                 }
                 // Putting them in cuts nothing off: every floor tile is still reachable.
                 for (i, tile) in m.tiles.iter().enumerate() {
-                    let sealed = m.secrets.iter().any(|s| s.cache.contains(&m.pos(i)));
+                    let sealed = m.walled_up(m.pos(i)) || m.secrets.iter().any(|s| s.cache.contains(&m.pos(i)));
                     if tile.walkable() && !m.decor[i].blocks() && !sealed {
                         assert_ne!(dist[i], i32::MAX, "seed {seed} depth {depth}: {} cut off", m.pos(i));
                     }
@@ -2149,24 +2405,35 @@ mod tests {
     }
 
     #[test]
-    fn some_levels_have_a_monster_closet_behind_a_narrow_mouth() {
+    fn some_levels_have_a_monster_closet_walled_up_or_behind_a_narrow_mouth() {
         let mut levels = 0;
-        let mut with = 0;
+        let (mut with, mut walled, mut abreast) = (0, 0, 0);
         for seed in 0..40 {
             for depth in 1..=12 {
                 let m = generate(depth, &mut Rng::new(seed * 100 + depth as u64));
                 levels += 1;
                 with += !m.closets.is_empty() as i32;
                 let dist = m.distances(m.start);
-                for &(min, size) in &m.closets {
+                for (n, &(min, size)) in m.closets.iter().enumerate() {
                     assert!(size.cmpge(ivec2(2, 2)).all() && size.cmple(ivec2(3, 3)).all(), "closet of {size}");
-                    // Every tile inside is open and reachable; exactly one tile
-                    // of the ring around it is open: the mouth.
+                    // Exactly one tile of the ring around it is open, the mouth; or none, if it
+                    // is walled up, with open floor to burst out onto.
                     let ring: Vec<IVec2> = (min.y - 1..=min.y + size.y)
                         .flat_map(|y| (min.x - 1..=min.x + size.x).map(move |x| ivec2(x, y)))
                         .filter(|&p| !(p.cmpge(min).all() && p.cmplt(min + size).all()))
                         .collect();
                     let mouths: Vec<&IVec2> = ring.iter().filter(|&&p| m.tile(p).walkable()).collect();
+                    if let Some(a) = m.ambushes.iter().find(|a| a.closet == n) {
+                        assert!(mouths.is_empty() && m.stashed != Some(n), "seed {seed} depth {depth}: {mouths:?}");
+                        assert!(!a.wall.is_empty() && a.wall.len() == a.front.len());
+                        for (&w, &f) in a.wall.iter().zip(&a.front) {
+                            assert!(m.tile(w) == Tile::Wall && m.in_closet(w * 2 - f), "seed {seed}: false wall {w}");
+                            assert!(dist[m.idx(f)] >= CLOSET_MIN_DIST - 1 && dist[m.idx(f)] != i32::MAX);
+                        }
+                        walled += 1;
+                        abreast += (a.wall.len() >= 2) as i32;
+                        continue;
+                    }
                     assert_eq!(mouths.len(), 1, "seed {seed} depth {depth}: closet mouths {mouths:?}");
                     assert!(dist[m.idx(*mouths[0])] >= CLOSET_MIN_DIST, "seed {seed} depth {depth}: closet too near");
                     assert!(!m.in_hall(*mouths[0] + ivec2(1, 0)) || !m.in_hall(*mouths[0] - ivec2(1, 0)));
@@ -2175,6 +2442,8 @@ mod tests {
         }
         let share = with as f32 / levels as f32;
         assert!((0.15..=0.5).contains(&share), "{share:.2} of levels have a closet");
+        assert!(walled >= 80, "only {walled} closets are walled up");
+        assert!(abreast * 10 >= walled * 9, "only {abreast} of {walled} packs can come out two abreast");
     }
 
     /// Every haunt is dressed in its own furnishings, haunts turn up on most

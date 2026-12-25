@@ -26,10 +26,12 @@ pub enum Hint {
     Closet,
     /// Health is low and a potion is in the pack.
     Faint,
+    /// A curio goes into the pouch.
+    Trinket,
 }
 
-pub const HINTS: [Hint; 7] =
-    [Hint::WindUp, Hint::Opening, Hint::Chain, Hint::Water, Hint::Door, Hint::Closet, Hint::Faint];
+pub const HINTS: [Hint; 8] =
+    [Hint::WindUp, Hint::Opening, Hint::Chain, Hint::Water, Hint::Door, Hint::Closet, Hint::Faint, Hint::Trinket];
 
 impl Hint {
     /// The name it is remembered by on disk; never change one.
@@ -42,6 +44,7 @@ impl Hint {
             Hint::Door => "door",
             Hint::Closet => "closet",
             Hint::Faint => "faint",
+            Hint::Trinket => "trinket",
         }
     }
 }
