@@ -1104,7 +1104,7 @@ fn draw_trees(g: &Game, tiles: &Tileset, v: &View, pal: &Palette) {
         })
         .collect();
     for &p in &trees {
-        draw_shadow(g, tiles, ts::TREE, p.as_vec2(), false, false, v);
+        draw_shadow(g, tiles, ts::TREE, p.as_vec2(), false, false, 1.0, v);
     }
     for &p in &trees {
         let tint = tile_tint(g, p, pal, v);
@@ -1430,7 +1430,7 @@ fn draw_prop_shadow(g: &Game, tiles: &Tileset, p: IVec2, placed: &Placed, v: &Vi
     let foot = s + tiles.props.foot(placed.prop, placed.flip) * v.tpx;
     let at = p.as_vec2() + placed.offset + tiles.props.foot(placed.prop, placed.flip) - vec2(0.5, 0.92);
     let source = tiles.props.silhouette(placed.prop);
-    lay_shadow(g, &tiles.props.texture, source, s.x, foot, at, placed.flip, false, v);
+    lay_shadow(g, &tiles.props.texture, source, s.x, foot, at, placed.flip, false, 1.0, v);
 }
 
 /// Props stand in front of anyone just behind them, but the figures are drawn
@@ -1621,7 +1621,8 @@ fn draw_items(g: &Game, tiles: &Tileset, v: &View) {
                 continue;
             }
         };
-        tiles.draw(sprite, s.x, s.y, v.zoom, v.torch(light(g, it.pos.as_vec2()), it.pos.as_vec2()), false);
+        let tint = v.torch(light(g, it.pos.as_vec2()), it.pos.as_vec2());
+        draw_solid(tiles, v, sprite, s, v.zoom, tint, false, Pose::default());
     }
 }
 
@@ -1714,7 +1715,7 @@ fn draw_fall(g: &Game, f: &Fall, tiles: &Tileset, v: &View) {
         (Vec2::ZERO, away * (1.45 - settle), 1.0 - crumble, 0.5 + crumble * 0.5)
     };
     if age < FALL_TOPPLE {
-        draw_shadow(g, tiles, sprite, f.draw, f.flip, false, v);
+        draw_shadow(g, tiles, sprite, f.draw, f.flip, false, k, v);
     }
     let shade = lit * (1.0 - ash * 0.55);
     let tint =
@@ -1789,11 +1790,17 @@ fn shadow_cast(g: &Game, p: Vec2, player: bool) -> Option<(Vec2, f32)> {
 
 /// A figure's shadow: a dark pool at its feet, and its silhouette laid flat on
 /// the ground, cast away from the light and longer the further it stands.
-fn draw_shadow(g: &Game, tiles: &Tileset, sprite: usize, at: Vec2, flip: bool, player: bool, v: &View) {
+/// The top left corner and zoom of a figure drawn `k` times its tile's size, its feet left where they stand.
+fn sized(s: Vec2, k: f32, v: &View) -> (Vec2, f32) {
+    (s - vec2(0.5, 1.0) * v.tpx * (k - 1.0), v.zoom * k)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_shadow(g: &Game, tiles: &Tileset, sprite: usize, at: Vec2, flip: bool, player: bool, k: f32, v: &View) {
     let s = v.at(at);
     let feet = vec2(s.x + v.tpx * 0.5, s.y + v.tpx * 0.92);
-    draw_ellipse(feet.x, feet.y, v.tpx * 0.32, v.tpx * 0.1, 0.0, Color::new(0.0, 0.0, 0.0, 0.35));
-    lay_shadow(g, &tiles.texture, tiles.source(sprite), s.x, feet, at, flip, player, v);
+    draw_ellipse(feet.x, feet.y, v.tpx * 0.32 * k, v.tpx * 0.1 * k, 0.0, Color::new(0.0, 0.0, 0.0, 0.35));
+    lay_shadow(g, &tiles.texture, tiles.source(sprite), sized(s, k, v).0.x, feet, at, flip, player, k, v);
 }
 
 /// Lays the shape in `source` flat on the ground as a shadow: flipped upside
@@ -1810,11 +1817,12 @@ fn lay_shadow(
     at: Vec2,
     flip: bool,
     player: bool,
+    k: f32,
     v: &View,
 ) {
     let Some((dir, length)) = shadow_cast(g, at, player) else { return };
     let alpha = if g.depth == 0 { 0.4 } else { 0.4 * (light(g, at) - palette(g.map.theme).ambient).clamp(0.4, 1.0) };
-    let (w, h) = (v.tpx, v.tpx * length);
+    let (w, h) = (v.tpx * k, v.tpx * k * length);
     draw_texture_ex(
         texture,
         left,
@@ -1841,9 +1849,9 @@ fn draw_townsfolk(g: &Game, tiles: &Tileset, v: &View) {
         }
         let sprite = pose(sprite, stride_frame(stride, draw, pos));
         let s = v.at(draw);
-        draw_shadow(g, tiles, sprite, draw, flip, false, v);
+        draw_shadow(g, tiles, sprite, draw, flip, false, 1.0, v);
         outline(tiles, v, sprite, s.x, s.y, v.zoom, flip);
-        tiles.draw(sprite, s.x, s.y, v.zoom, v.torch(light(g, draw).max(0.7), draw), flip);
+        draw_solid(tiles, v, sprite, s, v.zoom, v.torch(light(g, draw).max(0.7), draw), flip, Pose::default());
     }
 }
 
@@ -1874,18 +1882,11 @@ fn draw_name_tags(g: &Game, v: &View) {
 fn draw_actors(g: &Game, tiles: &Tileset, v: &View) {
     // The slain, caught in white for the length of the blow that killed them.
     for ghost in g.ghosts.iter().filter(|x| g.map.is_visible(x.draw.round().as_ivec2())) {
-        let s = v.at(ghost.draw);
+        let stats = ghost.kind.stats();
+        let (s, scale) = sized(v.at(ghost.draw), stats.scale, v);
         let fade = (ghost.life / GHOST_LIFE).clamp(0.0, 1.0);
         let tint = Color::new(1.0, 1.0, 1.0, fade);
-        tiles.draw_posed(
-            ghost.kind.stats().sprite,
-            s.x,
-            s.y,
-            v.zoom,
-            tint,
-            ghost.flip,
-            Pose { white: fade, ..Pose::default() },
-        );
+        tiles.draw_posed(stats.sprite, s.x, s.y, scale, tint, ghost.flip, Pose { white: fade, ..Pose::default() });
     }
     // Reverse so the player (index 0) is drawn on top.
     for (i, a) in g.actors.iter().enumerate().rev() {
@@ -1925,7 +1926,7 @@ fn draw_actors(g: &Game, tiles: &Tileset, v: &View) {
             if i == 0 { ts::geared(stats.sprite, g.weapon, g.armor, frame) } else { pose(stats.sprite, frame) };
         // Something swimming has no shadow on the ground.
         if !a.kind.swims() {
-            draw_shadow(g, tiles, sprite, at, a.flip, i == 0, v);
+            draw_shadow(g, tiles, sprite, at, a.flip, i == 0, stats.scale, v);
         }
         // A blow shows white for a moment, then red; a wind-up warms and brightens.
         let mut pose = Pose { stretch: squash_stretch(a.squash), white: tell.white };
@@ -1959,17 +1960,13 @@ fn draw_actors(g: &Game, tiles: &Tileset, v: &View) {
         } else {
             v.torch(light(g, a.draw).max(0.6), a.draw)
         };
+        let (corner, scale) = sized(s, stats.scale, v);
+        outline(tiles, v, sprite, corner.x, corner.y, scale, a.flip);
+        draw_solid(tiles, v, sprite, corner, scale, tint, a.flip, pose);
         if stats.boss.is_some() {
-            // A boss looms larger than its tile, standing on its own tile.
-            let k = stats.scale;
-            let (x, y) = (s.x - v.tpx * (k - 1.0) * 0.5, s.y - v.tpx * (k - 1.0));
-            outline(tiles, v, sprite, x, y, v.zoom * k, a.flip);
-            tiles.draw_posed(sprite, x, y, v.zoom * k, tint, a.flip, pose);
             draw_glint(&tell, s + vec2(0.0, -v.tpx * 0.25), v);
             continue; // Its health shows in the boss bar instead.
         }
-        outline(tiles, v, sprite, s.x, s.y, v.zoom, a.flip);
-        tiles.draw_posed(sprite, s.x, s.y, v.zoom, tint, a.flip, pose);
         draw_glint(&tell, s, v);
         if i == 0 && !g.dead {
             draw_lantern_glow(g, s, a.flip, v);
@@ -1997,6 +1994,16 @@ fn outline(tiles: &Tileset, v: &View, sprite: usize, x: f32, y: f32, scale: f32,
         [(-1.0, 0.0), (1.0, 0.0), (0.0, -1.0), (0.0, 1.0), (-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)]
     {
         tiles.draw(sprite, x + dx * d, y + dy * d, scale, ink, flip);
+    }
+}
+
+/// Draws a figure or a find with its feet on the tile at `s`: solid in the built looks, flat in the classic one.
+#[allow(clippy::too_many_arguments)]
+fn draw_solid(tiles: &Tileset, v: &View, sprite: usize, s: Vec2, scale: f32, tint: Color, flip: bool, pose: Pose) {
+    if v.look.built {
+        tiles.draw_figure(sprite, s.x, s.y, scale, tint, flip, pose);
+    } else {
+        tiles.draw_posed(sprite, s.x, s.y, scale, tint, flip, pose);
     }
 }
 

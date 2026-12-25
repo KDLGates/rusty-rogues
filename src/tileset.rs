@@ -147,6 +147,8 @@ pub struct Tileset {
     pub source: Source,
     /// The voxel props that stand on the floor, sliced for stacking.
     pub props: crate::voxel::Sheet,
+    /// Every sprite carved into a solid figure (see `draw_figure`).
+    pub figures: crate::figure::Figures,
     /// The stone of the ground and walls.
     pub masonry: crate::masonry::Masonry,
 }
@@ -189,8 +191,10 @@ impl Tileset {
         }
         let silhouette = Texture2D::from_image(&white);
         silhouette.set_filter(FilterMode::Nearest);
+        let figures = crate::figure::Figures::new(&image, is_lamplighter);
         Self {
             texture,
+            figures,
             silhouette,
             image,
             source,
@@ -318,6 +322,34 @@ impl Tileset {
     }
 }
 
+impl Tileset {
+    /// Draws a sprite in `pose` as a solid voxel figure, standing just where `draw_posed` would put it.
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_figure(&self, idx: usize, x: f32, y: f32, scale: f32, tint: Color, flip_x: bool, pose: Pose) {
+        let stretch = pose.stretch * (TILE / T as f32) * scale;
+        let size = vec2(TILE, TILE) * scale + stretch;
+        let at = vec2(x - stretch.x * 0.5, y - stretch.y);
+        let struck = pose.white >= 1.0;
+        let tint = if struck { WHITE } else { tint };
+        self.figures.draw(idx, at, size, tint, flip_x, struck);
+        if pose.white > 0.0 && !struck {
+            let white = Color::new(1.0, 1.0, 1.0, pose.white);
+            draw_texture_ex(
+                &self.silhouette,
+                at.x.round(),
+                at.y.round(),
+                white,
+                DrawTextureParams {
+                    dest_size: Some(size.round()),
+                    source: Some(self.source(idx)),
+                    flip_x,
+                    ..Default::default()
+                },
+            );
+        }
+    }
+}
+
 /// Saves an image right side up. macroquad's `export_png` flips rows because
 /// it is built for (bottom-up) screen captures, so pre-flip to cancel that out.
 pub fn save_png(img: &Image, path: &str) {
@@ -418,6 +450,11 @@ pub fn geared(sprite: usize, weapon: u8, armor: u8, frame: Option<usize>) -> usi
         Some(f) => walk_frame(sprite, f),
         None => sprite,
     })
+}
+
+/// Whether a cell shows the lamplighter, in any gear and pose.
+fn is_lamplighter(cell: usize) -> bool {
+    cell == PLAYER || (0..2).any(|f| cell == walk_frame(PLAYER, f)) || (GEAR_CELLS..COUNT).contains(&cell)
 }
 
 /// Where the lamplighter wearing this gear in this pose (0 standing, 1 and 2 the strides) is

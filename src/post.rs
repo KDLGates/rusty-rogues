@@ -237,16 +237,16 @@ vec3 mist(vec2 t, vec3 c) {
     for (int i = 1; i <= 16; i++) shaft += luma(look(t + to * float(i) / 17.0 * 0.6));
     shaft = shaft / 16.0;
     float m = fbm(p * 0.42 + vec2(time * 0.05, -time * 0.03) + fbm(p * 0.8 - time * 0.04) * 1.1);
-    m = smoothstep(0.30, 0.78, m);
+    m = smoothstep(0.40, 0.95, m);
     // Foes wade through it rather than vanish.
     m *= 1.0 - 0.6 * figure(t);
     // Thin round the lamp, banked up in the dark beyond.
-    float bank = smoothstep(1.2, 6.5, r);
+    float bank = smoothstep(2.5, 8.5, r);
     vec3 cold = mix(vec3(0.10, 0.145, 0.21), vec3(0.055, 0.085, 0.14), night);
     vec3 warm = vec3(0.95, 0.60, 0.27) * exp(-r * r / 11.0);
-    c = graded(c, t) * mix(1.12, 0.74, bank * m);
-    c += cold * m * bank * 1.15;
-    c += warm * (0.10 + 0.34 * m) * smoothstep(0.03, 0.30, shaft) * 0.75;
+    c = graded(c, t) * mix(1.10, 0.90, bank * m);
+    c += cold * m * bank * 0.55;
+    c += warm * (0.10 + 0.20 * m) * smoothstep(0.03, 0.30, shaft) * 0.75;
     return c;
 }
 
