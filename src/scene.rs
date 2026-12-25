@@ -504,6 +504,8 @@ pub fn build(args: &Args, profile: &profile::Profile, seed: u64) -> Result<Scene
         text_size: args.number("--text").unwrap_or(crate::ui::DEFAULT_SIZE),
         // `--look NAME`: how the world is seen (see `render::LOOKS`).
         look: args.value("--look").and_then(|n| crate::render::Look::named(&n)).unwrap_or_default(),
+        // `--night K`: the scene at night beyond the lamp, from 0 to 1.
+        night: args.number("--night").unwrap_or(0.0),
         ..Default::default()
     };
     // `--time <secs>`: set the clock, to catch a moment of the ambient motion on a screenshot.

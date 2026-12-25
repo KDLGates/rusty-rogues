@@ -19,7 +19,7 @@ use crate::map::{self, Map, Tile};
 use crate::masonry::{self, Corner, Facing, Lighting, Panel, Pile};
 use crate::menu::{self, Settings};
 use crate::oil::OilId;
-use crate::post::{self, Lens, Post};
+use crate::post::{self, Lens, Post, Style};
 use crate::tileset::{self as ts, Pose, TILE, Tileset};
 use crate::townsfolk::Slot;
 use crate::ui;
@@ -77,17 +77,87 @@ pub struct Look {
     /// against the dark (see `masonry::Lighting`).
     pub relief: f32,
     pub grade: f32,
+    /// What the finished picture is made to look like.
+    pub style: Style,
 }
 
+/// Carved stone with rising walls of a middling height.
+const MID: Look = Look {
+    name: "mid",
+    built: true,
+    tilt: 0.27,
+    blur: 0.008,
+    height: 1.6,
+    loom: 0.12,
+    relief: 0.0,
+    grade: 0.35,
+    style: Style::Plain,
+};
+
 /// The looks on offer (`--look NAME`). The first is the default.
-pub const LOOKS: [Look; 6] = [
-    Look { name: "classic", built: false, tilt: 0.22, blur: 0.007, height: 1.5, loom: 0.0, relief: 0.0, grade: 0.0 },
-    Look { name: "carved", built: true, tilt: 0.22, blur: 0.007, height: 1.5, loom: 0.0, relief: 0.0, grade: 0.35 },
-    Look { name: "lamplit", built: true, tilt: 0.22, blur: 0.007, height: 1.5, loom: 0.0, relief: 1.5, grade: 1.0 },
-    Look { name: "diorama", built: true, tilt: 0.3, blur: 0.009, height: 2.0, loom: 0.13, relief: 1.5, grade: 1.0 },
+pub const LOOKS: [Look; 10] = [
+    Look {
+        name: "classic",
+        built: false,
+        tilt: 0.22,
+        blur: 0.007,
+        height: 1.5,
+        loom: 0.0,
+        relief: 0.0,
+        grade: 0.0,
+        style: Style::Plain,
+    },
+    Look {
+        name: "carved",
+        built: true,
+        tilt: 0.22,
+        blur: 0.007,
+        height: 1.5,
+        loom: 0.0,
+        relief: 0.0,
+        grade: 0.35,
+        style: Style::Plain,
+    },
+    Look {
+        name: "lamplit",
+        built: true,
+        tilt: 0.22,
+        blur: 0.007,
+        height: 1.5,
+        loom: 0.0,
+        relief: 1.5,
+        grade: 1.0,
+        style: Style::Plain,
+    },
+    Look {
+        name: "diorama",
+        built: true,
+        tilt: 0.3,
+        blur: 0.009,
+        height: 2.0,
+        loom: 0.13,
+        relief: 1.5,
+        grade: 1.0,
+        style: Style::Plain,
+    },
     // Carved stone, with the diorama's rising walls kept lower.
-    Look { name: "low", built: true, tilt: 0.24, blur: 0.007, height: 1.25, loom: 0.1, relief: 0.0, grade: 0.35 },
-    Look { name: "mid", built: true, tilt: 0.27, blur: 0.008, height: 1.6, loom: 0.12, relief: 0.0, grade: 0.35 },
+    Look {
+        name: "low",
+        built: true,
+        tilt: 0.24,
+        blur: 0.007,
+        height: 1.25,
+        loom: 0.1,
+        relief: 0.0,
+        grade: 0.35,
+        style: Style::Plain,
+    },
+    MID,
+    // Styles, all over the medium blend.
+    Look { name: "woodcut", style: Style::Woodcut, blur: 0.0, relief: 0.6, ..MID },
+    Look { name: "gouache", style: Style::Gouache, blur: 0.0, relief: 0.5, grade: 0.7, ..MID },
+    Look { name: "relic", style: Style::Relic, blur: 0.0, relief: 0.8, grade: 0.8, ..MID },
+    Look { name: "mist", style: Style::Mist, relief: 0.6, grade: 0.8, ..MID },
 ];
 
 impl Look {
@@ -325,6 +395,13 @@ pub fn draw(g: &Game, tiles: &Tileset, settings: &Settings, post: &mut Post, tit
     draw_level_up_halo(g, &view);
     draw_flare_burst(g, &view);
     draw_particles(g, &view);
+    // The styles redraw the ground freely but keep figures legible.
+    if settings.look.style != Style::Plain && settings.tilt_shift {
+        post.begin_figures();
+        draw_items(g, tiles, &view);
+        draw_townsfolk(g, tiles, &view);
+        draw_actors(g, tiles, &view);
+    }
     let tilt = if settings.tilt_shift { settings.look.tilt } else { 0.0 };
     // Words and bars are drawn over the lens, at the world's tilted positions.
     let over = View { tilt, ..view };
@@ -332,7 +409,22 @@ pub fn draw(g: &Game, tiles: &Tileset, settings: &Settings, post: &mut Post, tit
         // Focus on the player's feet; the band and blur scale with the window.
         let h = screen_height();
         let focus = over.at(g.player().draw + vec2(0.5, 0.8)).y;
-        post.finish(&Lens { focus, band: 0.07, ramp: 0.34, blur: h * settings.look.blur, bloom: 1.1, tilt });
+        let anchor = over.origin;
+        let lamp = anchor + (g.player().draw + 0.5) * over.tpx;
+        post.finish(&Lens {
+            focus,
+            band: 0.07,
+            ramp: 0.34,
+            blur: h * settings.look.blur,
+            bloom: 1.1,
+            tilt,
+            style: settings.look.style,
+            lamp,
+            anchor,
+            texel: settings.zoom * TILE / ts::SIZE as f32,
+            time: g.time,
+            night: settings.night,
+        });
     }
     // Words and bars stay sharp whatever the lens does.
     draw_sign(g, &over);

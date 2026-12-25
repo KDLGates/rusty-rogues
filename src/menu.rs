@@ -42,6 +42,8 @@ pub struct Settings {
     pub ambience: f32,
     /// How the world is seen (see `render::Look`).
     pub look: crate::render::Look,
+    /// How far the picture is darkened to night beyond the lamp, from 0 to 1.
+    pub night: f32,
 }
 
 impl Default for Settings {
@@ -59,6 +61,7 @@ impl Default for Settings {
             effects: 0.8,
             ambience: 0.6,
             look: crate::render::Look::default(),
+            night: 0.0,
         }
     }
 }
