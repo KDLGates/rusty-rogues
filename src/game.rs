@@ -236,10 +236,12 @@ const SIGN_SAFE: Rect = Rect::new(
     SIGN_VIEW.w - 2.0 * SIGN_MARGIN,
     SIGN_VIEW.h - 2.0 * SIGN_MARGIN,
 );
-const SIGN_KEEP_OUT: [Rect; 4] = [
-    view_rect(0.0, 0.0, 304.0, 184.0), // Stats panel, top left (taller while the clapper is carried).
+#[rustfmt::skip]
+const SIGN_KEEP_OUT: [Rect; 5] = [
+    view_rect(0.0, 0.0, 400.0, 260.0),    // Stats panel and curios, top left at the large interface size (taller while the clapper is carried).
     view_rect(1040.0, 0.0, 240.0, 168.0), // Minimap, top right.
-    view_rect(0.0, 656.0, 448.0, 144.0), // Message log, bottom left.
+    view_rect(0.0, 608.0, 448.0, 192.0),  // Message log, bottom left.
+    view_rect(536.0, 640.0, 208.0, 128.0), // Action bar, bottom centre.
     view_rect(688.0, 768.0, 592.0, 32.0), // Controls hint, bottom right.
 ];
 
@@ -291,7 +293,7 @@ pub struct Actor {
     pub windup_dir: IVec2,
     /// Time left in which a hit knocks this monster back: the opening after
     /// its blow whiffs.
-    exposed: f32,
+    pub(crate) exposed: f32,
     /// The opening has already been punished (see `PUNISH`); reset once it closes.
     #[serde(skip)]
     punished: bool,
@@ -345,7 +347,7 @@ pub struct Actor {
 }
 
 impl Actor {
-    fn new(kind: Kind, pos: IVec2, depth: i32) -> Self {
+    pub(crate) fn new(kind: Kind, pos: IVec2, depth: i32) -> Self {
         let s = kind.stats();
         // Creatures that spawn at random toughen for every level below where they first turn up.
         let bonus = s.native_depth().map_or(0, |first| (depth - first).max(0));
@@ -881,7 +883,7 @@ pub struct Game {
     pub messages: Vec<Message>,
     /// Distance-to-player field that monsters descend to chase the player.
     #[serde(skip)]
-    flow: Vec<i32>,
+    pub(crate) flow: Vec<i32>,
     #[serde(skip, default = "no_flow")]
     flow_origin: IVec2,
     /// When the packs behind false walls were last given a chance to stir.
@@ -1686,15 +1688,7 @@ impl Game {
         while self.depth < at.depth {
             self.descend();
         }
-        let grow = &self.class().start;
-        let (hp, atk, hp_per, atk_per) = (grow.hp, grow.atk, grow.hp_per_level, grow.atk_per_level);
-        let gained = at.level - 1;
-        self.level = at.level;
-        self.xp = 0;
-        let p = &mut self.actors[0];
-        p.max_hp = hp + hp_per * gained;
-        p.hp = p.max_hp;
-        p.atk = (atk.0 + atk_per * gained, atk.1 + atk_per * gained);
+        self.set_level(at.level);
         self.gold = at.gold;
         self.potions = at.potions.min(self.potion_cap());
         self.weapon = at.weapon;
@@ -1714,6 +1708,20 @@ impl Game {
         self.banner = None;
         self.messages.clear();
         self.log(format!("Kit \"{}\": {}.", at.name, at.blurb), SKYBLUE);
+    }
+
+    /// Makes the lamplighter `level`, with the health and strength the class has grown to by then, at full health
+    /// and with no experience towards the next.
+    pub fn set_level(&mut self, level: i32) {
+        let grow = &self.class().start;
+        let (hp, atk, hp_per, atk_per) = (grow.hp, grow.atk, grow.hp_per_level, grow.atk_per_level);
+        let gained = level - 1;
+        self.level = level;
+        self.xp = 0;
+        let p = &mut self.actors[0];
+        p.max_hp = hp + hp_per * gained;
+        p.hp = p.max_hp;
+        p.atk = (atk.0 + atk_per * gained, atk.1 + atk_per * gained);
     }
 
     /// Goes down to the boss's hall and stands a few paces from the boss, in the
@@ -2277,8 +2285,8 @@ impl Game {
         }
         let c = id.curio();
         self.sound(Sfx::Curio);
-        self.float_text(self.actors[0].draw, c.name, VIOLET);
-        self.log(format!("You take {}: {}", c.name, c.blurb), VIOLET);
+        self.float_text(self.actors[0].draw, c.name, PURPLE);
+        self.log(format!("You take {}: {}", c.name, c.blurb), PURPLE);
     }
 
     /// Works out whether a curio underfoot is waiting on a choice.
@@ -2303,7 +2311,7 @@ impl Game {
         let old = std::mem::replace(&mut self.curios[k], new);
         self.items[i].kind = ItemKind::Curio(old);
         self.sound(Sfx::Curio);
-        self.log(format!("You leave {} behind and take {}.", old.curio().name, new.curio().name), VIOLET);
+        self.log(format!("You leave {} behind and take {}.", old.curio().name, new.curio().name), PURPLE);
     }
 
     /// Sets the creatures that live in water in the lakes (see `Lair`). A lake that
@@ -2688,7 +2696,7 @@ impl Game {
                 if let (true, ItemKind::Curio(id)) = (here, self.items[i].kind) {
                     let c = id.curio();
                     let why = if held { "You already carry one." } else { "Your pouch is full." };
-                    self.log(format!("You find {}: {} {why}", c.name, c.blurb), VIOLET);
+                    self.log(format!("You find {}: {} {why}", c.name, c.blurb), PURPLE);
                 }
                 i += 1;
                 continue;
@@ -2921,7 +2929,10 @@ impl Game {
                 }
                 let d = DIRS8[self.folk_rng.range(0, 8) as usize];
                 let mid = self.map.pasture;
-                ((pos + d - mid).abs().max_element() <= PASTURE && self.map.tile(pos + d) == Tile::Grass).then_some(d)
+                // One shoved out of the pasture (the player swaps places with it) heads back towards it.
+                let out = |p: IVec2| ((p - mid).abs() - PASTURE).max(IVec2::ZERO).element_sum();
+                let home = out(pos + d) == 0 || out(pos + d) < out(pos);
+                (home && self.map.tile(pos + d) == Tile::Grass).then_some(d)
             } else if pos == w.goal {
                 // Arrived: linger a while, then set off on another errand.
                 let errands = &self.map.errands;
@@ -3166,7 +3177,7 @@ impl Game {
         } else {
             let pos = self.actors[0].pos;
             self.items.push(Item { kind: ItemKind::Curio(id), pos });
-            self.log(format!("Your pouch is full, so Captain Hask sets {} at your feet.", id.curio().name), VIOLET);
+            self.log(format!("Your pouch is full, so Captain Hask sets {} at your feet.", id.curio().name), PURPLE);
         }
     }
 
@@ -3309,7 +3320,7 @@ impl Game {
 
     // ---------------------------------------------------------------- shared actions
 
-    fn occupant(&self, p: IVec2) -> Option<usize> {
+    pub(crate) fn occupant(&self, p: IVec2) -> Option<usize> {
         self.actors.iter().position(|a| a.alive && a.pos == p)
     }
 
@@ -3591,8 +3602,8 @@ impl Game {
         }
         if saved {
             self.fleece_spent.push(self.depth);
-            self.float_text(at, "Lucky!", VIOLET);
-            self.log("Pell's lucky fleece holds. You hang on at 1 HP.", VIOLET);
+            self.float_text(at, "Lucky!", PURPLE);
+            self.log("Pell's lucky fleece holds. You hang on at 1 HP.", PURPLE);
         }
         if hp <= 0 {
             self.kill(t);
@@ -5121,9 +5132,6 @@ mod tests {
             assert!(g.map.tile(w.pos).walkable(), "a passer-by inside a wall at {}", w.pos);
             assert!(g.npc_at(w.pos).is_none(), "a passer-by on a townsperson at {}", w.pos);
             assert!(g.walkers[i + 1..].iter().all(|o| o.pos != w.pos), "passers-by share a tile");
-            if w.kind().grazes {
-                assert!((w.pos - g.map.pasture).abs().max_element() <= PASTURE, "a sheep left the pasture");
-            }
         }
         let alive: Vec<&Actor> = g.actors.iter().filter(|a| a.alive).collect();
         for (i, a) in alive.iter().enumerate() {
@@ -7206,6 +7214,32 @@ mod tests {
     }
 
     #[test]
+    fn a_fallen_wall_lets_the_whole_pack_out_and_you_in() {
+        let mut checked = 0;
+        for seed in 0..60 {
+            let mut g = Game::new(seed);
+            for _ in 0..1 + seed % 9 {
+                g.descend();
+            }
+            while let Some(a) = g.map.ambushes.first().cloned() {
+                g.spring_ambush(0);
+                let dist = g.map.distances(g.map.start);
+                for &p in a.wall.iter().chain(&a.front) {
+                    assert_ne!(dist[g.map.idx(p)], i32::MAX, "seed {seed}: the breach at {p} is blocked");
+                }
+                let pack = g.actors.iter().filter(|x| x.closet == Some(a.closet)).map(|x| x.pos);
+                // A level's other closet may be walled up yet.
+                let hoard = g.items.iter().map(|it| it.pos).filter(|&p| g.map.in_closet(p) && !g.map.walled_up(p));
+                for p in pack.chain(hoard) {
+                    assert_ne!(dist[g.map.idx(p)], i32::MAX, "seed {seed}: {p} is shut in");
+                }
+                checked += 1;
+            }
+        }
+        assert!(checked >= 10, "only {checked} ambushes");
+    }
+
+    #[test]
     fn a_saved_run_keeps_its_closets_walled_up() {
         let (g, _) = before_an_ambush(6);
         let loaded = crate::save::from_json(&crate::save::to_json(&g)).expect("loads");
@@ -7857,6 +7891,46 @@ mod tests {
     }
 
     /// Mash random inputs for a while across many seeds and depths.
+    #[test]
+    fn sheep_keep_to_their_pasture_and_walk_back_when_shoved_out() {
+        let mut g = Game::new(4);
+        let mid = g.map.pasture;
+        let inside = |p: IVec2| (p - mid).abs().max_element() <= PASTURE;
+        let sheep: Vec<usize> = (0..g.walkers.len()).filter(|&i| g.walkers[i].kind().grazes).collect();
+        assert!(!sheep.is_empty());
+        for _ in 0..(120.0 / DT) as usize {
+            g.update(DT, &Input::default());
+            assert!(sheep.iter().all(|&i| inside(g.walkers[i].pos)), "a sheep left the pasture by itself");
+        }
+        // Three tiles out, in open grass.
+        let out = (0..g.map.tiles.len())
+            .map(|i| g.map.pos(i))
+            .find(|&p| (p - mid).abs().max_element() == PASTURE + 3 && g.map.tile(p) == Tile::Grass && g.map.open(p))
+            .expect("grass outside the pasture");
+        g.walkers[sheep[0]].pos = out;
+        let back = (0..(300.0 / DT) as usize).any(|_| {
+            g.update(DT, &Input::default());
+            inside(g.walkers[sheep[0]].pos)
+        });
+        assert!(back, "a sheep shoved out to {out} never came back");
+    }
+
+    #[test]
+    fn nobody_and_nothing_starts_on_a_solid_prop() {
+        for seed in 0..12 {
+            let mut g = Game::new(seed);
+            for _ in 0..10 {
+                g.descend();
+                for a in g.actors.iter().filter(|a| a.alive) {
+                    assert!(!g.map.decor(a.pos).blocks(), "seed {seed} depth {}: {:?} in a prop", g.depth, a.kind);
+                }
+                for it in &g.items {
+                    assert!(!g.map.decor(it.pos).blocks(), "seed {seed} depth {}: loot in a prop", g.depth);
+                }
+            }
+        }
+    }
+
     #[test]
     fn random_play_soak() {
         let (mut kills, mut deaths, mut hits_taken) = (0, 0, 0);

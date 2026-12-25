@@ -58,7 +58,8 @@ A small real-time roguelike prototype built on [macroquad](https://macroquad.rs)
 - **Ambient motion**: dust glints in the lamp's light, caverns drip and ring the floor, a bat
   now and then crosses the edge of the light, chimneys smoke in Hollowmere and moths circle its
   lights. It is all cosmetic; Esc → Options → Ambient motion turns it off. Esc → Options →
-  Outlines adds a dark one-pixel outline round creatures and people, for busy floors.
+  Outlines adds a dark one-pixel outline round creatures and people, for busy floors. Esc → Options →
+  Text size (normal, large, huge) scales the interface.
 - **Lamp flare and knockback**: press F to raise the lamp in a burst of light that throws
   everything next to you back a step, staggers it and breaks any blow it was winding up (14 s
   to recover, shown as a ring on the HUD). Every shove, from the flare or a crit or a punished
@@ -259,6 +260,8 @@ palette, ambience and signs) plus a place in `BANDS`; a new prop or room dressin
 | `src/journal.rs` | The journal page's contents: the objective and how the run stands |
 | `src/vow.rs` | Vows as data: the handicaps offered once the bell has been rung |
 | `src/render.rs` | World and HUD drawing |
+| `src/ui.rs` | Heavy, outlined interface text and the Text size scale |
+| `src/abilities.rs` | The action bar: icons, key caps and cooldown wedges for the potion and lamp flare |
 | `src/ambient.rs` | Cosmetic ambient motion drawn over the world: cavern drips, a passing bat, chimney smoke, moths |
 | `src/post.rs` | Tilt-shift lens: blur, tilt, glow and colour applied to the drawn world |
 | `src/fov.rs` | Recursive shadowcasting |

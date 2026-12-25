@@ -29,9 +29,10 @@ numbers; those live in the code it names.
 ## Code
 
 - Keep game logic headless so it can be tested. `Game::update` takes an `Input` struct rather
-  than reading the keyboard, and nothing in `game.rs`, `map.rs`, `fov.rs` or `townsfolk.rs`
+  than reading the keyboard, and nothing in `game.rs`, `map.rs`, `fov.rs`, `bot.rs` or `townsfolk.rs`
   may call macroquad input, window or drawing functions. Rendering and UI live in `render.rs`,
-  `ambient.rs`, `post.rs`, `menu.rs`, `talk.rs` and `batch.rs`. `scene.rs` (flags to a ready run, stepping it) is headless too.
+  `ambient.rs`, `post.rs`, `menu.rs`, `talk.rs`, `ui.rs`, `abilities.rs` and
+  `batch.rs`. `scene.rs` (flags to a ready run, stepping it) is headless too.
 - Content is data. Creatures, themes, props, room dressings, the quest and the town are definitions in
   `src/content/` (read its module docs), reached through handles (`Kind`, `Theme`, `Decor`, `Haunt`, `Milestone`).
   Add content by adding a definition and run `cargo test content`; don't match on a particular creature,
@@ -51,6 +52,14 @@ numbers; those live in the code it names.
   tier (`WEAPON_ART` and `ARMOR_ART` are drawn over the sprite and its walk frames when the sheet is built).
   A new shop tier needs a row in both, and a test fails until it has them.
 - Formatting follows `rustfmt.toml` (120 columns). Hand-laid tables use `#[rustfmt::skip]`.
+
+## Interface text and the action bar
+
+Interface text goes through `render::shadow_text` (`ui::text`): struck twice and ringed in black so the thin font
+reads on a small screen. Lay the HUD out in `ui::px(..)` / `ui::scale()` units, since Options > Text size (normal,
+large, huge; `--text N` for screenshots) scales it. The action bar (`abilities.rs`) has one slot per key-pressed
+ability (potion, lamp flare), drawn from shapes, not tileset cells; a new ability is a `Slot` plus an icon function
+there. `SIGN_KEEP_OUT` in `game.rs` lists the HUD's footprint at the large size; update it if the HUD moves.
 
 ## Seeing changes
 
@@ -72,7 +81,7 @@ the save.
 `src/bin/dev/` builds `rusty-rogues-dev`, a window for starting the game from a kit, scene, seed or any flag (`dev.bat`
 on Windows). It includes `checkpoint.rs` as a module, so that file must stay free of other game modules (its tests
 live in `checkpoint_tests.rs` for that reason), and a new kit appears in the launcher by itself. A new scene flag
-that leaves the game running is a row in `launch::SCENES`; a test checks every flag it offers is read in `main.rs`.
+that leaves the game running is a row in `launch::SCENES`; a test checks every flag it offers is read in `main.rs` or `scene.rs`.
 `cargo run` is the game (`default-run`); the launcher is `cargo run --bin rusty-rogues-dev`.
 
 ## Checkpoints
@@ -114,6 +123,27 @@ from its flags and plays out as a fresh launch would. Two modes (`src/batch.rs`;
 - Without `--headless`, `--batch` shares one window: frames between captures are only simulated, and drawn when a
   `--screenshot PATH` or a `--film DIR --every N` frame is wanted, so captures are the only cost. (Ambient motes drift on
   drawn frames, so a batch screenshot matches a single launch except for those.) `--menu` pages aren't batch scenes.
+
+A scene can state its goal and setup instead of reaching it by play. Already there: `--seed`, `--depth`, `--kit`, `--gear W,A`,
+`--at X,Y` (start tile; an error if not open ground), `--restored all|names` (the town's state), and the staging flags
+(`--warden`, `--closet`, `--clash KIND:STAGE`, ...). Added in `scene::build` / `src/loadout.rs`:
+
+- Who: `--class ID`, `--level N` (full health at that level's strength), `--hp N|N%`, `--potions N`, `--gold N`,
+  `--carry curio,curio` (the whole pouch; `wick-ash`, `rat-bone-charm`, ...), `--milestone bell_rung,warden_laid_to_rest`.
+  They work in an ordinary launch too, which then never writes the profile (`scene::SETUP_FLAGS`).
+  They adjust `--kit`, so `--kit mid --level 9 --hp 50%` is the mid kit, stronger and hurt.
+- Who else: `--clear` (empty the level), `--spawn KIND[*COUNT][@DX,DY]` (repeatable; set down nearest that offset from the
+  lamplighter, three paces east if none; monster ids as in `src/content/monsters.rs`), `--unaware` (they haven't noticed the lamplighter yet).
+  Both act wherever the lamplighter stands after `--at`, `--depth`, `--kit` and the staging flags.
+- What for: `--until dead|clear|boss|depth:N|level:N` ends the scene when it is so (or when the lamplighter dies, or
+  at `--hold` frames, a minute by default with a goal), and the `RESULT` line says whether it was reached and how many
+  frames it took. A bad flag fails that scene with a message, the rest of the batch runs.
+
+- Who plays: a fixed `--play` script, or `--bot clear|clear-all|explore|dive` (add `:skilled` to have it read telegraphs):
+  the balance bot (`src/bot.rs`) decides its own inputs from wherever the setup leaves it, until it dies, reaches the
+  `--until` goal or runs out of `--hold` frames (ten minutes by default). It shops in place on each stair down. One run says
+  little; put a line per seed in the batch. In an ordinary launch `--bot` plays in the window, to watch.
+  `balance.rs` steps the same bot 30 times a second and a scene 60, so their runs differ in detail.
 
 New scene flags go in `scene::build` so all three paths read them; a scene that needs the interactive loop is an error
 in `batch::set_up`.

@@ -698,13 +698,21 @@ fn town(rng: &mut Rng) -> Map {
     for &p in t.pillars {
         m.set(p, Tile::Wall);
     }
+    // Stretches of the ruin have fallen: a breach in a side or south wall, or a toppled pillar, leaves its
+    // footing strewn with the fallen blocks. The north wall, which only backs onto forest, still stands
+    // whole, so every breach is a way in.
     let (min, max) = (t.abbey.min, t.abbey.max);
     for y in min.y..=max.y {
         for x in min.x..=max.x {
             let p = ivec2(x, y);
             let corner = (x == min.x || x == max.x) && (y == min.y || y == max.y);
-            if m.tile(p) == Tile::Wall && !corner && (x - t.whole_wall.0).abs() > t.whole_wall.1 && rng.chance(0.12) {
-                m.set(p, Tile::Grass); // Crumbled stretches of wall.
+            if m.tile(p) != Tile::Wall || corner || (x - t.whole_wall.0).abs() <= t.whole_wall.1 {
+                continue;
+            }
+            // The dice are rolled for the north wall too, so that the rest of the town keeps its shape.
+            if rng.chance(0.12) && y > min.y {
+                m.set(p, Tile::Floor);
+                m.set_decor(p, Decor::Rubble);
             }
         }
     }
@@ -803,7 +811,7 @@ pub fn belfry() -> Map {
 
 /// Dresses the town for what Hollowmere has been given. Safe to run again as more is
 /// given, and on a town already dressed: each fixture is set outright from `fund`.
-/// Everything is decor, so nothing here is in anyone's way.
+/// Everything is decor, and the solid pieces (posts, the winch) stand on open grass where nobody is shut off.
 pub fn restore_town(m: &mut Map, fund: &Fund) {
     if m.theme != Theme::Town {
         return;
@@ -812,8 +820,9 @@ pub fn restore_town(m: &mut Map, fund: &Fund) {
         let decor = if fund.restored(fixture.by) { fixture.done } else { fixture.undone };
         for &p in fixture.at {
             let faces = fixture.facing.is_none_or(|below| m.tile(p + ivec2(0, 1)) == below);
-            // Only on `on` tiles that hold nothing that stands in the way.
-            if faces && m.tile(p) == fixture.on && !m.decor(p).blocks() {
+            // Only on `on` tiles that hold nothing that stands in the way but the fixture itself.
+            let ours = [fixture.undone, fixture.done].contains(&m.decor(p));
+            if faces && m.tile(p) == fixture.on && (ours || !m.decor(p).blocks()) {
                 let i = m.idx(p);
                 m.decor[i] = decor;
             }
@@ -1116,7 +1125,7 @@ fn wall_up(m: &mut Map, n: usize) {
     let side = ivec2(out.y, out.x).abs();
     let wall: Vec<IVec2> = (-2..=2)
         .map(|k| mouth + side * k)
-        .filter(|&p| m.in_closet(p - out) && m.tile(p + out) == Tile::Floor && !m.braziers.contains(&(p + out)))
+        .filter(|&p| m.in_closet(p - out) && m.tile(p + out) == Tile::Floor && m.open(p + out) && m.open(p - out))
         .filter(|&p| p == mouth || (m.tile(p) == Tile::Wall && m.secret_at(p).is_none()))
         .collect();
     // Behind a door, say: it stays as it is, with the door to hide it.
@@ -1138,7 +1147,11 @@ fn secret_wall(m: &mut Map, rng: &mut Rng, dist: &[i32]) {
             return;
         };
         let below = at + ivec2(0, 1);
-        if m.tile(below) != Tile::Floor || dist[m.idx(below)] == i32::MAX || m.decor(at) != Decor::None {
+        if m.tile(below) != Tile::Floor
+            || !m.open(below)
+            || dist[m.idx(below)] == i32::MAX
+            || m.decor(at) != Decor::None
+        {
             continue;
         }
         if m.in_hall(below) || m.in_closet(below) || m.secret_at(at).is_some() {
@@ -1234,7 +1247,7 @@ const BRAZIER_OFF_ROUTE: i32 = 3;
 /// Stands two to four cold braziers against the walls, mostly well off the
 /// straight way from the ladder to the stair so that divers pass them by. Each
 /// goes in a room on worked-stone levels, or a nook in the caves, and never
-/// where it would cut the level in two. Skips quietly where nothing fits.
+/// where it would cut the level in two or plug a passage. Skips quietly where nothing fits.
 fn braziers(m: &mut Map, rng: &mut Rng) {
     let dist = m.distances(m.start);
     // The way a diver takes: from the stair back down the distance field.
@@ -1245,7 +1258,7 @@ fn braziers(m: &mut Map, rng: &mut Rng) {
     }
     let want = rng.range(BRAZIERS.0, BRAZIERS.1 + 1);
     for n in 0..want {
-        // What can be reached before this one goes in, which it must leave reachable.
+        // What can be reached with those before it in place.
         let dist = m.distances(m.start);
         // The first two are always a side trip if one can be had; the rest are as likely not.
         let side = n < 2 || rng.chance(0.5);
@@ -1266,18 +1279,14 @@ fn braziers(m: &mut Map, rng: &mut Rng) {
                     && !near(m.rope, BRAZIER_ROOM)
                     && !m.braziers.iter().any(|&b| near(b, BRAZIER_APART))
                     && DIRS8.iter().filter(|&&d| m.tile(p + d) == Tile::Wall).count() >= 3
-                    && DIRS8.iter().all(|&d| !matches!(m.tile(p + d), Tile::Door | Tile::OpenDoor));
+                    && DIRS8.iter().all(|&d| !matches!(m.tile(p + d), Tile::Door | Tile::OpenDoor))
+                    && m.secret_at(p - ivec2(0, 1)).is_none()
+                    && !plugs(m, p);
                 if !spot || (strict && !off_route(p)) {
                     continue;
                 }
                 let i = m.idx(p);
                 m.decor[i] = Decor::BrazierCold;
-                // It must not close off any room, passage or stretch of cave.
-                let after = m.distances(m.start);
-                if (0..dist.len()).any(|i| dist[i] != i32::MAX && i != m.idx(p) && after[i] == i32::MAX) {
-                    m.decor[i] = Decor::None;
-                    continue;
-                }
                 m.braziers.push(p);
                 break 'placed;
             }
@@ -1293,7 +1302,6 @@ const LANDING_BRAZIER: (i32, i32) = (3, 6);
 /// first thing a lamplighter can do is light something. Skips quietly where nothing fits.
 fn landing_brazier(m: &mut Map, rng: &mut Rng) {
     let Some(&(min, size)) = m.rooms.first() else { return };
-    let dist = m.distances(m.start);
     for _ in 0..200 {
         let p = min + ivec2(rng.range(0, size.x), rng.range(0, size.y));
         let reach = (p - m.start).abs().max_element();
@@ -1303,17 +1311,14 @@ fn landing_brazier(m: &mut Map, rng: &mut Rng) {
             && !matches!(m.decor(p - ivec2(0, 1)), Decor::Banner | Decor::Shelf)
             && (p - m.rope).abs().max_element() >= LANDING_BRAZIER.0
             && DIRS8.iter().filter(|&&d| m.tile(p + d) == Tile::Wall).count() >= 3
-            && DIRS8.iter().all(|&d| !matches!(m.tile(p + d), Tile::Door | Tile::OpenDoor));
+            && DIRS8.iter().all(|&d| !matches!(m.tile(p + d), Tile::Door | Tile::OpenDoor))
+            && m.secret_at(p - ivec2(0, 1)).is_none()
+            && !plugs(m, p);
         if !spot {
             continue;
         }
         let i = m.idx(p);
         m.decor[i] = Decor::BrazierCold;
-        let after = m.distances(m.start);
-        if (0..dist.len()).any(|j| dist[j] != i32::MAX && j != i && after[j] == i32::MAX) {
-            m.decor[i] = Decor::None;
-            continue;
-        }
         m.braziers.push(p);
         return;
     }
@@ -1539,22 +1544,34 @@ fn strew(m: &mut Map, rng: &mut Rng, min: IVec2, size: IVec2, d: Decor, n: i32, 
     }
 }
 
+/// Whether something standing at `p` would plug a way through: a hallway, a doorway or the mouth of a room, a
+/// closet or a niche. It plugs nothing if everyone who could have crossed `p` can still step round it, that is, if
+/// the open tiles beside it are all joined through those at its corners. Nothing is ever cut off then, and nobody
+/// is sent the long way round either.
+fn plugs(m: &Map, p: IVec2) -> bool {
+    // The eight tiles round `p` in order, each a straight step from the next.
+    const RING: [IVec2; 8] =
+        [ivec2(0, -1), ivec2(1, -1), ivec2(1, 0), ivec2(1, 1), ivec2(0, 1), ivec2(-1, 1), ivec2(-1, 0), ivec2(-1, -1)];
+    let open = RING.map(|d| m.tile(p + d).passable() && !m.decor(p + d).blocks());
+    let sides = (0..8).step_by(2).filter(|&k| open[k]).count();
+    // Neighbouring sides joined by an open corner. Four such joins make a full ring, of which one is spare.
+    let joins = (0..8).step_by(2).filter(|&k| open[k] && open[k + 1] && open[(k + 2) % 8]).count();
+    sides > joins + 1
+}
+
 /// Lays floor decor on bare floor outside the boss's hall.
 fn put(m: &mut Map, p: IVec2, d: Decor) {
     if m.tile(p) == Tile::Floor && m.decor(p) == Decor::None && !m.in_hall(p) {
         let i = m.idx(p);
         if d.blocks() {
-            // Furniture keeps clear of the ladder, the rope and the stair, and stands where it can't shut anything off.
+            // Furniture keeps clear of the ladder, the rope and the stair, and stands where everyone can step round it.
             if [m.start, m.rope, m.exit].iter().any(|&q| (q - p).abs().max_element() <= 1) {
                 return;
             }
-            let before = m.distances(m.start);
-            m.decor[i] = d;
-            let after = m.distances(m.start);
-            if (0..before.len()).any(|j| j != i && before[j] != i32::MAX && after[j] == i32::MAX) {
-                m.decor[i] = Decor::None;
+            // A closet's few tiles are for the pack that lies in wait there.
+            if m.in_closet(p) || plugs(m, p) {
+                return;
             }
-            return;
         }
         m.decor[i] = d;
     }
@@ -1829,6 +1846,89 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn nothing_solid_plugs_a_passage() {
+        let mut solid = 0;
+        for seed in 0..40 {
+            let mut rng = Rng::new(seed);
+            for depth in 1..=12 {
+                let m = generate(depth, &mut rng);
+                for p in (0..m.tiles.len()).map(|i| m.pos(i)).filter(|&p| m.decor(p).blocks()) {
+                    solid += 1;
+                    let ways: Vec<IVec2> = DIRS8.iter().map(|&d| p + d).filter(|&q| m.can_path(q, p - q)).collect();
+                    assert!(ways.is_empty(), "seed {seed} depth {depth}: {:?} can be walked onto", m.decor(p));
+                    // Everyone beside it can get to its other sides without leaving its surroundings.
+                    let sides: Vec<IVec2> =
+                        DIRS8.iter().filter(|d| d.x == 0 || d.y == 0).map(|&d| p + d).filter(|&q| m.open(q)).collect();
+                    let Some(&first) = sides.first() else { continue };
+                    let mut seen = vec![first];
+                    let mut next = 0;
+                    while next < seen.len() {
+                        let at = seen[next];
+                        next += 1;
+                        for q in DIRS8.iter().filter(|&&d| m.can_path(at, d)).map(|&d| at + d) {
+                            if (q - p).abs().max_element() <= 2 && !seen.contains(&q) {
+                                seen.push(q);
+                            }
+                        }
+                    }
+                    assert!(
+                        sides.iter().all(|q| seen.contains(q)),
+                        "seed {seed} depth {depth}: {:?} plugs the way at {p}",
+                        m.decor(p)
+                    );
+                }
+                for s in &m.secrets {
+                    assert!(m.open(s.pos + ivec2(0, 1)), "seed {seed} depth {depth}: a cracked wall is blocked");
+                }
+            }
+        }
+        assert!(solid > 1000, "only {solid} solid props");
+    }
+
+    #[test]
+    fn a_prop_plugs_a_hallway_but_not_a_room() {
+        let mut m = Map::filled_sized(12, 9, Theme::for_depth(1));
+        fill(&mut m, ivec2(1, 1), ivec2(4, 7), Tile::Floor);
+        fill(&mut m, ivec2(5, 4), ivec2(10, 4), Tile::Floor);
+        assert!(plugs(&m, ivec2(7, 4)), "the middle of a hallway");
+        assert!(plugs(&m, ivec2(4, 4)), "a hallway's mouth");
+        for p in [ivec2(1, 1), ivec2(1, 4), ivec2(2, 4), ivec2(10, 4)] {
+            assert!(!plugs(&m, p), "a corner, a wall, open floor or a dead end at {p}");
+        }
+        // Two abreast fill a hall between them, though either alone leaves room.
+        fill(&mut m, ivec2(5, 5), ivec2(10, 5), Tile::Floor);
+        assert!(!plugs(&m, ivec2(7, 4)));
+        m.set_decor(ivec2(7, 5), Decor::Boulder);
+        assert!(plugs(&m, ivec2(7, 4)));
+    }
+
+    #[test]
+    fn every_breach_in_the_abbey_is_a_way_in_strewn_with_its_stones() {
+        let (abbey, nave, road) = (&TOWN.abbey, &TOWN.nave, &TOWN.lanes[0]);
+        let mut breaches = 0;
+        for seed in 0..60 {
+            let m = generate(0, &mut Rng::new(seed));
+            let dist = m.distances(m.start);
+            for y in abbey.min.y..=abbey.max.y {
+                for x in abbey.min.x..=abbey.max.x {
+                    let p = ivec2(x, y);
+                    assert_ne!(m.tile(p), Tile::Grass, "seed {seed}: grass in the abbey at {p}");
+                    let inside = p.cmpge(nave.min).all() && p.cmple(nave.max).all();
+                    let on_road = p.cmpge(road.min).all() && p.cmple(road.max).all();
+                    if inside || on_road || m.tile(p) == Tile::Wall {
+                        continue;
+                    }
+                    breaches += 1;
+                    assert!(y > abbey.min.y, "seed {seed}: a gap onto the forest at {p}");
+                    assert_eq!(m.decor(p), Decor::Rubble, "seed {seed}: an unexplained gap at {p}");
+                    assert_ne!(dist[m.idx(p)], i32::MAX, "seed {seed}: a breach nobody can use at {p}");
+                }
+            }
+        }
+        assert!(breaches > 60, "only {breaches} breaches: the ruin looks whole");
     }
 
     /// Share of levels (over many seeds and every theme) whose stairs lie across the map.

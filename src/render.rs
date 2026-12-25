@@ -1,5 +1,6 @@
 //! Drawing: world (terrain, items, actors, effects) and the HUD.
 
+use crate::abilities;
 use crate::ambient;
 use crate::bounty::Stage;
 use crate::content::monsters::{Bit, Motion, Stain};
@@ -18,9 +19,9 @@ use crate::menu::{self, Settings};
 use crate::post::{self, Lens, Post};
 use crate::tileset::{self as ts, Pose, TILE, Tileset};
 use crate::townsfolk::Slot;
+use crate::ui;
 use crate::voxel::{self, Prop};
 use macroquad::prelude::*;
-use std::f32::consts::{FRAC_PI_2, TAU};
 
 /// Maps world positions (tile units) to screen pixels.
 pub struct View {
@@ -201,6 +202,7 @@ pub fn hash(p: IVec2, salt: u32) -> u32 {
 /// Draws the world and HUD. `titled` leaves out the death card and the controls
 /// hint, which the title screen has its own of.
 pub fn draw(g: &Game, tiles: &Tileset, settings: &Settings, post: &mut Post, titled: bool) {
+    ui::set_size(settings.text_size);
     let pal = palette(g.map.theme);
     let tpx = TILE * settings.zoom;
     let screen = vec2(screen_width(), screen_height());
@@ -442,6 +444,49 @@ fn tile_tint(g: &Game, p: IVec2, pal: &Palette, v: &View) -> Color {
     }
 }
 
+/// How the grid corner `c` (the top left corner of tile `c`) is lit: the torch's
+/// falloff worked out at the corner itself, blended with the remembered dimness
+/// by how many of the four tiles meeting there are in sight, and dimmed where
+/// they are unexplored, so light and fog fade across tiles instead of stepping at
+/// their edges.
+fn corner_tint(g: &Game, c: IVec2, pal: &Palette, v: &View, solid: bool) -> Color {
+    let map = &g.map;
+    let (mut seen, mut known, mut glow) = (0.0f32, 0.0f32, [0.0f32; 3]);
+    for t in [c + ivec2(-1, -1), c + ivec2(0, -1), c + ivec2(-1, 0), c] {
+        if !map.in_bounds(t) {
+            continue;
+        }
+        if map.explored[map.idx(t)] {
+            known += 0.25;
+        }
+        if map.is_visible(t) {
+            seen += 0.25;
+        }
+        for (sum, k) in glow.iter_mut().zip(v.glow.at(t)) {
+            *sum += k * 0.25;
+        }
+    }
+    // `light` takes a tile and measures to its middle, half a tile in from its corner.
+    let lit = lit_by(torch_in(pal, light(g, c.as_vec2() - 0.5)), glow);
+    let remembered = lit_by(pal.remembered, glow.map(|k| k * 0.5));
+    let c = mix(remembered, lit, seen);
+    // Corners at the edge of what has been explored fade towards the dark.
+    // Walls bounding the explored map stay legible: their far side is rock, not fog.
+    let known = if solid { 0.7 + known * 0.3 } else { known };
+    let fade = FOG_EDGE + (1.0 - FOG_EDGE) * ((known - 0.5) * 2.0).clamp(0.0, 1.0);
+    Color::new(c.r * fade, c.g * fade, c.b * fade, 1.0)
+}
+
+/// How much light is left at a corner on the very edge of the explored map.
+const FOG_EDGE: f32 = 0.1;
+
+/// The four corners of tile `p`, lit (top left, top right, bottom right, bottom
+/// left), each cast by `k`.
+fn tile_corners(g: &Game, p: IVec2, pal: &Palette, v: &View, k: [f32; 3]) -> [Color; 4] {
+    let solid = g.map.tile(p) == Tile::Wall;
+    [ivec2(0, 0), ivec2(1, 0), ivec2(1, 1), ivec2(0, 1)].map(|d| cast(corner_tint(g, p + d, pal, v, solid), k))
+}
+
 fn draw_terrain(g: &Game, tiles: &Tileset, v: &View, pal: &Palette) {
     let map = &g.map;
     for p in tiles_in_view(g, v) {
@@ -449,7 +494,8 @@ fn draw_terrain(g: &Game, tiles: &Tileset, v: &View, pal: &Palette) {
         let tint = tile_tint(g, p, pal, v);
         let s = v.at(p.as_vec2());
         let (base, overlay) = tile_sprites(g, map, p);
-        tiles.draw(base, s.x, s.y, v.zoom, cast(tint, material(map.tiles[i])(pal)), false);
+        let corners = tile_corners(g, p, pal, v, material(map.tiles[i])(pal));
+        tiles.draw_lit(base, s, v.zoom, corners);
         // Trees, ladders and ropes stand up off the ground; see `draw_trees` and `draw_props`.
         let stands = matches!(map.tiles[i], Tile::Tree | Tile::StairsUp | Tile::TowerLadder | Tile::Rope);
         if let Some(top) = overlay
@@ -463,8 +509,11 @@ fn draw_terrain(g: &Game, tiles: &Tileset, v: &View, pal: &Palette) {
                 draw_town_sign(map, p, s, v.zoom, tint, tiles);
             }
             let face = matches!(base, ts::WALL_FACE_BRICK | ts::WALL_FACE_ROCK);
+            if face && base == ts::WALL_FACE_BRICK {
+                draw_wall_footing(s, v);
+            }
             if face && wall_rises(map, p) {
-                draw_wall_rise(tiles, base, s, v, cast(tint, pal.wall));
+                draw_wall_rise(tiles, base, s, v, [corners[0], corners[1]]);
             }
             // A cracked wall shows its cracks, and more of them once it has been struck.
             if let Some(secret) = map.secret_at(p).filter(|_| face) {
@@ -503,21 +552,31 @@ fn draw_terrain(g: &Game, tiles: &Tileset, v: &View, pal: &Palette) {
 /// read as coloured light.
 fn draw_pools(g: &Game, v: &View) {
     for p in tiles_in_view(g, v) {
-        let light = v.glow.at(p);
-        let strength = light[0].max(light[1]).max(light[2]);
-        if strength < 0.04 {
+        let at = |d: IVec2| -> ([f32; 3], f32) {
+            // A corner takes the light of the four tiles meeting there.
+            let mut light = [0.0f32; 3];
+            let mut seen = 0.0;
+            for t in [p + d + ivec2(-1, -1), p + d + ivec2(0, -1), p + d + ivec2(-1, 0), p + d] {
+                for (sum, k) in light.iter_mut().zip(v.glow.at(t)) {
+                    *sum += k * 0.25;
+                }
+                seen += if g.map.is_visible(t) { 0.125 } else { 0.0625 };
+            }
+            (light, seen)
+        };
+        let corners = [ivec2(0, 0), ivec2(1, 0), ivec2(1, 1), ivec2(0, 1)].map(|d| {
+            let (light, seen) = at(d);
+            let strength = light[0].max(light[1]).max(light[2]);
+            (light, strength, (strength * 0.34).min(0.4) * seen * 2.0)
+        });
+        if corners.iter().all(|c| c.1 < 0.02) {
             continue;
         }
-        let seen = if g.map.is_visible(p) { 1.0 } else { 0.5 };
-        let alpha = (strength * 0.34).min(0.4) * seen;
+        // Colour comes from the strongest corner, so a fading edge keeps its hue.
+        let heart = corners.iter().max_by(|a, b| a.1.total_cmp(&b.1)).unwrap();
+        let hue = [heart.0[0] / heart.1, heart.0[1] / heart.1, heart.0[2] / heart.1];
         let s = v.at(p.as_vec2());
-        draw_rectangle(
-            s.x,
-            s.y,
-            v.tpx,
-            v.tpx,
-            Color::new(light[0] / strength, light[1] / strength, light[2] / strength, alpha),
-        );
+        ts::gradient_rect(s.x, s.y, v.tpx, v.tpx, corners.map(|c| Color::new(hue[0], hue[1], hue[2], c.2)));
     }
 }
 
@@ -648,38 +707,68 @@ fn wall_rises(map: &Map, p: IVec2) -> bool {
 
 /// Walls stand a tile and a half tall: the face carries on up over the lower
 /// half of the wall top behind it.
-fn draw_wall_rise(tiles: &Tileset, face: usize, s: Vec2, v: &View, tint: Color) {
+fn draw_wall_rise(tiles: &Tileset, face: usize, s: Vec2, v: &View, top: [Color; 2]) {
+    let c = [top[0], top[1], top[1], top[0]];
     if face == ts::WALL_FACE_BRICK {
-        // Brick courses repeat every eight rows, so the face's lower half
-        // carries on from its top.
-        tiles.draw_strip(face, s, v.zoom, tint, ts::SIZE - WALL_RISE, WALL_RISE);
+        // Brick courses repeat every eight rows, so the face's upper half
+        // carries on from its top (its lower rows are the footing).
+        tiles.draw_strip_lit(face, s, v.zoom, c, 0, WALL_RISE);
     } else {
         // Rock has a lit lip along its top and a dark footing: cap the middle of
         // the face with the lip.
         let lip = 2;
         let body = WALL_RISE - lip;
-        tiles.draw_strip(face, s, v.zoom, tint, 4, body);
-        tiles.draw_strip(face, s - vec2(0.0, body as f32 * v.zoom * TILE / ts::SIZE as f32), v.zoom, tint, 0, lip);
+        tiles.draw_strip_lit(face, s, v.zoom, c, 4, body);
+        let up = s - vec2(0.0, body as f32 * v.zoom * TILE / ts::SIZE as f32);
+        tiles.draw_strip_lit(face, up, v.zoom, c, 0, lip);
     }
 }
 
-/// One-texel highlight on wall sides that border open ground, so wall masses
-/// stand out from the floor. The bottom side is covered by the wall face.
-fn draw_wall_edges(g: &Game, p: IVec2, s: Vec2, v: &View, tint: Color, pal: &Palette) {
-    let edge = pal.edge;
-    let c = Color::new(edge.r * tint.r, edge.g * tint.g, edge.b * tint.b, 1.0);
-    let t = v.zoom;
-    let open = |d: IVec2| seen(g, p + d, Tile::walkable);
-    if open(ivec2(0, -1)) {
-        draw_rectangle(s.x, s.y, v.tpx, t, c);
-    }
-    if open(ivec2(-1, 0)) {
-        draw_rectangle(s.x, s.y, t, v.tpx, c);
-    }
-    if open(ivec2(1, 0)) {
-        draw_rectangle(s.x + v.tpx - t, s.y, t, v.tpx, c);
+/// Darkens the foot of a brick wall face towards the ground, so the wall sits on
+/// the floor instead of being pasted onto it. (Rock faces carry their own.)
+fn draw_wall_footing(s: Vec2, v: &View) {
+    let rows = 6;
+    let step = v.tpx / ts::SIZE as f32;
+    for k in 0..rows {
+        let a = FOOTING_ALPHA * ((k + 1) as f32 / rows as f32).powi(2);
+        draw_rectangle(s.x, s.y + v.tpx - (rows - k) as f32 * step, v.tpx, step, Color::new(0.0, 0.0, 0.0, a));
     }
 }
+
+/// How dark the lowest row of a brick wall's footing is.
+const FOOTING_ALPHA: f32 = 0.5;
+
+/// Wall tops where they meet open ground: a lit lip along the edge, then a
+/// shadowed bevel running back into the stone, so the top reads as the cap of a
+/// thick wall instead of a flat slab with an outline. The bottom side is covered
+/// by the wall face.
+fn draw_wall_edges(g: &Game, p: IVec2, s: Vec2, v: &View, tint: Color, pal: &Palette) {
+    let edge = pal.edge;
+    let t = v.zoom;
+    let open = |d: IVec2| seen(g, p + d, Tile::walkable);
+    let lip = Color::new(edge.r * tint.r, edge.g * tint.g, edge.b * tint.b, LIP_ALPHA);
+    let bevel = |k: f32| Color::new(0.0, 0.0, 0.0, BEVEL_ALPHA * k);
+    let size = v.tpx;
+    for side in [ivec2(0, -1), ivec2(-1, 0), ivec2(1, 0)] {
+        if !open(side) {
+            continue;
+        }
+        for k in 0..=BEVEL_ROWS {
+            let c = if k == 0 { lip } else { bevel(1.0 - (k - 1) as f32 / BEVEL_ROWS as f32) };
+            let d = k as f32 * t;
+            match side.x {
+                0 => draw_rectangle(s.x, s.y + d, size, t, c),
+                -1 => draw_rectangle(s.x + d, s.y, t, size, c),
+                _ => draw_rectangle(s.x + size - t - d, s.y, t, size, c),
+            }
+        }
+    }
+}
+
+/// How opaque a wall top's lit lip is, and how dark and deep the bevel under it.
+const LIP_ALPHA: f32 = 0.55;
+const BEVEL_ALPHA: f32 = 0.38;
+const BEVEL_ROWS: u32 = 3;
 
 /// Gives walls height: a soft shadow falls from a wall face onto the ground
 /// below it, and ground hugging a wall's side darkens into the corner.
@@ -691,6 +780,13 @@ fn draw_wall_shade(map: &Map, p: IVec2, s: Vec2, v: &View) {
         // Strongest against the face, fading over most of a tile.
         for k in 0..12 {
             draw_rectangle(s.x, s.y + k as f32 * t, v.tpx, t, shade(0.6 * (1.0 - k as f32 / 12.0).powi(2)));
+        }
+    }
+    // Ground meeting the foot of a wall below it, which is seen from above: a
+    // thin contact shadow along the edge.
+    if wall(ivec2(0, 1)) {
+        for k in 0..4 {
+            draw_rectangle(s.x, s.y + v.tpx - (k + 1) as f32 * t, v.tpx, t, shade(0.32 * (1.0 - k as f32 / 4.0)));
         }
     }
     for (side, x) in [(-1, 0.0), (1, 1.0)] {
@@ -1056,7 +1152,7 @@ fn draw_sign(g: &Game, v: &View) {
         let x = (min.x + (size.x - w) / 2.0).round();
         let baseline = (top + fs * 0.8).round();
         let color =
-            if i == 0 { Color::new(0.93, 0.76, 0.45, 0.9 * fade) } else { Color::new(0.74, 0.71, 0.68, 0.75 * fade) };
+            if i == 0 { Color::new(0.97, 0.82, 0.5, 0.95 * fade) } else { Color::new(0.88, 0.85, 0.8, 0.92 * fade) };
         shadow_text(line, x, baseline, fs, color);
         if i == 0 {
             // A thin rule under the title.
@@ -1329,7 +1425,7 @@ fn draw_townsfolk(g: &Game, tiles: &Tileset, v: &View) {
 
 /// Townsfolk's names, once the player is close.
 fn draw_name_tags(g: &Game, v: &View) {
-    let size = (v.zoom * 3.5).max(14.0);
+    let size = (v.zoom * 3.5).max(ui::px(16.0));
     for n in &g.npcs {
         if !g.map.is_visible(n.pos) {
             continue;
@@ -1944,7 +2040,7 @@ fn draw_blackout(g: &Game) {
 
 /// Damage numbers and other words floating up from the action.
 fn draw_floating_text(g: &Game, v: &View) {
-    let size = (v.zoom * 5.0).max(16.0);
+    let size = (v.zoom * 5.0).max(ui::px(18.0));
     for t in &g.texts {
         let s = v.at(t.pos);
         let dim = measure_text(&t.text, None, size as u16, 1.0);
@@ -1955,9 +2051,9 @@ fn draw_floating_text(g: &Game, v: &View) {
     }
 }
 
+/// Text for the interface: heavy and outlined so it reads on a small screen (see `ui`).
 pub fn shadow_text(text: &str, x: f32, y: f32, size: f32, color: Color) {
-    draw_text(text, x + 2.0, y + 2.0, size, Color::new(0.0, 0.0, 0.0, color.a * 0.8));
-    draw_text(text, x, y, size, color);
+    ui::text(text, x, y, size, color);
 }
 
 fn bar(x: f32, y: f32, w: f32, h: f32, frac: f32, fill: Color) {
@@ -1972,46 +2068,53 @@ const LOG_WIDTH: f32 = 424.0;
 const LOG_ROWS: usize = 6;
 
 fn draw_hud(g: &Game, tiles: &Tileset, titled: bool) {
+    let u = ui::scale();
     let p = g.player();
     // While the relic is carried, the panel grows a line to say so.
     let carrying = g.carrying_relic();
     // Likewise a bounty under way, from Captain Hask.
     let bounty = g.bounty.filter(|b| b.stage != Stage::Offered);
-    let panel_h = 132.0 + if carrying { 32.0 } else { 0.0 } + if bounty.is_some() { 28.0 } else { 0.0 };
-    draw_rectangle(12.0, 12.0, 296.0, panel_h, Color::new(0.0, 0.0, 0.0, 0.6));
+    let (row_h, text) = (27.0 * u, 24.0 * u);
+    let panel_w = 308.0 * u;
+    let panel_h =
+        (66.0 + 3.0 * 27.0) * u + if carrying { 34.0 * u } else { 0.0 } + if bounty.is_some() { 30.0 * u } else { 0.0 };
+    draw_rectangle(12.0, 12.0, panel_w, panel_h, Color::new(0.0, 0.0, 0.0, 0.68));
     // The panel glows gold for a moment after a level-up.
     let glow = g.level_up_glow();
     if glow > 0.0 {
-        draw_rectangle(12.0, 12.0, 296.0, panel_h, Color::new(1.0, 0.8, 0.3, glow * 0.12));
-        draw_rectangle_lines(12.0, 12.0, 296.0, panel_h, 2.0, Color::new(1.0, 0.85, 0.4, glow));
+        draw_rectangle(12.0, 12.0, panel_w, panel_h, Color::new(1.0, 0.8, 0.3, glow * 0.12));
+        draw_rectangle_lines(12.0, 12.0, panel_w, panel_h, 2.0, Color::new(1.0, 0.85, 0.4, glow));
     }
+    let stats_y = 24.0 + 62.0 * u + 18.0 * u;
     if carrying {
-        let y = 80.0 + 3.0 * 24.0;
+        let y = stats_y + 3.0 * row_h;
         let pulse = 0.5 + 0.5 * (g.time * 2.5).sin();
-        draw_circle(38.0, y - 7.0, 15.0, Color::new(1.0, 0.8, 0.35, 0.14 + 0.1 * pulse));
-        tiles.draw(QUEST.relic.sprite, 24.0, y - 21.0, 28.0 / TILE, WHITE, false);
-        shadow_text(QUEST.relic.carried, 56.0, y, 22.0, GOLD);
+        draw_circle(24.0 + 15.0 * u, y - 7.0 * u, 16.0 * u, Color::new(1.0, 0.8, 0.35, 0.14 + 0.1 * pulse));
+        tiles.draw(QUEST.relic.sprite, 24.0, y - 22.0 * u, 30.0 * u / TILE, WHITE, false);
+        shadow_text(QUEST.relic.carried, 24.0 + 36.0 * u, y, text, GOLD);
     }
 
     if let Some(b) = bounty {
-        let y = 80.0 + 3.0 * 24.0 + if carrying { 32.0 } else { 0.0 };
+        let y = stats_y + 3.0 * row_h + if carrying { 34.0 * u } else { 0.0 };
         let (line, color) = match b.stage {
             Stage::Done => ("Bounty done: see Hask".to_string(), GOLD),
             _ => (format!("Bounty: {}", b.task.brief()), SKYBLUE),
         };
-        shadow_text(&line, 24.0, y, 18.0, color);
+        shadow_text(&line, 24.0, y, 20.0 * u, color);
     }
 
-    // Below the lamp flare's ring, which hangs under the stat panel in the dungeon.
-    draw_curios(g, tiles, 12.0 + panel_h + if g.depth > 0 { 46.0 } else { 6.0 });
+    // Below the stat panel.
+    draw_curios(g, tiles, 12.0 + panel_h + 6.0);
 
     let hp_frac = p.hp.max(0) as f32 / p.max_hp as f32;
-    bar(24.0, 24.0, 256.0, 20.0, hp_frac, Color::from_rgba(200, 50, 60, 255));
-    shadow_text(&format!("HP {}/{}", p.hp.max(0), p.max_hp), 32.0, 39.0, 20.0, WHITE);
+    let bar_w = panel_w - 24.0;
+    let (hp_h, xp_h) = (26.0 * u, 8.0 * u);
+    bar(24.0, 24.0, bar_w, hp_h, hp_frac, Color::from_rgba(200, 50, 60, 255));
+    shadow_text(&format!("HP {}/{}", p.hp.max(0), p.max_hp), 32.0, 24.0 + hp_h * 0.5 + 8.0 * u, 22.0 * u, WHITE);
 
     // The XP bar shows full while the glow lasts, then drains to the new level's progress.
     let xp = (g.xp as f32 / g.xp_next() as f32).max(glow);
-    bar(24.0, 50.0, 256.0, 6.0, xp, Color::from_rgba(230, 190, 70, 255));
+    bar(24.0, 24.0 + hp_h + 6.0 * u, bar_w, xp_h, xp, Color::from_rgba(230, 190, 70, 255));
 
     let place = if g.in_belfry() {
         "Hollowmere  Belfry".to_string()
@@ -2021,31 +2124,43 @@ fn draw_hud(g: &Game, tiles: &Tileset, titled: bool) {
         format!("Depth {}  {}", g.depth, g.map.theme.name())
     };
     let bonus = g.gear_bonus(Slot::Weapon);
+    // Potions and the lamp are on the action bar below, with their icons.
     let lines = [
         place,
-        format!(
-            "Lv {}  Gold {}  Potions {}/{}{}",
-            g.level,
-            g.gold,
-            g.potions,
-            g.potion_cap(),
-            if g.queasy > 0.0 { format!("  (settling {:.0}s)", g.queasy.ceil()) } else { String::new() }
-        ),
+        format!("Lv {}   Gold {}", g.level, g.gold),
         format!("Atk {}-{}   Def {}", p.atk.0 + bonus, p.atk.1 + bonus, g.gear_bonus(Slot::Armor)),
     ];
     for (k, line) in lines.iter().enumerate() {
         // The line with the level flashes from gold back to grey.
-        let color = if k == 1 { mix(LIGHTGRAY, GOLD, glow) } else { LIGHTGRAY };
-        shadow_text(line, 24.0, 80.0 + k as f32 * 24.0, 22.0, color);
+        let color =
+            if k == 1 { mix(Color::new(0.88, 0.88, 0.88, 1.0), GOLD, glow) } else { Color::new(0.88, 0.88, 0.88, 1.0) };
+        shadow_text(line, 24.0, stats_y + k as f32 * row_h, text, color);
     }
 
-    if g.depth > 0 {
-        draw_flare_ring(g, 36.0, 12.0 + panel_h + 26.0);
-    }
+    abilities::draw_action_bar(g);
+
+    // The potion and flare keys are on the action bar, so the hint keeps to the rest.
+    let help = if g.depth == 0 {
+        gamepad::hint(
+            "WASD: move   Walk into people: talk   Esc: menu & help",
+            "Stick: move   Walk into people: talk   Start: menu & help",
+        )
+    } else {
+        gamepad::hint(
+            "WASD: move & attack   Space: stairs / climb   Esc: menu & help",
+            "Stick: move & attack   A: stairs / climb   Start: menu & help",
+        )
+    };
+    let help_size = 17.0 * u;
+    let help_x = screen_width() - ui::width(help, help_size) - 12.0;
 
     // Message log, newest at the bottom, fading out with age. Long messages wrap, so the
-    // log keeps to its corner, clear of level signs and the controls hint.
+    // log keeps to its corner, clear of level signs, the action bar and the controls hint.
     let h = screen_height();
+    let (log_size, log_row) = (23.0 * u, 26.0 * u);
+    let log_w = LOG_WIDTH.min(abilities::left_edge(g) - 32.0).max(180.0);
+    // In a narrow window the hint reaches under the log, which then sits a row higher.
+    let foot = if !titled && help_x < 16.0 + log_w { 20.0 + log_row } else { 20.0 };
     let mut row = 0;
     'log: for (k, m) in g.messages.iter().rev().enumerate() {
         let fade = 1.0 - ((m.age - 6.0) / 2.0).clamp(0.0, 1.0);
@@ -2054,48 +2169,52 @@ fn draw_hud(g: &Game, tiles: &Tileset, titled: bool) {
         }
         let mut c = m.color;
         c.a = fade * (1.0 - k as f32 * 0.12);
-        for line in menu::wrap(&m.text, LOG_WIDTH, 22.0).iter().rev() {
+        for line in menu::wrap(&m.text, log_w, log_size).iter().rev() {
             if row == LOG_ROWS {
                 break 'log;
             }
-            shadow_text(line, 16.0, h - 20.0 - row as f32 * 24.0, 22.0, c);
+            shadow_text(line, 16.0, h - foot - row as f32 * log_row, log_size, c);
             row += 1;
         }
     }
 
-    if titled {
-        return;
+    if !titled {
+        shadow_text(help, help_x, h - 12.0, help_size, Color::new(1.0, 1.0, 1.0, 0.62));
     }
-    let help = if g.depth == 0 {
-        gamepad::hint(
-            "WASD/Arrows: move   Walk into people: talk   Space: use stairs   Esc: menu & help",
-            "Stick: move   Walk into people: talk   A: use stairs   Start: menu & help",
-        )
-    } else {
-        gamepad::hint(
-            "WASD/Arrows: move & attack   Q: potion   F: flare   Space: stairs / climb   Esc: menu & help",
-            "Stick: move & attack   X: potion   Y: flare   A: stairs / climb   Start: menu & help",
-        )
-    };
-    let dim = measure_text(help, None, 16, 1.0);
-    draw_text(help, screen_width() - dim.width - 12.0, h - 10.0, 16.0, Color::new(1.0, 1.0, 1.0, 0.4));
 }
 
-/// The curios carried, one to a line under the stat panel starting at `top`.
+/// The curios carried, one to a line under the stat panel starting at `top`, each in its own frame.
 fn draw_curios(g: &Game, tiles: &Tileset, top: f32) {
     if g.curios.is_empty() {
         return;
     }
-    let row = 30.0;
-    draw_rectangle(12.0, top, 280.0, g.curios.len() as f32 * row + 6.0, Color::new(0.0, 0.0, 0.0, 0.6));
+    let u = ui::scale();
+    let (row, icon) = (38.0 * u, 32.0 * u);
+    let width = 308.0 * u;
+    draw_rectangle(12.0, top, width, g.curios.len() as f32 * row + 6.0, Color::new(0.0, 0.0, 0.0, 0.68));
     for (k, id) in g.curios.iter().enumerate() {
-        let (c, y) = (id.curio(), top + 3.0 + k as f32 * row);
+        let (c, y) = (id.curio(), top + 4.0 + k as f32 * row);
         // The fleece shows as spent once it has spared the lamplighter on this level.
         let spent = *id == CurioId::PellsFleece && !g.fleece_ready();
         let tint = if spent { Color::new(1.0, 1.0, 1.0, 0.4) } else { WHITE };
-        tiles.draw(c.sprite, 18.0, y, 26.0 / TILE, tint, false);
+        draw_rectangle(18.0, y, icon, icon, Color::new(0.1, 0.06, 0.16, 0.9));
+        draw_rectangle_lines(
+            18.0,
+            y,
+            icon,
+            icon,
+            2.0,
+            if spent { Color::new(0.5, 0.4, 0.6, 0.5) } else { Color::new(0.75, 0.5, 1.0, 0.85) },
+        );
+        tiles.draw(c.sprite, 18.0 + 3.0 * u, y + 3.0 * u, (icon - 6.0 * u) / TILE, tint, false);
         let label = if spent { format!("{} (spent)", c.name) } else { c.name.to_string() };
-        shadow_text(&label, 50.0, y + 20.0, 20.0, if spent { GRAY } else { VIOLET });
+        shadow_text(
+            &label,
+            18.0 + icon + 10.0 * u,
+            y + icon * 0.5 + 7.0 * u,
+            22.0 * u,
+            if spent { GRAY } else { PURPLE },
+        );
     }
 }
 
@@ -2104,12 +2223,12 @@ fn draw_curios(g: &Game, tiles: &Tileset, top: f32) {
 fn draw_curio_offer(g: &Game, tiles: &Tileset) {
     let Some(new) = g.offer else { return };
     let (w, h) = (620.0, 36.0 * (g.curios.len() as f32 + 3.0));
-    let (x, y) = (screen_width() - w - 12.0, screen_height() - h - 36.0);
+    let (x, y) = (screen_width() - w - 12.0, screen_height() - h - abilities::bar_height() - ui::px(30.0) - 24.0);
     draw_rectangle(x, y, w, h, Color::new(0.0, 0.0, 0.0, 0.78));
     draw_rectangle_lines(x, y, w, h, 2.0, Color::new(0.75, 0.5, 1.0, 0.8));
     let new = new.curio();
     tiles.draw(new.sprite, x + 12.0, y + 8.0, 32.0 / TILE, WHITE, false);
-    shadow_text(new.name, x + 56.0, y + 28.0, 26.0, VIOLET);
+    shadow_text(new.name, x + 56.0, y + 28.0, 26.0, PURPLE);
     for (n, line) in menu::wrap(new.blurb, w - 72.0, 20.0).iter().enumerate() {
         shadow_text(line, x + 56.0, y + 54.0 + n as f32 * 22.0, 20.0, LIGHTGRAY);
     }
@@ -2119,35 +2238,8 @@ fn draw_curio_offer(g: &Game, tiles: &Tileset) {
         let c = id.curio();
         let row = top + 28.0 + k as f32 * 36.0;
         tiles.draw(c.sprite, x + 12.0, row - 4.0, 28.0 / TILE, WHITE, false);
-        shadow_text(&format!("[{}] {}", k + 1, c.name), x + 50.0, row + 18.0, 22.0, VIOLET);
+        shadow_text(&format!("[{}] {}", k + 1, c.name), x + 50.0, row + 18.0, 22.0, PURPLE);
     }
-}
-
-/// The lamp flare's readout: a ring that fills as the lamp recovers, and glows gold
-/// with the key to press once the flare is ready.
-fn draw_flare_ring(g: &Game, x: f32, y: f32) {
-    let (r, left) = (14.0, g.flare_cooldown());
-    let ready = left <= 0.0;
-    let pulse = 0.5 + 0.5 * (g.time * 4.0).sin();
-    draw_circle(x, y, r, Color::new(0.0, 0.0, 0.0, 0.6));
-    if ready {
-        draw_circle(x, y, r + 3.0, Color::new(1.0, 0.8, 0.35, 0.1 + 0.12 * pulse));
-    }
-    draw_circle_lines(x, y, r, 3.0, Color::new(1.0, 1.0, 1.0, 0.15));
-    // The ring fills clockwise from the top.
-    let (filled, tint) = (1.0 - left, if ready { GOLD } else { Color::new(0.75, 0.62, 0.3, 0.9) });
-    let segments = 48;
-    let lit = (segments as f32 * filled).round() as i32;
-    for k in 0..lit {
-        let at = |k: i32| k as f32 / segments as f32 * TAU - FRAC_PI_2;
-        let (a0, a1) = (at(k), at(k + 1));
-        draw_line(x + r * a0.cos(), y + r * a0.sin(), x + r * a1.cos(), y + r * a1.sin(), 3.0, tint);
-    }
-    let (key, size) = ("F", 20.0);
-    let dim = measure_text(key, None, size as u16, 1.0);
-    shadow_text(key, x - dim.width * 0.5, y + 6.0, size, if ready { WHITE } else { GRAY });
-    let label = if ready { "Lamp flare".to_string() } else { format!("Lamp flare  {:.0}s", g.flare_ready.ceil()) };
-    shadow_text(&label, x + r + 10.0, y + 6.0, 18.0, if ready { GOLD } else { GRAY });
 }
 
 /// How long a story banner stays up, in seconds, including its fades.
@@ -2212,13 +2304,13 @@ fn draw_toast(g: &Game) {
         return;
     }
     let w = screen_width();
-    let size = 20.0;
+    let size = ui::px(21.0);
     let max_w = (w - 2.0 * 330.0).clamp(280.0, 640.0);
     let lines = crate::menu::wrap(&toast.text, max_w, size);
-    let title_h = if toast.title.is_some() { 22.0 } else { 0.0 };
+    let title_h = if toast.title.is_some() { ui::px(24.0) } else { 0.0 };
     let (pad, line_h) = (12.0, size * 1.3);
-    let width = lines.iter().map(|l| measure_text(l, None, size as u16, 1.0).width).fold(0.0, f32::max);
-    let width = width.max(toast.title.map_or(0.0, |t| measure_text(t, None, 16, 1.0).width));
+    let width = lines.iter().map(|l| ui::width(l, size)).fold(0.0, f32::max);
+    let width = width.max(toast.title.map_or(0.0, |t| ui::width(t, ui::px(17.0))));
     let height = title_h + lines.len() as f32 * line_h + pad * 2.0 - 4.0;
     let (x, y) = (((w - width) * 0.5 - pad).round(), 14.0);
     draw_rectangle(x, y, width + pad * 2.0, height, Color::new(0.04, 0.03, 0.06, 0.82 * fade));
@@ -2226,15 +2318,16 @@ fn draw_toast(g: &Game) {
     draw_rectangle_lines(x, y, width + pad * 2.0, height, 1.0, Color::new(0.93, 0.76, 0.45, 0.4 * fade));
     let mut base = y + pad;
     if let Some(title) = toast.title {
-        let tw = measure_text(title, None, 16, 1.0).width;
-        base += 14.0;
-        shadow_text(title, ((w - tw) * 0.5).round(), base.round(), 16.0, gold);
+        let tsize = ui::px(17.0);
+        let tw = ui::width(title, tsize);
+        base += ui::px(15.0);
+        shadow_text(title, ((w - tw) * 0.5).round(), base.round(), tsize, gold);
         base += 8.0;
     }
     let color =
         if toast.title.is_some() { Color::new(1.0, 0.95, 0.85, fade) } else { Color::new(0.85, 0.9, 0.95, fade) };
     for line in &lines {
-        let tw = measure_text(line, None, size as u16, 1.0).width;
+        let tw = ui::width(line, size);
         base += line_h;
         shadow_text(line, ((w - tw) * 0.5).round(), (base - 6.0).round(), size, color);
     }
@@ -2249,9 +2342,9 @@ fn draw_boss_bar(g: &Game) {
     };
     let width = 420.0_f32.min(screen_width() * 0.4);
     let x = (screen_width() - width) * 0.5;
-    bar(x, 30.0, width, 12.0, w.hp.max(0) as f32 / w.max_hp as f32, Color::from_rgba(170, 160, 190, 255));
-    let dim = measure_text(title, None, 22, 1.0);
-    shadow_text(title, (screen_width() - dim.width) * 0.5, 24.0, 22.0, Color::new(0.93, 0.76, 0.45, 1.0));
+    bar(x, 30.0, width, ui::px(14.0), w.hp.max(0) as f32 / w.max_hp as f32, Color::from_rgba(170, 160, 190, 255));
+    let size = ui::px(24.0);
+    shadow_text(title, (screen_width() - ui::width(title, size)) * 0.5, 24.0, size, Color::new(0.93, 0.76, 0.45, 1.0));
 }
 
 fn draw_minimap(g: &Game) {
@@ -2382,6 +2475,38 @@ mod tests {
 
     /// Faces stand taller only over more wall: a thin wall keeps its face to a
     /// tile, since the half tile above it would cover floor.
+    #[test]
+    fn light_is_centred_on_the_lamplighter_and_fades_into_the_unexplored() {
+        let mut g = Game::new(3);
+        g.descend();
+        g.map.explored.fill(true);
+        g.map.visible.fill(true);
+        let v = View {
+            origin: Vec2::ZERO,
+            tpx: 16.0,
+            zoom: 1.0,
+            tilt: 0.0,
+            glow: Glow::none(),
+            cool: 0.0,
+            outlines: false,
+        };
+        let pal = palette(g.map.theme);
+        let p = g.player().draw.round().as_ivec2();
+        let near =
+            [ivec2(0, 0), ivec2(1, 0), ivec2(1, 1), ivec2(0, 1)].map(|d| corner_tint(&g, p + d, pal, &v, false).r);
+        assert!(near.iter().all(|c| (c - near[0]).abs() < 1e-4), "{near:?}");
+        let before = near[3];
+        // Forget the row below: its edge goes dark for floor, less so for wall.
+        for dx in -1..=1 {
+            let i = g.map.idx(p + ivec2(dx, 1));
+            g.map.explored[i] = false;
+            g.map.visible[i] = false;
+        }
+        let floor = corner_tint(&g, p + ivec2(0, 1), pal, &v, false).r;
+        let wall = corner_tint(&g, p + ivec2(0, 1), pal, &v, true).r;
+        assert!(floor < wall && wall < before, "{floor} {wall} {before}");
+    }
+
     #[test]
     fn only_thick_walls_rise() {
         let (mut thick, mut thin) = (0, 0);
