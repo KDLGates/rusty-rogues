@@ -9,9 +9,10 @@ use crate::content::quest::{Milestone, QUEST};
 use crate::content::themes::{Motes, PLAIN, Palette, Theme};
 use crate::content::town::{BELFRY, TOWN};
 use crate::curio::CurioId;
+use crate::deeds::Gesture;
 use crate::game::{
-    Actor, FALL_DROP, FALL_END, FALL_TOPPLE, FLARE_GLOW, FLASH_RED, Fall, GHOST_LIFE, Game, ItemKind, Npc, SIGN_BODY,
-    SIGN_BODY_LINE, SIGN_TITLE, SIGN_TITLE_LINE, TEXT_LIFE, Walker, stride_frame,
+    Actor, FALL_DROP, FALL_END, FALL_TOPPLE, FLARE_GLOW, FLASH_RED, Fall, GESTURE_SECS, GHOST_LIFE, Game, ItemKind,
+    Npc, SIGN_BODY, SIGN_BODY_LINE, SIGN_TITLE, SIGN_TITLE_LINE, SPEECH_SECS, TEXT_LIFE, Walker, stride_frame,
 };
 use crate::gamepad;
 use crate::lore;
@@ -275,6 +276,7 @@ pub fn draw(g: &Game, tiles: &Tileset, settings: &Settings, post: &mut Post, tit
     // Words and bars stay sharp whatever the lens does.
     draw_sign(g, &over);
     draw_name_tags(g, &over);
+    draw_speech(g, &over);
     draw_health_bars(g, &over);
     draw_floating_text(g, &over);
     draw_vignette(pal.vignette);
@@ -1417,17 +1419,59 @@ fn lay_shadow(
 
 /// Townsfolk and passers-by.
 fn draw_townsfolk(g: &Game, tiles: &Tileset, v: &View) {
-    let folk = g.npcs.iter().map(|n| (n.pos, n.draw, n.person().sprite, n.flip, n.stride));
-    let walkers = g.walkers.iter().map(|w| (w.pos, w.draw, w.kind().sprite, w.flip, w.stride));
-    for (pos, draw, sprite, flip, stride) in folk.chain(walkers) {
+    let folk = g.npcs.iter().map(|n| (n.pos, n.draw, n.person().sprite, n.flip, n.stride, gesture(g, n)));
+    let walkers = g.walkers.iter().map(|w| (w.pos, w.draw, w.kind().sprite, w.flip, w.stride, Vec2::ZERO));
+    for (pos, draw, sprite, flip, stride, lean) in folk.chain(walkers) {
         if !g.map.is_visible(pos) {
             continue;
         }
         let sprite = pose(sprite, stride_frame(stride, draw, pos));
-        let s = v.at(draw);
+        let s = v.at(draw + lean);
         draw_shadow(g, tiles, sprite, draw, flip, false, v);
         outline(tiles, v, sprite, s.x, s.y, v.zoom, flip);
         tiles.draw(sprite, s.x, s.y, v.zoom, v.torch(light(g, draw).max(0.7), draw), flip);
+    }
+}
+
+/// How far a villager's gesture has them off their spot, in tiles.
+fn gesture(g: &Game, n: &Npc) -> Vec2 {
+    let Some(said) = &n.speech else { return Vec2::ZERO };
+    let toward = (g.player().draw - n.draw).normalize_or_zero();
+    // Out and back once, and for a lean, holding there while the words last.
+    let t = (said.age / GESTURE_SECS).min(1.0);
+    let once = (t * std::f32::consts::PI).sin();
+    let hold = (said.age / 0.25).min((SPEECH_SECS - said.age) / 0.25).clamp(0.0, 1.0);
+    match said.gesture {
+        Gesture::Nod => vec2(0.0, 0.08 * once),
+        Gesture::Bow => vec2(0.0, 0.16 * once),
+        Gesture::Hop => vec2(0.0, -0.3 * (t * std::f32::consts::TAU).sin().abs()),
+        Gesture::StepUp => toward * 0.3 * hold,
+        Gesture::StepBack => toward * -0.25 * hold,
+        Gesture::TurnAway => Vec2::ZERO,
+    }
+}
+
+/// What villagers call out, over their heads and clear of their names.
+fn draw_speech(g: &Game, v: &View) {
+    let size = (v.zoom * 3.8).max(ui::px(17.0));
+    for n in g.npcs.iter().filter(|n| g.map.is_visible(n.pos)) {
+        let Some(said) = &n.speech else { continue };
+        let fade = (said.age / 0.2).min((SPEECH_SECS - said.age) / 0.5).clamp(0.0, 1.0);
+        let lines = crate::menu::wrap(&said.text, size * 13.0, size);
+        let widest = lines.iter().map(|l| measure_text(l, None, size as u16, 1.0).width).fold(0.0, f32::max);
+        let (line_h, pad) = (size * 1.05, size * 0.45);
+        let (w, h) = (widest + pad * 2.0, lines.len() as f32 * line_h + pad * 1.4);
+        let s = v.at(n.draw);
+        // Kept on the screen, whoever is speaking at its edge.
+        let x = (s.x + (v.tpx - w) / 2.0).clamp(8.0, (screen_width() - w - 8.0).max(8.0)).round();
+        // Over their head, or at their feet when the lamplighter is on the far side, so as never to cover them.
+        let above = g.player().draw.y >= n.draw.y;
+        let y = if above { (s.y - v.zoom * 7.0 - h).max(8.0) } else { s.y + v.tpx + v.zoom * 3.0 }.round();
+        draw_rectangle(x, y, w, h, Color::new(0.07, 0.065, 0.09, 0.82 * fade));
+        draw_rectangle_lines(x, y, w, h, 2.0, Color::new(0.95, 0.78, 0.4, 0.4 * fade));
+        for (i, l) in lines.iter().enumerate() {
+            shadow_text(l, x + pad, y + pad * 0.4 + (i + 1) as f32 * line_h, size, Color::new(0.93, 0.9, 0.82, fade));
+        }
     }
 }
 

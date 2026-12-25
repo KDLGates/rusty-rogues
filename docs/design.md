@@ -56,6 +56,9 @@ and writes a record. Everything is real time; only the Esc menu pauses.
 - **Carry-over is never power.** The profile holds records, unlocks and repairs. A restoration opens variety
   (a curio, a bounty), not strength.
 - **Every mechanic gets a test.** `duel()` stages a fight; the soak test plays random input over many seeds.
+- **Rules decide, words perform.** `deeds.rs` works out what is true of the last trip and who speaks of it, with what
+  gesture; a line only words it. Town talk never holds the player up, changes a price or a reward, or rolls a die
+  the game uses. Any other source of lines must keep to the same slot (`Hearsay::deal`).
 - **A curse is a bargain.** Most curios bend a rule for free and can be put down. The cursed few give plain
   strength for a standing cost, say so before they are taken, and stay for the run.
 - **Canon first.** Read `resources/lore.md` before writing text; update it in the same PR when canon changes;
@@ -70,6 +73,7 @@ and writes a record. Everything is real time; only the Esc menu pauses.
 | Simulation, combat, AI, shop, braziers, flare | `src/game.rs` | `FLARE_COOLDOWN`, `QUEASY_TIME`, `POTION_HEAL_CAP`, `POTION_CAP`, `PUNISH`, `MONSTER_CAP`, `CLOSET_PACK_BASE`, `WARES` |
 | Creatures, themes, props, haunts, quest, town | `src/content/` | `monsters::MONSTERS`, `themes::THEMES` and `BANDS`, `props`, `haunts`, `quest::QUEST`, `town::TOWN` |
 | Level and town generation | `src/map.rs` | `MAP_W`, `MAP_H`, theme layout specs |
+| What the town says of your last trip, and what you are known for | `src/deeds.rs`, `src/content/hearsay.rs` | `Fact`, `Marks`, `DECK`, `MAX_LINE` |
 | Gear tiers and shop stock, townsfolk, dialogue | `src/townsfolk.rs` | `GEAR`, `POTION_PRICE`, `WARDEN_DISCOUNT` |
 | Classes, curios, vows | `src/class.rs`, `src/curio.rs`, `src/vow.rs` | `class::ALL`, `curio::ALL`, `MAX_CARRIED`, `CURSED_SHARE` |
 | Lamp oils (what the flare does) and chests | `src/oil.rs`; `open_chest` in `src/game.rs`; `chest` in `src/map.rs` | `oil::ALL`, `CHEST_FINDS`, `CHEST_CHANCE` |

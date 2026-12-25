@@ -66,7 +66,7 @@ there. `SIGN_KEEP_OUT` in `game.rs` lists the HUD's footprint at the large size;
 Run the game to render a frame and save it, then view the PNG:
 
 ```
-cargo run -- --seed 7 [--depth N | --kit NAME | --play SCRIPT [--film DIR [--every N]] | --warden | --fall SECS [--take] | --closet | --flare | --haunt N | --page | --slag SECS | --brood SECS | --brazier [lit] [--far] | --embers | --secret [HITS] | --curios [cursed] | --chest | --belfry | --gear W,A | --drink | --at X,Y | --time SECS | --outline | --menu PAGE | --die | --dying SECS | --clash KIND:STAGE | --talk N | --shop] [--profile FILE] [--restored all|lanterns,winch,banners,stair | --fund] --screenshot out.png
+cargo run -- --seed 7 [--depth N | --kit NAME | --play SCRIPT [--film DIR [--every N]] | --warden | --fall SECS [--take] | --closet | --flare | --haunt N | --page | --slag SECS | --brood SECS | --brazier [lit] [--far] | --embers | --secret [HITS] | --curios [cursed] | --chest | --belfry | --gear W,A | --drink | --deeds FACT,.. | --at X,Y | --time SECS | --outline | --menu PAGE | --die | --dying SECS | --clash KIND:STAGE | --talk N | --shop] [--profile FILE] [--restored all|lanterns,winch,banners,stair | --fund] --screenshot out.png
 ```
 
 `PAGE` is one of title, resume, copy, delete, class, act, daily, vows, history, journal, trinkets, feats, main, records, pages, help, controls, options or dev (`title` is the launch screen
@@ -75,6 +75,9 @@ for `--talk` is an index into `townsfolk::ALL`. `--dying SECS` holds the lamplig
 after the killing blow, and `--clash KIND:STAGE` stages a fight (`KIND` a monster's name; `STAGE` one of hit,
 kill, windup, glint or remains; see `Game::stage_clash`). Screenshots skip the title screen and never touch
 the save.
+
+`--deeds near_death,lit` comes home with the town talking about those `deeds::Fact`s; add `--at X,Y` beside a villager and a short `--play`
+to see one call out. To add a line, append it to `content::hearsay::DECK` (tests check length, repeats and numbers).
 
 ## Development launcher
 
