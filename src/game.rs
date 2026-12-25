@@ -3076,19 +3076,24 @@ impl Game {
     }
 
     /// Picks a task from what the lamplighter has seen: a closet left with its pack
-    /// still in it on a level already been to, or a trip without potions if there is
-    /// one to be tempted by.
+    /// still in it, or cold braziers, on the deepest level reached, or a trip without
+    /// potions if there is one to be tempted by. Nothing sends the lamplighter back
+    /// up to a floor shallower than the deepest one reached: no backfills.
     fn roll_bounty(&mut self) -> Option<Bounty> {
+        let deepest = self.deepest;
         let mut closets: Vec<Task> = self
             .levels
             .iter()
+            .filter(|&(&depth, _)| depth >= deepest)
             .flat_map(|(&depth, level)| (0..level.map.closets.len() as u8).map(move |closet| (depth, closet)))
             .filter(|&(depth, closet)| self.closet_stirs(depth, closet))
             .map(|(depth, closet)| Task::ClearCloset { depth, closet })
             .collect();
-        let trip = (self.deepest + 1).clamp(2, QUEST.boss.depth);
-        // Braziers left cold on levels already been to.
-        closets.extend(self.levels.iter().filter_map(|(&depth, level)| {
+        // A trip goes one floor below the deepest reached. Only the Warden's stair stops that, so it is capped
+        // at the boss's floor until the boss has fallen (anyone below it has already got past).
+        let trip = (deepest + 1).max(2).min(QUEST.boss.depth.max(deepest + 1));
+        // Braziers left cold on the deepest level reached.
+        closets.extend(self.levels.iter().filter(|&(&depth, _)| depth >= deepest).filter_map(|(&depth, level)| {
             let (lit, all) = level.map.braziers_lit();
             (lit < all).then_some(Task::LightBraziers { depth })
         }));
@@ -8267,6 +8272,34 @@ mod tests {
         ask_hask(&mut g);
         g.talk_choose(0);
         assert_eq!(g.gold, gold + Task::ClearCloset { depth, closet }.reward());
+    }
+
+    #[test]
+    fn hask_never_sends_the_lamplighter_back_up() {
+        // Closets and braziers wait on depth 1, but the lamplighter has since been to depth 2: no backfill.
+        for seed in 0..40 {
+            let mut g = town_after_a_closet_with(seed);
+            g.deepest = 2;
+            g.potions = 0;
+            let said = ask_hask(&mut g);
+            assert!(g.bounty.is_none(), "seed {seed}: {said}");
+            // With potions in hand the only offer is a trip below the deepest floor.
+            g.potions = 1;
+            ask_hask(&mut g);
+            assert_eq!(g.bounty.unwrap().task, Task::NoDrink { depth: 3 }, "seed {seed}");
+        }
+    }
+
+    #[test]
+    fn a_trip_goes_below_the_deepest_floor_even_past_the_warden() {
+        let mut g = Game::new(5);
+        g.deepest = 7;
+        ask_hask(&mut g);
+        assert_eq!(g.bounty.unwrap().task, Task::NoDrink { depth: 8 });
+        let mut g = Game::new(5);
+        g.deepest = QUEST.boss.depth - 1;
+        ask_hask(&mut g);
+        assert_eq!(g.bounty.unwrap().task, Task::NoDrink { depth: QUEST.boss.depth });
     }
 
     #[test]

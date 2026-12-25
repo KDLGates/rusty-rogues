@@ -14,7 +14,7 @@ A small real-time roguelike prototype built on [macroquad](https://macroquad.rs)
   down. On every dungeon level a ladder climbs to the level above, and a rope beside it
   climbs straight back to town.
 - **Hask's bounties**: ask Captain Hask for work and he posts one job for the next trip down:
-  clear the pack out of a closet or light every brazier on a level you've been to, or reach a new depth and
+  clear the pack out of a closet or light every brazier on the deepest level you've reached (he never sends you back above it), or reach a new depth and
   come back without drinking a potion. He pays in gold when you're back and have told him, and the hard jobs (a closet on depth 3 or deeper, a dry trip to depth 4 or deeper) come with a curio from the old watch's stores. Mending the
   road lanterns and the tower stair adds a scouting trip and a trip back unhurt to his board.
 - **Relight Hollowmere**: the town starts in ruin, and Brother Edric keeps a fund for mending it.
