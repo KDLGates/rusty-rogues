@@ -530,6 +530,8 @@ pub fn build(args: &Args, profile: &profile::Profile, seed: u64) -> Result<Scene
         tilt_shift: !args.has("--flat"),
         outlines: args.has("--outline"),
         text_size: args.number("--text").unwrap_or(crate::ui::DEFAULT_SIZE),
+        // `--dark K`: the scene at night beyond the lamp, from 0 to 1.
+        night: args.number("--dark").unwrap_or(0.0),
         ..Default::default()
     };
     // `--time <secs>`: set the clock, to catch a moment of the ambient motion on a screenshot.

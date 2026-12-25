@@ -1,7 +1,8 @@
 //! The miniature lens: the world is drawn into an offscreen target, then put on
 //! screen through a shader that keeps a band around the player sharp and blurs
 //! towards the top and bottom (a tilt-shift, so the dungeon reads as a model on a
-//! table), lets bright light bleed into a soft glow, and lifts the colour a little.
+//! table), lets bright light bleed into a soft glow, and lifts the colour a little. Mist drifts in
+//! the dark, thin round the lamp and over figures.
 //! The ground is also tilted a little away from the camera, as if seen from an
 //! oblique angle: rows above the middle of the screen recede and rows below come
 //! closer. The HUD and text are drawn after, so they stay crisp; anything pinned
@@ -38,6 +39,14 @@ pub struct Lens {
     /// How far the ground leans away: 0 is straight down, and at 0.2 the top
     /// edge of the screen shows a tenth more ground across than the middle.
     pub tilt: f32,
+    /// The lamp and the map's top left corner, in screen pixels before the tilt.
+    pub lamp: Vec2,
+    pub anchor: Vec2,
+    /// Screen pixels to one texel of the art.
+    pub texel: f32,
+    pub time: f32,
+    /// How far the scene is darkened to night beyond the lamp, from 0 to 1.
+    pub night: f32,
 }
 
 pub struct Post {
@@ -45,6 +54,8 @@ pub struct Post {
     target: Option<RenderTarget>,
     /// A small layer for things far out of focus (see `begin_soft`).
     soft: Option<RenderTarget>,
+    /// Figures and finds alone, so the mist can thin over them (see `begin_figures`).
+    figures: Option<RenderTarget>,
 }
 
 const VERTEX: &str = r#"#version 100
@@ -64,6 +75,7 @@ const FRAGMENT: &str = r#"#version 100
 precision highp float;
 varying highp vec2 uv;
 uniform sampler2D Texture;
+uniform sampler2D Figures;
 uniform vec2 screen;
 uniform vec2 margin;
 uniform vec2 size;
@@ -74,11 +86,60 @@ uniform float ramp;
 uniform float blur;
 uniform float bloom;
 uniform float glow_radius;
+uniform vec2 lamp;
+uniform vec2 anchor;
+uniform float texel_px;
+uniform float time;
+uniform float night;
 
 const int TAPS = 24;
 const float GOLDEN = 2.39996323;
 
 float luma(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }
+
+float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float noise(vec2 p) {
+    vec2 i = floor(p), f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x),
+               mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y);
+}
+float fbm(vec2 p) {
+    return noise(p) * 0.5 + noise(p * 2.03 + 7.1) * 0.28 + noise(p * 4.1 - 3.7) * 0.15 + noise(p * 8.3) * 0.07;
+}
+
+// Everything below works in target pixels `t`, so marks stay put on the ground.
+float figure(vec2 t) { return step(0.62, texture2D(Figures, t / size).a); }
+vec3 look(vec2 t) { return texture2D(Texture, t / size).rgb; }
+
+vec3 graded(vec3 c, vec2 t) {
+    vec2 d = (t - margin - lamp) / (texel_px * 16.0);
+    float near = exp(-dot(d, d) / 9.0);
+    return c * mix(vec3(1.0), mix(vec3(0.20, 0.30, 0.52), vec3(1.16, 0.95, 0.86), near), night);
+}
+
+vec3 mist(vec2 t, vec3 c) {
+    vec2 p = (t - margin - anchor) / (texel_px * 16.0);
+    vec2 d = (t - margin - lamp) / (texel_px * 16.0);
+    float r = length(d);
+    // Light and shadow drawn out along the line from the lamp.
+    float shaft = 0.0;
+    vec2 to = lamp + margin - t;
+    for (int i = 1; i <= 8; i++) shaft += luma(look(t + to * (float(i) - 0.5) / 8.0 * 0.6));
+    shaft = shaft / 8.0;
+    float m = fbm(p * 0.42 + vec2(time * 0.05, -time * 0.03) + fbm(p * 0.8 - time * 0.04) * 1.1);
+    m = smoothstep(0.40, 0.95, m);
+    // Foes wade through it rather than vanish.
+    m *= 1.0 - 0.6 * figure(t);
+    // Thin round the lamp, banked up in the dark beyond.
+    float bank = smoothstep(2.5, 8.5, r);
+    vec3 cold = mix(vec3(0.10, 0.145, 0.21), vec3(0.055, 0.085, 0.14), night);
+    vec3 warm = vec3(0.95, 0.60, 0.27) * exp(-r * r / 11.0);
+    c = graded(c, t) * mix(1.10, 0.90, bank * m);
+    c += cold * m * bank * 0.55;
+    c += warm * (0.10 + 0.20 * m) * smoothstep(0.03, 0.30, shaft) * 0.75;
+    return c;
+}
 
 void main() {
     // Where this screen pixel looks on the tilted ground: further rows are
@@ -110,6 +171,7 @@ void main() {
     vec3 c = sum / float(TAPS + 1);
     c += glow / float(TAPS) * bloom;
 
+    c = mist(st * size, c);
     // A little more colour and contrast, like a photo of a painted model.
     float l = luma(c);
     c = mix(vec3(l), c, 1.18);
@@ -134,12 +196,18 @@ impl Post {
                     UniformDesc::new("blur", UniformType::Float1),
                     UniformDesc::new("bloom", UniformType::Float1),
                     UniformDesc::new("glow_radius", UniformType::Float1),
+                    UniformDesc::new("lamp", UniformType::Float2),
+                    UniformDesc::new("anchor", UniformType::Float2),
+                    UniformDesc::new("texel_px", UniformType::Float1),
+                    UniformDesc::new("time", UniformType::Float1),
+                    UniformDesc::new("night", UniformType::Float1),
                 ],
+                textures: vec!["Figures".to_string()],
                 ..Default::default()
             },
         )
         .expect("the lens shader compiles");
-        Self { material, target: None, soft: None }
+        Self { material, target: None, soft: None, figures: None }
     }
 
     /// The margin around the screen, in whole pixels.
@@ -192,6 +260,29 @@ impl Post {
         });
     }
 
+    /// Points drawing at an empty layer the size of the lens's target. Whatever is
+    /// drawn there again marks where the figures are, and the mist stays thin over them.
+    pub fn begin_figures(&mut self) {
+        let screen = vec2(screen_width().max(1.0), screen_height().max(1.0)).round();
+        let size = screen + Self::margin() * 2.0;
+        let (w, h) = (size.x as u32, size.y as u32);
+        let stale =
+            self.figures.as_ref().is_none_or(|t| (t.texture.width() as u32, t.texture.height() as u32) != (w, h));
+        if stale {
+            let target = render_target(w, h);
+            target.texture.set_filter(FilterMode::Nearest);
+            self.figures = Some(target);
+        }
+        let target = self.figures.as_ref().expect("just made");
+        set_camera(&Camera2D {
+            zoom: vec2(2.0 / size.x, 2.0 / size.y),
+            target: screen * 0.5,
+            render_target: Some(target.clone()),
+            ..Default::default()
+        });
+        clear_background(BLANK);
+    }
+
     /// Draws the layer from `begin_soft`, full size, into whatever is being
     /// drawn to now: the lens's target or the screen.
     pub fn draw_soft(&self) {
@@ -222,6 +313,14 @@ impl Post {
         self.material.set_uniform("blur", lens.blur);
         self.material.set_uniform("bloom", lens.bloom);
         self.material.set_uniform("glow_radius", h * 0.025);
+        self.material.set_uniform("lamp", lens.lamp);
+        self.material.set_uniform("anchor", lens.anchor);
+        self.material.set_uniform("texel_px", lens.texel);
+        self.material.set_uniform("time", lens.time);
+        self.material.set_uniform("night", lens.night);
+        if let Some(figures) = &self.figures {
+            self.material.set_texture("Figures", figures.texture.clone());
+        }
         gl_use_material(&self.material);
         draw_texture_ex(
             &target.texture,

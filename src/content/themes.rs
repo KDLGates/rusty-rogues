@@ -321,6 +321,9 @@ pub struct Palette {
     pub water: [f32; 3],
     /// How strongly the screen edges are darkened.
     pub vignette: f32,
+    /// How far everything beyond the lamp is darkened towards moonlit blue, from 0 to 1: for open
+    /// ground at night, where walls don't make the dark.
+    pub night: f32,
     pub motes: Motes,
 }
 
@@ -359,7 +362,7 @@ pub static THEMES: [ThemeDef; 7] = [
         palette: Palette {
             background: rgb(10, 9, 14), ambient: 0.6, torch: [1.0, 0.92, 0.8],
             remembered: Color::new(0.38, 0.4, 0.55, 1.0), edge: rgb(118, 108, 130),
-            floor: PLAIN, wall: PLAIN, moss: PLAIN, water: PLAIN, vignette: 0.0, motes: Motes::None,
+            floor: PLAIN, wall: PLAIN, moss: PLAIN, water: PLAIN, vignette: 0.0, night: 0.0, motes: Motes::None,
         },
         ambience: Ambience::Town,
         water_layer: 1.0,
@@ -395,7 +398,7 @@ pub static THEMES: [ThemeDef; 7] = [
             background: rgb(14, 11, 10), ambient: 0.32, torch: [1.0, 0.9, 0.72],
             remembered: Color::new(0.22, 0.19, 0.2, 1.0), edge: rgb(158, 134, 106),
             floor: [1.0, 0.8, 0.6], wall: [1.0, 0.84, 0.66], moss: PLAIN, water: PLAIN,
-            vignette: 0.1, motes: Motes::Dust,
+            vignette: 0.1, night: 0.0, motes: Motes::Dust,
         },
         ambience: Ambience::Undercroft,
         water_layer: 1.0,
@@ -435,7 +438,7 @@ pub static THEMES: [ThemeDef; 7] = [
         palette: Palette {
             background: rgb(10, 9, 14), ambient: 0.25, torch: [1.0, 0.92, 0.8],
             remembered: Color::new(0.16, 0.17, 0.26, 1.0), edge: rgb(118, 108, 130),
-            floor: PLAIN, wall: PLAIN, moss: PLAIN, water: PLAIN, vignette: 0.25, motes: Motes::Dust,
+            floor: PLAIN, wall: PLAIN, moss: PLAIN, water: PLAIN, vignette: 0.25, night: 0.0, motes: Motes::Dust,
         },
         ambience: Ambience::Crypt,
         water_layer: 1.0,
@@ -472,7 +475,7 @@ pub static THEMES: [ThemeDef; 7] = [
             background: rgb(5, 8, 7), ambient: 0.19, torch: [0.95, 0.92, 0.84],
             remembered: Color::new(0.11, 0.15, 0.13, 1.0), edge: rgb(122, 138, 122),
             floor: [1.0, 0.98, 0.84], wall: [0.66, 0.82, 0.74], moss: PLAIN, water: [0.7, 0.9, 0.8],
-            vignette: 0.55, motes: Motes::Dust,
+            vignette: 0.55, night: 0.0, motes: Motes::Dust,
         },
         ambience: Ambience::Ossuary,
         water_layer: 1.0,
@@ -505,7 +508,7 @@ pub static THEMES: [ThemeDef; 7] = [
         palette: Palette {
             background: rgb(10, 9, 12), ambient: 0.16, torch: [1.0, 0.92, 0.8],
             remembered: Color::new(0.18, 0.16, 0.22, 1.0), edge: rgb(128, 102, 82),
-            floor: PLAIN, wall: PLAIN, moss: PLAIN, water: PLAIN, vignette: 0.3, motes: Motes::None,
+            floor: PLAIN, wall: PLAIN, moss: PLAIN, water: PLAIN, vignette: 0.3, night: 0.0, motes: Motes::None,
         },
         ambience: Ambience::Caverns,
         water_layer: 1.0,
@@ -540,7 +543,7 @@ pub static THEMES: [ThemeDef; 7] = [
             background: rgb(4, 9, 12), ambient: 0.12, torch: [0.95, 0.92, 0.82],
             remembered: Color::new(0.09, 0.15, 0.19, 1.0), edge: rgb(82, 112, 118),
             floor: [0.74, 0.94, 1.0], wall: [0.68, 0.88, 1.0], moss: [0.7, 1.0, 0.95], water: [0.55, 0.8, 0.7],
-            vignette: 0.45, motes: Motes::None,
+            vignette: 0.45, night: 0.0, motes: Motes::None,
         },
         ambience: Ambience::DrownedCaves,
         water_layer: 0.5,
@@ -576,7 +579,7 @@ pub static THEMES: [ThemeDef; 7] = [
             background: rgb(6, 2, 3), ambient: 0.07, torch: [1.0, 0.82, 0.64],
             remembered: Color::new(0.13, 0.06, 0.07, 1.0), edge: rgb(116, 58, 48),
             floor: [0.78, 0.58, 0.56], wall: [0.82, 0.54, 0.5], moss: [0.9, 0.62, 1.0], water: [0.45, 0.4, 0.55],
-            vignette: 0.7, motes: Motes::Embers,
+            vignette: 0.7, night: 0.0, motes: Motes::Embers,
         },
         ambience: Ambience::BlackHollows,
         water_layer: 1.0,
