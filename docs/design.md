@@ -37,7 +37,8 @@ Tone: melancholy folk-horror with warmth. Humour comes from the townsfolk, never
 
 ## The run
 
-New Run, a seed (or the date, for the daily descent), the class template. Spend gold in town, take a
+Pick one of three save profiles and continue its run or start over. A new run takes a seed (or the date, for the daily
+descent), a starting act (Act I is recommended) and the class template. Spend gold in town, take a
 bounty, give to the fund, descend by the abbey stair. Each level is entered by a ladder; a rope beside it climbs
 straight to town. Levels persist for the run. The Warden gates depth 5; its fall drops the clapper; ringing the
 bell in the tower is the ending beat, after which play continues and vows become available. Death ends the run
@@ -76,6 +77,7 @@ and writes a record. Everything is real time; only the Esc menu pauses.
 | Profile, daily seed, history | `src/profile.rs` | `Profile`, `VERSION` |
 | Bestiary and torn pages; hints and feats; journal | `src/records.rs`, `src/notebook.rs`, `src/journal.rs` | `notebook::HINTS`, `journal::sections` |
 | Saves | `src/save.rs` | `VERSION` |
+| The three save profiles; starting acts | `src/slots.rs`, `src/start.rs` | `slots::COUNT`, `start::ALL` |
 | Drawing, lens, ambient motion | `src/render.rs`, `src/post.rs`, `src/ambient.rs` | per-theme `motion`, palette |
 | Tileset, gear art, voxel props | `src/tileset.rs`, `src/voxel.rs` | `COUNT`, `GEAR_TIERS`, `WEAPON_ART`, `ARMOR_ART` |
 | Menus, dialogue windows, gamepad | `src/menu.rs`, `src/talk.rs`, `src/gamepad.rs` | |

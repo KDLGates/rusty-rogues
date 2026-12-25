@@ -20,6 +20,7 @@ use crate::records::{self, Records, Unlocked};
 use crate::restore::{self, Fund, Restoration};
 use crate::rng::Rng;
 use crate::sounds::{Ambience, Sfx};
+use crate::start::{self, Start};
 use crate::tileset as ts;
 use crate::townsfolk::{self, Choice, Goto, Milestone, Passerby, Progress, Slot, Townsperson};
 use crate::vow::{self, Vow};
@@ -1085,11 +1086,16 @@ pub struct Game {
     /// The last thing to hurt the player was an ember crack, not a creature.
     #[serde(default)]
     pub scorched: bool,
+    /// Key of where the run began (see `start::ALL`).
+    #[serde(default = "start::default_id")]
+    pub start: String,
 }
 
-/// How a new run differs from the default: the daily descent and the vows sworn.
+/// How a new run differs from the default: where it begins, the daily descent and the vows sworn.
 #[derive(Clone, Default)]
 pub struct Setup {
+    /// A daily descent always begins at the first start.
+    pub start: &'static Start,
     pub daily: Option<u32>,
     pub vows: Vec<Vow>,
 }
@@ -1196,6 +1202,7 @@ impl Game {
             daily: None,
             slain_by: None,
             scorched: false,
+            start: start::default_id(),
         };
         game.enter_level(0, Arrival::Ladder);
         game.log("Welcome to Hollowmere. The abbey stair to the north leads down.", GOLD);
@@ -1331,9 +1338,10 @@ impl Game {
         self.death_age = age;
     }
 
-    /// Starts a fresh run, seeded from this one, under the same vows.
+    /// Starts a fresh run, seeded from this one, from the same start and under the same vows.
     pub fn restart(&mut self) {
-        let setup = Setup { daily: None, vows: self.vows.clone() };
+        let start = start::by_id(&self.start).unwrap_or_default();
+        let setup = Setup { start, daily: None, vows: self.vows.clone() };
         self.restart_with(self.class(), setup);
     }
 
@@ -1351,6 +1359,9 @@ impl Game {
         // What Hollowmere has been given stays given, whatever the run.
         self.set_fund(fund);
         self.daily = setup.daily;
+        if setup.start.ready && setup.daily.is_none() {
+            self.start = setup.start.id.to_string();
+        }
         for info in vow::ALL.iter().filter(|i| setup.vows.contains(&i.vow)) {
             self.vows.push(info.vow);
             self.log(info.oath, GOLD);
@@ -1377,6 +1388,7 @@ impl Game {
             bell: self.has(Milestone::BellRung),
             daily: self.daily.is_some(),
             vows: self.vows.clone(),
+            start: self.start.clone(),
         }
     }
 
@@ -6261,7 +6273,7 @@ mod tests {
         let day = 20_731;
         let seen = |seed: u64, spin: usize| {
             let mut g = Game::new(seed);
-            g.restart_with(class::DEFAULT, Setup { daily: Some(day), vows: vec![] });
+            g.restart_with(class::DEFAULT, Setup { daily: Some(day), vows: vec![], ..Default::default() });
             for _ in 0..spin {
                 g.rng.next_u64();
             }
@@ -8712,9 +8724,9 @@ mod tests {
 
     #[test]
     fn a_daily_descent_holds_the_same_curios_and_walls_for_everyone() {
-        let day = Setup { daily: Some(20_731), vows: vec![] };
+        let day = Setup { daily: Some(20_731), vows: vec![], ..Default::default() };
         let mut a = Game::new(1);
-        a.restart_with(class::DEFAULT, Setup { daily: day.daily, vows: vec![] });
+        a.restart_with(class::DEFAULT, Setup { daily: day.daily, vows: vec![], ..Default::default() });
         let mut b = Game::new(2);
         b.restart_with(class::DEFAULT, day);
         // One who has already met every curio still finds them where they lie.
@@ -9366,7 +9378,7 @@ mod tests {
 
     #[test]
     fn a_daily_descent_holds_the_same_pages_for_everyone() {
-        let day = Setup { daily: Some(20_731), vows: vec![] };
+        let day = Setup { daily: Some(20_731), vows: vec![], ..Default::default() };
         let mut a = Game::new(1);
         a.restart_with(class::DEFAULT, day.clone());
         let mut b = Game::new(2);
@@ -9623,7 +9635,7 @@ mod tests {
     /// A run under `vows`, started as the class's default.
     fn sworn(seed: u64, vows: &[Vow]) -> Game {
         let mut g = Game::new(seed);
-        g.restart_with(class::DEFAULT, Setup { daily: None, vows: vows.to_vec() });
+        g.restart_with(class::DEFAULT, Setup { daily: None, vows: vows.to_vec(), ..Default::default() });
         g
     }
 
@@ -9639,9 +9651,9 @@ mod tests {
     fn a_daily_descent_is_the_same_dungeon_for_everyone() {
         let day = 20_731;
         let mut a = Game::new(1);
-        a.restart_with(class::DEFAULT, Setup { daily: Some(day), vows: vec![] });
+        a.restart_with(class::DEFAULT, Setup { daily: Some(day), vows: vec![], ..Default::default() });
         let mut b = Game::new(2);
-        b.restart_with(class::DEFAULT, Setup { daily: Some(day), vows: vec![] });
+        b.restart_with(class::DEFAULT, Setup { daily: Some(day), vows: vec![], ..Default::default() });
         for _ in 0..50 {
             b.rng.next_u64();
         }
@@ -9653,10 +9665,10 @@ mod tests {
             assert_eq!(layout(&a), layout(&b), "depth {depth} differs between two runs of the same day");
         }
         let mut other = Game::new(3);
-        other.restart_with(class::DEFAULT, Setup { daily: Some(day + 1), vows: vec![] });
+        other.restart_with(class::DEFAULT, Setup { daily: Some(day + 1), vows: vec![], ..Default::default() });
         other.descend();
         let mut first = Game::new(3);
-        first.restart_with(class::DEFAULT, Setup { daily: Some(day), vows: vec![] });
+        first.restart_with(class::DEFAULT, Setup { daily: Some(day), vows: vec![], ..Default::default() });
         first.descend();
         assert_ne!(layout(&first), layout(&other), "each day has its own dungeon");
     }
@@ -9675,9 +9687,9 @@ mod tests {
     #[test]
     fn a_daily_descent_keeps_its_dice_for_the_fight() {
         let mut a = Game::new(5);
-        a.restart_with(class::DEFAULT, Setup { daily: Some(7), vows: vec![] });
+        a.restart_with(class::DEFAULT, Setup { daily: Some(7), vows: vec![], ..Default::default() });
         let mut b = Game::new(6);
-        b.restart_with(class::DEFAULT, Setup { daily: Some(7), vows: vec![] });
+        b.restart_with(class::DEFAULT, Setup { daily: Some(7), vows: vec![], ..Default::default() });
         a.descend();
         b.descend();
         // The towns match (seeded from the day) and so does the rest of the run's seeding.
@@ -9724,7 +9736,10 @@ mod tests {
     #[test]
     fn vows_and_the_daily_survive_a_save_and_a_restart() {
         let mut g = Game::new(8);
-        g.restart_with(class::DEFAULT, Setup { daily: Some(77), vows: vec![Vow::DryFlask, Vow::WakingChain] });
+        g.restart_with(
+            class::DEFAULT,
+            Setup { daily: Some(77), vows: vec![Vow::DryFlask, Vow::WakingChain], ..Default::default() },
+        );
         let loaded = crate::save::from_json(&crate::save::to_json(&g)).expect("loads");
         assert_eq!(loaded.vows, [Vow::DryFlask, Vow::WakingChain]);
         assert_eq!(loaded.daily, Some(77));
@@ -9776,7 +9791,7 @@ mod tests {
     #[test]
     fn a_runs_history_line_carries_its_vows_the_daily_and_the_bell() {
         let mut g = Game::new(1);
-        g.restart_with(class::DEFAULT, Setup { daily: Some(5), vows: vec![Vow::WakingChain] });
+        g.restart_with(class::DEFAULT, Setup { daily: Some(5), vows: vec![Vow::WakingChain], ..Default::default() });
         g.milestones.push(Milestone::BellRung);
         g.time = 754.0;
         let run = g.run_record(5);
