@@ -77,6 +77,7 @@ and writes a record. Everything is real time; only the Esc menu pauses.
 | Tileset, gear art, voxel props | `src/tileset.rs`, `src/voxel.rs` | `COUNT`, `GEAR_TIERS`, `WEAPON_ART`, `ARMOR_ART` |
 | Menus, dialogue windows, gamepad | `src/menu.rs`, `src/talk.rs`, `src/gamepad.rs` | |
 | Sound | `src/sounds.rs`, `src/audio.rs`, `src/sound_file.rs`; prompts in `resources/audio.md` | `Sfx`, `Ambience` |
+| Scripted scenes and batch runs | `src/scene.rs`, `src/loadout.rs`, `src/batch.rs` | flags in `scene::build`; `scene::Goal` |
 | Balance bot and checkpoints | `src/balance.rs`, `src/checkpoint.rs` | the gate tests; `checkpoint::ALL` |
 | Development launcher | `src/bin/dev/` | `launch::SCENES` |
 

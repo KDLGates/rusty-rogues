@@ -15,6 +15,11 @@ pub const FRAME: f32 = 1.0 / 60.0;
 /// Frames a scene with no `--play` script is held for before it is captured.
 pub const HOLD: usize = 90;
 
+/// Flags that say who the lamplighter is and who is about. A run with any of them starts straight away, and never
+/// writes the profile (nor the save, unless `--save` names one): it wasn't earned.
+pub const SETUP_FLAGS: &[&str] =
+    &["--class", "--level", "--hp", "--potions", "--gold", "--carry", "--milestone", "--clear", "--spawn"];
+
 /// A command line, or one line of a batch file.
 pub struct Args(Vec<String>);
 
