@@ -12,6 +12,7 @@ mod fov;
 mod game;
 mod gamepad;
 mod journal;
+mod loadout;
 mod lore;
 mod map;
 mod menu;

@@ -115,6 +115,23 @@ from its flags and plays out as a fresh launch would. Two modes (`src/batch.rs`;
   `--screenshot PATH` or a `--film DIR --every N` frame is wanted, so captures are the only cost. (Ambient motes drift on
   drawn frames, so a batch screenshot matches a single launch except for those.) `--menu` pages aren't batch scenes.
 
+A scene can state its goal and setup instead of reaching it by play. Already there: `--seed`, `--depth`, `--kit`, `--gear W,A`,
+`--at X,Y` (start tile; an error if not open ground), `--restored all|names` (the town's state), and the staging flags
+(`--warden`, `--closet`, `--clash KIND:STAGE`, ...). Added in `scene::build` / `src/loadout.rs`:
+
+- Who: `--class ID`, `--level N` (full health at that level's strength), `--hp N|N%`, `--potions N`, `--gold N`,
+  `--carry curio,curio` (the whole pouch; `wick-ash`, `rat-bone-charm`, ...), `--milestone bell_rung,warden_laid_to_rest`.
+  They adjust `--kit`, so `--kit mid --level 9 --hp 50%` is the mid kit, stronger and hurt.
+- Who else: `--clear` (empty the level), `--spawn KIND[*COUNT][@DX,DY]` (repeatable; set down nearest that offset from the
+  lamplighter, three paces east if none; monster ids as in `src/content/monsters.rs`), `--unaware` (spawned asleep).
+  Both act wherever the lamplighter stands after `--at`, `--depth`, `--kit` and the staging flags.
+- What for: `--until dead|clear|boss|depth:N|level:N` ends the scene when it is so (or when the lamplighter dies, or
+  at `--hold` frames, a minute by default with a goal), and the `RESULT` line says whether it was reached and how many
+  frames it took. A bad flag fails that scene with a message, the rest of the batch runs.
+
+The batch plays a fixed `--play` script, not a policy: a bot that decides its own inputs lives in `balance.rs` (tests
+only) and isn't a flag yet.
+
 New scene flags go in `scene::build` so all three paths read them; a scene that needs the interactive loop is an error
 in `batch::set_up`.
 

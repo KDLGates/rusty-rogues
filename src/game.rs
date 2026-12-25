@@ -332,7 +332,7 @@ pub struct Actor {
 }
 
 impl Actor {
-    fn new(kind: Kind, pos: IVec2, depth: i32) -> Self {
+    pub(crate) fn new(kind: Kind, pos: IVec2, depth: i32) -> Self {
         let s = kind.stats();
         // Creatures that spawn at random toughen for every level below where they first turn up.
         let bonus = s.native_depth().map_or(0, |first| (depth - first).max(0));
@@ -1668,15 +1668,7 @@ impl Game {
         while self.depth < at.depth {
             self.descend();
         }
-        let grow = &self.class().start;
-        let (hp, atk, hp_per, atk_per) = (grow.hp, grow.atk, grow.hp_per_level, grow.atk_per_level);
-        let gained = at.level - 1;
-        self.level = at.level;
-        self.xp = 0;
-        let p = &mut self.actors[0];
-        p.max_hp = hp + hp_per * gained;
-        p.hp = p.max_hp;
-        p.atk = (atk.0 + atk_per * gained, atk.1 + atk_per * gained);
+        self.set_level(at.level);
         self.gold = at.gold;
         self.potions = at.potions.min(self.potion_cap());
         self.weapon = at.weapon;
@@ -1696,6 +1688,20 @@ impl Game {
         self.banner = None;
         self.messages.clear();
         self.log(format!("Kit \"{}\": {}.", at.name, at.blurb), SKYBLUE);
+    }
+
+    /// Makes the lamplighter `level`, with the health and strength the class has grown to by then, at full health
+    /// and with no experience towards the next.
+    pub fn set_level(&mut self, level: i32) {
+        let grow = &self.class().start;
+        let (hp, atk, hp_per, atk_per) = (grow.hp, grow.atk, grow.hp_per_level, grow.atk_per_level);
+        let gained = level - 1;
+        self.level = level;
+        self.xp = 0;
+        let p = &mut self.actors[0];
+        p.max_hp = hp + hp_per * gained;
+        p.hp = p.max_hp;
+        p.atk = (atk.0 + atk_per * gained, atk.1 + atk_per * gained);
     }
 
     /// Goes down to the boss's hall and stands a few paces from the boss, in the
@@ -3292,7 +3298,7 @@ impl Game {
 
     // ---------------------------------------------------------------- shared actions
 
-    fn occupant(&self, p: IVec2) -> Option<usize> {
+    pub(crate) fn occupant(&self, p: IVec2) -> Option<usize> {
         self.actors.iter().position(|a| a.alive && a.pos == p)
     }
 
