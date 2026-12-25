@@ -555,7 +555,7 @@ fn pocket(m: &mut Map, rng: &mut Rng) {
     }
 }
 
-/// Fills a hollow with a pool, leaving a shore all round and an islet or two.
+/// Fills a hollow with one wide pool, whatever rock stood in it, leaving the shore as it was and room for an islet.
 fn flood_hollow(m: &mut Map, rng: &mut Rng, (at, r): (Vec2, f32)) {
     let islet = at + vec2(rng.range(-5, 6) as f32, rng.range(-3, 4) as f32);
     let (a, b) = (rng.f32() * std::f32::consts::TAU, rng.f32() * std::f32::consts::TAU);
@@ -564,7 +564,7 @@ fn flood_hollow(m: &mut Map, rng: &mut Rng, (at, r): (Vec2, f32)) {
         let off = (p.as_vec2() - at) / vec2(1.4, 0.9);
         let turn = off.y.atan2(off.x);
         let shore = r - 1.5 + (turn * 2.0 + a).sin() + (turn * 5.0 + b).sin() * 0.7;
-        if m.tile(p) == Tile::Floor && off.length() < shore && (p.as_vec2() - islet).length() > 2.3 {
+        if off.length() < shore && (p.as_vec2() - islet).length() > 2.3 {
             m.set(p, Tile::Water);
         }
     }
