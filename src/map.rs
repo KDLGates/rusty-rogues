@@ -1381,6 +1381,17 @@ pub fn dress_haunt(m: &mut Map, rng: &mut Rng, min: IVec2, size: IVec2, haunt: H
     furnished(m) > before
 }
 
+/// The row (`along` is X) or column (`along` is Y) of `min..=max` nearest its middle that a rug can run down
+/// without passing under a pillar. A row just north of pillars is a last resort: they rise in front of it.
+fn clear_lane(m: &Map, min: IVec2, max: IVec2, along: IVec2) -> Option<i32> {
+    let across = IVec2::ONE - along;
+    let (first, last) = (min.dot(across), max.dot(across));
+    let mid = (first + last + 1) / 2;
+    let walled = |lane: i32| (min.dot(along)..=max.dot(along)).any(|k| m.tile(along * k + across * lane) == Tile::Wall);
+    let hidden = |lane: i32| along == IVec2::X && lane < last && walled(lane + 1);
+    (first..=last).filter(|&lane| !walled(lane)).min_by_key(|&lane| (hidden(lane), (lane - mid).abs(), -lane))
+}
+
 /// Furnishes the area `min..min + size` with `parts`.
 fn lay_parts(m: &mut Map, rng: &mut Rng, parts: &[Part], min: IVec2, size: IVec2) {
     let max = min + size - 1;
@@ -1389,14 +1400,19 @@ fn lay_parts(m: &mut Map, rng: &mut Rng, parts: &[Part], min: IVec2, size: IVec2
     for part in parts {
         match *part {
             Part::Runner(decor) => {
-                for x in min.x + 1..max.x {
-                    put(m, ivec2(x, mid.y), decor);
+                if let Some(y) = clear_lane(m, min + 1, max - 1, IVec2::X) {
+                    for x in min.x + 1..max.x {
+                        put(m, ivec2(x, y), decor);
+                    }
                 }
             }
             Part::Column { decor, min_room } => {
-                if size.x >= min_room.0 && size.y >= min_room.1 {
+                if size.x >= min_room.0
+                    && size.y >= min_room.1
+                    && let Some(x) = clear_lane(m, min + 1, max - 1, IVec2::Y)
+                {
                     for y in min.y + 1..max.y {
-                        put(m, ivec2(mid.x, y), decor);
+                        put(m, ivec2(x, y), decor);
                     }
                 }
             }
@@ -1771,6 +1787,59 @@ mod tests {
             }
         }
         assert!(solid > 1000, "only {solid} solid props");
+    }
+
+    #[test]
+    fn rugs_lie_the_way_they_run() {
+        let (mut across, mut down) = (0, 0);
+        for seed in 0..40 {
+            let mut rng = Rng::new(seed);
+            for depth in 0..=12 {
+                let m = generate(depth, &mut rng);
+                let rug = |p: IVec2| matches!(m.decor(p), Decor::Rug | Decor::RugDown);
+                for p in (0..m.tiles.len()).map(|i| m.pos(i)).filter(|&p| rug(p)) {
+                    let beside = rug(p - IVec2::X) || rug(p + IVec2::X);
+                    let above = rug(p - IVec2::Y) || rug(p + IVec2::Y);
+                    let at = format!("seed {seed} depth {depth}: {:?} at {p}", m.decor(p));
+                    match (beside, above) {
+                        (true, false) => assert_eq!(m.decor(p), Decor::Rug, "{at}"),
+                        (false, true) => assert_eq!(m.decor(p), Decor::RugDown, "{at}"),
+                        _ => {}
+                    }
+                    across += usize::from(beside);
+                    down += usize::from(above);
+                }
+            }
+        }
+        assert!(across > 0 && down > 0, "{across} across, {down} down");
+    }
+
+    #[test]
+    fn rugs_keep_clear_of_pillars() {
+        let mut laid = 0;
+        for seed in 0..60 {
+            let mut rng = Rng::new(seed);
+            for depth in 1..=4 {
+                let m = generate(depth, &mut rng);
+                for &(min, size) in &m.rooms {
+                    let inside = |p: IVec2| p.cmpgt(min).all() && p.cmplt(min + size - 1).all();
+                    for y in min.y + 1..min.y + size.y - 1 {
+                        for p in (min.x + 1..min.x + size.x - 1).map(|x| ivec2(x, y)) {
+                            let way = match m.decor(p) {
+                                Decor::Rug => IVec2::X,
+                                Decor::RugDown => IVec2::Y,
+                                _ => continue,
+                            };
+                            laid += 1;
+                            for q in [p - way, p + way].into_iter().filter(|&q| inside(q)) {
+                                assert_ne!(m.tile(q), Tile::Wall, "seed {seed} depth {depth}: a rug runs under {q}");
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert!(laid > 100, "only {laid} tiles of rug");
     }
 
     #[test]

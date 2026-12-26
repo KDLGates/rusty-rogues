@@ -154,6 +154,7 @@ mod tests {
             (Decor::BrazierCold, "brazier_cold"),
             (Decor::BrazierLit, "brazier_lit"),
             (Decor::ChestOpen, "chest_open"),
+            (Decor::RugDown, "rug_down"),
         ];
         assert_eq!(decor.len(), PROPS.len());
         for (d, id) in decor {
