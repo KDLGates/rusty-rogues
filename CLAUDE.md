@@ -59,7 +59,9 @@ numbers; those live in the code it names. `docs/art-style.md` holds the rules fo
 
 Interface text goes through `render::shadow_text` (`ui::text`): struck twice and ringed in black so the thin font
 reads on a small screen. Lay the HUD out in `ui::px(..)` / `ui::scale()` units, since Options > Text size (normal,
-large, huge; `--text N` for screenshots) scales it. The action bar (`abilities.rs`) has one slot per key-pressed
+large, huge; `--text N` for screenshots) scales it. Menus and dialogue
+lay out in their own pixels and `ui::in_menu` magnifies them; `menu.rs` and `talk.rs` must take `screen_width`,
+`screen_height`, `mouse_position` and `measure_text` from `ui`, not macroquad. The action bar (`abilities.rs`) has one slot per key-pressed
 ability (potion, lamp flare), drawn from shapes, not tileset cells; a new ability is a `Slot` plus an icon function
 there. `SIGN_KEEP_OUT` in `game.rs` lists the HUD's footprint at the large size; update it if the HUD moves.
 
