@@ -37,6 +37,9 @@ pub const SCENES: &[Scene] = &[
     Scene { label: "Mara's shop open", args: &["--shop"] },
     Scene { label: "Giving to Hollowmere's restoration", args: &["--fund"] },
     Scene { label: "The death screen", args: &["--die"] },
+    Scene { label: "The braziers of floor 1, to be lit", args: &["--duty", "1"] },
+    Scene { label: "The walking dead man of floor 2", args: &["--duty", "2"] },
+    Scene { label: "The walking dead man, by his niche", args: &["--duty", "2", "--near"] },
 ];
 
 /// Everything the launcher lets you choose. Saved between launches, so the next one starts as the last ended.

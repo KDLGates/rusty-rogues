@@ -6,6 +6,7 @@
 use crate::bounty::{self, Bounty, Stage, Task};
 use crate::checkpoint;
 use crate::class::{self, Class};
+use crate::content::duties;
 use crate::content::props::Decor;
 use crate::content::quest::QUEST;
 use crate::content::shapes::Shape;
@@ -273,7 +274,7 @@ const SIGN_SAFE: Rect = Rect::new(
 );
 #[rustfmt::skip]
 const SIGN_KEEP_OUT: [Rect; 5] = [
-    view_rect(0.0, 0.0, 356.0, 232.0),    // Stats panel and curios, top left at the large interface size (taller while the clapper is carried).
+    view_rect(0.0, 0.0, 356.0, 265.0),    // Stats panel, a floor's duty and curios, top left at the large interface size (taller while the clapper is carried).
     view_rect(1040.0, 0.0, 240.0, 168.0), // Minimap, top right.
     view_rect(0.0, 608.0, 448.0, 192.0),  // Message log, bottom left.
     view_rect(560.0, 676.0, 160.0, 92.0), // Action bar, bottom centre.
@@ -406,6 +407,12 @@ pub struct Actor {
     /// Remaining time of a lookout's call for the rest of its pack.
     #[serde(default)]
     pub call: f32,
+    /// Seconds until a creature that can't be put down gets up again; while it lies there it is no one's foe.
+    #[serde(default)]
+    pub down: f32,
+    /// Seconds it will go on standing in its own niche, to be laid to rest (see `duty.rs`).
+    #[serde(default)]
+    pub settled: f32,
 }
 
 impl Actor {
@@ -463,6 +470,8 @@ impl Actor {
             stride: 0.0,
             part: None,
             call: 0.0,
+            down: 0.0,
+            settled: 0.0,
         }
     }
 }
@@ -982,7 +991,7 @@ pub struct Game {
     /// Seconds a drunk potion still sits heavy: no second one goes down until it passes.
     #[serde(default)]
     pub queasy: f32,
-    /// Kneeling to light the brazier at `.0`, with seconds left. A blow breaks it.
+    /// Kneeling to light the brazier at `.0`, or to pray over whoever stands in the niche there, with seconds left. A blow breaks it.
     #[serde(skip)]
     kneeling: Option<(IVec2, f32)>,
     /// Seconds until the lamp flare can be raised again.
@@ -1353,6 +1362,7 @@ impl Game {
             self.update_player(dt, input);
             self.refresh_view();
             self.update_ambushes();
+            self.look_for_niche();
             self.update_oiled(dt);
             self.update_monsters(dt);
             self.update_embers(dt);
@@ -1668,6 +1678,7 @@ impl Game {
         self.level_start = self.time;
         if fresh {
             self.tell_night();
+            self.tell_duty();
         }
         self.refresh_view();
         self.checkpoint = true;
@@ -2356,6 +2367,7 @@ impl Game {
         self.place_page();
         self.stock_hideaways();
         self.stage_night(roamers, &dist);
+        self.lay_duty(&dist);
     }
 
     /// Stands the theme's first foe on the straight way from the ladder to the stair, about
@@ -2753,7 +2765,7 @@ impl Game {
                     self.kneeling = Some((at, left - dt));
                 } else {
                     self.kneeling = None;
-                    self.light_brazier(at);
+                    self.finish_kneel(at);
                 }
                 return;
             }
@@ -2791,7 +2803,7 @@ impl Game {
                         return;
                     }
                 }
-                _ => match self.map.cold_brazier_near(pos) {
+                _ => match self.niche_to_kneel_at(pos).or_else(|| self.map.cold_brazier_near(pos)) {
                     Some(at) if ready => {
                         self.kneeling = Some((at, KNEEL_TIME));
                         self.stride = None;
@@ -2855,7 +2867,7 @@ impl Game {
         self.flare_heard();
         let mut driven = 0;
         for i in 1..self.actors.len() {
-            if !self.actors[i].alive {
+            if !self.actors[i].alive || self.actors[i].down > 0.0 {
                 continue;
             }
             let (pos, chain) = (self.actors[i].pos, self.actors[i].kind.stats().traits.chain);
@@ -2865,7 +2877,7 @@ impl Game {
                 Some(Effect::Freeze { reach, secs })
                     if range <= reach
                         && !self.actors[i].kind.holds_ground()
-                        && !self.actors[i].submerged
+                        && !self.actors[i].beneath_notice()
                         && self.map.clear_line(ppos, pos) =>
                 {
                     Some(secs)
@@ -2925,7 +2937,7 @@ impl Game {
                 for i in 1..self.actors.len() {
                     let a = &self.actors[i];
                     let near = (a.pos - ppos).abs().max_element() <= reach;
-                    if a.alive && !a.submerged && near && self.map.clear_line(ppos, a.pos) {
+                    if a.alive && !a.beneath_notice() && near && self.map.clear_line(ppos, a.pos) {
                         self.actors[i].oiled.marked = secs;
                     }
                 }
@@ -2951,7 +2963,7 @@ impl Game {
                 .filter(|&i| {
                     let a = &self.actors[i];
                     a.alive
-                        && !a.submerged
+                        && !a.beneath_notice()
                         && (a.pos - at).abs().max_element() <= reach
                         && self.map.clear_line(at, a.pos)
                 })
@@ -3031,7 +3043,7 @@ impl Game {
         self.shake = self.shake.max(0.15);
         for i in 1..self.actors.len() {
             let a = &self.actors[i];
-            if a.alive && !a.submerged && (a.pos - pos).abs().max_element() <= 1 {
+            if a.alive && !a.beneath_notice() && (a.pos - pos).abs().max_element() <= 1 {
                 self.oil_blow(i, damage.at(self.depth), grave.colour);
             }
         }
@@ -3183,15 +3195,17 @@ impl Game {
         self.kneeling.filter(|_| !self.dead).map(|(_, left)| 1.0 - left / KNEEL_TIME)
     }
 
-    /// The brazier the player is kneeling at, while they are.
+    /// The brazier or niche the player is kneeling at, while they are.
     pub fn kneeling_at(&self) -> Option<IVec2> {
         self.kneeling.map(|(at, _)| at)
     }
 
-    /// A blow breaks the lamplighter's kneel, and the brazier stays cold.
+    /// A blow breaks the lamplighter's kneel, with what they knelt for undone.
     fn break_kneel(&mut self) {
-        if self.kneeling.take().is_some() {
-            self.log("The blow breaks your kneel. The brazier stays cold.", ORANGE);
+        if let Some((at, _)) = self.kneeling.take() {
+            let cold = self.map.decor(at) == map::Decor::BrazierCold;
+            let undone = if cold { "The brazier stays cold." } else { "The prayer goes unsaid." };
+            self.log(format!("The blow breaks your kneel. {undone}"), ORANGE);
         }
     }
 
@@ -3214,26 +3228,15 @@ impl Game {
         }
         self.hearsay.trip.lit += 1;
         // The last one: a reward for the whole round.
-        let exit = self.map.exit;
-        for d in DIRS8.into_iter().chain([IVec2::ZERO]) {
-            let q = exit + d;
-            if self.map.in_bounds(q) {
-                let i = self.map.idx(q);
-                self.map.explored[i] = true;
-            }
-        }
-        let p = &self.actors[0];
-        let heal = (p.max_hp * BRAZIER_HEAL.0 / BRAZIER_HEAL.1).max(4).min(p.max_hp - p.hp);
-        self.actors[0].hp += heal;
-        let me = self.actors[0].draw;
-        if heal > 0 {
-            self.float_text(me, format!("+{heal}"), GREEN);
-        }
+        let heal = self.show_the_way();
         self.log(
             format!("The last brazier catches. Every flame here burns, and the way down shows itself (+{heal} HP)."),
             GOLD,
         );
         self.shake = self.shake.max(0.1);
+        if self.duty_undone().is_some_and(|c| c.duty.def().task == duties::Task::Braziers) {
+            self.finish_duty();
+        }
     }
 
     fn on_player_moved(&mut self) {
@@ -3795,7 +3798,9 @@ impl Game {
         // Braziers left cold on the deepest level reached.
         closets.extend(self.levels.iter().filter(|&(&depth, _)| depth >= deepest).filter_map(|(&depth, level)| {
             let (lit, all) = level.map.braziers_lit();
-            (lit < all).then_some(Task::LightBraziers { depth })
+            // Not where it is the floor's own duty, which pays for itself.
+            let duty = level.map.charge.as_ref().is_some_and(|c| c.duty.def().task == duties::Task::Braziers);
+            (lit < all && !duty).then_some(Task::LightBraziers { depth })
         }));
         let dry = (self.potions > 0).then_some(Task::NoDrink { depth: trip });
         let task = match (closets.is_empty(), dry) {
@@ -4000,7 +4005,7 @@ impl Game {
     // ---------------------------------------------------------------- shared actions
 
     pub(crate) fn occupant(&self, p: IVec2) -> Option<usize> {
-        self.actors.iter().position(|a| a.alive && a.pos == p)
+        self.actors.iter().position(|a| a.alive && a.pos == p && a.down <= 0.0)
     }
 
     /// Moves actor `i` by `d`, attacks whoever is there, or opens the door
@@ -4402,8 +4407,8 @@ impl Game {
         let mut heard = false;
         for i in 0..self.actors.len() {
             let pos = self.actors[i].pos;
-            if self.actors[i].alive && !self.dead && self.map.decor(pos).def().burns && map::ember_flared(pos, from, to)
-            {
+            let there = self.actors[i].alive && self.actors[i].down <= 0.0;
+            if there && !self.dead && self.map.decor(pos).def().burns && map::ember_flared(pos, from, to) {
                 self.scorch(i);
             }
         }
@@ -4477,6 +4482,9 @@ impl Game {
         }
         let (kind, pos, at) = (self.actors[t].kind, self.actors[t].pos, self.actors[t].draw);
         let stats = kind.stats();
+        if let Some(restless) = &stats.traits.restless {
+            return self.lay_low(t, restless);
+        }
         self.actors[t].alive = false;
         self.pack_lost_one(t);
         self.finish_closet_fight(t);
@@ -4798,7 +4806,7 @@ impl Game {
                 self.eel_lurk(i, dt);
                 continue;
             }
-            if self.sleep_on(i, dt) {
+            if self.sleep_on(i, dt) || self.lie_or_stand(i, dt) {
                 continue;
             }
             let stats = self.actors[i].kind.stats();
@@ -4893,7 +4901,7 @@ impl Game {
                 }
                 continue;
             }
-            if self.play_part(i, sees, dt) {
+            if self.play_part(i, sees, dt) || self.go_to_niche(i) {
                 continue;
             }
             // The rat-bone charm: rats keep their distance, and fight only cornered.
@@ -4986,7 +4994,8 @@ impl Game {
             } else {
                 // Sentinels stand their post and closet packs lie in wait until
                 // roused; the rest wander.
-                let stays = self.actors[i].kind.stats().traits.sentinel || self.actors[i].lurking;
+                let traits = &self.actors[i].kind.stats().traits;
+                let stays = traits.sentinel || traits.restless.is_some() || self.actors[i].lurking;
                 if !stays && self.rng.chance(0.6) {
                     let dir = DIRS8[self.rng.range(0, 8) as usize];
                     self.try_act(i, dir);
@@ -5852,6 +5861,9 @@ fn warden_cleave() -> crate::content::monsters::CleaveSpec {
     Kind::Warden.stats().traits.cleave.expect("the Warden cleaves")
 }
 
+#[path = "duty.rs"]
+mod duty;
+pub use duty::Charge;
 #[path = "packs.rs"]
 mod packs;
 pub use packs::{Part, Role};
@@ -10857,23 +10869,24 @@ mod tests {
         assert!(!b.curio);
     }
 
-    /// Every level has two to four braziers, so depth 1 always has something to light.
+    /// Every level has two to four braziers, so depth 3 always has something to light. (On depth 1
+    /// lighting them is the floor's own duty, which Hask doesn't post.)
     #[test]
     fn hask_posts_braziers_left_cold_and_pays_when_they_are_all_lit() {
         let mut g = Game::new(8);
-        g.descend();
+        g.enter_level(3, Arrival::Ladder);
         let spots = g.map.braziers.clone();
         let all = spots.len();
-        g.ascend();
+        g.enter_level(0, Arrival::StairsDown);
         g.potions = 0;
         // Put the closets out of the way so braziers are all there is to post.
-        g.levels.get_mut(&1).unwrap().monsters.retain(|a| a.closet.is_none());
+        g.levels.get_mut(&3).unwrap().monsters.retain(|a| a.closet.is_none());
         let said = ask_hask(&mut g);
-        assert!(said.contains("braziers") && said.contains("depth 1"), "{said}");
-        assert_eq!(g.bounty.unwrap().task, Task::LightBraziers { depth: 1 });
+        assert!(said.contains("braziers") && said.contains("depth 3"), "{said}");
+        assert_eq!(g.bounty.unwrap().task, Task::LightBraziers { depth: 3 });
         g.talk_choose(0); // "I'll take it."
         let gold = g.gold;
-        g.descend();
+        g.enter_level(3, Arrival::Ladder);
         // Lit one by one; the last is what counts.
         for &b in &spots[..all - 1] {
             g.map.set_decor(b, map::Decor::BrazierLit);
@@ -10883,10 +10896,10 @@ mod tests {
         g.map.set_decor(spots[all - 1], map::Decor::BrazierLit);
         g.update(DT, &Input::default());
         assert_eq!(g.bounty.unwrap().stage, Stage::Done);
-        g.ascend();
+        g.enter_level(0, Arrival::StairsDown);
         ask_hask(&mut g);
         g.talk_choose(0);
-        assert_eq!(g.gold, gold + Task::LightBraziers { depth: 1 }.reward());
+        assert_eq!(g.gold, gold + Task::LightBraziers { depth: 3 }.reward());
     }
 
     // -------------------------------------------------------------- chests and lamp oils

@@ -1,0 +1,615 @@
+//! A floor's duty (see `content::duties`): how it is laid out, what counts as done, and what it pays. A child of
+//! `game.rs`, so it shares its internals.
+//!
+//! The walking dead man is the one creature here that can't be beaten. Struck down he lies still a while, then gets
+//! up whole. He is slow and hits very hard, and loses the lamplighter who gets too far ahead; brought within sight
+//! of the niche with his name over it, he goes to it by himself and stands there a few moments. That is the time to
+//! kneel beside him.
+
+use super::*;
+use crate::content::duties::{Duty, Task};
+use crate::content::monsters::Restless;
+
+/// How near his niche a walker has to come, in tiles, to know it for his own.
+const KNOWN: i32 = 3;
+/// Steps from the ladder to the niche, at least, and from the niche to where its walker starts.
+const FROM_START: i32 = 10;
+const ASTRAY: (i32, i32) = (12, 34);
+/// Open tiles there must be about where the walker starts, so that he doesn't plug a passage.
+const ELBOW_ROOM: usize = 5;
+/// Seconds before he gets up that he begins to stir.
+pub const STIRS: f32 = 2.0;
+
+/// A floor's duty and how it stands.
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+pub struct Charge {
+    pub duty: Duty,
+    pub done: bool,
+    /// The empty niche, if the duty has one.
+    pub niche: Option<IVec2>,
+    /// The name cut over it, as an index into `lore::NICHE_NAMES`.
+    pub name: usize,
+    /// The lamplighter has seen the niche, and so knows where to go.
+    pub found: bool,
+}
+
+/// What there is to be done about a floor's duty just now, for the line on screen.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Standing {
+    pub line: String,
+    pub done: bool,
+    /// Something to be done at once, while it lasts.
+    pub pressing: bool,
+}
+
+impl Charge {
+    /// Whose niche it is.
+    pub fn name(&self) -> &'static str {
+        lore::NICHE_NAMES[self.name % lore::NICHE_NAMES.len()]
+    }
+}
+
+impl Actor {
+    /// Struck down, or standing quiet in its niche: no danger to anyone for now.
+    pub fn quiet(&self) -> bool {
+        self.down > 0.0 || self.settled > 0.0
+    }
+
+    /// Out of reach of every blow and burst: under the water, or lying on the floor.
+    pub(super) fn beneath_notice(&self) -> bool {
+        self.submerged || self.down > 0.0
+    }
+
+    /// How hard a creature that is about to get up is stirring, from 0 to 1.
+    pub fn stirring(&self) -> f32 {
+        if self.down > 0.0 { (1.0 - self.down / STIRS).max(0.0) } else { 0.0 }
+    }
+
+    pub fn restless(&self) -> Option<&'static Restless> {
+        self.kind.stats().traits.restless.as_ref()
+    }
+}
+
+impl Game {
+    /// Gives a new level its duty. It rolls on dice of its own, so the rest of the level is as it would have been.
+    pub(super) fn lay_duty(&mut self, dist: &[i32]) {
+        let Some(duty) = Duty::of(self.depth) else { return };
+        let mut rng = Rng::new(self.town_seed ^ (self.depth as u64).wrapping_mul(LEVEL_SEED) ^ 0xD07E);
+        let mut charge = Charge { duty, done: false, niche: None, name: 0, found: false };
+        match duty.def().task {
+            Task::Braziers if self.map.braziers.is_empty() => return,
+            Task::Braziers => {}
+            Task::Return { walker } => {
+                // A few niches might suit; take the first with somewhere for him to have strayed to.
+                let laid = self.map.niche_spots(dist, FROM_START, &mut rng).into_iter().find_map(|niche| {
+                    let away = self.map.distances(niche + ivec2(0, 1));
+                    self.strayed(&away, dist, &mut rng).map(|at| (niche, at))
+                });
+                let Some((niche, at)) = laid else { return };
+                self.map.cut_niche(niche);
+                self.actors.push(Actor::new(walker, at, self.depth));
+                charge.niche = Some(niche);
+                charge.name = rng.range(0, lore::NICHE_NAMES.len() as i32) as usize;
+            }
+        }
+        self.map.charge = Some(charge);
+    }
+
+    /// Where a walker has got to: open floor some way from his niche (`away`) and from the ladder (`dist`).
+    fn strayed(&self, away: &[i32], dist: &[i32], rng: &mut Rng) -> Option<IVec2> {
+        let spots: Vec<IVec2> = (0..away.len())
+            .filter(|&i| (ASTRAY.0..=ASTRAY.1).contains(&away[i]) && dist[i] >= FROM_START && dist[i] != i32::MAX)
+            .map(|i| self.map.pos(i))
+            .filter(|&p| {
+                self.map.tile(p) == Tile::Floor
+                    && self.map.open(p)
+                    && !self.map.in_closet(p)
+                    && !self.map.in_hall(p)
+                    && self.occupant(p).is_none()
+                    && !self.items.iter().any(|it| it.pos == p)
+                    && DIRS8.into_iter().filter(|&d| self.map.open(p + d)).count() >= ELBOW_ROOM
+            })
+            .collect();
+        (!spots.is_empty()).then(|| spots[rng.range(0, spots.len() as i32) as usize])
+    }
+
+    /// Told on first coming to the floor.
+    pub(super) fn tell_duty(&mut self) {
+        if let Some(charge) = &self.map.charge {
+            self.log(charge.duty.def().told, GOLD);
+        }
+    }
+
+    /// Whether this floor's duty is there to be done and hasn't been.
+    pub fn duty_undone(&self) -> Option<&Charge> {
+        self.map.charge.as_ref().filter(|c| !c.done)
+    }
+
+    /// The line on screen for this floor's duty.
+    pub fn duty_standing(&self) -> Option<Standing> {
+        let charge = self.map.charge.as_ref()?;
+        let def = charge.duty.def();
+        if charge.done {
+            return Some(Standing { line: def.done.to_string(), done: true, pressing: false });
+        }
+        let mut pressing = false;
+        let line = match def.task {
+            Task::Braziers => {
+                let (lit, all) = self.map.braziers_lit();
+                format!("{}: {lit} of {all}", def.goal)
+            }
+            Task::Return { .. } => {
+                pressing = self.at_his_niche().is_some();
+                if pressing { lore::DUTY_KNEEL.to_string() } else { def.goal.to_string() }
+            }
+        };
+        Some(Standing { line, done: false, pressing })
+    }
+
+    /// The walker standing in his niche, if he is.
+    fn at_his_niche(&self) -> Option<usize> {
+        let niche = self.duty_undone()?.niche?;
+        self.actors.iter().position(|a| a.alive && a.settled > 0.0 && a.pos == niche)
+    }
+
+    /// The niche beside `p` with its walker in it, to kneel at.
+    pub(super) fn niche_to_kneel_at(&self, p: IVec2) -> Option<IVec2> {
+        self.at_his_niche().map(|i| self.actors[i].pos).filter(|&n| (n - p).abs().max_element() <= 1)
+    }
+
+    /// The kneel is done: whatever the lamplighter knelt to is seen to.
+    pub(super) fn finish_kneel(&mut self, at: IVec2) {
+        match self.at_his_niche() {
+            Some(i) if self.actors[i].pos == at => self.lay_to_rest(i),
+            _ if self.map.decor(at) == map::Decor::BrazierCold => self.light_brazier(at),
+            _ => {}
+        }
+    }
+
+    /// The evening prayer is said over walker `i`, and he lies down for good. It is no kill: it teaches nothing about
+    /// fighting, and so earns no experience.
+    fn lay_to_rest(&mut self, i: usize) {
+        let (niche, draw) = (self.actors[i].pos, self.actors[i].draw);
+        self.actors[i].alive = false;
+        self.map.set_decor(niche, map::Decor::Rested);
+        self.sound(Sfx::LaidToRest);
+        for k in 0..BRAZIER_SPARKS {
+            let angle = k as f32 / BRAZIER_SPARKS as f32 * std::f32::consts::TAU;
+            let vel = vec2(angle.cos() * 0.8, angle.sin() * 0.4) - vec2(0.0, 1.4);
+            self.particles.push(Particle::dot(draw + vec2(0.5, 0.5), vel, GOLD, 1.1));
+        }
+        let name = self.map.charge.as_ref().map_or("", Charge::name);
+        self.log(format!("You say the evening prayer over {name}. He lies down, and is still."), GOLD);
+        self.finish_duty();
+    }
+
+    /// The floor's duty is done: the way down shows itself, and there is a little health and gold in it.
+    pub(super) fn finish_duty(&mut self) {
+        let Some(charge) = self.map.charge.as_mut().filter(|c| !c.done) else { return };
+        charge.done = true;
+        let gold = charge.duty.def().gold;
+        let braziers = charge.duty.def().task == Task::Braziers;
+        self.gold += gold;
+        self.sound(Sfx::Coin);
+        let me = self.actors[0].draw;
+        self.float_text(me - vec2(0.0, 0.4), format!("+{gold}g"), GOLD);
+        // The last brazier has already shown the way (see `light_brazier`).
+        let heal = if braziers { 0 } else { self.show_the_way() };
+        let and_heal = if heal > 0 { format!(", +{heal} HP") } else { String::new() };
+        self.log(format!("{} (+{gold} gold{and_heal})", lore::DUTY_PAID), GOLD);
+    }
+
+    /// Shows the stair down on the map and steadies the lamplighter. Returns the health given back.
+    pub(super) fn show_the_way(&mut self) -> i32 {
+        let exit = self.map.exit;
+        for d in DIRS8.into_iter().chain([IVec2::ZERO]) {
+            let q = exit + d;
+            if self.map.in_bounds(q) {
+                let i = self.map.idx(q);
+                self.map.explored[i] = true;
+            }
+        }
+        let p = &mut self.actors[0];
+        let heal = (p.max_hp * BRAZIER_HEAL.0 / BRAZIER_HEAL.1).max(4).min(p.max_hp - p.hp);
+        p.hp += heal;
+        let me = p.draw;
+        if heal > 0 {
+            self.float_text(me, format!("+{heal}"), GREEN);
+        }
+        heal
+    }
+
+    /// Notices the niche the first time it comes into view.
+    pub(super) fn look_for_niche(&mut self) {
+        let Some(charge) = &self.map.charge else { return };
+        let Some(niche) = charge.niche.filter(|&n| !charge.found && self.map.is_visible(n)) else { return };
+        let name = charge.name();
+        if let Some(charge) = &mut self.map.charge {
+            charge.found = true;
+        }
+        // The name is on the wall at the back, which can't be seen from the side.
+        for d in [ivec2(-1, -1), ivec2(0, -1), ivec2(1, -1)] {
+            let i = self.map.idx(niche + d);
+            self.map.explored[i] = true;
+        }
+        self.sound(Sfx::Talk);
+        self.float_text(niche.as_vec2() - vec2(0.0, 1.0), name, GOLD);
+        self.log(format!("An empty niche, and a name cut over it: {name}."), GOLD);
+    }
+
+    // -------------------------------------------------------------- the walker
+
+    /// Blows can't put a restless one down for good. He falls, and lies where he fell a while.
+    pub(super) fn lay_low(&mut self, i: usize, restless: &Restless) {
+        let a = &mut self.actors[i];
+        a.down = restless.rises;
+        a.settled = 0.0;
+        a.hp = 0;
+        a.windup = 0.0;
+        a.exposed = 0.0;
+        a.alert = false;
+        a.oiled = Oiled::default();
+        a.slowed = 0.0;
+        let (at, pos, kind) = (a.draw, a.pos, a.kind);
+        self.sound_at(kind.death_sound(), pos);
+        self.burst(at, kind.blood(), 10);
+        self.death_flair(at, kind);
+        self.shake = self.shake.max(0.12);
+        self.log(lore::RESTLESS_FALLS, LIGHTGRAY);
+    }
+
+    /// Runs what only a restless one does: lying where he fell, getting up, and standing in his niche. Returns
+    /// whether that is all he does this frame.
+    pub(super) fn lie_or_stand(&mut self, i: usize, dt: f32) -> bool {
+        if self.actors[i].down > 0.0 {
+            let left = self.actors[i].down - dt;
+            // Nobody gets up under someone's feet.
+            let clear = self.occupant(self.actors[i].pos).is_none();
+            self.actors[i].down = if clear { left } else { left.max(STIRS * 0.25) };
+            if self.actors[i].down <= 0.0 {
+                self.get_up(i);
+            }
+            return true;
+        }
+        if self.actors[i].settled > 0.0 {
+            // He waits while he is prayed over.
+            if self.kneeling_at() != Some(self.actors[i].pos) {
+                self.actors[i].settled -= dt;
+                if self.actors[i].settled <= 0.0 {
+                    self.actors[i].settled = 0.0;
+                    self.actors[i].alert = true;
+                    self.actors[i].cooldown = 0.6;
+                    self.log(lore::RESTLESS_TURNS, ORANGE);
+                    self.sound_at(Sfx::RestlessRise, self.actors[i].pos);
+                }
+            }
+            return true;
+        }
+        false
+    }
+
+    fn get_up(&mut self, i: usize) {
+        let near = (self.actors[i].pos - self.actors[0].pos).abs().max_element() <= self.actors[i].kind.stats().sight;
+        let a = &mut self.actors[i];
+        a.down = 0.0;
+        a.hp = a.max_hp;
+        a.cooldown = 0.8;
+        a.lost = 0.0;
+        let (at, pos) = (a.draw, a.pos);
+        self.sound_at(Sfx::RestlessRise, pos);
+        self.burst(at, self.actors[i].kind.blood(), 6);
+        if near {
+            self.log(lore::RESTLESS_RISES, ORANGE);
+        }
+    }
+
+    /// Near his own niche a walker leaves the lamplighter be and goes to it, unless someone is in the way. Returns
+    /// whether he is seeing to that.
+    pub(super) fn go_to_niche(&mut self, i: usize) -> bool {
+        let Some(restless) = self.actors[i].restless() else { return false };
+        let Some(niche) = self.duty_undone().and_then(|c| c.niche) else { return false };
+        let pos = self.actors[i].pos;
+        if !self.actors[i].alert
+            || (niche - pos).abs().max_element() > KNOWN
+            || self.occupant(niche).is_some_and(|j| j != i)
+        {
+            return false;
+        }
+        let way = self.way_to(pos, niche);
+        // Round the corner of a wall is not near.
+        let Some(&next) = way.first().filter(|_| way.len() as i32 <= KNOWN + 1) else { return false };
+        if self.occupant(next).is_some() {
+            return false;
+        }
+        if self.actors[i].cooldown > 0.0 {
+            return true;
+        }
+        if self.try_act(i, next - pos) && next == niche {
+            self.actors[i].settled = restless.stands;
+            self.sound_at(Sfx::RestlessRise, niche);
+            self.log(lore::RESTLESS_SETTLES, GOLD);
+        }
+        true
+    }
+
+    /// Struck while he stood in his niche, he turns back to the fight.
+    pub(super) fn unsettle(&mut self, i: usize) {
+        self.actors[i].settled = 0.0;
+    }
+
+    // -------------------------------------------------------------- staging
+
+    /// `--duty`: goes down to `depth`'s duty and stands where it begins: by the first cold brazier, or a few paces
+    /// from the walker with his niche known. With `near`, both the lamplighter and he are a few steps from the niche.
+    pub fn stage_duty(&mut self, depth: i32, near: bool) -> Result<(), String> {
+        let duty = Duty::of(depth).ok_or(format!("depth {depth} has no duty"))?;
+        if self.depth > depth {
+            return Err(format!("the duty of depth {depth} is above"));
+        }
+        while self.depth < depth {
+            self.descend();
+        }
+        match duty.def().task {
+            Task::Braziers => self.peek_at_brazier(false, false),
+            Task::Return { walker } => {
+                let niche = self.map.charge.as_ref().and_then(|c| c.niche).ok_or("this floor has no niche")?;
+                let i = self.actors.iter().position(|a| a.kind == walker).ok_or("nobody walks here")?;
+                let front = niche + ivec2(0, 1);
+                // He is a few steps off, in sight of where the lamplighter stands; `near`, both are by the niche.
+                let spots = |g: &Game, from: IVec2, sees: IVec2, steps: [i32; 3]| {
+                    let away = g.map.distances(from);
+                    let free = |p: IVec2| g.map.tile(p) == Tile::Floor && g.map.open(p) && g.occupant(p).is_none();
+                    steps.into_iter().find_map(|n| {
+                        let at = (0..away.len()).filter(|&k| away[k] == n).map(|k| g.map.pos(k));
+                        at.filter(|&p| free(p) && g.map.clear_line(p, sees))
+                            .max_by_key(|&p| (p - sees).length_squared())
+                    })
+                };
+                if near && let Some(p) = spots(self, front, front, [6, 5, 4]) {
+                    (self.actors[i].pos, self.actors[i].draw) = (p, p.as_vec2());
+                }
+                let him = self.actors[i].pos;
+                let spot = if near { spots(self, front, him, [2, 1, 3]) } else { spots(self, him, him, [5, 4, 3]) };
+                if let Some(p) = spot {
+                    let me = &mut self.actors[0];
+                    (me.pos, me.draw) = (p, p.as_vec2());
+                    self.camera = p.as_vec2();
+                }
+                self.refresh_view();
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::bot::{Bot, Style, TUNED};
+
+    const DT: f32 = 1.0 / 60.0;
+    const USE: Input =
+        Input { dir: IVec2::ZERO, quaff: false, flare: false, descend: true, restart: false, pick: None };
+
+    fn idle(g: &mut Game, secs: f32) {
+        for _ in 0..(secs / DT).round() as i32 {
+            g.update(DT, &Input::default());
+        }
+    }
+
+    /// Plays on without input until `done`, for `secs` at most.
+    fn wait(g: &mut Game, secs: f32, done: impl Fn(&Game) -> bool) -> bool {
+        for _ in 0..(secs / DT) as i32 {
+            if done(g) {
+                return true;
+            }
+            g.update(DT, &Input::default());
+        }
+        done(g)
+    }
+
+    /// Floor 2 with nobody about but the walker, who stands a few steps from his niche, and where that is.
+    fn by_the_niche(seed: u64) -> (Game, IVec2) {
+        let mut g = Game::new(seed);
+        g.stage_duty(2, true).unwrap();
+        g.actors.retain(|a| a.kind == Kind::Player || a.kind == Kind::Restless);
+        g.map.ambushes.clear();
+        let niche = g.map.charge.as_ref().unwrap().niche.unwrap();
+        (g, niche)
+    }
+
+    #[test]
+    fn every_floor_with_a_duty_can_be_given_it() {
+        for seed in 0..80 {
+            let mut g = Game::new(seed);
+            for depth in 1..=3 {
+                g.descend();
+                assert_eq!(g.map.charge.as_ref().map(|c| c.duty), Duty::of(depth), "seed {seed} depth {depth}");
+                let Some(charge) = &g.map.charge else { continue };
+                assert!(!charge.done);
+                let Some(niche) = charge.niche else { continue };
+                let dist = g.map.distances(g.map.start);
+                assert_ne!(dist[g.map.idx(niche)], i32::MAX, "seed {seed}: the niche can be walked into");
+                assert_ne!(dist[g.map.idx(g.map.exit)], i32::MAX);
+                let ways = DIRS8.iter().filter(|&&d| g.map.tile(niche + d).walkable() && d.x * d.y == 0).count();
+                assert_eq!(ways, 1, "seed {seed}: rock on three sides");
+                let walkers: Vec<&Actor> = g.actors.iter().filter(|a| a.restless().is_some()).collect();
+                assert_eq!(walkers.len(), 1);
+                assert!(dist[g.map.idx(walkers[0].pos)] >= FROM_START);
+            }
+        }
+    }
+
+    #[test]
+    fn a_duty_leaves_the_rest_of_the_floor_as_it_was() {
+        // The same floor of the same daily descent is the same for everyone.
+        let floor = |n: usize| {
+            let mut g = Game::new(9);
+            g.daily = Some(20_000);
+            for _ in 0..n * 40 {
+                g.rng.next_u64();
+            }
+            g.descend();
+            g.descend();
+            (g.map.charge.clone(), g.actors[1..].iter().map(|a| (a.kind, a.pos)).collect::<Vec<_>>())
+        };
+        assert_eq!(floor(0), floor(3));
+    }
+
+    #[test]
+    fn lighting_every_brazier_on_the_first_floor_pays() {
+        let mut g = Game::new(5);
+        g.stage_duty(1, false).unwrap();
+        g.actors.truncate(1);
+        let all = g.map.braziers.len();
+        assert_eq!(g.duty_standing().unwrap().line, format!("Light the braziers: 0 of {all}"));
+        let gold = g.gold;
+        for b in g.map.braziers.clone() {
+            assert_eq!(g.gold, gold, "not until the last");
+            g.stand_beside(b);
+            g.update(DT, &USE);
+            idle(&mut g, KNEEL_TIME + 0.2);
+        }
+        let standing = g.duty_standing().unwrap();
+        assert!(standing.done && standing.line == "Braziers lit", "{standing:?}");
+        assert_eq!(g.gold, gold + g.map.charge.as_ref().unwrap().duty.def().gold);
+        assert!(g.map.explored[g.map.idx(g.map.exit)]);
+        // Once.
+        g.finish_duty();
+        assert_eq!(g.gold, gold + 15);
+    }
+
+    #[test]
+    fn the_walking_dead_man_gets_up_again_and_pays_nothing() {
+        let (mut g, _) = by_the_niche(3);
+        let (xp, kills) = (g.xp, g.kills);
+        for _ in 0..3 {
+            let i = g.actors.iter().position(|a| a.restless().is_some()).unwrap();
+            let at = g.actors[i].pos;
+            g.kill(i);
+            assert!(g.actors[i].down > 0.0 && g.actors[i].alive);
+            assert_eq!(g.occupant(at), None, "he can be stepped over");
+            assert!(!g.duty_undone().unwrap().done);
+            // While he lies there nothing more can be done to him, and he does nothing.
+            g.actors[0].pos = at;
+            let hp = g.actors[0].hp;
+            g.flare_ready = 0.0;
+            g.flare();
+            let i = g.actors.iter().position(|a| a.restless().is_some()).unwrap();
+            assert_eq!(g.actors[i].hp, 0);
+            idle(&mut g, 11.0);
+            assert!(g.actors[1].down > 0.0, "nobody gets up under someone's feet");
+            assert_eq!(g.actors[0].hp, hp);
+            let aside = DIRS8.into_iter().map(|d| at + d * 2).find(|&q| g.map.open(q)).unwrap();
+            g.actors[0].pos = aside;
+            assert!(wait(&mut g, 3.0, |g| g.actors[1].down <= 0.0));
+            assert_eq!(g.actors[1].hp, g.actors[1].max_hp, "whole again");
+            g.actors[0].hp = g.actors[0].max_hp;
+        }
+        assert_eq!((g.xp, g.kills), (xp, kills));
+        assert!(g.items.iter().all(|it| it.pos != g.actors[1].pos));
+    }
+
+    #[test]
+    fn led_to_his_niche_and_prayed_over_he_rests() {
+        for seed in [3, 7, 21, 40] {
+            let (mut g, niche) = by_the_niche(seed);
+            assert!(wait(&mut g, 12.0, |g| g.actors[1].settled > 0.0), "seed {seed}: he knows his own niche");
+            assert_eq!(g.actors[1].pos, niche);
+            assert!(g.duty_standing().unwrap().pressing);
+            let hp = g.actors[0].hp;
+            g.stand_beside(niche);
+            g.actors[0].cooldown = 0.0;
+            let gold = g.gold;
+            g.update(DT, &USE);
+            assert_eq!(g.kneeling_at(), Some(niche));
+            idle(&mut g, KNEEL_TIME + 0.1);
+            assert_eq!(g.actors.len(), 1, "seed {seed}: he is gone from among the living");
+            assert_eq!(g.map.decor(niche), map::Decor::Rested);
+            assert!(g.map.charge.as_ref().unwrap().done && g.gold > gold && g.actors[0].hp >= hp);
+            assert!(g.map.explored[g.map.idx(g.map.exit)]);
+            assert_eq!((g.xp, g.kills), (0, 0));
+        }
+    }
+
+    #[test]
+    fn he_does_not_stand_there_for_ever() {
+        let (mut g, niche) = by_the_niche(3);
+        assert!(wait(&mut g, 12.0, |g| g.actors[1].settled > 0.0));
+        assert!(wait(&mut g, 9.0, |g| g.actors[1].settled <= 0.0));
+        assert!(g.actors[1].alert, "he turns back to the lamp");
+        // A blow turns him at once, and breaks no prayer that wasn't begun.
+        g.actors[1].settled = 5.0;
+        g.actors[1].pos = niche;
+        g.attack(0, 1);
+        assert!(g.actors[1].settled <= 0.0);
+    }
+
+    #[test]
+    fn a_blow_breaks_the_prayer() {
+        let (mut g, niche) = by_the_niche(3);
+        assert!(wait(&mut g, 12.0, |g| g.actors[1].settled > 0.0));
+        g.stand_beside(niche);
+        g.actors[0].cooldown = 0.0;
+        g.update(DT, &USE);
+        g.actors.push(Actor::new(Kind::Rat, g.actors[0].pos + ivec2(0, 1), 2));
+        g.attack(2, 0);
+        assert!(g.kneeling_at().is_none());
+        assert!(g.messages.iter().any(|m| m.text.contains("goes unsaid")));
+    }
+
+    #[test]
+    fn he_loses_a_lamplighter_who_gets_far_ahead() {
+        let mut g = Game::new(3);
+        g.stage_duty(2, false).unwrap();
+        g.actors.retain(|a| a.kind == Kind::Player || a.kind == Kind::Restless);
+        assert!(wait(&mut g, 1.0, |g| g.actors[1].alert), "he sees the lamp");
+        g.actors[0].pos = g.map.start;
+        idle(&mut g, 6.0);
+        assert!(!g.actors[1].alert);
+        let at = g.actors[1].pos;
+        idle(&mut g, 5.0);
+        assert_eq!(g.actors[1].pos, at, "he waits where he lost it");
+    }
+
+    #[test]
+    fn a_duty_is_kept_with_the_floor_and_the_save() {
+        let (mut g, niche) = by_the_niche(3);
+        g.actors[1].down = 5.0;
+        g.actors[1].hp = 0;
+        let mut g: Game = serde_json::from_str(&serde_json::to_string(&g).unwrap()).unwrap();
+        assert_eq!(g.map.charge.as_ref().unwrap().niche, Some(niche));
+        assert!(g.actors[1].down > 4.0);
+        g.enter_level(1, Arrival::StairsDown);
+        g.enter_level(2, Arrival::Ladder);
+        assert!(g.duty_undone().is_some());
+        assert_eq!(g.actors.iter().filter(|a| a.restless().is_some()).count(), 1);
+        // A floor saved before there were duties simply has none.
+        let mut old = serde_json::to_value(&g.map).unwrap();
+        old.as_object_mut().unwrap().remove("charge");
+        assert!(serde_json::from_value::<Map>(old).unwrap().charge.is_none());
+    }
+
+    #[test]
+    fn the_bot_does_its_duties() {
+        let (mut braziers, mut returned, runs) = (0, 0, 24);
+        for seed in 0..runs {
+            for (depth, tally) in [(1, &mut braziers), (2, &mut returned)] {
+                let mut g = Game::new(seed);
+                (0..depth).for_each(|_| g.descend());
+                g.set_level(4);
+                let mut bot = Bot::new(Style::Clear, TUNED, &g);
+                for _ in 0..30 * 400 {
+                    let input = bot.decide(&mut g);
+                    if input.descend && g.actors[0].pos == g.map.exit || g.dead {
+                        break;
+                    }
+                    g.update(1.0 / 30.0, &input);
+                }
+                *tally += g.map.charge.as_ref().is_some_and(|c| c.done) as u64;
+            }
+        }
+        println!("of {runs}: braziers {braziers}, dead man {returned}");
+        assert!(braziers * 4 >= runs * 3 && returned * 2 >= runs, "braziers {braziers}, dead man {returned} of {runs}");
+    }
+}

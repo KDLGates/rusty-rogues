@@ -42,6 +42,8 @@ impl Kind {
     pub const EggSac: Kind = Kind(11);
     /// Hatches from an egg-sac. Never spawned at random.
     pub const Mite: Kind = Kind(12);
+    /// One of the dead, out of his niche. Never spawned at random: see `content::duties`.
+    pub const Restless: Kind = Kind(13);
 }
 
 impl fmt::Debug for Kind {
@@ -295,6 +297,16 @@ pub struct HatchSpec {
     pub sound: Sfx,
 }
 
+/// One of the dead who can't rest: struck down, he gets up again, whole, `rises` seconds later. Near the niche
+/// that is his he goes to it and stands there for `stands` seconds, when he can be laid to rest.
+#[derive(Clone, Copy)]
+pub struct Restless {
+    pub rises: f32,
+    pub stands: f32,
+    /// How he looks lying where he fell.
+    pub fallen: usize,
+}
+
 /// A creature that is set about the level on top of its usual monsters rather than
 /// drawn from the general pool, so it never displaces what would have been there:
 /// from `min_depth` down, each level holds `base` of them, and one more for every
@@ -344,6 +356,8 @@ pub struct Traits {
     pub hatch: Option<HatchSpec>,
     /// Part of a brood: slaying it earns nothing (no kill, XP or loot).
     pub brood: bool,
+    /// Can't be put down by force (see `duty.rs`).
+    pub restless: Option<Restless>,
 }
 
 const PLAIN: Traits = Traits {
@@ -360,6 +374,7 @@ const PLAIN: Traits = Traits {
     lay: None,
     hatch: None,
     brood: false,
+    restless: None,
 };
 
 /// What a particle is drawn as.
@@ -499,6 +514,28 @@ const BONES: &[Spray] = &[
     },
 ];
 
+/// Scraps of a winding sheet, and dust.
+const LINEN: &[Spray] = &[
+    Spray {
+        count: 8,
+        bit: Bit::Shard,
+        colors: &[rgb(214, 204, 176), rgb(150, 138, 112)],
+        speed: (1.0, 3.0),
+        life: 0.8,
+        size: 2.0,
+        drag: 5.0,
+    },
+    Spray {
+        count: 6,
+        bit: Bit::Puff,
+        colors: &[rgb(150, 142, 128)],
+        speed: (0.6, 1.8),
+        life: 0.8,
+        size: 3.0,
+        drag: 5.0,
+    },
+];
+
 const ICHOR: &[Color] = &[rgb(100, 200, 90), rgb(150, 230, 120), rgb(70, 150, 70)];
 const FUR: &[Color] = &[rgb(150, 124, 98), rgb(112, 88, 66), rgb(88, 70, 56)];
 const PLUME: &[Color] = &[rgb(62, 44, 84), rgb(96, 76, 120), rgb(40, 30, 56)];
@@ -507,7 +544,7 @@ const SLAG: &[Color] = &[rgb(255, 170, 60), rgb(240, 110, 30), rgb(120, 70, 50)]
 const YOLK: &[Color] = &[rgb(222, 212, 150), rgb(190, 178, 110), rgb(150, 140, 86)];
 const SPLASH: &[Color] = &[rgb(150, 206, 232), rgb(210, 240, 250), rgb(90, 150, 200)];
 
-pub static MONSTERS: [MonsterDef; 13] = [
+pub static MONSTERS: [MonsterDef; 14] = [
     MonsterDef {
         id: "player",
         name: "you",
@@ -968,5 +1005,32 @@ pub static MONSTERS: [MonsterDef; 13] = [
         boss: None,
         growth: Growth::STANDARD,
         traits: Traits { brood: true, ..PLAIN },
+    },
+    MonsterDef {
+        id: "restless",
+        name: "walking dead man",
+        sprite: ts::RESTLESS,
+        hp: 24,
+        atk: (9, 13),
+        // Slow enough to lead, and to lose.
+        move_delay: 0.46,
+        attack_delay: 1.7,
+        windup: 0.7,
+        sight: 8,
+        memory: 4.0,
+        xp: 0,
+        spawn: None,
+        lair: None,
+        deep: None,
+        haunt: None,
+        blood: rgb(150, 142, 128),
+        gore: LINEN,
+        stain: None,
+        death: Sfx::SkeletonDeath,
+        motion: Motion::Walk,
+        scale: 1.2,
+        boss: None,
+        growth: Growth::STANDARD,
+        traits: Traits { restless: Some(Restless { rises: 10.0, stands: 7.0, fallen: ts::RESTLESS_FALLEN }), ..PLAIN },
     },
 ];

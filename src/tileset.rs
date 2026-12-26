@@ -108,8 +108,12 @@ pub const OIL_GRAVE: usize = 81;
 pub const WHETSTONE: usize = 82;
 pub const TALLOW: usize = 83;
 pub const LENS: usize = 84;
+// The duties: a dead man out of his niche, on his feet and struck down, and the name over his niche.
+pub const RESTLESS: usize = 85;
+pub const RESTLESS_FALLEN: usize = 86;
+pub const NAME_STONE: usize = 87;
 // Walk frames: two cells for each mover in `WALK`, in its order, from here on.
-const WALK_CELLS: usize = 85;
+const WALK_CELLS: usize = 88;
 // Then the lamplighter in each combination of gear (see `geared`), after the walk frames
 // so that cells added above shift them along.
 const GEAR_CELLS: usize = WALK_CELLS + 2 * WALK.len();
@@ -464,7 +468,7 @@ const ART: [(usize, [&str; 8]); 0] = [];
 /// The 16x16 sprites, drawn in `hi_palette` with dark outlines. Creatures and
 /// people face right.
 #[rustfmt::skip]
-static HI: [(usize, [&str; 16]); 68] = [
+static HI: [(usize, [&str; 16]); 71] = [
     // Steps down into the dark.
     (STAIRS, [
         "dddddddddddddddd",
@@ -1640,6 +1644,63 @@ static HI: [(usize, [&str; 16]); 68] = [
         ".....kkkkkk.....",
         "................",
     ]),
+    // One of the dead, wound in his sheet from the head down and tied at neck and waist.
+    (RESTLESS, [
+        "......kkkkk.....",
+        ".....keeeeek....",
+        "....keBeeeeBk...",
+        "....kekkekkBk...",
+        "....kekkekkek...",
+        "....kBeeeeeBk...",
+        "..kkkkBkkekk....",
+        ".keeeettttkk....",
+        ".keBeeeeeeeek...",
+        "kekkeBBeeeBeek..",
+        "kek.keeeBBekek..",
+        "kUk.kttttttkUk..",
+        "kUk.keeeeeBkUk..",
+        ".k..keBeeek.k...",
+        "...keeBkkeek....",
+        "...kUUk.kUUUk...",
+    ]),
+    // The same, lying where he was struck down.
+    (RESTLESS_FALLEN, [
+        "................",
+        "................",
+        "................",
+        "................",
+        "................",
+        "................",
+        "................",
+        "................",
+        "................",
+        "................",
+        "...kkkk.........",
+        "..keeeekkkkkkk..",
+        ".keBkkeeeBeeeekk",
+        ".kBekkeBetteeBUk",
+        ".kBeeeBeetteBBUk",
+        "..kkkkkkkkkkkkk.",
+    ]),
+    // A name cut in a slab of pale stone, the letters picked out in old gilt.
+    (NAME_STONE, [
+        "................",
+        "................",
+        "................",
+        ".kkkkkkkkkkkkkk.",
+        ".kgggggggggggGk.",
+        ".kgyygygyygyyGk.",
+        ".kgygygygygygGk.",
+        ".kgggggggggggGk.",
+        ".kgygyyyggyygGk.",
+        ".kgyyygygyygyGk.",
+        ".kgggggggggggGk.",
+        ".kGGGGGGGGGGGdk.",
+        ".kkkkkkkkkkkkkk.",
+        "................",
+        "................",
+        "................",
+    ]),
     // Ember oil: the flask every lamp oil comes in, filled with its own colour.
     (OIL_EMBER, [
         "................",
@@ -2028,7 +2089,7 @@ pub fn hi_palette(ch: char) -> Option<Color> {
 /// bottom rows of the sprite they replace (legs, a hem, or a slime's whole
 /// body). Between them the sprite itself stands in as the passing pose.
 #[rustfmt::skip]
-const WALK: [(usize, [&[&str]; 2]); 17] = [
+const WALK: [(usize, [&[&str]; 2]); 18] = [
     (PLAYER, [&[
         "..kNNk..kNk.n...",
         "........kNNkn...",
@@ -2085,6 +2146,13 @@ const WALK: [(usize, [&[&str]; 2]); 17] = [
     ], &[
         ".....kwk.kWWk...",
         "....kWWk........",
+    ]]),
+    (RESTLESS, [&[
+        "...keeBkkek.....",
+        "..kUUUk.kUk.....",
+    ], &[
+        "....keBkkeek....",
+        "....kUk..kUUk...",
     ]]),
     (GLOAMWING, [&[
         "kk............kk",

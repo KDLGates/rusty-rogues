@@ -111,6 +111,10 @@ A small real-time roguelike prototype built on [macroquad](https://macroquad.rs)
 - **Vows**: once the great bell has been rung, the class screen offers vows, optional handicaps
   sworn before a run: *Dry Flask* (Mara's shop sells no potions) and *Waking Chain* (the Warden
   is roused the moment you reach its floor). A run's history line shows the vows it was played under.
+- **Duties**: the first floors each ask something of you. On depth 1, light every brazier. On depth 2 a dead man
+  has got up: let him follow your lamp to the niche with his name over it, then kneel and say the
+  prayer. A blow only lays him down for a while. Doing a duty pays, and marks the way down; you may
+  also walk past it.
 - **Braziers**: two to four cold braziers stand against the walls of each level's rooms or nooks,
   mostly off the straight way to the stair. Stand beside one and press Space to kneel and light it;
   a blow breaks the kneel. Lit braziers stay lit, glow on the minimap and light their room, and
@@ -271,6 +275,7 @@ palette, ambience and signs) plus a place in `BANDS`; a new prop or room dressin
 | `src/game.rs` | Game state, real-time simulation, combat, monster AI, town, shop logic |
 | `src/night.rs` | The plan of a run's encounters, dealt from the seed or read from a written night |
 | `src/packs.rs` | How those encounters are laid out, and the rules their creatures follow |
+| `src/duty.rs` | What each of the first floors asks of you (`src/content/duties.rs`), and the walking dead man |
 | `src/ground.rs` | Rooms and caves arranged to a shape (`src/content/shapes.rs`), and the places that leaves |
 | `src/map.rs` | Tiles, and the generators that build the town, rooms-and-corridors levels and caves from the definitions |
 | `src/content/` | The content as data: creatures (`monsters`), themes and which depths use them (`themes`), props and room dressings (`props`), the creatures' haunts (`haunts`), the quest (`quest`) and the town layout (`town`) |

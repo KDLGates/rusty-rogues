@@ -1748,6 +1748,10 @@ fn draw_actors(g: &Game, tiles: &Tileset, v: &View) {
             draw_ripples(g, a.draw, v);
             continue;
         }
+        if let (true, Some(restless)) = (a.down > 0.0, a.restless()) {
+            draw_fallen(g, tiles, a, restless.fallen, v);
+            continue;
+        }
         let tell = tell(a);
         let mut at = a.draw + a.bump + tell.back;
         if a.kind.stats().traits.hatch.is_some() && a.hatch < HATCH_WOBBLE {
@@ -1828,6 +1832,18 @@ fn draw_actors(g: &Game, tiles: &Tileset, v: &View) {
             }
         }
     }
+}
+
+/// A creature lying where it was struck down, not dead: it twitches as it gathers itself to get up.
+fn draw_fallen(g: &Game, tiles: &Tileset, a: &Actor, sprite: usize, v: &View) {
+    let stirring = a.stirring();
+    let at = a.draw + vec2((g.time * 34.0).sin() * 0.05 * stirring, -0.05 * stirring);
+    let scale = a.kind.stats().scale;
+    draw_shadow(g, tiles, sprite, at, a.flip, false, scale, v);
+    let (s, scale) = sized(v.at(at), scale, v);
+    outline(tiles, v, sprite, s.x, s.y, scale, a.flip);
+    let lit = v.torch(light(g, a.draw).max(0.5), a.draw);
+    tiles.draw_figure(sprite, s.x, s.y, scale, mix(lit, WHITE, 0.35 * stirring), a.flip, Pose::default());
 }
 
 /// A one-pixel dark outline round a figure, drawn under it when the Outlines
@@ -1933,7 +1949,8 @@ fn windup_of(a: &Actor) -> (f32, Vec2) {
 /// Health bars over wounded monsters (a boss's is the boss bar).
 fn draw_health_bars(g: &Game, v: &View) {
     for a in g.actors.iter().skip(1) {
-        if !g.map.is_visible(a.pos) || a.kind.stats().boss.is_some() || a.submerged || a.hp >= a.max_hp {
+        if !g.map.is_visible(a.pos) || a.kind.stats().boss.is_some() || a.submerged || a.down > 0.0 || a.hp >= a.max_hp
+        {
             continue;
         }
         let s = v.at(a.draw + a.bump + tell(a).back);
@@ -2363,10 +2380,14 @@ fn draw_hud(g: &Game, tiles: &Tileset, titled: bool) {
     let carrying = g.carrying_relic();
     // Likewise a bounty under way, from Captain Hask.
     let bounty = g.bounty.filter(|b| b.stage != Stage::Offered);
+    // And what there is to be done on this floor.
+    let duty = g.duty_standing();
     let (row_h, text) = (27.0 * u, 24.0 * u);
     let panel_w = 308.0 * u;
-    let panel_h =
-        (66.0 + 3.0 * 27.0) * u + if carrying { 34.0 * u } else { 0.0 } + if bounty.is_some() { 30.0 * u } else { 0.0 };
+    let line_h = |shown: bool, h: f32| if shown { h * u } else { 0.0 };
+    let (relic_h, duty_h, bounty_h) =
+        (line_h(carrying, 34.0), line_h(duty.is_some(), 30.0), line_h(bounty.is_some(), 30.0));
+    let panel_h = (66.0 + 3.0 * 27.0) * u + relic_h + duty_h + bounty_h;
     draw_rectangle(12.0, 12.0, panel_w, panel_h, Color::new(0.0, 0.0, 0.0, 0.68));
     // The panel glows gold for a moment after a level-up.
     let glow = g.level_up_glow();
@@ -2383,8 +2404,19 @@ fn draw_hud(g: &Game, tiles: &Tileset, titled: bool) {
         shadow_text(QUEST.relic.carried, 24.0 + 36.0 * u, y, text, GOLD);
     }
 
+    if let Some(duty) = duty {
+        let y = stats_y + 3.0 * row_h + relic_h;
+        let pulse = 0.6 + 0.4 * (g.time * 5.0).sin();
+        let color = match (duty.done, duty.pressing) {
+            (true, _) => Color::new(0.62, 0.74, 0.5, 1.0),
+            (_, true) => mix(GOLD, WHITE, pulse),
+            _ => GOLD,
+        };
+        shadow_text(&duty.line, 24.0, y, 20.0 * u, color);
+    }
+
     if let Some(b) = bounty {
-        let y = stats_y + 3.0 * row_h + if carrying { 34.0 * u } else { 0.0 };
+        let y = stats_y + 3.0 * row_h + relic_h + duty_h;
         let (line, color) = match b.stage {
             Stage::Done => ("Bounty done: see Hask".to_string(), GOLD),
             _ => (format!("Bounty: {}", b.task.brief()), SKYBLUE),
@@ -2697,6 +2729,9 @@ fn draw_minimap(g: &Game) {
             Decor::BrazierLit => c = Color::from_rgba(255, 150, 40, 255),
             _ => {}
         }
+        if map.charge.as_ref().is_some_and(|duty| duty.found && !duty.done && duty.niche == Some(map.pos(i))) {
+            c = Color::from_rgba(250, 210, 80, 255);
+        }
         if !map.visible[i] {
             c = Color::new(c.r * 0.6, c.g * 0.6, c.b * 0.6, 1.0);
         }
@@ -2708,7 +2743,7 @@ fn draw_minimap(g: &Game) {
         draw_rectangle(x - 1.0, y - 1.0, cell + 2.0, cell + 2.0, Color::from_rgba(120, 220, 230, 255));
     }
     for (i, a) in g.actors.iter().enumerate() {
-        if i == 0 || (map.is_visible(a.pos) && !a.submerged) {
+        if i == 0 || (map.is_visible(a.pos) && !a.submerged && a.down <= 0.0) {
             let c = if i == 0 { WHITE } else { RED };
             let x = ox + a.pos.x as f32 * cell;
             let y = oy + a.pos.y as f32 * cell;

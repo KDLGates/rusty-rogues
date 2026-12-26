@@ -35,6 +35,7 @@ pub const SETUP_FLAGS: &[&str] = &[
     "--night",
     "--pack",
     "--shape",
+    "--duty",
 ];
 
 /// A command line, or one line of a batch file.
@@ -127,7 +128,7 @@ pub fn parse_script(script: &str) -> Vec<Input> {
 }
 
 /// What a scene is played for: it ends as soon as this is so (or when its frames run out), and its report says
-/// whether it was reached and how many frames it took. `--until dead|clear|boss|depth:N|level:N`.
+/// whether it was reached and how many frames it took. `--until dead|clear|boss|duty|depth:N|level:N`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Goal {
     /// The lamplighter has died.
@@ -140,16 +141,19 @@ pub enum Goal {
     Depth(i32),
     /// The lamplighter has reached this level.
     Level(i32),
+    /// The floor's duty is done (see `content::duties`).
+    Duty,
 }
 
 impl Goal {
     pub fn parse(text: &str) -> Result<Goal, String> {
-        let bad = || format!("--until {text:?}: the goals are dead, clear, boss, depth:N and level:N");
+        let bad = || format!("--until {text:?}: the goals are dead, clear, boss, duty, depth:N and level:N");
         match text.split_once(':') {
             None => match text {
                 "dead" => Ok(Goal::Dead),
                 "clear" => Ok(Goal::Clear),
                 "boss" => Ok(Goal::Boss),
+                "duty" => Ok(Goal::Duty),
                 _ => Err(bad()),
             },
             Some((kind, n)) => match (kind, n.parse()) {
@@ -163,7 +167,9 @@ impl Goal {
     pub fn reached(self, g: &Game) -> bool {
         match self {
             Goal::Dead => g.dead,
-            Goal::Clear => g.actors[1..].iter().all(|a| !a.alive),
+            // A creature that can't be put down for good doesn't count.
+            Goal::Clear => g.actors[1..].iter().all(|a| !a.alive || a.restless().is_some()),
+            Goal::Duty => g.map.charge.as_ref().is_some_and(|c| c.done),
             Goal::Boss => g.has(crate::content::quest::QUEST.boss.slain),
             Goal::Depth(n) => g.depth >= n,
             Goal::Level(n) => g.level >= n,
@@ -407,6 +413,10 @@ pub fn build(args: &Args, profile: &profile::Profile, seed: u64) -> Result<Scene
         if !game.visit_pack(scheme) {
             return Err(format!("--pack {name}: this run has none within reach"));
         }
+    }
+    // `--duty N`: stand where depth N's duty begins; `--duty N --near`: where it ends, by the niche (see `content::duties`).
+    if let Some(depth) = args.number("--duty") {
+        game.stage_duty(depth, args.has("--near")).map_err(|e| format!("--duty: {e}"))?;
     }
     // `--closet`: stand before the first walled-up monster closet below, as its pack springs.
     if args.has("--closet") {

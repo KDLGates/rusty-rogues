@@ -12,6 +12,7 @@ use crate::content::quest::{Hall, QUEST};
 use crate::content::shapes::Shape;
 use crate::content::themes::{CavesSpec, Doors, Furnish, Lairs, Layout, RoomsSpec, Style};
 use crate::content::town::{BELFRY, Building, Furnishing, TOWN};
+use crate::game::Charge;
 use crate::restore::Fund;
 use crate::rng::Rng;
 use crate::townsfolk;
@@ -205,6 +206,9 @@ pub struct Map {
     /// arrival room, the way down and the boss's hall are not among them.
     #[serde(default)]
     pub places: Vec<Place>,
+    /// Dungeon levels only: what there is to be done here, if anything, and how it stands (see `duty.rs`).
+    #[serde(default)]
+    pub charge: Option<Charge>,
 }
 
 impl Map {
@@ -244,6 +248,7 @@ impl Map {
             haunts: Vec::new(),
             shape: None,
             places: Vec::new(),
+            charge: None,
         }
     }
 
@@ -1558,6 +1563,59 @@ fn niches(m: &mut Map, rng: &mut Rng, rooms: &[(IVec2, IVec2)], chance: f32) {
                 m.set(p, Tile::Floor);
             }
         }
+    }
+}
+
+impl Map {
+    /// Where a niche could be cut in the top wall of a room so that the lamplighter sees into it, and its name on the
+    /// wall above: at least `away` steps from the ladder by `dist`, in no particular order.
+    pub fn niche_spots(&self, dist: &[i32], away: i32, rng: &mut Rng) -> Vec<IVec2> {
+        let mut spots = Vec::new();
+        for &(min, size) in &self.rooms {
+            for x in min.x..min.x + size.x {
+                let p = ivec2(x, min.y - 1);
+                let front = p + ivec2(0, 1);
+                // Rock all round but for the way in, and rock enough above for the wall to have a face.
+                let solid = [ivec2(-1, 0), ivec2(1, 0), ivec2(-1, -1), ivec2(0, -1), ivec2(1, -1), ivec2(0, -2)]
+                    .iter()
+                    .all(|&d| self.in_bounds(p + d) && self.tile(p + d) == Tile::Wall && !self.guarded(p + d));
+                let roomy = [ivec2(-1, 0), ivec2(0, 0), ivec2(1, 0)].iter().all(|&d| self.open(front + d))
+                    && self.tile(front) == Tile::Floor;
+                let far = self.in_bounds(front) && dist[self.idx(front)] >= away && dist[self.idx(front)] != i32::MAX;
+                let clear = [self.start, self.rope, self.exit].iter().all(|&q| (q - p).abs().max_element() > 3);
+                if self.tile(p) == Tile::Wall
+                    && self.decor(p) == Decor::None
+                    && !self.guarded(p)
+                    && solid
+                    && roomy
+                    && far
+                    && clear
+                    && !self.in_hall(front)
+                    && !self.in_closet(front)
+                {
+                    spots.push(p);
+                }
+            }
+        }
+        for i in (1..spots.len()).rev() {
+            spots.swap(i, rng.range(0, i as i32 + 1) as usize);
+        }
+        spots
+    }
+
+    /// Whether the wall at `p` hides something: a cracked one, one with a pack behind it, or the caches and closets
+    /// themselves.
+    fn guarded(&self, p: IVec2) -> bool {
+        self.secrets.iter().any(|s| s.pos == p || s.cache.contains(&p))
+            || self.ambushes.iter().any(|a| a.wall.contains(&p))
+            || self.in_closet(p)
+    }
+
+    /// Cuts the niche at `p`, a slab in it and a name in the wall above.
+    pub fn cut_niche(&mut self, p: IVec2) {
+        self.set(p, Tile::Floor);
+        self.set_decor(p, Decor::Slab);
+        self.set_decor(p - ivec2(0, 1), Decor::NameStone);
     }
 }
 
