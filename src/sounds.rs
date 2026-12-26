@@ -221,7 +221,7 @@ impl Sfx {
             Sfx::WallBreak => Some(Sfx::CragbackDeath),
             Sfx::Curio => Some(Sfx::Coin),
             Sfx::ChestOpen => Some(Sfx::DoorOpen),
-            Sfx::RestlessRise => Some(Sfx::DoorOpen),
+            Sfx::RestlessRise => Some(Sfx::SkeletonDeath),
             Sfx::LaidToRest => Some(Sfx::LevelUp),
             Sfx::Flare => Some(Sfx::LevelUp),
             _ => None,

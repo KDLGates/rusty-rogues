@@ -1031,6 +1031,6 @@ pub static MONSTERS: [MonsterDef; 14] = [
         scale: 1.2,
         boss: None,
         growth: Growth::STANDARD,
-        traits: Traits { restless: Some(Restless { rises: 10.0, stands: 7.0, fallen: ts::RESTLESS_FALLEN }), ..PLAIN },
+        traits: Traits { restless: Some(Restless { rises: 3.0, stands: 7.0, fallen: ts::RESTLESS_FALLEN }), ..PLAIN },
     },
 ];

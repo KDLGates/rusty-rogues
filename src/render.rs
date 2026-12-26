@@ -1837,7 +1837,9 @@ fn draw_actors(g: &Game, tiles: &Tileset, v: &View) {
 /// A creature lying where it was struck down, not dead: it twitches as it gathers itself to get up.
 fn draw_fallen(g: &Game, tiles: &Tileset, a: &Actor, sprite: usize, v: &View) {
     let stirring = a.stirring();
-    let at = a.draw + vec2((g.time * 34.0).sin() * 0.05 * stirring, -0.05 * stirring);
+    // Twitches in fits: a hard jerk and a heave off the floor, then slack again, the fits running closer together.
+    let fit = if (g.time * (9.0 + 8.0 * stirring)).sin() > 0.2 { stirring.sqrt() } else { 0.0 };
+    let at = a.draw + vec2((g.time * 47.0).sin() * 0.14 * fit, -0.12 * fit);
     let scale = a.kind.stats().scale;
     draw_shadow(g, tiles, sprite, at, a.flip, false, scale, v);
     let (s, scale) = sized(v.at(at), scale, v);

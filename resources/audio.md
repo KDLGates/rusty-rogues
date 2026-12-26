@@ -160,7 +160,7 @@ Every prompt below already ends with the right exclusions, so paste it as is.
 A sound with no files yet plays a stand-in from `Sfx::stand_in` in `src/sounds.rs`
 (currently `death_skeleton` for `death_warden`, `coin` for `clapper`, `swing` for
 `warden_chain`, `warden_cleave`, `brazier_light` and `ember_flare`, `level_up` for `flare`, `denied` for `door_open` and `door_close`, `hit` for `wall_crack`,
-`death_cragback` for `wall_break`, `coin` for `curio`, `door_open` for `chest_open` and `restless_rise`, and `level_up` for `laid_to_rest`); remove the stand-in once the real files are in.
+`death_cragback` for `wall_break`, `coin` for `curio`, `door_open` for `chest_open`, `death_skeleton` for `restless_rise`, and `level_up` for `laid_to_rest`); remove the stand-in once the real files are in.
 `warden_chain`, `warden_cleave` and `slag_lob`, `level_up` for `flare`, `denied` for `door_open` and `door_close`, `hit` for `wall_crack`,
 `death_cragback` for `wall_break`, `coin` for `curio`, `door_open` for `chest_open`, `death_cragback` for `death_slagspitter`, `splash` for `slag_impact`, and `death_slime` for `death_hollow_mother`, `egg_break` and `sac_hatch`); remove the stand-in once the real files are in.
 
