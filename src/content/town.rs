@@ -1,7 +1,7 @@
 //! Hollowmere's layout as data: where the abbey, the bell tower, the lanes, the
 //! houses, the well and the pond stand, and where each townsperson keeps to. The
 //! generator in `map.rs` stamps these onto a meadow in order and lets the seed
-//! ragged the forest edge, crumble the abbey's walls and scatter a few trees.
+//! ragged the forest edge, topple the abbey's pillars and scatter a few trees.
 
 use super::props::Decor;
 use crate::map::Tile;
@@ -34,9 +34,6 @@ pub struct Town {
     pub nave: Area,
     pub pillars: &'static [IVec2],
     pub stair: IVec2,
-    /// Stretches of the abbey's wall within this many tiles of this column are kept whole (as is
-    /// all of its north wall).
-    pub whole_wall: (i32, i32),
     /// The bell tower, and its ladder up to the belfry.
     pub tower: Building,
     pub tower_ladder: IVec2,
@@ -102,8 +99,7 @@ pub static TOWN: Town = Town {
     abbey: Building { min: ivec2(19, 2), max: ivec2(36, 10), floor: Tile::Floor, door: None, sign: None },
     nave: Area { min: ivec2(20, 3), max: ivec2(35, 9) },
     pillars: &[ivec2(22, 5), ivec2(22, 7), ivec2(33, 5), ivec2(33, 7)],
-    stair: ivec2(28, 5),
-    whole_wall: (27, 2),
+    stair: ivec2(28, 3),
     tower: Building {
         min: ivec2(13, 3),
         max: ivec2(17, 8),
@@ -215,11 +211,11 @@ pub static TOWN: Town = Town {
         Furnishing::Lay(Decor::Crate, &[(14, 7)]),
         Furnishing::Lay(Decor::Barrel, &[(16, 7)]),
         Furnishing::Lay(Decor::Candles, &[(16, 4)]),
-        // The abbey: an altar at the north end (its banners are Hollowmere's to rehang, see
+        // The abbey: an altar before the stair at the north end (its banners are Hollowmere's to rehang, see
         // `fixtures`), candles still lit here and there, and pews either side of the nave, some of them broken
         // and fallen to rubble.
-        Furnishing::Lay(Decor::Altar, &[(28, 3)]),
-        Furnishing::Lay(Decor::Candles, &[(27, 3), (29, 3), (21, 4), (34, 4), (23, 8), (32, 8)]),
+        Furnishing::Lay(Decor::Altar, &[(28, 5)]),
+        Furnishing::Lay(Decor::Candles, &[(27, 5), (29, 5), (21, 4), (34, 4), (23, 8), (32, 8)]),
         Furnishing::Worn {
             decor: Decor::Pew,
             worn: Decor::Rubble,
@@ -269,7 +265,7 @@ pub static TOWN: Town = Town {
             facing: None,
             at: &[ivec2(32, 22)],
         },
-        // Banners on the abbey's north wall, which never crumbles.
+        // Banners on the abbey's north wall.
         Fixture {
             by: Restoration::Banners,
             undone: Decor::None,

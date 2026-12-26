@@ -676,7 +676,7 @@ fn rope_spot(map: &Map, dist: &[i32]) -> IVec2 {
 
 /// Hollowmere: a village in a forest clearing around the ruined abbey whose
 /// stair leads down into the Underkeep. The layout is fixed (`content::town`);
-/// the forest edge, stray trees and the abbey's crumbling walls vary with the seed.
+/// the forest edge, stray trees and the abbey's toppled pillars vary with the seed.
 fn town(rng: &mut Rng) -> Map {
     let t = &TOWN;
     let (w, h) = (t.size.x, t.size.y);
@@ -691,28 +691,16 @@ fn town(rng: &mut Rng) -> Map {
         }
     }
 
-    // The ruined abbey, open to the south, with the stair down in its nave.
+    // The ruined abbey, open to the south, with the stair down behind the altar in its nave.
     building(&mut m, &t.abbey);
     fill(&mut m, t.nave.min, t.nave.max, Tile::Floor);
+    // The walls stand whole, so the road is the one way in. A pillar here and there has toppled and leaves
+    // its footing strewn with the fallen blocks.
     for &p in t.pillars {
-        m.set(p, Tile::Wall);
-    }
-    // Stretches of the ruin have fallen: a breach in a side or south wall, or a toppled pillar, leaves its
-    // footing strewn with the fallen blocks. The north wall, which only backs onto forest, still stands
-    // whole, so every breach is a way in.
-    let (min, max) = (t.abbey.min, t.abbey.max);
-    for y in min.y..=max.y {
-        for x in min.x..=max.x {
-            let p = ivec2(x, y);
-            let corner = (x == min.x || x == max.x) && (y == min.y || y == max.y);
-            if m.tile(p) != Tile::Wall || corner || (x - t.whole_wall.0).abs() <= t.whole_wall.1 {
-                continue;
-            }
-            // The dice are rolled for the north wall too, so that the rest of the town keeps its shape.
-            if rng.chance(0.12) && y > min.y {
-                m.set(p, Tile::Floor);
-                m.set_decor(p, Decor::Rubble);
-            }
+        if rng.chance(0.12) {
+            m.set_decor(p, Decor::Rubble);
+        } else {
+            m.set(p, Tile::Wall);
         }
     }
     m.exit = t.stair;
@@ -1803,29 +1791,28 @@ mod tests {
     }
 
     #[test]
-    fn every_breach_in_the_abbey_is_a_way_in_strewn_with_its_stones() {
+    fn the_abbey_walls_stand_whole_but_for_the_road_in() {
         let (abbey, nave, road) = (&TOWN.abbey, &TOWN.nave, &TOWN.lanes[0]);
-        let mut breaches = 0;
         for seed in 0..60 {
             let m = generate(0, &mut Rng::new(seed));
-            let dist = m.distances(m.start);
             for y in abbey.min.y..=abbey.max.y {
                 for x in abbey.min.x..=abbey.max.x {
                     let p = ivec2(x, y);
-                    assert_ne!(m.tile(p), Tile::Grass, "seed {seed}: grass in the abbey at {p}");
                     let inside = p.cmpge(nave.min).all() && p.cmple(nave.max).all();
                     let on_road = p.cmpge(road.min).all() && p.cmple(road.max).all();
-                    if inside || on_road || m.tile(p) == Tile::Wall {
-                        continue;
+                    if !inside && !on_road {
+                        assert_eq!(m.tile(p), Tile::Wall, "seed {seed}: a hole in the abbey wall at {p}");
                     }
-                    breaches += 1;
-                    assert!(y > abbey.min.y, "seed {seed}: a gap onto the forest at {p}");
-                    assert_eq!(m.decor(p), Decor::Rubble, "seed {seed}: an unexplained gap at {p}");
-                    assert_ne!(dist[m.idx(p)], i32::MAX, "seed {seed}: a breach nobody can use at {p}");
                 }
             }
         }
-        assert!(breaches > 60, "only {breaches} breaches: the ruin looks whole");
+    }
+
+    #[test]
+    fn the_abbey_stair_lies_behind_the_altar() {
+        let m = generate(0, &mut Rng::new(1));
+        let altar = m.pos(m.decor.iter().position(|&d| d == Decor::Altar).expect("an altar"));
+        assert!(altar.x == m.exit.x && altar.y > m.exit.y, "altar at {altar}, stair at {}", m.exit);
     }
 
     /// Share of levels (over many seeds and every theme) whose stairs lie across the map.
