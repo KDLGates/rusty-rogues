@@ -9,6 +9,7 @@ use crate::restore;
 use crate::sounds::Sfx;
 use crate::tileset::Tileset;
 use crate::townsfolk::{self, Slot};
+use crate::ui::{measure_text, mouse_position, screen_height, screen_width};
 use macroquad::prelude::*;
 
 const NUMBER_KEYS: [KeyCode; 9] = [
@@ -75,7 +76,7 @@ fn conversation(g: &mut Game, tiles: &Tileset) {
     let text_x = PAD + portrait + 24.0;
     let lines: Vec<String> = text.lines().flat_map(|l| wrap(l, w - text_x - PAD, 22.0)).collect();
     let row_h = 32.0;
-    let h = 64.0 + lines.len() as f32 * 28.0 + 12.0 + labels.len() as f32 * row_h + 40.0;
+    let h = 64.0 + lines.len() as f32 * 28.0 + 12.0 + labels.len() as f32 * row_h + 48.0;
     let (x, y) = ((sw - w) / 2.0, sh - h - 24.0);
     draw_rectangle(0.0, 0.0, sw, sh, Color::new(0.0, 0.0, 0.0, 0.25));
     draw_rectangle(x + 6.0, y + 8.0, w, h, Color::new(0.0, 0.0, 0.0, 0.5));
@@ -220,7 +221,9 @@ fn shop(g: &mut Game, tiles: &Tileset) {
         };
         let sw = measure_text(&status, None, 20, 1.0).width;
         let sx = rect.x + rect.w - sw - 12.0;
-        shadow_text(&status, sx, rect.y + 35.0 * k, 20.0, color);
+        // The potion's price moves up to leave room for the count beneath it.
+        let status_y = rect.y + if ware == Ware::Potion { 25.0 } else { 35.0 } * k;
+        shadow_text(&status, sx, status_y, 20.0, color);
         if ware == Ware::Potion {
             let held = format!("Carrying {}/{}", g.potions, g.potion_cap());
             let hw = measure_text(&held, None, 18, 1.0).width;
@@ -231,8 +234,8 @@ fn shop(g: &mut Game, tiles: &Tileset) {
             let list = ware.price().to_string();
             let lw = measure_text(&list, None, 18, 1.0).width;
             let lx = sx - lw - 10.0;
-            shadow_text(&list, lx, rect.y + 35.0 * k, 18.0, DIM_TEXT);
-            draw_rectangle(lx - 1.0, rect.y + 29.0 * k, lw + 2.0, 1.5, DIM_TEXT);
+            shadow_text(&list, lx, status_y, 18.0, DIM_TEXT);
+            draw_rectangle(lx - 1.0, status_y - 6.0 * k, lw + 2.0, 1.5, DIM_TEXT);
         }
     }
 

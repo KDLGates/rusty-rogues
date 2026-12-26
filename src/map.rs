@@ -718,7 +718,7 @@ fn rope_spot(map: &Map, dist: &[i32]) -> IVec2 {
 
 /// Hollowmere: a village in a forest clearing around the ruined abbey whose
 /// stair leads down into the Underkeep. The layout is fixed (`content::town`);
-/// the forest edge, stray trees and the abbey's crumbling walls vary with the seed.
+/// the forest edge, stray trees and the abbey's toppled pillars vary with the seed.
 fn town(rng: &mut Rng) -> Map {
     let t = &TOWN;
     let (w, h) = (t.size.x, t.size.y);
@@ -733,28 +733,16 @@ fn town(rng: &mut Rng) -> Map {
         }
     }
 
-    // The ruined abbey, open to the south, with the stair down in its nave.
+    // The ruined abbey, open to the south, with the stair down behind the altar in its nave.
     building(&mut m, &t.abbey);
     fill(&mut m, t.nave.min, t.nave.max, Tile::Floor);
+    // The walls stand whole, so the road is the one way in. A pillar here and there has toppled and leaves
+    // its footing strewn with the fallen blocks.
     for &p in t.pillars {
-        m.set(p, Tile::Wall);
-    }
-    // Stretches of the ruin have fallen: a breach in a side or south wall, or a toppled pillar, leaves its
-    // footing strewn with the fallen blocks. The north wall, which only backs onto forest, still stands
-    // whole, so every breach is a way in.
-    let (min, max) = (t.abbey.min, t.abbey.max);
-    for y in min.y..=max.y {
-        for x in min.x..=max.x {
-            let p = ivec2(x, y);
-            let corner = (x == min.x || x == max.x) && (y == min.y || y == max.y);
-            if m.tile(p) != Tile::Wall || corner || (x - t.whole_wall.0).abs() <= t.whole_wall.1 {
-                continue;
-            }
-            // The dice are rolled for the north wall too, so that the rest of the town keeps its shape.
-            if rng.chance(0.12) && y > min.y {
-                m.set(p, Tile::Floor);
-                m.set_decor(p, Decor::Rubble);
-            }
+        if rng.chance(0.12) {
+            m.set_decor(p, Decor::Rubble);
+        } else {
+            m.set(p, Tile::Wall);
         }
     }
     m.exit = t.stair;
@@ -1436,6 +1424,17 @@ pub fn dress_haunt(m: &mut Map, rng: &mut Rng, min: IVec2, size: IVec2, haunt: H
     furnished(m) > before
 }
 
+/// The row (`along` is X) or column (`along` is Y) of `min..=max` nearest its middle that a rug can run down
+/// without passing under a pillar. A row just north of pillars is a last resort: they rise in front of it.
+fn clear_lane(m: &Map, min: IVec2, max: IVec2, along: IVec2) -> Option<i32> {
+    let across = IVec2::ONE - along;
+    let (first, last) = (min.dot(across), max.dot(across));
+    let mid = (first + last + 1) / 2;
+    let walled = |lane: i32| (min.dot(along)..=max.dot(along)).any(|k| m.tile(along * k + across * lane) == Tile::Wall);
+    let hidden = |lane: i32| along == IVec2::X && lane < last && walled(lane + 1);
+    (first..=last).filter(|&lane| !walled(lane)).min_by_key(|&lane| (hidden(lane), (lane - mid).abs(), -lane))
+}
+
 /// Furnishes the area `min..min + size` with `parts`.
 fn lay_parts(m: &mut Map, rng: &mut Rng, parts: &[Part], min: IVec2, size: IVec2) {
     let max = min + size - 1;
@@ -1444,14 +1443,19 @@ fn lay_parts(m: &mut Map, rng: &mut Rng, parts: &[Part], min: IVec2, size: IVec2
     for part in parts {
         match *part {
             Part::Runner(decor) => {
-                for x in min.x + 1..max.x {
-                    put(m, ivec2(x, mid.y), decor);
+                if let Some(y) = clear_lane(m, min + 1, max - 1, IVec2::X) {
+                    for x in min.x + 1..max.x {
+                        put(m, ivec2(x, y), decor);
+                    }
                 }
             }
             Part::Column { decor, min_room } => {
-                if size.x >= min_room.0 && size.y >= min_room.1 {
+                if size.x >= min_room.0
+                    && size.y >= min_room.1
+                    && let Some(x) = clear_lane(m, min + 1, max - 1, IVec2::Y)
+                {
                     for y in min.y + 1..max.y {
-                        put(m, ivec2(mid.x, y), decor);
+                        put(m, ivec2(x, y), decor);
                     }
                 }
             }
@@ -1829,6 +1833,59 @@ mod tests {
     }
 
     #[test]
+    fn rugs_lie_the_way_they_run() {
+        let (mut across, mut down) = (0, 0);
+        for seed in 0..40 {
+            let mut rng = Rng::new(seed);
+            for depth in 0..=12 {
+                let m = generate(depth, &mut rng);
+                let rug = |p: IVec2| matches!(m.decor(p), Decor::Rug | Decor::RugDown);
+                for p in (0..m.tiles.len()).map(|i| m.pos(i)).filter(|&p| rug(p)) {
+                    let beside = rug(p - IVec2::X) || rug(p + IVec2::X);
+                    let above = rug(p - IVec2::Y) || rug(p + IVec2::Y);
+                    let at = format!("seed {seed} depth {depth}: {:?} at {p}", m.decor(p));
+                    match (beside, above) {
+                        (true, false) => assert_eq!(m.decor(p), Decor::Rug, "{at}"),
+                        (false, true) => assert_eq!(m.decor(p), Decor::RugDown, "{at}"),
+                        _ => {}
+                    }
+                    across += usize::from(beside);
+                    down += usize::from(above);
+                }
+            }
+        }
+        assert!(across > 0 && down > 0, "{across} across, {down} down");
+    }
+
+    #[test]
+    fn rugs_keep_clear_of_pillars() {
+        let mut laid = 0;
+        for seed in 0..60 {
+            let mut rng = Rng::new(seed);
+            for depth in 1..=4 {
+                let m = generate(depth, &mut rng);
+                for &(min, size) in &m.rooms {
+                    let inside = |p: IVec2| p.cmpgt(min).all() && p.cmplt(min + size - 1).all();
+                    for y in min.y + 1..min.y + size.y - 1 {
+                        for p in (min.x + 1..min.x + size.x - 1).map(|x| ivec2(x, y)) {
+                            let way = match m.decor(p) {
+                                Decor::Rug => IVec2::X,
+                                Decor::RugDown => IVec2::Y,
+                                _ => continue,
+                            };
+                            laid += 1;
+                            for q in [p - way, p + way].into_iter().filter(|&q| inside(q)) {
+                                assert_ne!(m.tile(q), Tile::Wall, "seed {seed} depth {depth}: a rug runs under {q}");
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert!(laid > 100, "only {laid} tiles of rug");
+    }
+
+    #[test]
     fn the_stair_sinks_into_a_well_that_blocks_no_way() {
         let (mut wells, mut floors) = (0, 0);
         for seed in 0..40 {
@@ -1871,29 +1928,28 @@ mod tests {
     }
 
     #[test]
-    fn every_breach_in_the_abbey_is_a_way_in_strewn_with_its_stones() {
+    fn the_abbey_walls_stand_whole_but_for_the_road_in() {
         let (abbey, nave, road) = (&TOWN.abbey, &TOWN.nave, &TOWN.lanes[0]);
-        let mut breaches = 0;
         for seed in 0..60 {
             let m = generate(0, &mut Rng::new(seed));
-            let dist = m.distances(m.start);
             for y in abbey.min.y..=abbey.max.y {
                 for x in abbey.min.x..=abbey.max.x {
                     let p = ivec2(x, y);
-                    assert_ne!(m.tile(p), Tile::Grass, "seed {seed}: grass in the abbey at {p}");
                     let inside = p.cmpge(nave.min).all() && p.cmple(nave.max).all();
                     let on_road = p.cmpge(road.min).all() && p.cmple(road.max).all();
-                    if inside || on_road || m.tile(p) == Tile::Wall {
-                        continue;
+                    if !inside && !on_road {
+                        assert_eq!(m.tile(p), Tile::Wall, "seed {seed}: a hole in the abbey wall at {p}");
                     }
-                    breaches += 1;
-                    assert!(y > abbey.min.y, "seed {seed}: a gap onto the forest at {p}");
-                    assert_eq!(m.decor(p), Decor::Rubble, "seed {seed}: an unexplained gap at {p}");
-                    assert_ne!(dist[m.idx(p)], i32::MAX, "seed {seed}: a breach nobody can use at {p}");
                 }
             }
         }
-        assert!(breaches > 60, "only {breaches} breaches: the ruin looks whole");
+    }
+
+    #[test]
+    fn the_abbey_stair_lies_behind_the_altar() {
+        let m = generate(0, &mut Rng::new(1));
+        let altar = m.pos(m.decor.iter().position(|&d| d == Decor::Altar).expect("an altar"));
+        assert!(altar.x == m.exit.x && altar.y > m.exit.y, "altar at {altar}, stair at {}", m.exit);
     }
 
     /// Share of levels (over many seeds and every theme) whose stairs lie across the map.

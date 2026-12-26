@@ -10,6 +10,7 @@ use crate::content::themes::{Motes, PLAIN, Palette, Theme};
 use crate::content::town::{BELFRY, TOWN};
 use crate::curio::CurioId;
 use crate::deeds::Gesture;
+use crate::door;
 use crate::game::{
     Actor, FALL_DROP, FALL_END, FALL_TOPPLE, FLARE_GLOW, FLASH_RED, Fall, GESTURE_SECS, GHOST_LIFE, Game, ItemKind,
     Npc, SIGN_BODY, SIGN_BODY_LINE, SIGN_TITLE, SIGN_TITLE_LINE, SPEECH_SECS, TEXT_LIFE, Walker, stride_frame,
@@ -584,16 +585,17 @@ fn draw_ground(g: &Game, tiles: &Tileset, v: &View, pal: &Palette) {
         if ground_panel(map, map.tiles[i]).is_none() {
             tiles.draw_lit(base, s, v.zoom, tile_corners(g, p, pal, v, material(map.tiles[i])(pal)));
         }
-        // Trees, ladders and ropes stand up off the ground; see `draw_landmarks` and `draw_props`.
+        // Trees, doors, ladders and ropes stand up off the ground; see `draw_landmarks`, `draw_walls` and `draw_props`.
         let ladder = matches!(map.tiles[i], Tile::StairsUp | Tile::TowerLadder | Tile::Rope);
-        let stands = ladder || landmark(g, p).is_some();
+        let door = matches!(map.tiles[i], Tile::Door | Tile::OpenDoor);
+        let stands = ladder || door || landmark(g, p).is_some();
         if let Some(top) = overlay.filter(|_| !stands) {
             tiles.draw(top, s.x, s.y, v.zoom, tint, false);
         }
         if matches!(map.tiles[i], Tile::Floor | Tile::Wood)
-            && let Form::Flat { sprite, mirrored, under_shade: true } = map.decor[i].def().form
+            && let Form::Flat { sprite, mirrored, turned, under_shade: true } = map.decor[i].def().form
         {
-            tiles.draw(sprite, s.x, s.y, v.zoom, tint, mirrored);
+            tiles.draw_flat(sprite, s, v.zoom, tint, mirrored, turned);
         }
         draw_wall_shade(map, p, s, v);
         if map.tiles[i] == Tile::Water {
@@ -848,7 +850,46 @@ fn raised(v: &View, q: Vec2, h: f32) -> Vec2 {
     (s + (s - middle) * LOOM * h - vec2(0.0, h * v.tpx)).round()
 }
 
-/// The walls, back to front, as blocks of stone with a top and the sides that
+/// Whether the door at `p` hangs in a wall running east to west, so that the way through is north to south.
+fn hung_across(map: &Map, p: IVec2) -> bool {
+    map.tile(p - ivec2(1, 0)) == Tile::Wall && map.tile(p + ivec2(1, 0)) == Tile::Wall
+}
+
+/// Whether anyone is drawn standing on the tile at `p`, or stepping on or off it.
+fn in_doorway(g: &Game, p: IVec2) -> bool {
+    let drawn = g.actors.iter().filter(|a| a.alive).map(|a| a.draw);
+    let folk = g.npcs.iter().map(|n| n.draw).chain(g.walkers.iter().map(|w| w.draw));
+    drawn.chain(folk).any(|at| (at - p.as_vec2()).abs().max_element() < 0.9)
+}
+
+/// The door at `p`, frame and leaf, as solid blocks among the walls (see `door`).
+fn draw_door(g: &Game, p: IVec2, pal: &Palette, v: &View, pile: &mut Pile) {
+    let lights = [ivec2(0, 0), ivec2(1, 0), ivec2(0, 1), ivec2(1, 1)].map(|d| corner_light(g, p + d, pal, v, true));
+    // Light within the tile, blended from its corners.
+    let light = |q: Vec2| {
+        let q = q.clamp(Vec2::ZERO, Vec2::ONE);
+        let across = |(a, sa): (Color, f32), (b, sb): (Color, f32), t: f32| (mix(a, b, t), sa + (sb - sa) * t);
+        across(across(lights[0], lights[1], q.x), across(lights[2], lights[3], q.x), q.y)
+    };
+    for block in door::blocks(hung_across(&g.map, p), g.map.tile(p) == Tile::OpenDoor) {
+        let k = if block.skin == door::Skin::Stone { pal.wall } else { PLAIN };
+        for face in block.faces() {
+            let at = face.corners.map(|(q, h, _)| raised(v, p.as_vec2() + q, h));
+            // Sides turned away from the camera wind the other way on screen.
+            if (at[1] - at[0]).perp_dot(at[2] - at[1]) <= 0.0 {
+                continue;
+            }
+            let corners = std::array::from_fn(|i| {
+                let (q, h, texel) = face.corners[i];
+                let (light, seen) = light(q);
+                Corner { screen: at[i], world: (p.as_vec2() + q).extend(h), texel, light: cast(light, k), seen }
+            });
+            pile.quad(face.panel, face.facing, corners);
+        }
+    }
+}
+
+/// The walls and the doors in them, back to front, as blocks of stone with a top and the sides that
 /// can be seen. `front` draws again only those with open ground behind them, over
 /// the figures and props standing there.
 fn draw_walls(g: &Game, tiles: &Tileset, v: &View, pal: &Palette, front: bool) {
@@ -864,13 +905,26 @@ fn draw_walls(g: &Game, tiles: &Tileset, v: &View, pal: &Palette, front: bool) {
     let mut pile = Pile::default();
     let mut row = Vec::new();
     // Across a row, from the edges in to the middle, so nearer sides cover farther.
-    let mut all: Vec<IVec2> = tiles_in_view(g, v).filter(|&p| map.tile(p) == Tile::Wall).collect();
+    let mut all: Vec<IVec2> =
+        tiles_in_view(g, v).filter(|&p| matches!(map.tile(p), Tile::Wall | Tile::Door | Tile::OpenDoor)).collect();
     all.sort_by_key(|p| (p.y, -((v.at(p.as_vec2()).x + v.tpx * 0.5 - middle.x).abs() as i32)));
     for p in all {
         if front && !open(p - ivec2(0, 1)) {
             continue;
         }
         let (deep, tall) = wall_build(map, p, WALL_HEIGHT);
+        // Over a door the wall goes on up, where it stands taller than the frame.
+        let mut base = 0.0;
+        if map.tile(p) != Tile::Wall {
+            // Whoever stands in an open doorway is in front of its leaf.
+            if !(front && in_doorway(g, p)) {
+                draw_door(g, p, pal, v, &mut pile);
+            }
+            base = door::HEIGHT;
+            if tall <= base || !hung_across(map, p) {
+                continue;
+            }
+        }
         let lights = [ivec2(0, 0), ivec2(1, 0), ivec2(1, 1), ivec2(0, 1)].map(|d| corner_light(g, p + d, pal, v, true));
         let (x0, x1) = (p.x as f32, p.x as f32 + 1.0);
         let (y0, y1) = (p.y as f32 + 1.0 - deep, p.y as f32 + 1.0);
@@ -893,6 +947,7 @@ fn draw_walls(g: &Game, tiles: &Tileset, v: &View, pal: &Palette, front: bool) {
         let foot = |h: f32| face.h() as f32 - h * size;
         // Sides, darkening a little towards the top, out of the lamp's reach.
         let mut side = |facing: Facing, a: Vec2, b: Vec2, along: f32, la, lb, from: f32| {
+            let from = from.max(base);
             if from >= tall {
                 return;
             }
@@ -1219,7 +1274,7 @@ fn draw_bank(map: &Map, p: IVec2, s: Vec2, v: &View, tint: Color) {
 /// Gives walls height: a soft shadow falls from a wall face onto the ground
 /// below it, and ground hugging a wall's side darkens into the corner.
 fn draw_wall_shade(map: &Map, p: IVec2, s: Vec2, v: &View) {
-    let wall = |d: IVec2| map.tile(p + d) == Tile::Wall;
+    let wall = |d: IVec2| matches!(map.tile(p + d), Tile::Wall | Tile::Door);
     let shade = |a: f32| Color::new(0.0, 0.0, 0.0, a);
     let t = v.zoom;
     if wall(ivec2(0, -1)) {
@@ -1251,8 +1306,8 @@ fn draw_wall_shade(map: &Map, p: IVec2, s: Vec2, v: &View) {
 /// (see `draw_props`).
 fn draw_decor(g: &Game, p: IVec2, s: Vec2, v: &View, tiles: &Tileset, tint: Color, visible: bool) {
     let h = hash(p, 0x0DD5);
-    if let Form::Flat { sprite, mirrored, under_shade: false } = g.map.decor(p).def().form {
-        tiles.draw(sprite, s.x, s.y, v.zoom, tint, mirrored);
+    if let Form::Flat { sprite, mirrored, turned, under_shade: false } = g.map.decor(p).def().form {
+        tiles.draw_flat(sprite, s, v.zoom, tint, mirrored, turned);
         return;
     }
     if g.map.decor(p).def().burns {

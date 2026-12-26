@@ -94,6 +94,7 @@ and writes a record. Everything is real time; only the Esc menu pauses.
 | The three save profiles; starting acts | `src/slots.rs`, `src/start.rs` | `slots::COUNT`, `start::ALL` |
 | Drawing, lens, ambient motion | `src/render.rs`, `src/post.rs`, `src/ambient.rs` | per-theme `motion`, palette |
 | How figures, hangings and landmarks are modelled from their sprites | `src/sculpt.rs`, `src/figure.rs` | `SCULPTS` |
+| Doors: frame and leaf, shut and open | `src/door.rs` | block sizes, `SWING` |
 | Stone and ground: panels and how the lamp lights them | `src/masonry.rs` | `Panel` constants |
 | The stair down, built as steps cut into the ground | `sink_stair` in `src/map.rs`; `draw_stair` in `src/render.rs` | `Flight::of`, `KERB` |
 | Tileset, gear art, voxel props | `src/tileset.rs`, `src/voxel.rs` | `COUNT`, `GEAR_TIERS`, `WEAPON_ART`, `ARMOR_ART` |

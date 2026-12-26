@@ -122,7 +122,7 @@ pub static HAUNTS: [HauntDef; 6] = [
         graves: &[],
         in_room: &[
             Part::At { decor: Decor::Goblets, corner: Corner::TopMiddle },
-            Part::Column { decor: Decor::Rug, min_room: (5, 5) },
+            Part::Column { decor: Decor::RugDown, min_room: (5, 5) },
         ],
         in_lair: &[strew(Decor::Goblets, 1, 0, 0, true)],
         always: &[strew(Decor::Coins, 1, 14, 4, false), strew(Decor::Goblets, 1, 30, 0, false)],
