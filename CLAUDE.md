@@ -31,7 +31,7 @@ numbers; those live in the code it names. `docs/art-style.md` holds the rules fo
 - Keep game logic headless so it can be tested. `Game::update` takes an `Input` struct rather
   than reading the keyboard, and nothing in `game.rs`, `map.rs`, `fov.rs`, `bot.rs` or `townsfolk.rs`
   may call macroquad input, window or drawing functions. Rendering and UI live in `render.rs`,
-  `ambient.rs`, `post.rs`, `masonry.rs`, `figure.rs`, `menu.rs`, `talk.rs`, `ui.rs`, `abilities.rs` and
+  `ambient.rs`, `post.rs`, `masonry.rs`, `door.rs`, `figure.rs`, `menu.rs`, `talk.rs`, `ui.rs`, `abilities.rs` and
   `batch.rs`. `scene.rs` (flags to a ready run, stepping it) is headless too.
 - Content is data. Creatures, themes, props, room dressings, the quest and the town are definitions in
   `src/content/` (read its module docs), reached through handles (`Kind`, `Theme`, `Decor`, `Haunt`, `Milestone`).
