@@ -245,6 +245,18 @@ impl Tileset {
         });
     }
 
+    /// Draws a sprite lying flat on the ground, mirrored or `turned` a quarter turn clockwise.
+    pub fn draw_flat(&self, idx: usize, at: Vec2, scale: f32, tint: Color, mirrored: bool, turned: bool) {
+        let mut corners = [vec2(0.0, 0.0), vec2(1.0, 0.0), vec2(1.0, 1.0), vec2(0.0, 1.0)];
+        if mirrored {
+            corners = corners.map(|c| vec2(1.0 - c.x, c.y));
+        }
+        if turned {
+            corners = corners.map(|c| vec2(1.0 - c.y, c.x));
+        }
+        self.draw_across(idx, corners.map(|c| at + c * TILE * scale), tint);
+    }
+
     /// Draws a sprite turned clockwise by `rotation` radians about its centre.
     #[allow(clippy::too_many_arguments)]
     pub fn draw_turned(&self, idx: usize, x: f32, y: f32, scale: f32, tint: Color, flip_x: bool, rotation: f32) {
@@ -1345,7 +1357,7 @@ static HI: [(usize, [&str; 16]); 69] = [
         "..kkkkkkkkkkkk..",
         "................",
     ]),
-    // A worn red runner. It tiles side to side, so a row of them is one rug.
+    // A worn red runner. It tiles side to side, so a row of them is one rug; `Form::Flat` turns it for a column.
     (RUG, [
         "................",
         "................",

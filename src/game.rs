@@ -10414,7 +10414,6 @@ mod tests {
         // Back in town from below, it is still dressed.
         g.descend();
         g.climb_rope();
-        // At least the three on the stretch of wall that never crumbles.
         let banners = town_decor(&g, |d| d == map::Decor::Banner);
         assert!((3..=5).contains(&banners), "{banners} banners");
 

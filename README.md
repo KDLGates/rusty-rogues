@@ -300,6 +300,7 @@ palette, ambience and signs) plus a place in `BANDS`; a new prop or room dressin
 | `src/abilities.rs` | The action bar: icons, key caps and cooldown wedges for the potion and lamp flare |
 | `src/ambient.rs` | Cosmetic ambient motion drawn over the world: cavern drips, a passing bat, chimney smoke, moths |
 | `src/post.rs` | Tilt-shift lens: blur, tilt, glow, mist and colour applied to the drawn world |
+| `src/door.rs` | The solid frame and leaf of a door, shut or open |
 | `src/masonry.rs` | The stone, earth and turf of the ground and walls, and the shader that lights them |
 | `src/figure.rs` | Models every sprite as a solid voxel figure and draws it |
 | `src/sculpt.rs` | How each figure is shaped behind its sprite, as data |
