@@ -114,7 +114,8 @@ always be found.
 Dialogue changes with progress: **first visit** (welcome), **returning** (after going
 below), **deepest depth reached** (2, 5, 8 so far), then **story milestones**.
 Besides that, the town remarks on the lamplighter's last trip (nearly died, lit a floor's braziers, fled the Warden,
-and so on), and on what a run of trips has made them known for: bringing light, boldness, care, or recklessness.
+killed a great many goblins, walked into an ambush, and so on, or two such things at once), on what was just bought,
+mended or rung in town, and on what a run of trips has made them known for: bringing light, boldness, care, or recklessness.
 These remarks speak only of what the lamplighter did.
 
 ## Creatures

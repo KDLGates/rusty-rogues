@@ -14,7 +14,8 @@ A small real-time roguelike prototype built on [macroquad](https://macroquad.rs)
   down. On every dungeon level a ladder climbs to the level above, and a rope beside it
   climbs straight back to town.
 - **A town that notices**: come home nearly dead, unhurt, laden with gold or with a floor's braziers lit, and people
-  call out about it as you pass, without stopping you, or say so when you talk to them. Do a thing often enough in a
+  call out about it as you pass, without stopping you, or say so when you talk to them. They notice what you hunted,
+  bought, found or mended too, and often two things at once. Do a thing often enough in a
   run and they know you for it.
 - **Hask's bounties**: ask Captain Hask for work and he posts one job for the next trip down:
   clear the pack out of a closet or light every brazier on the deepest level you've reached (he never sends you back above it), or reach a new depth and

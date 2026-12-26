@@ -1836,6 +1836,7 @@ impl Game {
         if self.fund.restored(r) {
             map::restore_town(&mut self.map, &self.fund);
             self.log(info.done, GOLD);
+            self.hearsay.note(Fact::Mended, info.id);
             return Ok(info.done.to_string());
         }
         let text = format!("You give {taken} gold. {} of {} given.", self.fund.given(r), info.cost);
@@ -2501,6 +2502,7 @@ impl Game {
         }
         self.curios_laid.retain(|&l| l != id);
         self.records.note_curio(id);
+        self.hearsay.trip.found = Some(id.key());
         let c = id.curio();
         self.sound(Sfx::Curio);
         self.float_text(self.actors[0].draw, c.name, PURPLE);
@@ -3353,6 +3355,7 @@ impl Game {
                 self.events.push(Event::Feat(Feat::PlainCloth));
             }
             self.bell_rung_at = Some(self.time);
+            self.hearsay.note(Fact::BellRung, "");
             self.sound(Sfx::Bell);
             self.shake = 0.6;
             self.actors[0].cooldown = 1.5;
@@ -3523,6 +3526,9 @@ impl Game {
 
     /// Home again: the town takes the lamplighter's measure.
     fn weigh_trip(&mut self) {
+        // A find put down again below is no news.
+        let carried = |key: &String| self.curios.iter().any(|c| c.key() == *key);
+        self.hearsay.trip.found = self.hearsay.trip.found.take().filter(carried);
         let p = &self.actors[0];
         let home = Return { now: self.tally(), hp: p.hp, max_hp: p.max_hp, gold: self.gold, potions: self.potions };
         self.hearsay.come_home(&home);
@@ -3567,11 +3573,15 @@ impl Game {
     }
 
     /// Stands the lamplighter near a villager with the town talking of `deeds` (`Fact`
-    /// ids, comma separated). For the `--deeds` dev flag; errs on one it doesn't know.
+    /// ids, comma separated, with what it is about after a colon: `slew:goblin`). For the `--deeds` dev
+    /// flag; errs on one it doesn't know.
     pub fn stage_deeds(&mut self, deeds: &str) -> Result<(), String> {
         let facts = deeds
             .split(',')
-            .map(|id| Fact::from_id(id).ok_or_else(|| format!("--deeds: no deed called \"{id}\"")))
+            .map(|deed| {
+                let (id, about) = deed.split_once(':').map_or((deed, None), |(id, of)| (id, Some(of.to_owned())));
+                Fact::from_id(id).map(|f| (f, about)).ok_or_else(|| format!("--deeds: no deed called \"{id}\""))
+            })
             .collect::<Result<Vec<_>, _>>()?;
         let deepest = self.deepest;
         while self.depth > 0 {
@@ -3685,8 +3695,8 @@ impl Game {
         self.npcs[n].flip = self.actors[0].pos.x < self.npcs[n].pos.x;
         self.npcs[n].speech = None;
         // News of the last trip comes before the usual greeting. When the Warden has just
-        // fallen the greeting is already about that, so it stands alone.
-        let story = self.hearsay.facts().contains(&Fact::WardenFell);
+        // fallen or the bell rung, the greeting is already about that, so it stands alone.
+        let story = [Fact::WardenFell, Fact::BellRung].iter().any(|f| self.hearsay.facts().contains(f));
         let mut rng = self.talk_rng();
         let news = if story { None } else { self.hearsay.deal(person.id, &mut rng).map(|(text, _)| text) };
         self.talk = Some(Talk {
@@ -3996,6 +4006,7 @@ impl Game {
                     Slot::Weapon => self.weapon = gear.tier,
                     Slot::Armor => self.armor = gear.tier,
                 }
+                self.hearsay.note(Fact::Armed, gear.name);
             }
         }
         let text = format!("You buy the {} for {price} gold.", ware.name());
@@ -4500,6 +4511,7 @@ impl Game {
         if mine && !kind.is_brood() {
             self.kills += 1;
             self.note_kill(kind);
+            self.hearsay.trip.slay(kind.id());
             self.log(format!("You slay the {}.", stats.name), LIGHTGRAY);
             self.feed_tallow();
         }
@@ -4772,6 +4784,7 @@ impl Game {
             return;
         }
         self.log("The wall comes down. Something was waiting behind it!", ORANGE);
+        self.hearsay.trip.ambushed = true;
         if self.has_curio(CurioId::WardensKeys) {
             return;
         }
@@ -5185,6 +5198,7 @@ impl Game {
         let p = &mut self.actors[0];
         p.cooldown = p.cooldown.max(shock.stagger);
         self.log(shock.catch, RED);
+        self.hearsay.trip.shocked = true;
     }
 
     /// A patroller looks for doors the lamplighter has left open within its
@@ -6925,6 +6939,45 @@ mod tests {
         let mut old: serde_json::Value = serde_json::from_str(&json).unwrap();
         old["game"].as_object_mut().unwrap().remove("hearsay");
         assert_eq!(crate::save::from_json(&old.to_string()).unwrap().hearsay, Hearsay::default());
+    }
+
+    #[test]
+    fn what_is_bought_mended_or_rung_in_town_is_news_there() {
+        let mut g = home_near_death(3);
+        g.gold = 1000;
+        g.buy(Ware::Gear(0)).unwrap();
+        assert!(g.hearsay.facts().contains(&Fact::Armed));
+        g.donate(Restoration::Winch).unwrap();
+        assert!(!g.hearsay.facts().contains(&Fact::Mended), "a first gift mends nothing");
+        while !g.fund.restored(Restoration::Winch) {
+            g.donate(Restoration::Winch).unwrap();
+        }
+        assert!(g.hearsay.facts().contains(&Fact::Mended));
+        g.reach(QUEST.relic.found);
+        g.ring_bell();
+        assert_eq!(g.hearsay.facts()[0], Fact::BellRung);
+        let json = crate::save::to_json(&g);
+        assert_eq!(crate::save::from_json(&json).unwrap().hearsay, g.hearsay);
+    }
+
+    #[test]
+    fn kills_and_finds_are_kept_for_the_town_until_the_next_trip() {
+        let mut g = Game::new(3);
+        g.descend();
+        let rat = Kind::from_id("rat").unwrap();
+        for _ in 0..6 {
+            g.hearsay.trip.slay(rat.id());
+        }
+        g.take_curio(CurioId::WickAsh);
+        g.climb_rope();
+        assert!(g.hearsay.facts().contains(&Fact::Slew) && g.hearsay.facts().contains(&Fact::Found));
+        g.descend();
+        assert_eq!(g.hearsay.trip.slain.len(), 0);
+        // A find that was put down again below isn't spoken of.
+        g.take_curio(CurioId::CloversCollar);
+        g.curios.retain(|&c| c != CurioId::CloversCollar);
+        g.climb_rope();
+        assert!(!g.hearsay.facts().contains(&Fact::Found));
     }
 
     #[test]
