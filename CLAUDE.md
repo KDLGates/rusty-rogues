@@ -79,7 +79,8 @@ kill, windup, glint or remains; see `Game::stage_clash`). Screenshots skip the t
 the save.
 
 `--deeds near_death,lit` comes home with the town talking about those `deeds::Fact`s; add `--at X,Y` beside a villager and a short `--play`
-to see one call out. To add a line, append it to `content::hearsay::DECK` (tests check length, repeats and numbers).
+to see one call out. A fact about one thing takes it after a colon (`slew:goblin`, `"armed:Steel Sword"`). To add a line, append a
+`line`, or a `pair` for two facts at once, to `content::hearsay::DECK` (tests check length, repeats, numbers and names).
 
 ## Development launcher
 

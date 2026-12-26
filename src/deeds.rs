@@ -11,23 +11,40 @@
 use crate::content::hearsay::{DECK, Line};
 use crate::rng::Rng;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 /// Something true of the last trip, or of the lamplighter by now. In order of how
 /// telling it is: the town speaks of the first ones first.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Fact {
+    /// The great bell has just been rung.
+    BellRung,
     WardenFell,
     /// Roused the Warden and left it standing.
     FledWarden,
     /// Came home with hardly any health left.
     NearDeath,
+    /// The last of the gold was given for one of the town's restorations.
+    Mended,
+    /// Bought a weapon or armour.
+    Armed,
+    /// Found a curio, and still carries it.
+    Found,
     /// Lit every brazier on some level.
     Lit,
     NewDepth,
+    /// Walked into an ambush and out again.
+    Ambushed,
+    /// Caught by an eel's shock.
+    Shocked,
+    /// Came home at half health or less, but not near death.
+    Hurt,
     /// Fought, and was never struck.
     Unhurt,
     Slaughter,
+    /// Killed a good many of one kind of creature.
+    Slew,
     /// Drank a good many potions.
     Drinker,
     /// Fought hard with potions to hand, and drank none.
@@ -37,18 +54,32 @@ pub enum Fact {
     KnownBold,
     KnownCareful,
     Rich,
+    /// Came home without a coin.
+    Penniless,
     /// Hardly went down at all.
     Timid,
+    /// Was never struck, fight or no fight. An aside.
+    Untouched,
+    /// Had potions and drank none, however it went. An aside.
+    Undrunk,
 }
 
-pub const FACTS: [Fact; 15] = [
+pub const FACTS: [Fact; 26] = [
+    Fact::BellRung,
     Fact::WardenFell,
     Fact::FledWarden,
     Fact::NearDeath,
+    Fact::Mended,
+    Fact::Armed,
+    Fact::Found,
     Fact::Lit,
     Fact::NewDepth,
+    Fact::Ambushed,
+    Fact::Shocked,
+    Fact::Hurt,
     Fact::Unhurt,
     Fact::Slaughter,
+    Fact::Slew,
     Fact::Drinker,
     Fact::Dry,
     Fact::KnownReckless,
@@ -56,7 +87,10 @@ pub const FACTS: [Fact; 15] = [
     Fact::KnownBold,
     Fact::KnownCareful,
     Fact::Rich,
+    Fact::Penniless,
     Fact::Timid,
+    Fact::Untouched,
+    Fact::Undrunk,
 ];
 
 impl Fact {
@@ -67,6 +101,11 @@ impl Fact {
 
     pub fn from_id(id: &str) -> Option<Fact> {
         FACTS.into_iter().find(|f| f.id() == id)
+    }
+
+    /// Too slight to be news alone: it only ever colours a line about something else.
+    pub fn is_aside(self) -> bool {
+        matches!(self, Fact::Untouched | Fact::Undrunk)
     }
 }
 
@@ -94,6 +133,25 @@ pub struct Trip {
     pub lit: u32,
     /// Left the boss roused and standing.
     pub fled: bool,
+    /// Brought an ambush down on themselves.
+    pub ambushed: bool,
+    /// Caught by an eel's shock.
+    pub shocked: bool,
+    /// The last curio found, by `CurioId::key`.
+    pub found: Option<String>,
+    /// Creatures killed, by `Kind::id`.
+    pub slain: BTreeMap<String, i32>,
+}
+
+impl Trip {
+    pub fn slay(&mut self, kind: &str) {
+        *self.slain.entry(kind.to_owned()).or_insert(0) += 1;
+    }
+
+    /// The kind most killed, if it was a good many.
+    fn quarry(&self) -> Option<(&String, i32)> {
+        self.slain.iter().map(|(k, &n)| (k, n)).filter(|&(_, n)| n >= MANY_OF_A_KIND).max_by_key(|&(_, n)| n)
+    }
 }
 
 /// Running totals of the run, compared from one end of a trip to the other.
@@ -119,6 +177,8 @@ pub struct Return {
 
 /// Kills on one trip worth remarking on.
 const MANY_KILLS: i32 = 30;
+/// Kills of one kind of creature worth remarking on.
+const MANY_OF_A_KIND: i32 = 6;
 /// Kills that make a trip a fight, for coming through it unhurt or dry.
 const A_FIGHT: i32 = 8;
 const MANY_POTIONS: u32 = 3;
@@ -188,22 +248,38 @@ fn weigh(trip: &Trip, home: &Return) -> Vec<Fact> {
     let deeper = now.deepest > was.deepest;
     let fought = kills >= A_FIGHT;
     let near_death = home.hp * 5 <= home.max_hp;
+    let hurt = hits > 0 && !near_death && home.hp * 2 <= home.max_hp;
     [
         (fell, Fact::WardenFell),
         (trip.fled && !now.boss_fell, Fact::FledWarden),
         (near_death, Fact::NearDeath),
+        (trip.found.is_some(), Fact::Found),
         (trip.lit > 0, Fact::Lit),
         (deeper && now.deepest >= DEPTH_NEWS, Fact::NewDepth),
+        (trip.ambushed, Fact::Ambushed),
+        (trip.shocked, Fact::Shocked),
+        (hurt, Fact::Hurt),
         (fought && hits == 0, Fact::Unhurt),
         (kills >= MANY_KILLS, Fact::Slaughter),
+        (trip.quarry().is_some(), Fact::Slew),
         (drunk >= MANY_POTIONS, Fact::Drinker),
         (fought && hits > 0 && drunk == 0 && home.potions > 0 && !near_death, Fact::Dry),
         (home.gold >= RICH, Fact::Rich),
+        (home.gold <= 0, Fact::Penniless),
         (!deeper && kills < 3 && now.time - was.time < SHORT_TRIP, Fact::Timid),
     ]
     .into_iter()
     .filter_map(|(is, fact)| is.then_some(fact))
     .collect()
+}
+
+/// The asides that go with a trip's facts.
+fn asides(trip: &Trip, home: &Return) -> Vec<Fact> {
+    let (was, now) = (&trip.since, &home.now);
+    [(now.hits == was.hits, Fact::Untouched), (now.drunk == was.drunk && home.potions > 0, Fact::Undrunk)]
+        .into_iter()
+        .filter_map(|(is, fact)| is.then_some(fact))
+        .collect()
 }
 
 /// The town's side of it: what there is to talk about, and what has been said.
@@ -214,8 +290,15 @@ pub struct Hearsay {
     pub marks: Marks,
     /// What is true this visit, most telling first.
     facts: Vec<Fact>,
+    /// True as well, but only worth saying along with one of `facts`.
+    asides: Vec<Fact>,
+    /// What some facts are about: which creature, ware, curio or restoration.
+    about: BTreeMap<Fact, String>,
+    /// Facts that came about since coming home. Whoever has had their say may speak again of these.
+    late: Vec<Fact>,
     /// The last trip's numbers, for the lines that quote them.
     kills: i32,
+    slain: i32,
     drunk: u32,
     deepest: i32,
     /// Facts someone has already spoken to this visit; the others look for something else first.
@@ -243,20 +326,51 @@ impl Hearsay {
         self.drunk = home.now.drunk - self.trip.since.drunk;
         self.deepest = home.now.deepest;
         self.clear();
+        if let Some((kind, n)) = self.trip.quarry() {
+            self.about.insert(Fact::Slew, kind.clone());
+            self.slain = n;
+        }
+        if let Some(curio) = &self.trip.found {
+            self.about.insert(Fact::Found, curio.clone());
+        }
+        self.asides = asides(&self.trip, home);
         self.facts = facts;
         self.facts.extend(self.marks.known());
         self.facts.sort();
     }
 
-    /// Sets the town talking about `facts`, with numbers to match. For the `--deeds` dev flag.
-    pub fn stage(&mut self, facts: Vec<Fact>, deepest: i32) {
+    /// Something done in town, that the town talks of from then on until the next trip.
+    pub fn note(&mut self, fact: Fact, about: &str) {
+        self.about.insert(fact, about.to_owned());
+        for list in [&mut self.facts, &mut self.late] {
+            if !list.contains(&fact) {
+                list.push(fact);
+            }
+        }
+        self.aired.retain(|&f| f != fact);
+        self.facts.sort();
+    }
+
+    /// Sets the town talking about `facts`, with numbers to match, each about the thing given with it or
+    /// else the first the deck has a line for. For the `--deeds` dev flag.
+    pub fn stage(&mut self, facts: Vec<(Fact, Option<String>)>, deepest: i32) {
         self.clear();
-        (self.facts, self.kills, self.drunk, self.deepest) = (facts, 34, 3, deepest.max(DEPTH_NEWS));
+        (self.kills, self.slain, self.drunk, self.deepest) = (34, 12, 3, deepest.max(DEPTH_NEWS));
+        for (fact, about) in facts {
+            let known = || DECK.iter().flat_map(|(_, l)| *l).find(|l| l.fact == fact && l.also.is_none());
+            if let Some(about) = about.or_else(|| known().map(|l| l.of.to_owned())) {
+                self.about.insert(fact, about);
+            }
+            if fact.is_aside() { &mut self.asides } else { &mut self.facts }.push(fact);
+        }
         self.facts.sort();
     }
 
     fn clear(&mut self) {
         self.facts.clear();
+        self.asides.clear();
+        self.about.clear();
+        self.late.clear();
         self.aired.clear();
         self.spoken.clear();
         self.called = 0;
@@ -271,33 +385,50 @@ impl Hearsay {
         self.pick(who).is_some()
     }
 
-    fn unused(&self, who: &str, fact: Fact) -> Vec<&'static Line> {
+    /// Whether everything `line` says is so.
+    fn holds(&self, line: &Line) -> bool {
+        let so = |f: Fact| self.facts.contains(&f) || self.asides.contains(&f);
+        let about = |f: Fact| self.about.get(&f).is_some_and(|a| a == line.of);
+        so(line.fact) && line.also.is_none_or(so) && (line.of.is_empty() || line.facts().any(about))
+    }
+
+    /// The lines `who` could say now that lead with `fact`.
+    fn lines(&self, who: &str, fact: Fact) -> Vec<&'static Line> {
         let lines = DECK.iter().find(|(id, _)| *id == who).map_or(&[][..], |(_, l)| l);
-        lines.iter().filter(|l| l.fact == fact && !self.used.iter().any(|u| u == l.text)).collect()
+        let again = self.spoken.iter().any(|s| s == who);
+        lines
+            .iter()
+            .filter(|l| l.fact == fact && self.holds(l) && !self.used.iter().any(|u| u == l.text))
+            .filter(|l| !again || l.facts().any(|f| self.late.contains(&f)))
+            .collect()
     }
 
     /// The fact `who` would speak to: the most telling one nobody has raised, else the
     /// most telling one they have a line left for.
     fn pick(&self, who: &str) -> Option<Fact> {
-        if self.spoken.iter().any(|s| s == who) {
-            return None;
-        }
         let fresh = self.facts.iter().filter(|f| !self.aired.contains(f));
-        fresh.chain(&self.facts).copied().find(|&f| !self.unused(who, f).is_empty())
+        fresh.chain(&self.facts).copied().find(|&f| !self.lines(who, f).is_empty())
     }
 
     /// Deals `who` their line for this visit, if they have one, filled in and with its gesture.
+    /// A line that takes in two things at once is worth more than one that takes in either.
     pub fn deal(&mut self, who: &str, rng: &mut Rng) -> Option<(String, Gesture)> {
         let fact = self.pick(who)?;
-        let lines = self.unused(who, fact);
+        let mut lines = self.lines(who, fact);
+        if lines.iter().any(|l| l.also.is_some()) {
+            lines.retain(|l| l.also.is_some());
+        }
         let line = lines[rng.range(0, lines.len() as i32) as usize];
-        self.aired.push(fact);
-        self.spoken.push(who.to_owned());
+        self.aired.extend(line.facts());
+        if !self.spoken.iter().any(|s| s == who) {
+            self.spoken.push(who.to_owned());
+        }
         self.used.push(line.text.to_owned());
         let text = line
             .text
             .replace("{deepest}", &self.deepest.to_string())
             .replace("{kills}", &self.kills.to_string())
+            .replace("{slain}", &self.slain.to_string())
             .replace("{potions}", &self.drunk.to_string());
         Some((text, line.gesture))
     }
@@ -310,7 +441,7 @@ mod tests {
     use crate::townsfolk;
 
     fn home(now: Tally) -> Return {
-        Return { now, hp: 30, max_hp: 30, gold: 0, potions: 0 }
+        Return { now, hp: 30, max_hp: 30, gold: 50, potions: 0 }
     }
 
     #[test]
@@ -319,26 +450,46 @@ mod tests {
         assert_eq!(DECK.map(|(id, _)| id).to_vec(), ids, "the deck is in the townsfolk's order");
         let mut seen: Vec<&str> = Vec::new();
         for (who, lines) in &DECK {
-            for f in FACTS.into_iter().filter(|f| !f.id().starts_with("known")) {
-                assert!(lines.iter().any(|l| l.fact == f), "{who} has nothing to say about {f:?}");
+            // Finds come in many kinds, and not everyone has a view on each.
+            for f in FACTS.into_iter().filter(|f| !f.is_aside() && !f.id().starts_with("known")) {
+                assert!(lines.iter().any(|l| l.fact == f && l.also.is_none()), "{who} has nothing to say about {f:?}");
             }
             for l in *lines {
                 assert!(l.text.chars().count() <= MAX_LINE, "too long: {}", l.text);
                 assert!(!seen.contains(&l.text), "twice: {}", l.text);
                 seen.push(l.text);
-                let bare = l.text.replace("{deepest}", "").replace("{kills}", "").replace("{potions}", "");
+                let bare = l
+                    .text
+                    .replace("{deepest}", "")
+                    .replace("{kills}", "")
+                    .replace("{potions}", "")
+                    .replace("{slain}", "");
                 assert!(!bare.contains(['{', '}', '\u{2014}']), "stray marks: {}", l.text);
                 assert!(l.text.is_ascii(), "the game's font may lack a letter of: {}", l.text);
                 // A number may only be quoted by a line about the thing it counts.
-                for (mark, fact) in
-                    [("{deepest}", Fact::NewDepth), ("{kills}", Fact::Slaughter), ("{potions}", Fact::Drinker)]
-                {
-                    assert!(!l.text.contains(mark) || l.fact == fact, "{mark} out of place: {}", l.text);
+                for (mark, fact) in [
+                    ("{deepest}", Fact::NewDepth),
+                    ("{kills}", Fact::Slaughter),
+                    ("{slain}", Fact::Slew),
+                    ("{potions}", Fact::Drinker),
+                ] {
+                    assert!(!l.text.contains(mark) || l.facts().any(|f| f == fact), "{mark} out of place: {}", l.text);
                 }
+                assert!(!l.fact.is_aside(), "an aside can't lead: {}", l.text);
+                assert!(l.also.is_none_or(|a| l.fact < a), "the more telling fact leads: {}", l.text);
+                // A line about one thing in particular says which, by an id that exists.
+                let particular = |f| matches!(f, Fact::Slew | Fact::Armed | Fact::Mended | Fact::Found);
+                assert_eq!(l.facts().any(particular), !l.of.is_empty(), "about what? {}", l.text);
+                let real = l.of.is_empty()
+                    || crate::game::Kind::from_id(l.of).is_some()
+                    || townsfolk::GEAR.iter().any(|g| g.name == l.of)
+                    || crate::restore::ALL.iter().any(|r| r.id == l.of)
+                    || crate::curio::ALL.iter().any(|c| c.id.key() == l.of);
+                assert!(real, "no such thing as {}", l.of);
             }
         }
         for f in FACTS {
-            assert!(DECK.iter().any(|(_, ls)| ls.iter().any(|l| l.fact == f)), "nobody speaks of {f:?}");
+            assert!(DECK.iter().any(|(_, ls)| ls.iter().any(|l| l.facts().any(|g| g == f))), "nobody speaks of {f:?}");
         }
     }
 
@@ -353,7 +504,7 @@ mod tests {
     #[test]
     fn a_trip_is_weighed_by_what_changed_on_it() {
         let since = Tally { time: 100.0, kills: 50, hits: 9, drunk: 6, deepest: 4, boss_fell: false };
-        let trip = Trip { since, lit: 0, fled: false };
+        let trip = Trip { since, ..Trip::default() };
         // Nothing of an earlier trip counts towards this one.
         let quiet = Tally { time: 110.0, ..since };
         assert_eq!(weigh(&trip, &home(quiet)), [Fact::Timid]);
@@ -384,20 +535,72 @@ mod tests {
     #[test]
     fn villagers_speak_once_a_visit_and_spread_out_over_the_news() {
         let mut h = Hearsay::default();
-        h.stage(vec![Fact::NewDepth, Fact::NearDeath], 7);
+        h.stage(vec![(Fact::Shocked, None), (Fact::NearDeath, None)], 7);
         let mut rng = Rng::new(1);
         let (first, _) = h.deal("mara", &mut rng).unwrap();
-        assert!(!first.contains("epth 7"), "the brush with death comes first: {first}");
+        assert!(!first.contains("hair"), "the brush with death comes first: {first}");
         let (second, _) = h.deal("hask", &mut rng).unwrap();
-        assert!(second.contains("epth 7"), "Hask finds something nobody has raised: {second}");
+        assert!(second.contains("fish"), "Hask finds something nobody has raised: {second}");
         assert!(h.deal("mara", &mut rng).is_none(), "once a visit");
         assert!(h.deal("pell", &mut rng).is_some(), "with all of it raised, Pell still has a view");
         // Two visits of the same news use up both of Mara's lines on it, then she is out.
         let mut heard = vec![first];
         for _ in 0..4 {
-            h.stage(vec![Fact::NearDeath], 7);
+            h.stage(vec![(Fact::NearDeath, None)], 7);
             heard.extend(h.deal("mara", &mut rng).map(|(t, _)| t));
         }
         assert_eq!(heard.len(), 2, "no line is heard twice in a run: {heard:?}");
+    }
+
+    #[test]
+    fn a_line_about_two_things_waits_for_both_and_then_comes_first() {
+        let heard = |facts: &[Fact]| {
+            let mut h = Hearsay::default();
+            (0..40)
+                .filter_map(|seed| {
+                    h.used.clear();
+                    h.stage(facts.iter().map(|&f| (f, None)).collect(), 7);
+                    h.deal("mara", &mut Rng::new(seed)).map(|(t, _)| t)
+                })
+                .collect::<Vec<_>>()
+        };
+        let (_, mara) = DECK.iter().find(|(id, _)| *id == "mara").unwrap();
+        let both = |t: &String| mara.iter().any(|l| l.text == t && l.also.is_some());
+        assert!(!heard(&[Fact::NearDeath]).iter().any(both), "nothing is said that isn't so");
+        assert!(heard(&[Fact::NearDeath, Fact::Rich]).iter().all(both));
+        assert!(heard(&[Fact::NearDeath, Fact::Undrunk]).iter().all(both), "an aside will do");
+        assert!(heard(&[Fact::Undrunk]).is_empty(), "but is no news by itself");
+    }
+
+    #[test]
+    fn a_line_about_one_creature_is_kept_for_it() {
+        let since = Tally::default();
+        let mut trip = Trip { since, ..Trip::default() };
+        for _ in 0..7 {
+            trip.slay("goblin");
+        }
+        for _ in 0..3 {
+            trip.slay("rat");
+        }
+        let now = Tally { time: 300.0, kills: 10, hits: 4, ..since };
+        let mut h = Hearsay { trip, ..Hearsay::default() };
+        h.come_home(&home(now));
+        assert_eq!(h.facts(), [Fact::Slew]);
+        let (text, _) = h.deal("mara", &mut Rng::new(1)).unwrap();
+        assert!(text.starts_with("7 goblins"), "{text}");
+    }
+
+    #[test]
+    fn news_made_in_town_gets_a_word_from_those_who_have_spoken() {
+        let mut h = Hearsay::default();
+        h.stage(vec![(Fact::NearDeath, None)], 7);
+        let mut rng = Rng::new(1);
+        assert!(h.deal("mara", &mut rng).is_some() && !h.has_word("mara"));
+        h.note(Fact::Armed, "Steel Sword");
+        let (text, _) = h.deal("mara", &mut rng).unwrap();
+        assert!(text.contains("steel"), "{text}");
+        assert!(!h.has_word("mara"), "and no more than that");
+        h.set_out(Tally::default());
+        assert!(!h.has_word("wren"), "it is old news after the next trip");
     }
 }

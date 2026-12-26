@@ -62,7 +62,8 @@ and writes a record. Everything is real time; only the Esc menu pauses.
   it. The floor is then made to have the places its plan needs. Creatures follow a few simple rules each, and fights emerge from how those rules meet.
 - **Every mechanic gets a test.** `duel()` stages a fight; the soak test plays random input over many seeds.
 - **Rules decide, words perform.** `deeds.rs` works out what is true of the last trip and who speaks of it, with what
-  gesture; a line only words it. Town talk never holds the player up, changes a price or a reward, or rolls a die
+  gesture; a line only words it. A line may take in two things at once, or one particular creature, ware or find,
+  and is dealt only when all of it is so. Town talk never holds the player up, changes a price or a reward, or rolls a die
   the game uses. Any other source of lines must keep to the same slot (`Hearsay::deal`).
 - **A curse is a bargain.** Most curios bend a rule for free and can be put down. The cursed few give plain
   strength for a standing cost, say so before they are taken, and stay for the run.
