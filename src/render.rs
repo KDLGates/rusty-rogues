@@ -587,9 +587,9 @@ fn draw_ground(g: &Game, tiles: &Tileset, v: &View, pal: &Palette) {
             tiles.draw(top, s.x, s.y, v.zoom, tint, false);
         }
         if matches!(map.tiles[i], Tile::Floor | Tile::Wood)
-            && let Form::Flat { sprite, mirrored, under_shade: true } = map.decor[i].def().form
+            && let Form::Flat { sprite, mirrored, turned, under_shade: true } = map.decor[i].def().form
         {
-            tiles.draw(sprite, s.x, s.y, v.zoom, tint, mirrored);
+            tiles.draw_flat(sprite, s, v.zoom, tint, mirrored, turned);
         }
         draw_wall_shade(map, p, s, v);
         if map.tiles[i] == Tile::Water {
@@ -1033,8 +1033,8 @@ fn draw_wall_shade(map: &Map, p: IVec2, s: Vec2, v: &View) {
 /// (see `draw_props`).
 fn draw_decor(g: &Game, p: IVec2, s: Vec2, v: &View, tiles: &Tileset, tint: Color, visible: bool) {
     let h = hash(p, 0x0DD5);
-    if let Form::Flat { sprite, mirrored, under_shade: false } = g.map.decor(p).def().form {
-        tiles.draw(sprite, s.x, s.y, v.zoom, tint, mirrored);
+    if let Form::Flat { sprite, mirrored, turned, under_shade: false } = g.map.decor(p).def().form {
+        tiles.draw_flat(sprite, s, v.zoom, tint, mirrored, turned);
         return;
     }
     if g.map.decor(p).def().burns {
