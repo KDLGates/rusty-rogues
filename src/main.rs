@@ -85,6 +85,7 @@ const SCENE_FLAGS: &[&str] = &[
     "--secret",
     "--curios",
     "--chest",
+    "--stair",
     "--slag",
     "--brood",
     "--brazier",
