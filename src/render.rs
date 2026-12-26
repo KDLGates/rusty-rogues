@@ -2724,10 +2724,8 @@ fn draw_minimap(g: &Game) {
             Tile::Tree => Color::from_rgba(28, 52, 30, 255),
             Tile::Wood | Tile::Door | Tile::OpenDoor => Color::from_rgba(96, 70, 48, 255),
         };
-        match map.decor[i] {
-            Decor::BrazierCold => c = Color::from_rgba(150, 96, 70, 255),
-            Decor::BrazierLit => c = Color::from_rgba(255, 150, 40, 255),
-            _ => {}
+        if map.decor[i] == Decor::BrazierLit {
+            c = Color::from_rgba(255, 150, 40, 255);
         }
         if map.charge.as_ref().is_some_and(|duty| duty.found && !duty.done && duty.niche == Some(map.pos(i))) {
             c = Color::from_rgba(250, 210, 80, 255);
@@ -2737,6 +2735,12 @@ fn draw_minimap(g: &Game) {
         }
         let p = map.pos(i);
         draw_rectangle(ox + p.x as f32 * cell, oy + p.y as f32 * cell, cell, cell, c);
+    }
+    // Cold braziers that have been seen are marked, larger than a tile, to be come back to.
+    for &b in map.braziers.iter().filter(|&&b| map.explored[map.idx(b)] && map.decor(b) == Decor::BrazierCold) {
+        let (x, y) = (ox + b.x as f32 * cell, oy + b.y as f32 * cell);
+        draw_rectangle(x - 2.0, y - 2.0, cell + 4.0, cell + 4.0, BLACK);
+        draw_rectangle(x - 1.0, y - 1.0, cell + 2.0, cell + 2.0, Color::from_rgba(226, 120, 58, 255));
     }
     for n in &g.npcs {
         let (x, y) = (ox + n.pos.x as f32 * cell, oy + n.pos.y as f32 * cell);

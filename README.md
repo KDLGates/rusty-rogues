@@ -111,7 +111,8 @@ A small real-time roguelike prototype built on [macroquad](https://macroquad.rs)
 - **Vows**: once the great bell has been rung, the class screen offers vows, optional handicaps
   sworn before a run: *Dry Flask* (Mara's shop sells no potions) and *Waking Chain* (the Warden
   is roused the moment you reach its floor). A run's history line shows the vows it was played under.
-- **Duties**: the first floors each ask something of you. On depth 1, light every brazier. On depth 2 a dead man
+- **Duties**: the first floors each ask something of you. On depth 1, light every brazier; each one
+  lit marks the next on your map. On depth 2 a dead man
   has got up: let him follow your lamp to the niche with his name over it, then kneel and say the
   prayer. A blow only lays him down for a while. Doing a duty pays, and marks the way down; you may
   also walk past it.

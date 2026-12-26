@@ -472,7 +472,8 @@ fn mushrooms() -> Model {
 fn brazier(lit: bool) -> Model {
     let mut m = Model::new();
     let iron = rgb(70, 68, 78);
-    let rim = rgb(112, 108, 118);
+    // Brass, so that a cold one still catches the lamp against grey stone.
+    let rim = rgb(214, 158, 74);
     for (foot, top) in [
         (vec3(3.8, 14.8, 0.0), vec3(5.5, 12.5, 4.5)),
         (vec3(12.2, 14.8, 0.0), vec3(10.5, 12.5, 4.5)),

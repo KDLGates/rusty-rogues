@@ -219,6 +219,24 @@ impl Game {
         heal
     }
 
+    /// Where lighting the braziers is the floor's duty, each one lit at `at` puts the nearest cold one not yet seen on
+    /// the map, so that the last of them needn't be hunted for.
+    pub(super) fn show_next_brazier(&mut self, at: IVec2) {
+        if self.duty_undone().is_none_or(|c| c.duty.def().task != Task::Braziers) {
+            return;
+        }
+        let away = self.map.distances(self.actors[0].pos);
+        // A brazier can't be walked onto, so it is as far off as the nearest tile beside it.
+        let steps = |b: IVec2| DIRS8.iter().map(|&d| away[self.map.idx(b + d)]).min().unwrap_or(i32::MAX);
+        let next = self.map.braziers.iter().copied().filter(|&b| {
+            b != at && self.map.decor(b) == map::Decor::BrazierCold && !self.map.explored[self.map.idx(b)]
+        });
+        let Some(next) = next.min_by_key(|&b| (steps(b), b.x, b.y)) else { return };
+        let i = self.map.idx(next);
+        self.map.explored[i] = true;
+        self.log(lore::DUTY_BRAZIERS_NEXT, GOLD);
+    }
+
     /// Notices the niche the first time it comes into view.
     pub(super) fn look_for_niche(&mut self) {
         let Some(charge) = &self.map.charge else { return };
@@ -477,6 +495,38 @@ mod tests {
         // Once.
         g.finish_duty();
         assert_eq!(g.gold, gold + 15);
+    }
+
+    #[test]
+    fn each_brazier_lit_shows_where_another_stands() {
+        for seed in 0..20 {
+            let mut g = Game::new(seed);
+            g.stage_duty(1, false).unwrap();
+            g.actors.truncate(1);
+            g.map.explored.fill(false);
+            let known = |g: &Game| g.map.braziers.iter().filter(|&&b| g.map.explored[g.map.idx(b)]).count();
+            let all = g.map.braziers.len();
+            // From the first one lit, there is always a next to go to until none is left.
+            let mut at = g.map.braziers[0];
+            for lit in 1..=all {
+                let (i, before) = (g.map.idx(at), known(&g));
+                g.map.explored[i] = true;
+                g.light_brazier(at);
+                assert_eq!(g.map.braziers_lit().0, lit, "seed {seed}");
+                let cold = |b: &&IVec2| g.map.decor(**b) == map::Decor::BrazierCold;
+                let next = g.map.braziers.iter().filter(cold).find(|&&b| g.map.explored[g.map.idx(b)]).copied();
+                assert_eq!(next.is_some(), lit < all, "seed {seed}: {lit} of {all}, {before} known");
+                at = next.unwrap_or(at);
+            }
+        }
+        // Elsewhere braziers are a side trip, and are left to be found.
+        let mut g = Game::new(3);
+        for _ in 0..3 {
+            g.descend();
+        }
+        g.map.explored.fill(false);
+        g.light_brazier(g.map.braziers[0]);
+        assert!(g.map.explored.iter().all(|&e| !e));
     }
 
     #[test]

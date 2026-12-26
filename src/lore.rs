@@ -396,6 +396,8 @@ pub fn pack_heard(role: Role) -> Option<&'static str> {
 pub const DUTY_BRAZIERS_TOLD: &str = "The wardens lit these cellars every night. Their braziers stand cold.";
 pub const DUTY_BRAZIERS_HOW: &str = "Stand beside each brazier and press Space to kneel and light it. The last one \
                                      shows the way down.";
+/// Lighting one shows where the next stands.
+pub const DUTY_BRAZIERS_NEXT: &str = "Its light finds another, still cold. The place is on your map.";
 pub const DUTY_RETURN_TOLD: &str = "Slow, dragging steps. One of the dead is out of his niche.";
 pub const DUTY_RETURN_HOW: &str = "He can't be put down by force: he only gets up again. Let him follow your lamp to the \
                                    empty niche with a name over it, step aside, and kneel by him when he stands in it. \

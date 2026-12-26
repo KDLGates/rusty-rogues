@@ -3224,6 +3224,7 @@ impl Game {
         let (lit, all) = self.map.braziers_lit();
         if lit < all {
             self.log(format!("The brazier catches. {lit} of {all} lit on this level."), ORANGE);
+            self.show_next_brazier(at);
             return;
         }
         self.hearsay.trip.lit += 1;
