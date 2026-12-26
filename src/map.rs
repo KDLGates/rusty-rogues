@@ -72,13 +72,15 @@ pub enum Tile {
     TowerLadder,
     /// The trapdoor in the belfry floor, back down the tower.
     Hatch,
-    /// Hollowmere's old well, once a rope hangs down it to the caverns.
+    /// Hollowmere's old well, drained: the shaft every rope below climbs, and the way back down.
     Well,
+    /// The old well as a run finds it, full to the brim. Climbing a rope drains it.
+    WellFull,
 }
 
 impl Tile {
     pub fn walkable(self) -> bool {
-        !matches!(self, Tile::Wall | Tile::Tree | Tile::Bell | Tile::Door | Tile::Stairwell)
+        !matches!(self, Tile::Wall | Tile::Tree | Tile::Bell | Tile::Door | Tile::WellFull | Tile::Stairwell)
     }
 
     /// Walkable, or a shut door that can be opened: what a route may pass through.
@@ -167,8 +169,7 @@ pub struct Map {
     pub errands: Vec<IVec2>,
     /// Town only: the middle of the meadow where Pell's sheep graze.
     pub pasture: IVec2,
-    /// Town only: the old well, which becomes a way down to the caverns once
-    /// they have been reached through the crypts (see `Game::enter_level`).
+    /// Town only: the old well, full until a rope is first climbed, and from then on the way back down.
     pub well: IVec2,
     /// The last crypt level only: the Warden's hall, as (min corner, size), an
     /// open room around the stair down where the Warden is met.
@@ -767,11 +768,9 @@ fn town(rng: &mut Rng) -> Map {
         m.signs.extend(house.sign);
     }
 
-    // The well and the pond. The well is plain water until a rope is found in it.
+    // The well and the pond. The well is full until somebody climbs up it.
     m.well = t.well;
-    for &p in t.well_water {
-        m.set(p, Tile::Water);
-    }
+    m.set(m.well, Tile::WellFull);
     let pond = &t.pond;
     for y in pond.min.y..=pond.max.y {
         for x in pond.min.x..=pond.max.x {
@@ -2210,8 +2209,8 @@ mod tests {
             assert_eq!(m.tile(m.tower), Tile::TowerLadder);
             assert_eq!(m.tile(ivec2(11, 18)), Tile::OpenDoor, "seed {seed}: the shop door is shut");
             assert_eq!(m.signs.len(), 2, "seed {seed}: the shop and the tavern each hang a sign");
-            assert_eq!(m.tile(m.well), Tile::Water, "seed {seed}: the well is plain water until found");
-            assert!(m.tile(m.well + ivec2(0, -1)).walkable(), "seed {seed}: no room beside the well");
+            assert_eq!(m.tile(m.well), Tile::WellFull, "seed {seed}: the well is full until climbed");
+            assert_ne!(dist[m.idx(m.well + ivec2(0, 1))], i32::MAX, "seed {seed}: no room beside the well");
             assert_ne!(dist[m.idx(m.tower)], i32::MAX, "seed {seed}: bell tower ladder unreachable");
             for &p in m.npc_spots.iter().chain(&m.errands) {
                 assert_ne!(dist[m.idx(p)], i32::MAX, "seed {seed}: townsperson at {p} unreachable");

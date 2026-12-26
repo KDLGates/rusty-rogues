@@ -435,7 +435,7 @@ pub const ALL: [Townsperson; 6] = [
         keeps_fund: false,
         remarks: [
             "The road glows now, like a path of little orange stars! I counted the lanterns twice. Eight.",
-            "I dropped a pebble down the well after they fixed the winch, and it took ages to land. Do you think the rats keep their gold down there?",
+            "I dropped a pebble down the well after they fixed the winch, and it took ages to reach the bottom. Do you think the rats keep their gold down there?",
             "The banners are so red! Nearly better than shiny. I touched one when nobody was looking, and it was soft.",
             "Captain Hask says I can't climb the tower. So I looked at the new steps for a really long time. They're good steps.",
         ],

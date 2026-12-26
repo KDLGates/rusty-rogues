@@ -283,6 +283,28 @@ impl Figures {
         self.draw_turned(cell, corner, size, tint, flip, white, None);
     }
 
+    /// As `draw`, but only the top `keep` of the figure (0 to 1), as if the rest were sunk in the ground.
+    pub fn draw_sunk(&self, cell: usize, corner: Vec2, size: Vec2, tint: Color, flip: bool, keep: f32) {
+        let spare = size * MARGIN as f32 / S as f32;
+        let at = (corner - spare).round();
+        let whole = size.y + spare.y * 2.0;
+        let share = (spare.y + size.y * keep.clamp(0.0, 1.0)) / whole;
+        let mut source = Self::source(cell);
+        source.h *= share;
+        draw_texture_ex(
+            &self.lit,
+            at.x,
+            at.y,
+            tint,
+            DrawTextureParams {
+                dest_size: Some(vec2(size.x + spare.x * 2.0, whole * share).round()),
+                source: Some(source),
+                flip_x: flip,
+                ..Default::default()
+            },
+        );
+    }
+
     /// As `draw`, swung by an angle about a point on the screen.
     #[allow(clippy::too_many_arguments)]
     pub fn draw_turned(

@@ -112,7 +112,7 @@ const SIGN: Sculpt = sculpt(
 );
 
 /// The sculpts, by the sprite they shape.
-pub const SCULPTS: [(usize, Sculpt); 32] = [
+pub const SCULPTS: [(usize, Sculpt); 33] = [
     (
         ts::PLAYER,
         Sculpt {
@@ -431,6 +431,18 @@ pub const SCULPTS: [(usize, Sculpt); 32] = [
                 part(ALL, (0, 3), Lying(1.0), 0.0),      // the winch between them,
                 part((7, 8), ALL, Slab(-0.5, 0.5), 0.0), // the rope,
                 part(ALL, (7, 15), Upright(0.7), 0.0),   // and the ring of stones.
+            ],
+            &[],
+        ),
+    ),
+    (
+        ts::WELL_FULL,
+        sculpt(
+            &[
+                part((2, 3), (0, 6), Slab(-0.8, 0.8), 0.0),
+                part((12, 13), (0, 6), Slab(-0.8, 0.8), 0.0),
+                part(ALL, (0, 3), Lying(1.0), 0.0),
+                part(ALL, (7, 15), Upright(0.7), 0.0),
             ],
             &[],
         ),

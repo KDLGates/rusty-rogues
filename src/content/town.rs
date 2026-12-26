@@ -40,10 +40,8 @@ pub struct Town {
     pub lanes: &'static [Area],
     /// Houses with a door each.
     pub houses: &'static [Building],
-    /// The old well, which is plain water until a rope is found in it, and the
-    /// water round it.
+    /// The old well. Whoever climbs up it comes out on the tile south of it.
     pub well: IVec2,
-    pub well_water: &'static [IVec2],
     /// An elliptical pond: centre, radii, and the box to test within.
     pub pond: Pond,
     pub start: IVec2,
@@ -147,7 +145,6 @@ pub static TOWN: Town = Town {
         },
     ],
     well: ivec2(31, 23),
-    well_water: &[ivec2(31, 23), ivec2(32, 23), ivec2(31, 24), ivec2(32, 24)],
     pond: Pond { centre: (20.0, 28.0), radii: (3.6, 2.3), min: ivec2(15, 24), max: ivec2(25, 32) },
     start: ivec2(27, 31),
     homes: &[

@@ -40,11 +40,13 @@ that is not yet decided, so don't write about other callings as canon. The class
   broken and fallen to rubble. The banners that hung along its north wall came down in that
   winter and are Hollowmere's to rehang (see Restoring Hollowmere).
 - **The abbey**: a roofless ruin north of town with crumbling walls and four standing
-  pillars in the nave. Its stair down into the Underkeep is the only known entrance, until
-  the lamplighter reaches the caverns.
-- **The old well**: a stone well beside the street. Once the lamplighter has gone down
-  through the crypts into the caverns, they find the rope there climbs a narrow shaft that
-  comes up in this well, which from then on is a way straight down to the caverns.
+  pillars in the nave. Its stair down to the Undercroft is the only known entrance, until
+  the lamplighter first climbs a rope home.
+- **The old well**: a stone well beside the street, full to the brim. Every rope below
+  climbs one narrow shaft that comes up in it. The first time the lamplighter climbs home
+  the water is thrown out and falls away down the shaft, far out of sight (the winch's
+  bucket has a long way to go for it), and from then on the well is the way straight back
+  down to the deepest place they have reached.
 - **The bell tower**: a small stone tower west of the ruin, still standing. A ladder
   climbs from its ground floor through a trapdoor into the belfry, where the great bell
   hangs from a beam with its rope below it. Without its clapper the bell's mouth is empty.
@@ -83,7 +85,7 @@ that is not yet decided, so don't write about other callings as canon. The class
   Ossuary, is cracked through. Struck three times it crumbles, opening on a small hollow
   behind it that holds old gold and, sometimes, a curio. Nobody says who left them there.
 - **The ropes**: every landing below has a ladder up to the landing above, and beside it a
-  rope that climbs straight back to town. Nobody has explained who keeps them hung. (Open.)
+  rope that climbs straight back to town, up the shaft of the old well. Nobody has explained who keeps them hung. (Open.)
 
 ## History
 

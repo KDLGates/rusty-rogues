@@ -12,7 +12,9 @@ A small real-time roguelike prototype built on [macroquad](https://macroquad.rs)
   with Bram behind it in the tavern, The Hollow Mere, beds and hearths in the homes, and pews and an altar
   in the abbey's nave. Furniture is made of voxels and stops you walking through it. The ruined abbey's stair leads
   down. On every dungeon level a ladder climbs to the level above, and a rope beside it
-  climbs straight back to town.
+  climbs straight back to town, coming up through the old well. The well stands full until the first climb of a
+  run throws the water out of it; from then on it leads back down to the deepest level reached, while the abbey
+  stair always leads to depth 1.
 - **A town that notices**: come home nearly dead, unhurt, laden with gold or with a floor's braziers lit, and people
   call out about it as you pass, without stopping you, or say so when you talk to them. They notice what you hunted,
   bought, found or mended too, and often two things at once. Do a thing often enough in a
