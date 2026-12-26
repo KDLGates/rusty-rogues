@@ -39,6 +39,11 @@ pub const ROCK_FACE: Panel = panel(0, 168, 128, 40);
 pub const STONE_TRIM: Panel = panel(128, 128, 128, 5);
 pub const ROCK_TRIM: Panel = panel(128, 136, 128, 5);
 pub const TRIM: f32 = 5.0;
+/// A door's planks and ironwork, hinges at the left; its edges; and the dressed stone it is hung in.
+pub const DOOR_LEAF: Panel = panel(256, 128, 16, DOOR_LEAF_TALL);
+pub const DOOR_LEAF_TALL: u32 = 14;
+pub const DOOR_EDGE: Panel = panel(272, 128, 16, 16);
+pub const JAMB: Panel = panel(288, 128, 16, 16);
 
 /// Which way a drawn surface faces, telling the shader how to turn its texels.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -517,6 +522,68 @@ fn rock_trim(rng: &mut Rng) -> Slab {
     s
 }
 
+/// Three planks between two iron straps, with a ring to pull. The leaf is twelve texels wide.
+fn door_leaf(rng: &mut Rng) -> Slab {
+    let mut s = Slab::new(DOOR_LEAF, false, rgb(44, 26, 18));
+    for (x0, x1) in [(0, 3), (4, 7), (8, 11)] {
+        let tone = tint(rgb(150, 98, 56), (rng.f32() - 0.5) * 0.24, 0.0);
+        for x in x0..=x1 {
+            let streak = (rng.f32() - 0.5) * 0.2;
+            for y in 0..s.h {
+                let seam = x == x1 && x1 < 11;
+                let grain = streak + if rng.chance(0.12) { -0.14 } else { 0.0 };
+                let c = tint(tone, if seam { -0.62 } else { grain }, 0.0);
+                s.set(x, y, c, if seam { 0.6 } else { 1.5 });
+            }
+        }
+    }
+    let iron = rgb(84, 84, 98);
+    for y in [2, 10] {
+        for x in 0..12 {
+            let stud = x % 4 == 1;
+            s.set(x, y, tint(iron, if stud { 0.6 } else { 0.1 }, 0.0), if stud { 3.0 } else { 2.3 });
+            s.set(x, y + 1, tint(iron, -0.3, 0.0), 2.0);
+        }
+    }
+    for (x, y, shine) in [
+        (9, 5, 0.2),
+        (10, 5, 0.1),
+        (8, 6, 0.0),
+        (11, 6, -0.2),
+        (8, 7, -0.1),
+        (11, 7, -0.25),
+        (9, 8, -0.2),
+        (10, 8, -0.3),
+    ] {
+        s.set(x, y, tint(rgb(206, 160, 70), shine, 0.0), 2.6);
+    }
+    s
+}
+
+fn door_edge(rng: &mut Rng) -> Slab {
+    let mut s = Slab::new(DOOR_EDGE, false, BLACK);
+    for y in 0..s.h {
+        for x in 0..s.w {
+            s.set(x, y, tint(rgb(122, 80, 48), (rng.f32() - 0.5) * 0.2, 0.0), 1.0);
+        }
+    }
+    s
+}
+
+/// Paler than the courses round it, so a doorway stands out in a wall. The top
+/// course is the lintel, in one length.
+fn jamb(rng: &mut Rng) -> Slab {
+    let mut s = Slab::new(JAMB, false, rgb(40, 36, 46));
+    for y in 0..s.h {
+        let joint = [2, 7, 12].contains(&y);
+        for x in 0..s.w {
+            let c = tint(rgb(150, 138, 150), (rng.f32() - 0.5) * 0.16 - if joint { 0.55 } else { 0.0 }, 0.0);
+            s.set(x, y, c, if joint { 0.9 } else { 1.6 });
+        }
+    }
+    s
+}
+
 /// The colour sheet and the facing sheet.
 fn sheets() -> (Image, Image) {
     let mut colour = Image::gen_image_color(SHEET.0, SHEET.1, BLANK);
@@ -532,6 +599,9 @@ fn sheets() -> (Image, Image) {
         (ROCK_FACE, rock_face(&mut rng)),
         (STONE_TRIM, stone_trim(&mut rng)),
         (ROCK_TRIM, rock_trim(&mut rng)),
+        (DOOR_LEAF, door_leaf(&mut rng)),
+        (DOOR_EDGE, door_edge(&mut rng)),
+        (JAMB, jamb(&mut rng)),
     ] {
         slab.place(p, &mut colour, &mut facing);
     }
@@ -560,7 +630,10 @@ mod tests {
 
     #[test]
     fn panels_fit_the_sheet_and_do_not_overlap() {
-        let all = [FLAGS, CAVE_FLOOR, TURF, STONE_TOP, ROCK_TOP, ASHLAR, ROCK_FACE, STONE_TRIM, ROCK_TRIM];
+        let all = [
+            FLAGS, CAVE_FLOOR, TURF, STONE_TOP, ROCK_TOP, ASHLAR, ROCK_FACE, STONE_TRIM, ROCK_TRIM, DOOR_LEAF,
+            DOOR_EDGE, JAMB,
+        ];
         for (i, a) in all.iter().enumerate() {
             assert!(a.x + a.w <= SHEET.0 as u32 && a.y + a.h <= SHEET.1 as u32, "{a:?}");
             assert_eq!(a.w % T as u32, 0, "{a:?} must repeat on whole tiles");

@@ -11,6 +11,7 @@ mod class;
 mod content;
 mod curio;
 mod deeds;
+mod door;
 mod figure;
 mod fov;
 mod game;

@@ -30,7 +30,7 @@ impl Decor {
     /// ...and the same mirrored for the top-right one.
     pub const CobwebRight: Decor = Decor(4);
     pub const Rubble: Decor = Decor(5);
-    /// A worn runner down the middle of a cellar hall.
+    /// A worn runner across the middle of a cellar hall, laid side to side...
     pub const Rug: Decor = Decor(6);
     pub const Mushrooms: Decor = Decor(7);
     pub const Banner: Decor = Decor(8);
@@ -92,6 +92,8 @@ impl Decor {
     pub const BrazierLit: Decor = Decor(39);
     /// ...and a chest once opened.
     pub const ChestOpen: Decor = Decor(40);
+    /// ...and the runner laid up and down, for a column of tiles.
+    pub const RugDown: Decor = Decor(41);
 }
 
 impl fmt::Debug for Decor {
@@ -149,8 +151,9 @@ pub enum Form {
     /// centre and flipped at random.
     Strewn { models: &'static [Prop] },
     /// A sprite lying flat on the floor. `under_shade` ones lie beneath the
-    /// shadows the walls cast, as a rug does.
-    Flat { sprite: usize, mirrored: bool, under_shade: bool },
+    /// shadows the walls cast, as a rug does. `turned` ones are drawn a quarter turn
+    /// clockwise, so a sprite that tiles side to side runs up and down instead.
+    Flat { sprite: usize, mirrored: bool, turned: bool, under_shade: bool },
     /// A sprite hung on the face of a wall that looks onto a room.
     Hanging { sprite: usize },
 }
@@ -248,7 +251,7 @@ const fn fixture(id: &'static str, model: Prop) -> PropDef {
 /// Bones, and now and then a skull, lie where they fell.
 pub const BONES: &[Prop] = &[Prop::Skull, Prop::Bone, Prop::BoneSlant];
 
-pub static PROPS: [PropDef; 41] = [
+pub static PROPS: [PropDef; 42] = [
     prop("none", Form::Nothing),
     prop("slab", Form::Standing { model: Prop::Slab, loose: false, mirror: false }),
     PropDef {
@@ -257,10 +260,10 @@ pub static PROPS: [PropDef; 41] = [
         light: Some(CANDLE_LIGHT),
         ..prop("candles", Form::Standing { model: Prop::Candles, loose: false, mirror: true })
     },
-    prop("cobweb_left", Form::Flat { sprite: ts::COBWEB, mirrored: false, under_shade: false }),
-    prop("cobweb_right", Form::Flat { sprite: ts::COBWEB, mirrored: true, under_shade: false }),
+    prop("cobweb_left", Form::Flat { sprite: ts::COBWEB, mirrored: false, turned: false, under_shade: false }),
+    prop("cobweb_right", Form::Flat { sprite: ts::COBWEB, mirrored: true, turned: false, under_shade: false }),
     prop("rubble", Form::Standing { model: Prop::Rubble, loose: true, mirror: true }),
-    prop("rug", Form::Flat { sprite: ts::RUG, mirrored: false, under_shade: true }),
+    prop("rug", Form::Flat { sprite: ts::RUG, mirrored: false, turned: false, under_shade: true }),
     PropDef {
         light: Some(FUNGUS_LIGHT),
         ..prop("mushrooms", Form::Standing { model: Prop::Mushrooms, loose: true, mirror: true })
@@ -304,6 +307,7 @@ pub static PROPS: [PropDef; 41] = [
         ..furniture("brazier_lit", Prop::BrazierLit, false)
     },
     solid(fixed("chest_open", Prop::ChestOpen)),
+    prop("rug_down", Form::Flat { sprite: ts::RUG, mirrored: false, turned: true, under_shade: true }),
 ];
 
 /// Where in a room a prop goes.
