@@ -70,7 +70,7 @@ there. `SIGN_KEEP_OUT` in `game.rs` lists the HUD's footprint at the large size;
 Run the game to render a frame and save it, then view the PNG:
 
 ```
-cargo run -- --seed 7 [--depth N | --kit NAME | --play SCRIPT [--film DIR [--every N]] | --warden | --fall SECS [--take] | --closet | --flare | --haunt N | --page | --slag SECS | --brood SECS | --brazier [lit] [--far] | --embers | --secret [HITS] | --curios [cursed] | --chest | --belfry | --gear W,A | --drink | --deeds FACT,.. | --at X,Y | --time SECS | --outline | --dark K | --menu PAGE | --die | --dying SECS | --clash KIND:STAGE | --talk N | --shop] [--profile FILE] [--restored all|lanterns,winch,banners,stair | --fund] --screenshot out.png
+cargo run -- --seed 7 [--depth N | --kit NAME | --play SCRIPT [--film DIR [--every N]] | --warden | --fall SECS [--take] | --closet | --flare | --haunt N | --page | --slag SECS | --brood SECS | --brazier [lit] [--far] | --embers | --secret [HITS] | --curios [cursed] | --chest | --stair | --belfry | --gear W,A | --drink | --deeds FACT,.. | --at X,Y | --time SECS | --outline | --dark K | --menu PAGE | --die | --dying SECS | --clash KIND:STAGE | --talk N | --shop] [--profile FILE] [--restored all|lanterns,winch,banners,stair | --fund] --screenshot out.png
 ```
 
 `PAGE` is one of title, resume, copy, delete, class, act, daily, vows, history, journal, trinkets, feats, main, records, pages, help, controls, options or dev (`title` is the launch screen

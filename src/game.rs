@@ -3199,6 +3199,20 @@ impl Game {
         }
     }
 
+    /// Stands a step or two from this level's stair down (for `--stair`).
+    pub fn peek_at_stair(&mut self) {
+        self.stand_beside(self.map.exit);
+        // Before its first step, where nothing of the flight is hidden.
+        if let Some(d) = self.map.stair_way().filter(|&d| self.map.open(self.map.exit - d)) {
+            let foot = self.map.exit - d;
+            let player = &mut self.actors[0];
+            player.pos = foot;
+            player.draw = foot.as_vec2();
+            self.camera = foot.as_vec2();
+            self.refresh_view();
+        }
+    }
+
     /// Starts drinking a potion. It heals once it's down, `DRINK_TIME` later.
     fn quaff(&mut self) {
         let p = &self.actors[0];

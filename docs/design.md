@@ -97,6 +97,7 @@ and writes a record. Everything is real time; only the Esc menu pauses.
 | How figures, hangings and landmarks are modelled from their sprites | `src/sculpt.rs`, `src/figure.rs` | `SCULPTS` |
 | Doors: frame and leaf, shut and open | `src/door.rs` | block sizes, `SWING` |
 | Stone and ground: panels and how the lamp lights them | `src/masonry.rs` | `Panel` constants |
+| The stair down, built as steps cut into the ground | `sink_stair` in `src/map.rs`; `draw_stair` in `src/render.rs` | `Flight::of`, `KERB` |
 | Tileset, gear art, voxel props | `src/tileset.rs`, `src/voxel.rs` | `COUNT`, `GEAR_TIERS`, `WEAPON_ART`, `ARMOR_ART` |
 | Menus, dialogue windows, gamepad | `src/menu.rs`, `src/talk.rs`, `src/gamepad.rs` | |
 | Sound | `src/sounds.rs`, `src/audio.rs`, `src/sound_file.rs`; prompts in `resources/audio.md` | `Sfx`, `Ambience` |
