@@ -184,7 +184,7 @@ pub static TOWN: Town = Town {
         Furnishing::Lay(Decor::Counter, &[(8, 15), (9, 15), (10, 15), (12, 15), (13, 15), (14, 15)]),
         Furnishing::Lay(Decor::Barrel, &[(7, 15), (15, 15), (7, 17)]),
         Furnishing::Lay(Decor::Crate, &[(15, 16), (15, 17), (14, 17)]),
-        Furnishing::Lay(Decor::Rug, &[(11, 16), (11, 17)]),
+        Furnishing::Lay(Decor::RugDown, &[(11, 16), (11, 17)]),
         Furnishing::Lay(Decor::Candles, &[(9, 17)]),
         // The Hollow Mere: a hearth in the corner, two tables with stools, and the
         // bar across the back with kegs and bottles behind it.
@@ -194,7 +194,7 @@ pub static TOWN: Town = Town {
         Furnishing::Lay(Decor::Stool, &[(40, 25), (42, 25), (41, 24), (44, 25), (46, 25), (45, 24)]),
         Furnishing::Lay(Decor::Counter, &[(40, 27), (41, 27), (42, 27), (44, 27), (45, 27), (46, 27)]),
         Furnishing::Lay(Decor::Rack, &[(42, 28), (44, 28)]),
-        Furnishing::Lay(Decor::Rug, &[(43, 24), (43, 25), (43, 26)]),
+        Furnishing::Lay(Decor::RugDown, &[(43, 24), (43, 25), (43, 26)]),
         // Homes: a hearth, beds, a table and stools, and the household's stores.
         Furnishing::Lay(Decor::Hearth, &[(46, 13)]),
         Furnishing::Lay(Decor::Bed, &[(40, 13), (41, 13)]),
@@ -202,14 +202,14 @@ pub static TOWN: Town = Town {
         Furnishing::Lay(Decor::Stool, &[(44, 16), (46, 16), (45, 17)]),
         Furnishing::Lay(Decor::Barrel, &[(40, 17)]),
         Furnishing::Lay(Decor::Crate, &[(41, 17)]),
-        Furnishing::Lay(Decor::Rug, &[(43, 15), (43, 16), (43, 17)]),
+        Furnishing::Lay(Decor::RugDown, &[(43, 15), (43, 16), (43, 17)]),
         Furnishing::Lay(Decor::Hearth, &[(13, 25)]),
         Furnishing::Lay(Decor::Bed, &[(7, 25), (7, 26)]),
         Furnishing::Lay(Decor::Table, &[(12, 28)]),
         Furnishing::Lay(Decor::Stool, &[(11, 28), (13, 28), (12, 27)]),
         Furnishing::Lay(Decor::Crate, &[(7, 29)]),
         Furnishing::Lay(Decor::Barrel, &[(8, 29)]),
-        Furnishing::Lay(Decor::Rug, &[(10, 26), (10, 27), (10, 28)]),
+        Furnishing::Lay(Decor::RugDown, &[(10, 26), (10, 27), (10, 28)]),
         Furnishing::Lay(Decor::Candles, &[(9, 25)]),
         // The bell tower's ground floor: a few stores and a candle by the ladder.
         Furnishing::Lay(Decor::Crate, &[(14, 7)]),
