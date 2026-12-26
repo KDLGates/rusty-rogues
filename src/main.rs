@@ -245,7 +245,9 @@ async fn window_main() {
         if menu.open {
             // The game is paused while the menu is up.
             render::draw(&game, &tiles, &settings, &mut post, menu.on_title());
-            match menu.frame(&game, &profile, &tiles, &mut settings, tiles.describe(), &audio.describe()) {
+            let action =
+                ui::in_menu(|| menu.frame(&game, &profile, &tiles, &mut settings, tiles.describe(), &audio.describe()));
+            match action {
                 menu::Action::Resume => {}
                 action @ (menu::Action::NewRun(_) | menu::Action::NewDaily(_)) => {
                     let (chosen, daily) = match action {
@@ -332,7 +334,7 @@ async fn window_main() {
         } else if game.talk.is_some() && bot.is_none() {
             // Conversations and the shop pause the game too.
             render::draw(&game, &tiles, &settings, &mut post, false);
-            talk::frame(&mut game, &tiles);
+            ui::in_menu(|| talk::frame(&mut game, &tiles));
         } else {
             if is_key_pressed(KeyCode::Escape) || gamepad::pressed(gamepad::Button::Menu) {
                 // After death, Esc brings up the title screen over the ended run.

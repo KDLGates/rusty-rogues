@@ -103,7 +103,7 @@ pub fn headless(args: &Args) -> i32 {
 fn draw(scene: &mut Scene, tiles: &tileset::Tileset, post: &mut crate::post::Post) {
     render::draw(&scene.game, tiles, &scene.settings, post, false);
     if scene.game.talk.is_some() {
-        talk::frame(&mut scene.game, tiles);
+        crate::ui::in_menu(|| talk::frame(&mut scene.game, tiles));
     }
 }
 
