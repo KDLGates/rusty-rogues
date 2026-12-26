@@ -12,7 +12,8 @@ use crate::curio::CurioId;
 use crate::deeds::Gesture;
 use crate::game::{
     Actor, FALL_DROP, FALL_END, FALL_TOPPLE, FLARE_GLOW, FLASH_RED, Fall, GESTURE_SECS, GHOST_LIFE, Game, ItemKind,
-    Npc, SIGN_BODY, SIGN_BODY_LINE, SIGN_TITLE, SIGN_TITLE_LINE, SPEECH_SECS, TEXT_LIFE, Walker, stride_frame,
+    Npc, SIGN_BODY, SIGN_BODY_LINE, SIGN_TITLE, SIGN_TITLE_LINE, SPEECH_SECS, TEXT_LIFE, WELL_BURST, WELL_CLIMB,
+    WELL_DRY, WELL_OUT, WELL_RIM, Walker, stride_frame,
 };
 use crate::gamepad;
 use crate::lore;
@@ -195,7 +196,7 @@ fn palette(theme: Theme) -> &'static Palette {
 fn material(t: Tile) -> fn(&Palette) -> [f32; 3] {
     match t {
         Tile::Wall => |p| p.wall,
-        Tile::Grass | Tile::Tree | Tile::Well => |p| p.moss,
+        Tile::Grass | Tile::Tree | Tile::Well | Tile::WellFull => |p| p.moss,
         Tile::Water => |p| p.water,
         Tile::Floor | Tile::Stairs | Tile::StairsUp | Tile::Rope | Tile::TowerLadder => |p| p.floor,
         Tile::Wood | Tile::Door | Tile::OpenDoor | Tile::BellRope | Tile::Bell | Tile::Hatch => |_| PLAIN,
@@ -251,6 +252,7 @@ pub fn draw(g: &Game, tiles: &Tileset, settings: &Settings, post: &mut Post, tit
     draw_ground(g, tiles, &view, pal);
     draw_walls(g, tiles, &view, pal, false);
     draw_remains(g, &view, pal);
+    draw_well_puddles(g, &view);
     draw_pools(g, &view);
     draw_props(g, tiles, &view, pal);
     draw_landmarks(g, tiles, &view, pal);
@@ -275,6 +277,7 @@ pub fn draw(g: &Game, tiles: &Tileset, settings: &Settings, post: &mut Post, tit
         ambient::in_air(g, &view);
         draw_motes(g, &view, pal);
     }
+    draw_well_water(g, &view);
     draw_level_up_halo(g, &view);
     draw_flare_burst(g, &view);
     draw_particles(g, &view);
@@ -418,6 +421,7 @@ fn tile_sprites(g: &Game, map: &Map, p: IVec2) -> (usize, Option<usize>) {
         Tile::Bell => (ts::WOOD, Some(ts::BELL)),
         Tile::Hatch => (ts::WOOD, Some(ts::HATCH)),
         Tile::Well => (ts::GRASS + v % 2, Some(ts::WELL)),
+        Tile::WellFull => (ts::GRASS + v % 2, Some(ts::WELL_FULL)),
         _ => (tile_sprite(g, map, p), None),
     }
 }
@@ -451,7 +455,7 @@ fn tile_sprite(g: &Game, map: &Map, p: IVec2) -> usize {
         Tile::Wood | Tile::Door | Tile::OpenDoor | Tile::BellRope | Tile::Bell | Tile::Hatch => ts::WOOD,
         Tile::Tree => ts::GRASS + v % 2,
         Tile::StairsUp | Tile::Rope | Tile::TowerLadder => ts::FLOOR_STONE + v,
-        Tile::Well => ts::GRASS + v % 2,
+        Tile::Well | Tile::WellFull => ts::GRASS + v % 2,
     }
 }
 
@@ -532,7 +536,7 @@ fn ground_panel(map: &Map, t: Tile) -> Option<Panel> {
     match t {
         Tile::Floor | Tile::StairsUp | Tile::Rope | Tile::TowerLadder => Some(paved),
         Tile::Door | Tile::OpenDoor if map.theme != Theme::Town => Some(paved),
-        Tile::Grass | Tile::Tree | Tile::Well => Some(masonry::TURF),
+        Tile::Grass | Tile::Tree | Tile::Well | Tile::WellFull => Some(masonry::TURF),
         _ => None,
     }
 }
@@ -925,7 +929,10 @@ fn draw_town_below(g: &Game, town: &Map, npcs: &[Npc], walkers: &[Walker], tiles
 fn landmark(g: &Game, p: IVec2) -> Option<usize> {
     match g.map.tile(p) {
         Tile::Tree => Some(ts::TREE),
+        // It stays full until the water is thrown out of it.
+        Tile::Well if g.surfacing.is_some_and(|s| s.drains && s.age < WELL_BURST) => Some(ts::WELL_FULL),
         Tile::Well => Some(ts::WELL),
+        Tile::WellFull => Some(ts::WELL_FULL),
         // The bell shows its clapper only once it has been hung again.
         Tile::Bell if g.has(Milestone::BellRung) => Some(ts::BELL_RUNG),
         Tile::Bell => Some(ts::BELL),
@@ -1748,6 +1755,10 @@ fn draw_actors(g: &Game, tiles: &Tileset, v: &View) {
             draw_ripples(g, a.draw, v);
             continue;
         }
+        if i == 0 && g.surfacing.is_some_and(|s| s.age < WELL_OUT) {
+            draw_surfacing(g, tiles, v);
+            continue;
+        }
         let tell = tell(a);
         let mut at = a.draw + a.bump + tell.back;
         if a.kind.stats().traits.hatch.is_some() && a.hatch < HATCH_WOBBLE {
@@ -1826,6 +1837,127 @@ fn draw_actors(g: &Game, tiles: &Tileset, v: &View) {
             if let (Some(t), Some(at)) = (kneel, g.kneeling_at()) {
                 draw_kneeling(g, s, at, t, v);
             }
+        }
+    }
+}
+
+/// How far down its tile the mouth of the well lies, where whoever climbs it comes into view.
+const WELL_MOUTH: f32 = 0.62;
+
+/// The lamplighter coming up the well hand over hand, then over the rim onto the grass.
+fn draw_surfacing(g: &Game, tiles: &Tileset, v: &View) {
+    let Some(s) = g.surfacing.filter(|s| s.age >= WELL_CLIMB) else { return };
+    let a = g.player();
+    let stats = a.kind.stats();
+    let tint = v.torch(light(g, a.draw).max(0.6), a.draw);
+    let frame = Some((s.age * 7.0) as usize % 2);
+    let sprite = ts::geared(stats.sprite, g.weapon, g.armor, frame);
+    if s.age < WELL_RIM {
+        // Three pulls on the rope, each quick and then held.
+        let pulls = 3.0 * (s.age - WELL_CLIMB) / (WELL_RIM - WELL_CLIMB);
+        let up = ((pulls.floor() + (pulls.fract() * 1.6).min(1.0)) / 3.0).min(1.0);
+        let c = v.at(a.draw) + vec2(0.0, (WELL_MOUTH - up) * v.tpx);
+        tiles.draw_sunk(sprite, c.x, c.y, v.zoom, tint, a.flip, up);
+        return;
+    }
+    let t = (s.age - WELL_RIM) / (WELL_OUT - WELL_RIM);
+    // From the rim, where the feet are, down to the ground of the next tile in one short hop.
+    let lift = (1.0 - WELL_MOUTH) * (1.0 - t) + 0.35 * (t * std::f32::consts::PI).sin();
+    draw_shadow(g, tiles, sprite, a.draw, a.flip, true, stats.scale, v);
+    let c = v.at(a.draw) - vec2(0.0, lift * v.tpx);
+    tiles.draw_figure(sprite, c.x, c.y, v.zoom, tint, a.flip, Pose::default());
+    draw_lantern_glow(g, c, a.flip, v);
+}
+
+/// The well's water the one time it goes: heaving at the brim, thrown up and out as the rope is
+/// climbed, and falling in drops that splash and soak into the grass.
+fn draw_well_water(g: &Game, v: &View) {
+    let Some(s) = g.surfacing.filter(|s| s.drains) else { return };
+    let mouth = g.map.well.as_vec2() + vec2(0.5, WELL_MOUTH - 0.05);
+    let c = v.at(mouth);
+    let (water, foam) = (Color::new(0.32, 0.5, 0.86, 1.0), Color::new(0.78, 0.9, 1.0, 1.0));
+    if s.age < WELL_BURST {
+        // It domes and sinks, higher each time, and bubbles.
+        let t = s.age / WELL_BURST;
+        let heave = (t * std::f32::consts::PI * 3.0).sin().abs() * t;
+        let rise = heave * 0.22 * v.tpx;
+        draw_ellipse(c.x, c.y - rise * 0.5, v.tpx * 0.36, v.tpx * 0.1 + rise, 0.0, water);
+        draw_ellipse(c.x, c.y - rise * 0.9, v.tpx * 0.2, v.tpx * 0.03 + rise * 0.4, 0.0, Color { a: 0.5, ..foam });
+        for k in 0..6 {
+            let pop = (s.age * 4.0 + k as f32 * 0.39).fract();
+            let x = c.x + ((k * 5 % 6) as f32 / 5.0 - 0.5) * 0.6 * v.tpx;
+            draw_circle(x, c.y - rise - pop * 0.12 * v.tpx, v.zoom * (0.5 + pop), Color { a: (1.0 - pop) * t, ..foam });
+        }
+        return;
+    }
+    let age = s.age - WELL_BURST;
+    // The column, up and gone, falling back down the shaft.
+    let column = age / 0.32;
+    if column < 1.0 {
+        let tall = (column * std::f32::consts::PI).sin() * 1.3 * v.tpx;
+        let wide = v.tpx * (0.3 - 0.12 * column);
+        draw_rectangle(c.x - wide, c.y - tall, wide * 2.0, tall, Color { a: 0.8, ..water });
+        draw_rectangle(c.x - wide * 0.4, c.y - tall, wide * 0.5, tall, Color { a: 0.6, ..foam });
+        draw_ellipse(c.x, c.y - tall, wide * 1.3, wide * 0.7, 0.0, Color { a: 0.8, ..foam });
+    }
+    for d in splashes(g, age) {
+        if d.since >= 0.0 {
+            continue;
+        }
+        let at = v.at(d.at);
+        let size = (v.zoom * d.size).max(1.0);
+        draw_rectangle(at.x, at.y - d.height * v.tpx, size, size * 1.6, if d.foam { foam } else { water });
+    }
+}
+
+/// A drop of the water thrown out of the well.
+struct Splash {
+    /// Over which spot of ground it is, in tiles, and how high above it.
+    at: Vec2,
+    height: f32,
+    /// Across, in sheet pixels.
+    size: f32,
+    foam: bool,
+    /// Seconds since it landed; negative while it is in the air.
+    since: f32,
+}
+
+/// The well's water `age` seconds after it is thrown out, drop by drop.
+fn splashes(g: &Game, age: f32) -> impl Iterator<Item = Splash> {
+    const DROPS: u32 = 90;
+    const FALL: f32 = 9.0;
+    let well = g.map.well;
+    let mouth = well.as_vec2() + vec2(0.5, WELL_MOUTH - 0.05);
+    (0..DROPS).map(move |k| {
+        let h = hash(well, k.wrapping_mul(0x51_7C));
+        let part = |shift: u32| ((h >> shift) & 0xFF) as f32 / 255.0;
+        let (sin, cos) = (std::f32::consts::TAU * (k as f32 + part(0)) / DROPS as f32).sin_cos();
+        let up = 2.2 + 2.4 * part(8);
+        let flight = 2.0 * up / FALL;
+        let t = age.min(flight);
+        Splash {
+            at: mouth + vec2(cos, sin * 0.8) * (0.6 + 1.1 * part(16)) * t / flight,
+            height: up * t - 0.5 * FALL * t * t,
+            size: 0.6 + 0.9 * part(4),
+            foam: k % 3 == 0,
+            since: age - flight,
+        }
+    })
+}
+
+/// Where the well's water has come down: a ring as each drop lands, over grass that is dark until it dries.
+fn draw_well_puddles(g: &Game, v: &View) {
+    let Some(s) = g.surfacing.filter(|s| s.drains && s.age >= WELL_BURST) else { return };
+    for d in splashes(g, s.age - WELL_BURST).filter(|d| d.since >= 0.0) {
+        let at = v.at(d.at);
+        let dry = ((WELL_DRY - s.age) / 1.2).clamp(0.0, 1.0);
+        let wide = v.zoom * (1.5 + d.size * 1.5);
+        draw_ellipse(at.x, at.y, wide, wide * 0.5, 0.0, Color::new(0.03, 0.07, 0.14, 0.28 * dry));
+        let ring = d.since / 0.3;
+        if ring < 1.0 {
+            let r = v.tpx * (0.05 + 0.14 * ring);
+            let c = Color::new(0.78, 0.9, 1.0, 0.7 * (1.0 - ring));
+            draw_ellipse_lines(at.x, at.y, r, r * 0.5, 0.0, v.zoom * 0.5, c);
         }
     }
 }
@@ -2680,7 +2812,7 @@ fn draw_minimap(g: &Game) {
             Tile::Wall => Color::from_rgba(110, 100, 120, 255),
             Tile::Floor => Color::from_rgba(55, 50, 62, 255),
             Tile::Grass => Color::from_rgba(45, 75, 40, 255),
-            Tile::Water => Color::from_rgba(40, 70, 130, 255),
+            Tile::Water | Tile::WellFull => Color::from_rgba(40, 70, 130, 255),
             Tile::Stairs
             | Tile::StairsUp
             | Tile::Rope

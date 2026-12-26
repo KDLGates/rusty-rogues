@@ -35,8 +35,9 @@ pub const TUTORIAL: &[&str] = &[
      Bram at the tavern hears every rumour, and Brother Edric at the abbey takes gold to mend \
      Hollowmere: what is mended stays mended in every run after. The \
      stair in the ruined abbey leads down. On every level a ladder climbs to the one above, and a \
-     rope beside it climbs straight back to town; the abbey stair returns you to the deepest crypt \
-     you've reached. Levels stay as you left them.",
+     rope beside it climbs straight back to town, up through the old well by the crossroads. Climb back down the \
+     well to return to the deepest level you've reached; the abbey stair always leads to the \
+     first. Levels stay as you left them.",
     "Each floor's stairs lie far from where you arrive. Walk over gold and potions to pick \
      them up, and press Q to drink a potion; you can carry only five. Drinking takes a full second in which you can't move \
      or fight, so find an opening first, and the next must wait until the last has settled (eight seconds). Shallow water slows anyone who wades through it. \

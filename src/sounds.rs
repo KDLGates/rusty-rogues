@@ -44,6 +44,7 @@ pub enum Sfx {
     LevelUp,
     Stairs,
     Rope,
+    WellDrain,
     PlayerDeath,
     MenuMove,
     MenuConfirm,
@@ -62,7 +63,7 @@ pub enum Sfx {
     ChestOpen,
 }
 
-pub const ALL_SFX: [Sfx; 50] = [
+pub const ALL_SFX: [Sfx; 51] = [
     Sfx::Step,
     Sfx::Splash,
     Sfx::Swing,
@@ -97,6 +98,7 @@ pub const ALL_SFX: [Sfx; 50] = [
     Sfx::LevelUp,
     Sfx::Stairs,
     Sfx::Rope,
+    Sfx::WellDrain,
     Sfx::PlayerDeath,
     Sfx::MenuMove,
     Sfx::MenuConfirm,
@@ -153,6 +155,7 @@ impl Sfx {
             Sfx::LevelUp => "level_up",
             Sfx::Stairs => "stairs",
             Sfx::Rope => "rope",
+            Sfx::WellDrain => "well_drain",
             Sfx::PlayerDeath => "player_death",
             Sfx::MenuMove => "ui_move",
             Sfx::MenuConfirm => "ui_confirm",
@@ -180,7 +183,7 @@ impl Sfx {
             Sfx::Swing | Sfx::Coin | Sfx::PotionPickup | Sfx::Alert | Sfx::MenuConfirm | Sfx::Denied => 0.5,
             Sfx::DoorOpen | Sfx::Curio => 0.5,
             Sfx::WallCrack => 0.7,
-            Sfx::WallBreak => 0.8,
+            Sfx::WallBreak | Sfx::WellDrain => 0.8,
             Sfx::EmberFlare => 0.4,
             Sfx::BrazierLight | Sfx::ChestOpen => 0.7,
             Sfx::Hit | Sfx::Deflect | Sfx::Drink | Sfx::Stairs | Sfx::Rope | Sfx::Purchase => 0.6,
@@ -210,7 +213,7 @@ impl Sfx {
             Sfx::SlagspitterDeath => Some(Sfx::CragbackDeath),
             Sfx::HollowMotherDeath | Sfx::EggBreak | Sfx::SacHatch => Some(Sfx::SlimeDeath),
             Sfx::SlagLob => Some(Sfx::Swing),
-            Sfx::SlagImpact => Some(Sfx::Splash),
+            Sfx::SlagImpact | Sfx::WellDrain => Some(Sfx::Splash),
             Sfx::WallCrack => Some(Sfx::Hit),
             Sfx::WallBreak => Some(Sfx::CragbackDeath),
             Sfx::Curio => Some(Sfx::Coin),

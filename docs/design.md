@@ -41,7 +41,8 @@ Tone: melancholy folk-horror with warmth. Humour comes from the townsfolk, never
 Pick one of three save profiles and continue its run or start over. A new run takes a seed (or the date, for the daily
 descent), a starting act (Act I is recommended) and the class template. Spend gold in town, take a
 bounty, give to the fund, descend by the abbey stair. Each level is entered by a ladder; a rope beside it climbs
-straight to town. Levels persist for the run. The Warden gates depth 5; its fall drops the clapper; ringing the
+straight to town through the old well, which the first climb of a run drains. The well then leads back to the
+deepest level reached; the abbey stair always leads to the first. Levels persist for the run. The Warden gates depth 5; its fall drops the clapper; ringing the
 bell in the tower is the ending beat, after which play continues and vows become available. Death ends the run
 and writes a record. Everything is real time; only the Esc menu pauses.
 

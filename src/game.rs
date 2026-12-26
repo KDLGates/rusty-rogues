@@ -229,6 +229,16 @@ const LENS_TRAIL: f32 = 2.0;
 const CHARM_RANGE: i32 = 5;
 /// With Wick-ash, hit points the lamp flare restores for each foe it drives back.
 const ASH_HEAL: i32 = 2;
+/// How the lamplighter comes up out of the old well, in seconds from arriving. The first time it is full:
+/// it heaves until `WELL_BURST`, when the water is thrown out and falls. Every time after begins at `WELL_CLIMB`.
+pub const WELL_BURST: f32 = 0.8;
+pub const WELL_CLIMB: f32 = 1.0;
+/// Out of the shaft, and over the rim onto the grass.
+pub const WELL_RIM: f32 = 1.45;
+pub const WELL_OUT: f32 = 1.75;
+/// The last of the splashed water has soaked away.
+pub const WELL_DRY: f32 = 3.5;
+
 /// What the well-bucket leaves of a potion's healing, as a fraction.
 const BUCKET_HEAL: (i32, i32) = (3, 4);
 
@@ -911,6 +921,15 @@ struct Level {
     remains: Vec<Remains>,
 }
 
+/// The lamplighter coming up out of the old well, for the renderer.
+#[derive(Clone, Copy)]
+pub struct Surfacing {
+    /// Seconds in; see `WELL_BURST` and those after it.
+    pub age: f32,
+    /// The well was full: this is the climb that drains it.
+    pub drains: bool,
+}
+
 /// Where the player comes out on entering a level.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Arrival {
@@ -1086,6 +1105,12 @@ pub struct Game {
     pub bell_rung_at: Option<f32>,
     /// Value of `time` at the last level-up, for the halo and HUD glow.
     pub level_up_at: Option<f32>,
+    /// A rope has been climbed this run, which drained the old well and opened it as the way back down.
+    #[serde(default)]
+    pub well_drained: bool,
+    /// Coming up out of the well, until the last of its water has soaked away.
+    #[serde(skip)]
+    pub surfacing: Option<Surfacing>,
     /// The Warden falling, from the killing blow until it is gone.
     pub fall: Option<Fall>,
     /// The last story banner put up.
@@ -1224,6 +1249,8 @@ impl Game {
             armor: class.start.armor,
             deepest: 0,
             town_visits: 0,
+            well_drained: false,
+            surfacing: None,
             curios: Vec::new(),
             curios_found: Vec::new(),
             curios_seen: Vec::new(),
@@ -1374,6 +1401,7 @@ impl Game {
         // The lamplighter's last moment plays out slowly.
         let slow = self.dead && self.hit_feel && self.death_age < DEATH_SLOWMO;
         self.update_effects(if slow { dt * DEATH_SLOWMO_SCALE } else { dt });
+        self.update_surfacing(dt);
     }
 
     /// How far the lamp has guttered since the lamplighter died, from 0 (burning
@@ -1459,34 +1487,19 @@ impl Game {
     // ---------------------------------------------------------------- levels
 
     /// Takes the stairs down, arriving at the next level's ladder up. From
-    /// town, the abbey stair leads back to the deepest crypt level reached,
-    /// coming out by its rope.
+    /// town, the abbey stair always leads to the first level.
     pub fn descend(&mut self) {
-        let (next, arrival) = if self.depth == 0 {
-            (self.deepest.clamp(1, map::LAST_CRYPT), Arrival::Rope)
-        } else {
-            (self.depth + 1, Arrival::Ladder)
-        };
-        let first_cave = next == map::LAST_CRYPT + 1 && !self.well_found();
-        self.enter_level(next, arrival);
+        let next = self.depth + 1;
+        self.enter_level(next, Arrival::Ladder);
         self.sound(Sfx::Stairs);
         let theme = self.map.theme.name();
         self.log(format!("You descend to depth {next} - the {theme}."), GOLD);
-        if first_cave {
-            self.log("The rope here climbs a narrow shaft. It must come up in Hollowmere's old well.", SKYBLUE);
-        }
     }
 
-    /// Whether the caverns have been reached through the crypts, which opens
-    /// the old well in town as a way straight down to them.
-    pub fn well_found(&self) -> bool {
-        self.deepest > map::LAST_CRYPT
-    }
-
-    /// Climbs down the old well, back to the deepest cavern level reached,
-    /// coming out by its rope.
+    /// Climbs down the old well, back to the deepest level reached, coming out
+    /// by its rope.
     pub fn descend_well(&mut self) {
-        let next = self.deepest.max(map::LAST_CRYPT + 1);
+        let next = self.deepest.max(1);
         self.enter_level(next, Arrival::Rope);
         self.sound(Sfx::Rope);
         let theme = self.map.theme.name();
@@ -1507,12 +1520,62 @@ impl Game {
         }
     }
 
-    /// Climbs the rope back to town, arriving at the foot of the abbey stair,
-    /// or beside the old well when climbing up from the caverns.
+    /// Climbs the rope back to town, coming up through the old well. The first
+    /// climb of a run drains it, and leaves it open as the way back down.
     pub fn climb_rope(&mut self) {
+        let drains = !std::mem::replace(&mut self.well_drained, true);
         self.enter_level(0, Arrival::Rope);
+        self.surfacing = Some(Surfacing { age: if drains { 0.0 } else { WELL_CLIMB }, drains });
+        self.actors[0].draw = self.map.well.as_vec2();
         self.sound(Sfx::Rope);
-        self.log("You climb the rope back up to Hollowmere.", GOLD);
+        if drains {
+            self.log("The rope climbs a drowned shaft, and the water goes out of it as you come.", SKYBLUE);
+            self.log("You come up in Hollowmere's old well. Climb back down it to return below.", GOLD);
+        } else {
+            self.log("You climb the rope back up through the old well.", GOLD);
+        }
+    }
+
+    /// Whether the lamplighter is still in the well, and can do nothing else.
+    fn in_well(&self) -> bool {
+        self.surfacing.is_some_and(|s| s.age < WELL_OUT)
+    }
+
+    /// Brings the lamplighter up the well and over its rim.
+    fn update_surfacing(&mut self, dt: f32) {
+        let Some(s) = &mut self.surfacing else { return };
+        let before = s.age;
+        s.age += dt;
+        let Surfacing { age, drains } = *s;
+        if drains && before < WELL_BURST && age >= WELL_BURST {
+            self.sound(Sfx::WellDrain);
+            self.shake = self.shake.max(0.25);
+        }
+        if age < WELL_OUT {
+            let over = ((age - WELL_RIM) / (WELL_OUT - WELL_RIM)).max(0.0);
+            let p = &mut self.actors[0];
+            p.draw = self.map.well.as_vec2().lerp(p.pos.as_vec2(), over);
+        } else if before < WELL_OUT {
+            let p = &mut self.actors[0];
+            p.draw = p.pos.as_vec2();
+        }
+        if age >= WELL_DRY || (!drains && age >= WELL_OUT) {
+            self.surfacing = None;
+        }
+    }
+
+    /// Fits a run saved before the ropes came up in the well to the town as it is now: the old well
+    /// was a pool there. A run that has been below keeps its quick way back down.
+    pub fn mend_well(&mut self) {
+        let well = self.map.well;
+        if self.depth != 0 || self.in_belfry() || matches!(self.map.tile(well), Tile::Well | Tile::WellFull) {
+            return;
+        }
+        self.well_drained = self.deepest > 0;
+        for d in [ivec2(1, 0), ivec2(0, 1), ivec2(1, 1)] {
+            self.map.set(well + d, Tile::Grass);
+        }
+        self.map.set(well, if self.well_drained { Tile::Well } else { Tile::WellFull });
     }
 
     /// The background loops to play and how loud (0 to 1): the bed for this
@@ -1633,7 +1696,7 @@ impl Game {
             if below > 0 {
                 self.weigh_trip();
             }
-            if self.well_found() {
+            if self.well_drained {
                 let well = self.map.well;
                 self.map.set(well, Tile::Well);
             }
@@ -1642,7 +1705,7 @@ impl Game {
         }
         let at = match (depth, arrival) {
             (0, Arrival::Ladder) => self.map.start,
-            (0, Arrival::Rope) if below > map::LAST_CRYPT => self.map.well + ivec2(0, -1),
+            (0, Arrival::Rope) => self.map.well + ivec2(0, 1),
             (0, _) => self.map.exit + ivec2(0, 1),
             (_, Arrival::Ladder) => self.map.start,
             (_, Arrival::StairsDown) => self.map.exit,
@@ -1658,6 +1721,7 @@ impl Game {
         self.particles.clear();
         self.ghosts.clear();
         self.talk = None;
+        self.surfacing = None;
         self.flow_origin = ivec2(-1, -1);
         let lines = if self.boss_alive() {
             QUEST.boss.sign.iter().map(|l| l.to_string()).collect()
@@ -2739,6 +2803,9 @@ impl Game {
             }
         }
 
+        if self.in_well() {
+            return;
+        }
         if self.drinking > 0.0 {
             self.drinking = (self.drinking - dt).max(0.0);
             if self.drinking <= 0.0 {
@@ -2816,6 +2883,12 @@ impl Game {
                 if self.map.secret_at(self.actors[0].pos + along).is_none() {
                     self.try_act(0, along);
                 }
+            }
+            let brim = "The old well stands full to the brim. The water tastes of iron.";
+            if self.map.tile(self.actors[0].pos + dir) == Tile::WellFull
+                && self.messages.last().is_none_or(|m| m.text != brim)
+            {
+                self.log(brim, GRAY);
             }
         }
         if self.actors[0].cooldown <= 0.0 {
@@ -3310,7 +3383,7 @@ impl Game {
     fn note_tile(&mut self) {
         match self.map.tile(self.actors[0].pos) {
             Tile::Stairs if self.depth == 0 => {
-                self.log("The abbey stair leads into the Underkeep. Press [Space] to descend.", GOLD)
+                self.log("The abbey stair leads to the top of the Underkeep. Press [Space] to descend.", GOLD)
             }
             Tile::Stairs => self.log("Stairs lead down. Press [Space] to descend.", GOLD),
             Tile::StairsUp if self.depth == 1 => {
@@ -3330,7 +3403,10 @@ impl Game {
             Tile::BellRope => self.log("The great bell of Hollowmere hangs silent above you. It has no clapper.", GRAY),
             Tile::TowerLadder => self.log("A ladder climbs to the belfry. Press [Space] to climb.", GOLD),
             Tile::Hatch => self.log("The trapdoor leads back down the tower. Press [Space] to climb down.", GOLD),
-            Tile::Well => self.log("A rope hangs down the old well to the caverns. Press [Space] to climb down.", GOLD),
+            Tile::Well => {
+                let depth = self.deepest.max(1);
+                self.log(format!("A rope hangs down the old well to depth {depth}. Press [Space] to climb down."), GOLD)
+            }
             _ => {}
         }
     }
@@ -3429,6 +3505,7 @@ impl Game {
         p.bump = Vec2::ZERO;
         self.camera = at.as_vec2();
         self.stride = None;
+        self.surfacing = None;
         self.texts.clear();
         self.particles.clear();
         self.ghosts.clear();
@@ -5908,6 +5985,7 @@ mod tests {
     fn duel(kind: Kind, steps: i32) -> Game {
         let mut g = Game::new(11);
         g.descend();
+        g.arrive(g.map.rope);
         g.actors.truncate(1);
         let p = g.actors[0].pos;
         let dist = g.map.distances(p);
@@ -6816,15 +6894,15 @@ mod tests {
         let mut g = Game::new(3);
         assert_eq!((g.depth, g.town_visits, g.npcs.len()), (0, 1, townsfolk::ALL.len()));
         g.descend();
-        assert_eq!(g.map.tile(g.player().pos), Tile::Rope, "the abbey stair comes down by the rope");
+        assert_eq!(g.map.tile(g.player().pos), Tile::StairsUp, "the abbey stair comes down by the ladder");
         g.descend();
         assert_eq!(g.depth, 2);
         assert_eq!(g.map.tile(g.player().pos), Tile::StairsUp);
         g.climb_rope();
         assert_eq!((g.depth, g.town_visits), (0, 2));
-        assert_eq!(g.player().pos, g.map.exit + ivec2(0, 1));
-        g.descend();
-        assert_eq!(g.depth, 2, "the abbey stair returns to the deepest level");
+        assert_eq!(g.player().pos, g.map.well + ivec2(0, 1), "the rope comes up in the well");
+        g.descend_well();
+        assert_eq!(g.depth, 2, "the well returns to the deepest level");
         assert_eq!(g.player().pos, g.map.rope);
     }
 
@@ -7002,11 +7080,11 @@ mod tests {
         assert_eq!(g.depth, 0);
         assert_eq!(g.player().pos, g.map.exit + ivec2(0, 1));
 
-        // The abbey stair comes back down by the deepest crypt's rope, which
-        // goes straight back to town.
+        // The abbey stair comes back down to the first level, whose rope goes
+        // straight back to town.
         g.descend();
-        assert_eq!(g.depth, 3);
-        assert_eq!(g.player().pos, g.map.rope);
+        assert_eq!((g.depth, g.player().pos), (1, g.map.start));
+        g.arrive(g.map.rope);
         g.update(DT, &Input { descend: true, ..Default::default() });
         assert_eq!(g.depth, 0);
         assert!(g.sounds.iter().any(|&(s, _)| s == Sfx::Rope));
@@ -7042,11 +7120,11 @@ mod tests {
         let left: Vec<IVec2> = g.items.iter().map(|it| it.pos).collect();
         assert_eq!(left, items, "loot taken stays taken, and what was left is still there");
 
-        // Via town and the abbey stair, the deepest crypt level is kept too.
+        // Via town and the well, the deepest level is kept too.
         g.descend();
         let deeper = g.map.tiles.clone();
         g.climb_rope();
-        g.descend();
+        g.descend_well();
         assert_eq!(g.depth, 3);
         assert_eq!(g.map.tiles, deeper);
         assert_eq!(g.player().pos, g.map.rope);
@@ -7058,37 +7136,64 @@ mod tests {
     }
 
     #[test]
-    fn the_well_opens_once_the_caverns_are_reached() {
+    fn the_first_rope_up_drains_the_well_and_opens_it() {
         let mut g = Game::new(3);
         let well = g.map.well;
-        assert_eq!(g.map.tile(well), Tile::Water, "the well starts out as plain water");
+        assert_eq!(g.map.tile(well), Tile::WellFull);
+        assert!(!g.map.tile(well).walkable());
 
-        // Climbing up from the crypts leaves it shut.
-        for _ in 0..map::LAST_CRYPT {
+        // Going home by the ladder leaves it full.
+        g.descend();
+        g.ascend();
+        assert_eq!(g.map.tile(well), Tile::WellFull, "nobody has climbed a rope yet");
+
+        for _ in 0..3 {
             g.descend();
         }
         g.climb_rope();
-        assert_eq!(g.map.tile(well), Tile::Water, "the well opened before the caverns were reached");
-
-        // Reaching the caverns through the crypts finds the rope up the well.
-        g.descend();
-        assert_eq!(g.depth, map::LAST_CRYPT, "the abbey stair returns to the deepest crypt");
-        g.descend();
-        assert!(g.map.theme.is_cave() && g.well_found());
-        g.descend();
-        g.climb_rope();
         assert_eq!(g.map.tile(well), Tile::Well);
-        assert_eq!(g.player().pos, well + ivec2(0, -1), "the rope from the caverns comes up by the well");
+        // The lamplighter is tied up until out of the well, then stands beside it.
+        let south = Input { dir: ivec2(0, 1), ..Default::default() };
+        let at = well + ivec2(0, 1);
+        let mut frames = 0;
+        while g.in_well() {
+            assert_eq!(g.player().pos, at);
+            g.update(DT, &south);
+            frames += 1;
+        }
+        assert!((frames as f32 * DT - WELL_OUT).abs() <= 2.0 * DT, "{frames} frames");
+        assert!(g.sounds.iter().any(|&(s, _)| s == Sfx::WellDrain));
+        assert_eq!(g.player().draw, at.as_vec2());
 
-        // The well leads back to the deepest cavern; the abbey stair to the last crypt.
-        g.actors[0].pos = well;
+        // The well leads to the deepest level, the abbey stair always to the first.
+        g.arrive(well);
         g.update(DT, &Input { descend: true, ..Default::default() });
-        assert_eq!(g.depth, map::LAST_CRYPT + 2);
-        assert_eq!(g.player().pos, g.map.rope, "the well comes down by the rope");
+        assert_eq!((g.depth, g.player().pos), (3, g.map.rope));
+        g.sounds.clear();
         g.climb_rope();
-        g.actors[0].pos = g.map.exit;
+        assert!(g.surfacing.is_some_and(|s| !s.drains), "it only drains once");
+        g.arrive(g.map.exit);
         g.update(DT, &Input { descend: true, ..Default::default() });
-        assert_eq!(g.depth, map::LAST_CRYPT);
+        assert_eq!((g.depth, g.player().pos), (1, g.map.start));
+
+        // A new run finds it full again.
+        g.restart();
+        assert_eq!(g.map.tile(well), Tile::WellFull);
+    }
+
+    #[test]
+    fn a_town_saved_with_the_old_pool_gets_its_well() {
+        for (deepest, tile) in [(0, Tile::WellFull), (4, Tile::Well)] {
+            let mut g = Game::new(3);
+            let well = g.map.well;
+            for d in [ivec2(0, 0), ivec2(1, 0), ivec2(0, 1), ivec2(1, 1)] {
+                g.map.set(well + d, Tile::Water);
+            }
+            g.deepest = deepest;
+            g.mend_well();
+            assert_eq!((g.map.tile(well), g.map.tile(well + ivec2(1, 1))), (tile, Tile::Grass));
+            assert_eq!(g.well_drained, deepest > 0);
+        }
     }
 
     #[test]
@@ -8614,9 +8719,9 @@ mod tests {
         g.update(DT, &Input { descend: true, ..Default::default() });
         assert_eq!(g.depth, QUEST.boss.depth + 1);
         g.climb_rope();
-        g.actors[0].pos = g.map.exit;
-        g.update(DT, &Input { descend: true, ..Default::default() });
-        assert_eq!(g.depth, QUEST.boss.depth, "the abbey stair returns to the last crypt");
+        g.descend_well();
+        g.ascend();
+        assert_eq!(g.depth, QUEST.boss.depth);
         assert!(!g.boss_alive());
         assert!(g.items.iter().any(|it| it.kind == ItemKind::Relic && it.pos == at), "the clapper waits");
         g.actors[0].pos = at;
@@ -8637,7 +8742,7 @@ mod tests {
         g.actors[w].alert = true;
         g.actors[w].pos = g.map.start + ivec2(1, 0);
         g.climb_rope();
-        g.descend();
+        g.descend_well();
         assert_eq!(g.depth, QUEST.boss.depth);
         let w = g.actors.iter().position(|a| a.kind == Kind::Warden).unwrap();
         assert_eq!(g.actors[w].hp, g.actors[w].max_hp, "the Warden's wounds close");

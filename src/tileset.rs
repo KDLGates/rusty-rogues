@@ -108,8 +108,9 @@ pub const OIL_GRAVE: usize = 81;
 pub const WHETSTONE: usize = 82;
 pub const TALLOW: usize = 83;
 pub const LENS: usize = 84;
+pub const WELL_FULL: usize = 85; // The old well brimming, its rope wound up out of the water.
 // Walk frames: two cells for each mover in `WALK`, in its order, from here on.
-const WALK_CELLS: usize = 85;
+const WALK_CELLS: usize = 86;
 // Then the lamplighter in each combination of gear (see `geared`), after the walk frames
 // so that cells added above shift them along.
 const GEAR_CELLS: usize = WALK_CELLS + 2 * WALK.len();
@@ -298,6 +299,14 @@ impl Tileset {
     }
 }
 
+impl Tileset {
+    /// Draws the top `keep` of a figure (0 to 1), for one coming up out of the ground.
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_sunk(&self, idx: usize, x: f32, y: f32, scale: f32, tint: Color, flip_x: bool, keep: f32) {
+        self.figures.draw_sunk(idx, vec2(x, y), vec2(TILE, TILE) * scale, tint, flip_x, keep);
+    }
+}
+
 /// Saves an image right side up. macroquad's `export_png` flips rows because
 /// it is built for (bottom-up) screen captures, so pre-flip to cancel that out.
 pub fn save_png(img: &Image, path: &str) {
@@ -464,7 +473,7 @@ const ART: [(usize, [&str; 8]); 0] = [];
 /// The 16x16 sprites, drawn in `hi_palette` with dark outlines. Creatures and
 /// people face right.
 #[rustfmt::skip]
-static HI: [(usize, [&str; 16]); 68] = [
+static HI: [(usize, [&str; 16]); 69] = [
     // Steps down into the dark.
     (STAIRS, [
         "dddddddddddddddd",
@@ -952,6 +961,25 @@ static HI: [(usize, [&str; 16]); 68] = [
         "kgGkkkkttkkkkGgk",
         "kgGkkkkttkkkkGgk",
         "kWgGGkkkkkkGGgWk",
+        "kgWgWgWgWgWgWgWk",
+        "kGgGdGgGdGgGdGgk",
+        "kdGdGdGdGdGdGdGk",
+        ".kkkkkkkkkkkkkk.",
+    ]),
+    // The same well before it is drained: water to the brim, and no rope to be seen.
+    (WELL_FULL, [
+        "..kk........kk..",
+        "..kNkkkkkkkkNk..",
+        "..kNnnnnnnnnNk..",
+        "..kNkkkkkkkkNk..",
+        "..kNk......kNk..",
+        "..kNk......kNk..",
+        "..kNk......kNk..",
+        ".kWWWWWWWWWWWWk.",
+        "kWgBbbcbbbbbBgWk",
+        "kgBbbbbbbcbbbBgk",
+        "kgBbcbbbbbbbbBgk",
+        "kWgBBbbbbbbBBgWk",
         "kgWgWgWgWgWgWgWk",
         "kGgGdGgGdGgGdGgk",
         "kdGdGdGdGdGdGdGk",
