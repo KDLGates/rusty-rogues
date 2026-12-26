@@ -51,6 +51,8 @@ pub enum Tile {
     Water,
     /// Leads down: the abbey stair in town, the way deeper in the dungeon.
     Stairs,
+    /// The open well the stair runs down into, beside its head (`Stairs`). It can be seen across, not walked on.
+    Stairwell,
     /// The ladder up to the level above, where the stairs from it come down.
     StairsUp,
     /// A rope hanging beside each level's ladder that climbs straight to town.
@@ -76,7 +78,7 @@ pub enum Tile {
 
 impl Tile {
     pub fn walkable(self) -> bool {
-        !matches!(self, Tile::Wall | Tile::Tree | Tile::Bell | Tile::Door)
+        !matches!(self, Tile::Wall | Tile::Tree | Tile::Bell | Tile::Door | Tile::Stairwell)
     }
 
     /// Walkable, or a shut door that can be opened: what a route may pass through.
@@ -286,6 +288,11 @@ impl Map {
     /// Whether `p` lies in a monster closet.
     pub fn in_closet(&self, p: IVec2) -> bool {
         self.closets.iter().any(|&(min, size)| p.cmpge(min).all() && p.cmplt(min + size).all())
+    }
+
+    /// Which way the stair down runs from its head into its well, if it has one (see `sink_stair`).
+    pub fn stair_way(&self) -> Option<IVec2> {
+        DIRS8[..4].iter().copied().find(|&d| self.tile(self.exit + d) == Tile::Stairwell)
     }
 
     /// The cracked wall at `p`, if there is one.
@@ -629,6 +636,7 @@ pub fn generate_to(brief: &Brief, depth: i32, rng: &mut Rng) -> Map {
     braziers(&mut map, rng);
     let mut rng = Rng::new(layout_seed(&map, depth) ^ 0xC4E5);
     chest(&mut map, &mut rng);
+    sink_stair(&mut map);
     // The closets are walled up once all else is laid out; the stash keeps its open mouth.
     for n in 0..map.closets.len() {
         if map.stashed != Some(n) {
@@ -636,6 +644,40 @@ pub fn generate_to(brief: &Brief, depth: i32, rng: &mut Rng) -> Map {
         }
     }
     map
+}
+
+/// Opens the well the stair down runs into, on one side of its head: cut into solid rock where there is some, else in
+/// open floor where everyone can step round it. Where neither fits, the flight is a steep one on the head's own tile.
+/// It draws nothing from the run's stream, so it moves nothing else on the level.
+fn sink_stair(m: &mut Map) {
+    // Towards the camera shows a flight best, tread and riser both; away from it, the treads close up.
+    const WAYS: [IVec2; 4] = [ivec2(0, 1), ivec2(1, 0), ivec2(-1, 0), ivec2(0, -1)];
+    let at = m.exit;
+    let inside = |p: IVec2| p.cmpge(ivec2(1, 1)).all() && p.x < m.w - 1 && p.y < m.h - 1;
+    // The way in is opposite the well if it can be, else from beside it, as in a corner.
+    let straight = WAYS.into_iter().filter(|&d| m.open(at - d));
+    let aside = WAYS.into_iter().filter(|&d| !m.open(at - d) && (m.open(at + d.perp()) || m.open(at - d.perp())));
+    let ways: Vec<IVec2> = straight.chain(aside).filter(|&d| inside(at + d)).collect();
+    let rock = |d: IVec2| {
+        let p = at + d;
+        let side = ivec2(d.y, d.x);
+        [p, p + d, p + side, p - side, p + d + side, p + d - side]
+            .iter()
+            .all(|&q| m.tile(q) == Tile::Wall && m.secret_at(q).is_none() && m.decor(q) == Decor::None)
+    };
+    let floor = |d: IVec2| {
+        let p = at + d;
+        let doorway = DIRS8.iter().any(|&e| matches!(m.tile(p + e), Tile::Door | Tile::OpenDoor));
+        m.tile(p) == Tile::Floor
+            && m.decor(p) == Decor::None
+            && !m.in_closet(p)
+            && !m.in_hall(p)
+            && !doorway
+            && !plugs(m, p)
+    };
+    if let Some(d) = ways.iter().find(|&&d| rock(d)).or_else(|| ways.iter().find(|&&d| floor(d))).copied() {
+        m.set(at + d, Tile::Stairwell);
+    }
 }
 
 /// Share of levels laid out with the way down across the map from the way in.
@@ -705,6 +747,7 @@ fn town(rng: &mut Rng) -> Map {
     }
     m.exit = t.stair;
     m.set(m.exit, Tile::Stairs);
+    m.set(m.exit + ivec2(1, 0), Tile::Stairwell);
 
     // The bell tower, still standing west of the ruin, with a ladder up to the
     // belfry where the great bell hangs (see `belfry`).
@@ -1840,6 +1883,31 @@ mod tests {
             }
         }
         assert!(laid > 100, "only {laid} tiles of rug");
+    }
+
+    #[test]
+    fn the_stair_sinks_into_a_well_that_blocks_no_way() {
+        let (mut wells, mut floors) = (0, 0);
+        for seed in 0..40 {
+            let mut rng = Rng::new(seed);
+            for depth in 0..=12 {
+                let m = generate(depth, &mut rng);
+                floors += 1;
+                assert!(
+                    DIRS8.iter().any(|&d| m.can_path(m.exit, d)),
+                    "seed {seed} depth {depth}: the stair is shut in"
+                );
+                let Some(d) = m.stair_way() else { continue };
+                wells += 1;
+                assert_eq!(m.tiles.iter().filter(|&&t| t == Tile::Stairwell).count(), 1);
+                assert!(
+                    [-d, d.perp(), -d.perp()].iter().any(|&e| m.open(m.exit + e)),
+                    "seed {seed} depth {depth}: no way onto the stair"
+                );
+                assert!(!plugs(&m, m.exit + d), "seed {seed} depth {depth}: the well plugs a way");
+            }
+        }
+        assert!(wells * 20 >= floors * 17, "only {wells} of {floors} stairs have a well");
     }
 
     #[test]

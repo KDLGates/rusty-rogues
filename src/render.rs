@@ -198,7 +198,7 @@ fn material(t: Tile) -> fn(&Palette) -> [f32; 3] {
         Tile::Wall => |p| p.wall,
         Tile::Grass | Tile::Tree | Tile::Well => |p| p.moss,
         Tile::Water => |p| p.water,
-        Tile::Floor | Tile::Stairs | Tile::StairsUp | Tile::Rope | Tile::TowerLadder => |p| p.floor,
+        Tile::Floor | Tile::Stairs | Tile::Stairwell | Tile::StairsUp | Tile::Rope | Tile::TowerLadder => |p| p.floor,
         Tile::Wood | Tile::Door | Tile::OpenDoor | Tile::BellRope | Tile::Bell | Tile::Hatch => |_| PLAIN,
     }
 }
@@ -249,7 +249,9 @@ pub fn draw(g: &Game, tiles: &Tileset, settings: &Settings, post: &mut Post, tit
         post.draw_soft();
     }
 
+    draw_stair(g, tiles, &view, pal);
     draw_ground(g, tiles, &view, pal);
+    draw_stair_kerbs(g, tiles, &view, pal, false);
     draw_walls(g, tiles, &view, pal, false);
     draw_remains(g, &view, pal);
     draw_pools(g, &view);
@@ -271,6 +273,7 @@ pub fn draw(g: &Game, tiles: &Tileset, settings: &Settings, post: &mut Post, tit
     draw_actors(g, tiles, &view);
     draw_slag_globs(g, &view);
     draw_props_in_front(g, tiles, &view, pal);
+    draw_stair_kerbs(g, tiles, &view, pal, true);
     draw_walls(g, tiles, &view, pal, true);
     if settings.ambient {
         ambient::in_air(g, &view);
@@ -448,7 +451,8 @@ fn tile_sprite(g: &Game, map: &Map, p: IVec2) -> usize {
         Tile::Floor => ts::FLOOR_STONE + v,
         Tile::Grass => ts::GRASS + v % 2,
         Tile::Water => ts::WATER + ((g.time * 2.0) as usize + v) % 2,
-        Tile::Stairs => ts::STAIRS,
+        // Seen from the belfry only: up close it is built of stone (see `draw_stair`).
+        Tile::Stairs | Tile::Stairwell => ts::STAIRS,
         Tile::Wood | Tile::Door | Tile::OpenDoor | Tile::BellRope | Tile::Bell | Tile::Hatch => ts::WOOD,
         Tile::Tree => ts::GRASS + v % 2,
         Tile::StairsUp | Tile::Rope | Tile::TowerLadder => ts::FLOOR_STONE + v,
@@ -572,7 +576,7 @@ fn draw_ground(g: &Game, tiles: &Tileset, v: &View, pal: &Palette) {
     tiles.masonry.draw(pile, stone_light(g));
     for p in tiles_in_view(g, v) {
         let i = map.idx(p);
-        if map.tiles[i] == Tile::Wall {
+        if matches!(map.tiles[i], Tile::Wall | Tile::Stairs | Tile::Stairwell) {
             continue;
         }
         let tint = tile_tint(g, p, pal, v);
@@ -601,6 +605,220 @@ fn draw_ground(g: &Game, tiles: &Tileset, v: &View, pal: &Palette) {
             draw_decor(g, p, s, v, tiles, tint, map.visible[i]);
         }
     }
+}
+
+/// How high the kerb round a stairwell stands, in tiles: enough to see, too low to hide more than feet.
+const KERB: f32 = 0.2;
+
+/// The stair down as it is built: a flight of steps cut into the ground.
+struct Flight {
+    /// The middle of its upper edge, and which way it runs.
+    head: Vec2,
+    way: Vec2,
+    /// Where the steps begin and end along `way`, in tiles: before them is level ground.
+    from: f32,
+    to: f32,
+    steps: i32,
+    /// How far down the last step lies, in tiles.
+    deep: f32,
+}
+
+impl Flight {
+    fn of(map: &Map) -> Self {
+        let well = map.stair_way();
+        // With no room for a well, a steep flight on the one tile, away from the way in.
+        let way = well.unwrap_or_else(|| {
+            let open = |d: IVec2| map.open(map.exit - d);
+            [ivec2(1, 0), ivec2(-1, 0), ivec2(0, -1), ivec2(0, 1)].into_iter().find(|&d| open(d)).unwrap_or(ivec2(0, 1))
+        });
+        let (from, to, steps, deep) = if well.is_some() { (0.4, 2.0, 6, 0.84) } else { (0.125, 1.0, 4, 0.56) };
+        let way = way.as_vec2();
+        Self { head: map.exit.as_vec2() + 0.5 - way * 0.5, way, from, to, steps, deep }
+    }
+
+    /// The point `along` the flight and `aside` of its middle, looking down it.
+    fn at(&self, along: f32, aside: f32) -> Vec2 {
+        self.head + self.way * along + vec2(-self.way.y, self.way.x) * aside
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    /// The corner of its stonework at `q`, `h` above the ground. Light fails as the steps go down.
+    fn corner(&self, g: &Game, v: &View, pal: &Palette, q: Vec2, h: f32, texel: Vec2, dim: f32) -> Corner {
+        let seen = g.map.is_visible(g.map.exit);
+        let glow = v.glow.at(g.map.exit);
+        let light = if seen {
+            lit_by(torch_in(pal, light(g, q - 0.5)), glow)
+        } else {
+            lit_by(pal.remembered, glow.map(|c| c * 0.5))
+        };
+        let dim = dim * (1.0 + 0.72 * h.min(0.0) / self.deep);
+        let light = cast(light, pal.floor.map(|c| c * dim));
+        Corner { screen: raised(v, q, h), world: q.extend(h), texel, light, seen: if seen { 1.0 } else { 0.0 } }
+    }
+}
+
+/// Which way a surface facing `d` is turned.
+fn facing(d: Vec2) -> Facing {
+    match (d.x, d.y) {
+        (x, _) if x > 0.5 => Facing::East,
+        (x, _) if x < -0.5 => Facing::West,
+        (_, y) if y < -0.5 => Facing::North,
+        _ => Facing::South,
+    }
+}
+
+/// The well the stair runs down into: its sides, then its steps from the bottom up. It goes down before the ground,
+/// which covers whatever of it lies behind the near edge.
+fn draw_stair(g: &Game, tiles: &Tileset, v: &View, pal: &Palette) {
+    let map = &g.map;
+    if map.tile(map.exit) != Tile::Stairs || !map.explored[map.idx(map.exit)] {
+        return;
+    }
+    let f = Flight::of(map);
+    let size = ts::SIZE as f32;
+    let (face, tread) = if map.theme.is_cave() {
+        (masonry::ROCK_FACE, masonry::ROCK_TRIM)
+    } else {
+        (masonry::ASHLAR, masonry::STONE_TRIM)
+    };
+    let mut pile = Pile::default();
+    let wall = |pile: &mut Pile, a: Vec2, b: Vec2, top: f32, foot: f32, turned: Vec2, dim: f32| {
+        let long = (b - a).length() * size;
+        let (t0, t1) = (0.0, (top - foot) * size);
+        pile.quad(
+            face,
+            facing(turned),
+            [
+                f.corner(g, v, pal, a, top, vec2(0.0, t0), dim),
+                f.corner(g, v, pal, b, top, vec2(long, t0), dim),
+                f.corner(g, v, pal, b, foot, vec2(long, t1), dim),
+                f.corner(g, v, pal, a, foot, vec2(0.0, t1), dim),
+            ],
+        );
+    };
+    let side = f.at(0.0, 1.0) - f.at(0.0, 0.0);
+    wall(&mut pile, f.at(f.to, -0.5), f.at(f.to, 0.5), 0.0, -f.deep, -f.way, 0.6);
+    for s in [-1.0, 1.0] {
+        // The side towards the camera shows only its back, which the ground hides.
+        if side.y * s < 0.5 {
+            wall(&mut pile, f.at(0.0, 0.5 * s), f.at(f.to, 0.5 * s), 0.0, -f.deep, -side * s, 0.6);
+        }
+    }
+    let run = (f.to - f.from) / f.steps as f32;
+    let rise = f.deep / f.steps as f32;
+    for k in (0..=f.steps).rev() {
+        // The landing first (`k` of 0, last drawn), then each step after its riser.
+        let (a, b) = if k == 0 { (0.0, f.from) } else { (f.from + run * (k - 1) as f32, f.from + run * k as f32) };
+        let h = -rise * k as f32;
+        if k > 0 {
+            wall(&mut pile, f.at(a, -0.5), f.at(a, 0.5), h + rise, h, f.way, 0.5);
+        }
+        let deep = if k == 0 { masonry::TRIM } else { run * size };
+        let u = (k * 23 % 96) as f32;
+        // Its nose, worn pale by feet, sets each step off from the one below.
+        let nose = b - 1.0 / size;
+        for (a, b, t0, t1, dim) in [(a, nose, 0.0, deep, 1.1), (nose, b, 2.0, 3.0, 1.7)] {
+            let corners = [(a, -0.5, t0), (a, 0.5, t0), (b, 0.5, t1), (b, -0.5, t1)];
+            pile.quad(
+                tread,
+                Facing::Up,
+                corners.map(|(along, aside, t)| {
+                    f.corner(g, v, pal, f.at(along, aside), h, vec2(u + (aside + 0.5) * size, t), dim)
+                }),
+            );
+        }
+    }
+    tiles.masonry.draw(pile, stone_light(g));
+    // Whatever of it reaches past its edges, where the ground beyond may not have been seen.
+    let (a, b) = (f.at(0.0, -0.5), f.at(f.to, 0.5));
+    let (min, max) = (v.at(a.min(b)), v.at(a.max(b)));
+    let past = v.tpx * 2.0;
+    let dark = pal.background;
+    draw_rectangle(min.x - past, max.y, max.x - min.x + past * 2.0, past, dark);
+    draw_rectangle(min.x - past, min.y - past, past, max.y - min.y + past, dark);
+    draw_rectangle(max.x, min.y - past, past, max.y - min.y + past, dark);
+}
+
+/// The edging round the stair where no wall stands: a flush course beside its head, and a low kerb round its well.
+/// `front` draws again only the kerb behind the well, over the feet of whoever stands behind that.
+fn draw_stair_kerbs(g: &Game, tiles: &Tileset, v: &View, pal: &Palette, front: bool) {
+    let map = &g.map;
+    if map.tile(map.exit) != Tile::Stairs || !map.explored[map.idx(map.exit)] {
+        return;
+    }
+    let f = Flight::of(map);
+    let size = ts::SIZE as f32;
+    let (face, trim) = if map.theme.is_cave() {
+        (masonry::ROCK_FACE, masonry::ROCK_TRIM)
+    } else {
+        (masonry::ASHLAR, masonry::STONE_TRIM)
+    };
+    let wide = 3.0 / size;
+    let bare = |p: IVec2| seen_on(map, p, |t| t != Tile::Wall);
+    // Each length of edging: the box it covers on the ground, and its height.
+    let mut lengths: Vec<(Vec2, Vec2, f32)> = Vec::new();
+    let way = f.way.as_ivec2();
+    let beside = ivec2(-way.y, way.x);
+    let well = map.stair_way().map(|d| map.exit + d);
+    for (p, h) in [(Some(map.exit), 0.0), (well, KERB)] {
+        let Some(p) = p else { continue };
+        let end = (Some(p) == well || well.is_none()).then_some(way);
+        for d in [Some(beside), Some(-beside), end].into_iter().flatten().filter(|&d| bare(p + d)) {
+            if front && !(h > 0.0 && d.y < 0) {
+                continue;
+            }
+            let (lo, hi) = (p.as_vec2(), p.as_vec2() + 1.0);
+            let (mut min, mut max) = (lo, hi);
+            match (d.x, d.y) {
+                (1, _) => (min.x, max.x) = (hi.x, hi.x + wide),
+                (-1, _) => (min.x, max.x) = (lo.x - wide, lo.x),
+                (_, 1) => (min.y, max.y) = (hi.y, hi.y + wide),
+                _ => (min.y, max.y) = (lo.y - wide, lo.y),
+            }
+            // The end meets the sides at its corners.
+            if d == way {
+                let aside = beside.abs().as_vec2() * wide;
+                (min, max) = (min - aside, max + aside);
+            }
+            lengths.push((min, max, h));
+        }
+    }
+    lengths.sort_by(|a, b| a.1.y.total_cmp(&b.1.y));
+    let mut pile = Pile::default();
+    for (min, max, h) in lengths {
+        let (sw, se, ne, nw) = (vec2(min.x, max.y), max, vec2(max.x, min.y), min);
+        let mut side = |a: Vec2, b: Vec2, turned: Facing| {
+            let (long, tall) = ((b - a).length() * size, h * size);
+            let foot = face.h() as f32;
+            let c = |q, h, texel, dim| f.corner(g, v, pal, q, h, texel, dim);
+            pile.quad(
+                face,
+                turned,
+                [
+                    c(a, h, vec2(0.0, foot - tall), 0.9),
+                    c(b, h, vec2(long, foot - tall), 0.9),
+                    c(b, 0.0, vec2(long, foot), 0.75),
+                    c(a, 0.0, vec2(0.0, foot), 0.75),
+                ],
+            );
+        };
+        if h > 0.0 {
+            side(se, ne, Facing::East);
+            side(nw, sw, Facing::West);
+            side(sw, se, Facing::South);
+        }
+        let along_x = max.x - min.x > max.y - min.y;
+        pile.quad(
+            trim,
+            Facing::Up,
+            [nw, ne, se, sw].map(|q| {
+                let d = (q - min) * size;
+                let texel = if along_x { d } else { vec2(d.y, d.x) };
+                f.corner(g, v, pal, q, h, texel, 1.1)
+            }),
+        );
+    }
+    tiles.masonry.draw(pile, stone_light(g));
 }
 
 /// How tall a wall is kept where open ground lies right behind it, in tiles, so
@@ -2737,6 +2955,7 @@ fn draw_minimap(g: &Game) {
             Tile::Grass => Color::from_rgba(45, 75, 40, 255),
             Tile::Water => Color::from_rgba(40, 70, 130, 255),
             Tile::Stairs
+            | Tile::Stairwell
             | Tile::StairsUp
             | Tile::Rope
             | Tile::BellRope
