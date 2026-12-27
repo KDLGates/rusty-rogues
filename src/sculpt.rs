@@ -453,6 +453,18 @@ pub const SCULPTS: [(usize, Sculpt); 35] = [
             &[],
         ),
     ),
+    (
+        ts::WELL_FULL,
+        sculpt(
+            &[
+                part((2, 3), (0, 6), Slab(-0.8, 0.8), 0.0),
+                part((12, 13), (0, 6), Slab(-0.8, 0.8), 0.0),
+                part(ALL, (0, 3), Lying(1.0), 0.0),
+                part(ALL, (7, 15), Upright(0.7), 0.0),
+            ],
+            &[],
+        ),
+    ),
     (ts::BELL, BELL),
     (ts::BELL_RUNG, BELL),
     // What hangs on walls.

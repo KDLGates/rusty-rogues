@@ -10,9 +10,11 @@ use crate::content::themes::{Motes, PLAIN, Palette, Theme};
 use crate::content::town::{BELFRY, TOWN};
 use crate::curio::CurioId;
 use crate::deeds::Gesture;
+use crate::door;
 use crate::game::{
     Actor, FALL_DROP, FALL_END, FALL_TOPPLE, FLARE_GLOW, FLASH_RED, Fall, GESTURE_SECS, GHOST_LIFE, Game, ItemKind,
-    Npc, SIGN_BODY, SIGN_BODY_LINE, SIGN_TITLE, SIGN_TITLE_LINE, SPEECH_SECS, TEXT_LIFE, Walker, stride_frame,
+    Npc, SIGN_BODY, SIGN_BODY_LINE, SIGN_TITLE, SIGN_TITLE_LINE, SPEECH_SECS, TEXT_LIFE, WELL_BURST, WELL_CLIMB,
+    WELL_DRY, WELL_OUT, WELL_RIM, Walker, stride_frame,
 };
 use crate::gamepad;
 use crate::lore;
@@ -195,9 +197,9 @@ fn palette(theme: Theme) -> &'static Palette {
 fn material(t: Tile) -> fn(&Palette) -> [f32; 3] {
     match t {
         Tile::Wall => |p| p.wall,
-        Tile::Grass | Tile::Tree | Tile::Well => |p| p.moss,
+        Tile::Grass | Tile::Tree | Tile::Well | Tile::WellFull => |p| p.moss,
         Tile::Water => |p| p.water,
-        Tile::Floor | Tile::Stairs | Tile::StairsUp | Tile::Rope | Tile::TowerLadder => |p| p.floor,
+        Tile::Floor | Tile::Stairs | Tile::Stairwell | Tile::StairsUp | Tile::Rope | Tile::TowerLadder => |p| p.floor,
         Tile::Wood | Tile::Door | Tile::OpenDoor | Tile::BellRope | Tile::Bell | Tile::Hatch => |_| PLAIN,
     }
 }
@@ -248,9 +250,12 @@ pub fn draw(g: &Game, tiles: &Tileset, settings: &Settings, post: &mut Post, tit
         post.draw_soft();
     }
 
+    draw_stair(g, tiles, &view, pal);
     draw_ground(g, tiles, &view, pal);
+    draw_stair_kerbs(g, tiles, &view, pal, false);
     draw_walls(g, tiles, &view, pal, false);
     draw_remains(g, &view, pal);
+    draw_well_puddles(g, &view);
     draw_pools(g, &view);
     draw_props(g, tiles, &view, pal);
     draw_landmarks(g, tiles, &view, pal);
@@ -270,11 +275,13 @@ pub fn draw(g: &Game, tiles: &Tileset, settings: &Settings, post: &mut Post, tit
     draw_actors(g, tiles, &view);
     draw_slag_globs(g, &view);
     draw_props_in_front(g, tiles, &view, pal);
+    draw_stair_kerbs(g, tiles, &view, pal, true);
     draw_walls(g, tiles, &view, pal, true);
     if settings.ambient {
         ambient::in_air(g, &view);
         draw_motes(g, &view, pal);
     }
+    draw_well_water(g, &view);
     draw_level_up_halo(g, &view);
     draw_flare_burst(g, &view);
     draw_particles(g, &view);
@@ -418,6 +425,7 @@ fn tile_sprites(g: &Game, map: &Map, p: IVec2) -> (usize, Option<usize>) {
         Tile::Bell => (ts::WOOD, Some(ts::BELL)),
         Tile::Hatch => (ts::WOOD, Some(ts::HATCH)),
         Tile::Well => (ts::GRASS + v % 2, Some(ts::WELL)),
+        Tile::WellFull => (ts::GRASS + v % 2, Some(ts::WELL_FULL)),
         _ => (tile_sprite(g, map, p), None),
     }
 }
@@ -447,11 +455,12 @@ fn tile_sprite(g: &Game, map: &Map, p: IVec2) -> usize {
         Tile::Floor => ts::FLOOR_STONE + v,
         Tile::Grass => ts::GRASS + v % 2,
         Tile::Water => ts::WATER + ((g.time * 2.0) as usize + v) % 2,
-        Tile::Stairs => ts::STAIRS,
+        // Seen from the belfry only: up close it is built of stone (see `draw_stair`).
+        Tile::Stairs | Tile::Stairwell => ts::STAIRS,
         Tile::Wood | Tile::Door | Tile::OpenDoor | Tile::BellRope | Tile::Bell | Tile::Hatch => ts::WOOD,
         Tile::Tree => ts::GRASS + v % 2,
         Tile::StairsUp | Tile::Rope | Tile::TowerLadder => ts::FLOOR_STONE + v,
-        Tile::Well => ts::GRASS + v % 2,
+        Tile::Well | Tile::WellFull => ts::GRASS + v % 2,
     }
 }
 
@@ -532,7 +541,7 @@ fn ground_panel(map: &Map, t: Tile) -> Option<Panel> {
     match t {
         Tile::Floor | Tile::StairsUp | Tile::Rope | Tile::TowerLadder => Some(paved),
         Tile::Door | Tile::OpenDoor if map.theme != Theme::Town => Some(paved),
-        Tile::Grass | Tile::Tree | Tile::Well => Some(masonry::TURF),
+        Tile::Grass | Tile::Tree | Tile::Well | Tile::WellFull => Some(masonry::TURF),
         _ => None,
     }
 }
@@ -571,7 +580,7 @@ fn draw_ground(g: &Game, tiles: &Tileset, v: &View, pal: &Palette) {
     tiles.masonry.draw(pile, stone_light(g));
     for p in tiles_in_view(g, v) {
         let i = map.idx(p);
-        if map.tiles[i] == Tile::Wall {
+        if matches!(map.tiles[i], Tile::Wall | Tile::Stairs | Tile::Stairwell) {
             continue;
         }
         let tint = tile_tint(g, p, pal, v);
@@ -580,16 +589,17 @@ fn draw_ground(g: &Game, tiles: &Tileset, v: &View, pal: &Palette) {
         if ground_panel(map, map.tiles[i]).is_none() {
             tiles.draw_lit(base, s, v.zoom, tile_corners(g, p, pal, v, material(map.tiles[i])(pal)));
         }
-        // Trees, ladders and ropes stand up off the ground; see `draw_landmarks` and `draw_props`.
+        // Trees, doors, ladders and ropes stand up off the ground; see `draw_landmarks`, `draw_walls` and `draw_props`.
         let ladder = matches!(map.tiles[i], Tile::StairsUp | Tile::TowerLadder | Tile::Rope);
-        let stands = ladder || landmark(g, p).is_some();
+        let door = matches!(map.tiles[i], Tile::Door | Tile::OpenDoor);
+        let stands = ladder || door || landmark(g, p).is_some();
         if let Some(top) = overlay.filter(|_| !stands) {
             tiles.draw(top, s.x, s.y, v.zoom, tint, false);
         }
         if matches!(map.tiles[i], Tile::Floor | Tile::Wood)
-            && let Form::Flat { sprite, mirrored, under_shade: true } = map.decor[i].def().form
+            && let Form::Flat { sprite, mirrored, turned, under_shade: true } = map.decor[i].def().form
         {
-            tiles.draw(sprite, s.x, s.y, v.zoom, tint, mirrored);
+            tiles.draw_flat(sprite, s, v.zoom, tint, mirrored, turned);
         }
         draw_wall_shade(map, p, s, v);
         if map.tiles[i] == Tile::Water {
@@ -599,6 +609,220 @@ fn draw_ground(g: &Game, tiles: &Tileset, v: &View, pal: &Palette) {
             draw_decor(g, p, s, v, tiles, tint, map.visible[i]);
         }
     }
+}
+
+/// How high the kerb round a stairwell stands, in tiles: enough to see, too low to hide more than feet.
+const KERB: f32 = 0.2;
+
+/// The stair down as it is built: a flight of steps cut into the ground.
+struct Flight {
+    /// The middle of its upper edge, and which way it runs.
+    head: Vec2,
+    way: Vec2,
+    /// Where the steps begin and end along `way`, in tiles: before them is level ground.
+    from: f32,
+    to: f32,
+    steps: i32,
+    /// How far down the last step lies, in tiles.
+    deep: f32,
+}
+
+impl Flight {
+    fn of(map: &Map) -> Self {
+        let well = map.stair_way();
+        // With no room for a well, a steep flight on the one tile, away from the way in.
+        let way = well.unwrap_or_else(|| {
+            let open = |d: IVec2| map.open(map.exit - d);
+            [ivec2(1, 0), ivec2(-1, 0), ivec2(0, -1), ivec2(0, 1)].into_iter().find(|&d| open(d)).unwrap_or(ivec2(0, 1))
+        });
+        let (from, to, steps, deep) = if well.is_some() { (0.4, 2.0, 6, 0.84) } else { (0.125, 1.0, 4, 0.56) };
+        let way = way.as_vec2();
+        Self { head: map.exit.as_vec2() + 0.5 - way * 0.5, way, from, to, steps, deep }
+    }
+
+    /// The point `along` the flight and `aside` of its middle, looking down it.
+    fn at(&self, along: f32, aside: f32) -> Vec2 {
+        self.head + self.way * along + vec2(-self.way.y, self.way.x) * aside
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    /// The corner of its stonework at `q`, `h` above the ground. Light fails as the steps go down.
+    fn corner(&self, g: &Game, v: &View, pal: &Palette, q: Vec2, h: f32, texel: Vec2, dim: f32) -> Corner {
+        let seen = g.map.is_visible(g.map.exit);
+        let glow = v.glow.at(g.map.exit);
+        let light = if seen {
+            lit_by(torch_in(pal, light(g, q - 0.5)), glow)
+        } else {
+            lit_by(pal.remembered, glow.map(|c| c * 0.5))
+        };
+        let dim = dim * (1.0 + 0.72 * h.min(0.0) / self.deep);
+        let light = cast(light, pal.floor.map(|c| c * dim));
+        Corner { screen: raised(v, q, h), world: q.extend(h), texel, light, seen: if seen { 1.0 } else { 0.0 } }
+    }
+}
+
+/// Which way a surface facing `d` is turned.
+fn facing(d: Vec2) -> Facing {
+    match (d.x, d.y) {
+        (x, _) if x > 0.5 => Facing::East,
+        (x, _) if x < -0.5 => Facing::West,
+        (_, y) if y < -0.5 => Facing::North,
+        _ => Facing::South,
+    }
+}
+
+/// The well the stair runs down into: its sides, then its steps from the bottom up. It goes down before the ground,
+/// which covers whatever of it lies behind the near edge.
+fn draw_stair(g: &Game, tiles: &Tileset, v: &View, pal: &Palette) {
+    let map = &g.map;
+    if map.tile(map.exit) != Tile::Stairs || !map.explored[map.idx(map.exit)] {
+        return;
+    }
+    let f = Flight::of(map);
+    let size = ts::SIZE as f32;
+    let (face, tread) = if map.theme.is_cave() {
+        (masonry::ROCK_FACE, masonry::ROCK_TRIM)
+    } else {
+        (masonry::ASHLAR, masonry::STONE_TRIM)
+    };
+    let mut pile = Pile::default();
+    let wall = |pile: &mut Pile, a: Vec2, b: Vec2, top: f32, foot: f32, turned: Vec2, dim: f32| {
+        let long = (b - a).length() * size;
+        let (t0, t1) = (0.0, (top - foot) * size);
+        pile.quad(
+            face,
+            facing(turned),
+            [
+                f.corner(g, v, pal, a, top, vec2(0.0, t0), dim),
+                f.corner(g, v, pal, b, top, vec2(long, t0), dim),
+                f.corner(g, v, pal, b, foot, vec2(long, t1), dim),
+                f.corner(g, v, pal, a, foot, vec2(0.0, t1), dim),
+            ],
+        );
+    };
+    let side = f.at(0.0, 1.0) - f.at(0.0, 0.0);
+    wall(&mut pile, f.at(f.to, -0.5), f.at(f.to, 0.5), 0.0, -f.deep, -f.way, 0.6);
+    for s in [-1.0, 1.0] {
+        // The side towards the camera shows only its back, which the ground hides.
+        if side.y * s < 0.5 {
+            wall(&mut pile, f.at(0.0, 0.5 * s), f.at(f.to, 0.5 * s), 0.0, -f.deep, -side * s, 0.6);
+        }
+    }
+    let run = (f.to - f.from) / f.steps as f32;
+    let rise = f.deep / f.steps as f32;
+    for k in (0..=f.steps).rev() {
+        // The landing first (`k` of 0, last drawn), then each step after its riser.
+        let (a, b) = if k == 0 { (0.0, f.from) } else { (f.from + run * (k - 1) as f32, f.from + run * k as f32) };
+        let h = -rise * k as f32;
+        if k > 0 {
+            wall(&mut pile, f.at(a, -0.5), f.at(a, 0.5), h + rise, h, f.way, 0.5);
+        }
+        let deep = if k == 0 { masonry::TRIM } else { run * size };
+        let u = (k * 23 % 96) as f32;
+        // Its nose, worn pale by feet, sets each step off from the one below.
+        let nose = b - 1.0 / size;
+        for (a, b, t0, t1, dim) in [(a, nose, 0.0, deep, 1.1), (nose, b, 2.0, 3.0, 1.7)] {
+            let corners = [(a, -0.5, t0), (a, 0.5, t0), (b, 0.5, t1), (b, -0.5, t1)];
+            pile.quad(
+                tread,
+                Facing::Up,
+                corners.map(|(along, aside, t)| {
+                    f.corner(g, v, pal, f.at(along, aside), h, vec2(u + (aside + 0.5) * size, t), dim)
+                }),
+            );
+        }
+    }
+    tiles.masonry.draw(pile, stone_light(g));
+    // Whatever of it reaches past its edges, where the ground beyond may not have been seen.
+    let (a, b) = (f.at(0.0, -0.5), f.at(f.to, 0.5));
+    let (min, max) = (v.at(a.min(b)), v.at(a.max(b)));
+    let past = v.tpx * 2.0;
+    let dark = pal.background;
+    draw_rectangle(min.x - past, max.y, max.x - min.x + past * 2.0, past, dark);
+    draw_rectangle(min.x - past, min.y - past, past, max.y - min.y + past, dark);
+    draw_rectangle(max.x, min.y - past, past, max.y - min.y + past, dark);
+}
+
+/// The edging round the stair where no wall stands: a flush course beside its head, and a low kerb round its well.
+/// `front` draws again only the kerb behind the well, over the feet of whoever stands behind that.
+fn draw_stair_kerbs(g: &Game, tiles: &Tileset, v: &View, pal: &Palette, front: bool) {
+    let map = &g.map;
+    if map.tile(map.exit) != Tile::Stairs || !map.explored[map.idx(map.exit)] {
+        return;
+    }
+    let f = Flight::of(map);
+    let size = ts::SIZE as f32;
+    let (face, trim) = if map.theme.is_cave() {
+        (masonry::ROCK_FACE, masonry::ROCK_TRIM)
+    } else {
+        (masonry::ASHLAR, masonry::STONE_TRIM)
+    };
+    let wide = 3.0 / size;
+    let bare = |p: IVec2| seen_on(map, p, |t| t != Tile::Wall);
+    // Each length of edging: the box it covers on the ground, and its height.
+    let mut lengths: Vec<(Vec2, Vec2, f32)> = Vec::new();
+    let way = f.way.as_ivec2();
+    let beside = ivec2(-way.y, way.x);
+    let well = map.stair_way().map(|d| map.exit + d);
+    for (p, h) in [(Some(map.exit), 0.0), (well, KERB)] {
+        let Some(p) = p else { continue };
+        let end = (Some(p) == well || well.is_none()).then_some(way);
+        for d in [Some(beside), Some(-beside), end].into_iter().flatten().filter(|&d| bare(p + d)) {
+            if front && !(h > 0.0 && d.y < 0) {
+                continue;
+            }
+            let (lo, hi) = (p.as_vec2(), p.as_vec2() + 1.0);
+            let (mut min, mut max) = (lo, hi);
+            match (d.x, d.y) {
+                (1, _) => (min.x, max.x) = (hi.x, hi.x + wide),
+                (-1, _) => (min.x, max.x) = (lo.x - wide, lo.x),
+                (_, 1) => (min.y, max.y) = (hi.y, hi.y + wide),
+                _ => (min.y, max.y) = (lo.y - wide, lo.y),
+            }
+            // The end meets the sides at its corners.
+            if d == way {
+                let aside = beside.abs().as_vec2() * wide;
+                (min, max) = (min - aside, max + aside);
+            }
+            lengths.push((min, max, h));
+        }
+    }
+    lengths.sort_by(|a, b| a.1.y.total_cmp(&b.1.y));
+    let mut pile = Pile::default();
+    for (min, max, h) in lengths {
+        let (sw, se, ne, nw) = (vec2(min.x, max.y), max, vec2(max.x, min.y), min);
+        let mut side = |a: Vec2, b: Vec2, turned: Facing| {
+            let (long, tall) = ((b - a).length() * size, h * size);
+            let foot = face.h() as f32;
+            let c = |q, h, texel, dim| f.corner(g, v, pal, q, h, texel, dim);
+            pile.quad(
+                face,
+                turned,
+                [
+                    c(a, h, vec2(0.0, foot - tall), 0.9),
+                    c(b, h, vec2(long, foot - tall), 0.9),
+                    c(b, 0.0, vec2(long, foot), 0.75),
+                    c(a, 0.0, vec2(0.0, foot), 0.75),
+                ],
+            );
+        };
+        if h > 0.0 {
+            side(se, ne, Facing::East);
+            side(nw, sw, Facing::West);
+            side(sw, se, Facing::South);
+        }
+        let along_x = max.x - min.x > max.y - min.y;
+        pile.quad(
+            trim,
+            Facing::Up,
+            [nw, ne, se, sw].map(|q| {
+                let d = (q - min) * size;
+                let texel = if along_x { d } else { vec2(d.y, d.x) };
+                f.corner(g, v, pal, q, h, texel, 1.1)
+            }),
+        );
+    }
+    tiles.masonry.draw(pile, stone_light(g));
 }
 
 /// How tall a wall is kept where open ground lies right behind it, in tiles, so
@@ -630,7 +854,46 @@ fn raised(v: &View, q: Vec2, h: f32) -> Vec2 {
     (s + (s - middle) * LOOM * h - vec2(0.0, h * v.tpx)).round()
 }
 
-/// The walls, back to front, as blocks of stone with a top and the sides that
+/// Whether the door at `p` hangs in a wall running east to west, so that the way through is north to south.
+fn hung_across(map: &Map, p: IVec2) -> bool {
+    map.tile(p - ivec2(1, 0)) == Tile::Wall && map.tile(p + ivec2(1, 0)) == Tile::Wall
+}
+
+/// Whether anyone is drawn standing on the tile at `p`, or stepping on or off it.
+fn in_doorway(g: &Game, p: IVec2) -> bool {
+    let drawn = g.actors.iter().filter(|a| a.alive).map(|a| a.draw);
+    let folk = g.npcs.iter().map(|n| n.draw).chain(g.walkers.iter().map(|w| w.draw));
+    drawn.chain(folk).any(|at| (at - p.as_vec2()).abs().max_element() < 0.9)
+}
+
+/// The door at `p`, frame and leaf, as solid blocks among the walls (see `door`).
+fn draw_door(g: &Game, p: IVec2, pal: &Palette, v: &View, pile: &mut Pile) {
+    let lights = [ivec2(0, 0), ivec2(1, 0), ivec2(0, 1), ivec2(1, 1)].map(|d| corner_light(g, p + d, pal, v, true));
+    // Light within the tile, blended from its corners.
+    let light = |q: Vec2| {
+        let q = q.clamp(Vec2::ZERO, Vec2::ONE);
+        let across = |(a, sa): (Color, f32), (b, sb): (Color, f32), t: f32| (mix(a, b, t), sa + (sb - sa) * t);
+        across(across(lights[0], lights[1], q.x), across(lights[2], lights[3], q.x), q.y)
+    };
+    for block in door::blocks(hung_across(&g.map, p), g.map.tile(p) == Tile::OpenDoor) {
+        let k = if block.skin == door::Skin::Stone { pal.wall } else { PLAIN };
+        for face in block.faces() {
+            let at = face.corners.map(|(q, h, _)| raised(v, p.as_vec2() + q, h));
+            // Sides turned away from the camera wind the other way on screen.
+            if (at[1] - at[0]).perp_dot(at[2] - at[1]) <= 0.0 {
+                continue;
+            }
+            let corners = std::array::from_fn(|i| {
+                let (q, h, texel) = face.corners[i];
+                let (light, seen) = light(q);
+                Corner { screen: at[i], world: (p.as_vec2() + q).extend(h), texel, light: cast(light, k), seen }
+            });
+            pile.quad(face.panel, face.facing, corners);
+        }
+    }
+}
+
+/// The walls and the doors in them, back to front, as blocks of stone with a top and the sides that
 /// can be seen. `front` draws again only those with open ground behind them, over
 /// the figures and props standing there.
 fn draw_walls(g: &Game, tiles: &Tileset, v: &View, pal: &Palette, front: bool) {
@@ -646,13 +909,26 @@ fn draw_walls(g: &Game, tiles: &Tileset, v: &View, pal: &Palette, front: bool) {
     let mut pile = Pile::default();
     let mut row = Vec::new();
     // Across a row, from the edges in to the middle, so nearer sides cover farther.
-    let mut all: Vec<IVec2> = tiles_in_view(g, v).filter(|&p| map.tile(p) == Tile::Wall).collect();
+    let mut all: Vec<IVec2> =
+        tiles_in_view(g, v).filter(|&p| matches!(map.tile(p), Tile::Wall | Tile::Door | Tile::OpenDoor)).collect();
     all.sort_by_key(|p| (p.y, -((v.at(p.as_vec2()).x + v.tpx * 0.5 - middle.x).abs() as i32)));
     for p in all {
         if front && !open(p - ivec2(0, 1)) {
             continue;
         }
         let (deep, tall) = wall_build(map, p, WALL_HEIGHT);
+        // Over a door the wall goes on up, where it stands taller than the frame.
+        let mut base = 0.0;
+        if map.tile(p) != Tile::Wall {
+            // Whoever stands in an open doorway is in front of its leaf.
+            if !(front && in_doorway(g, p)) {
+                draw_door(g, p, pal, v, &mut pile);
+            }
+            base = door::HEIGHT;
+            if tall <= base || !hung_across(map, p) {
+                continue;
+            }
+        }
         let lights = [ivec2(0, 0), ivec2(1, 0), ivec2(1, 1), ivec2(0, 1)].map(|d| corner_light(g, p + d, pal, v, true));
         let (x0, x1) = (p.x as f32, p.x as f32 + 1.0);
         let (y0, y1) = (p.y as f32 + 1.0 - deep, p.y as f32 + 1.0);
@@ -675,6 +951,7 @@ fn draw_walls(g: &Game, tiles: &Tileset, v: &View, pal: &Palette, front: bool) {
         let foot = |h: f32| face.h() as f32 - h * size;
         // Sides, darkening a little towards the top, out of the lamp's reach.
         let mut side = |facing: Facing, a: Vec2, b: Vec2, along: f32, la, lb, from: f32| {
+            let from = from.max(base);
             if from >= tall {
                 return;
             }
@@ -925,7 +1202,10 @@ fn draw_town_below(g: &Game, town: &Map, npcs: &[Npc], walkers: &[Walker], tiles
 fn landmark(g: &Game, p: IVec2) -> Option<usize> {
     match g.map.tile(p) {
         Tile::Tree => Some(ts::TREE),
+        // It stays full until the water is thrown out of it.
+        Tile::Well if g.surfacing.is_some_and(|s| s.drains && s.age < WELL_BURST) => Some(ts::WELL_FULL),
         Tile::Well => Some(ts::WELL),
+        Tile::WellFull => Some(ts::WELL_FULL),
         // The bell shows its clapper only once it has been hung again.
         Tile::Bell if g.has(Milestone::BellRung) => Some(ts::BELL_RUNG),
         Tile::Bell => Some(ts::BELL),
@@ -1001,7 +1281,7 @@ fn draw_bank(map: &Map, p: IVec2, s: Vec2, v: &View, tint: Color) {
 /// Gives walls height: a soft shadow falls from a wall face onto the ground
 /// below it, and ground hugging a wall's side darkens into the corner.
 fn draw_wall_shade(map: &Map, p: IVec2, s: Vec2, v: &View) {
-    let wall = |d: IVec2| map.tile(p + d) == Tile::Wall;
+    let wall = |d: IVec2| matches!(map.tile(p + d), Tile::Wall | Tile::Door);
     let shade = |a: f32| Color::new(0.0, 0.0, 0.0, a);
     let t = v.zoom;
     if wall(ivec2(0, -1)) {
@@ -1033,8 +1313,8 @@ fn draw_wall_shade(map: &Map, p: IVec2, s: Vec2, v: &View) {
 /// (see `draw_props`).
 fn draw_decor(g: &Game, p: IVec2, s: Vec2, v: &View, tiles: &Tileset, tint: Color, visible: bool) {
     let h = hash(p, 0x0DD5);
-    if let Form::Flat { sprite, mirrored, under_shade: false } = g.map.decor(p).def().form {
-        tiles.draw(sprite, s.x, s.y, v.zoom, tint, mirrored);
+    if let Form::Flat { sprite, mirrored, turned, under_shade: false } = g.map.decor(p).def().form {
+        tiles.draw_flat(sprite, s, v.zoom, tint, mirrored, turned);
         return;
     }
     if g.map.decor(p).def().burns {
@@ -1750,6 +2030,8 @@ fn draw_actors(g: &Game, tiles: &Tileset, v: &View) {
         }
         if let (true, Some(restless)) = (a.down > 0.0, a.restless()) {
             draw_fallen(g, tiles, a, restless.fallen, v);
+        if i == 0 && g.surfacing.is_some_and(|s| s.age < WELL_OUT) {
+            draw_surfacing(g, tiles, v);
             continue;
         }
         let tell = tell(a);
@@ -1846,6 +2128,125 @@ fn draw_fallen(g: &Game, tiles: &Tileset, a: &Actor, sprite: usize, v: &View) {
     outline(tiles, v, sprite, s.x, s.y, scale, a.flip);
     let lit = v.torch(light(g, a.draw).max(0.5), a.draw);
     tiles.draw_figure(sprite, s.x, s.y, scale, mix(lit, WHITE, 0.35 * stirring), a.flip, Pose::default());
+/// How far down its tile the mouth of the well lies, where whoever climbs it comes into view.
+const WELL_MOUTH: f32 = 0.62;
+
+/// The lamplighter coming up the well hand over hand, then over the rim onto the grass.
+fn draw_surfacing(g: &Game, tiles: &Tileset, v: &View) {
+    let Some(s) = g.surfacing.filter(|s| s.age >= WELL_CLIMB) else { return };
+    let a = g.player();
+    let stats = a.kind.stats();
+    let tint = v.torch(light(g, a.draw).max(0.6), a.draw);
+    let frame = Some((s.age * 7.0) as usize % 2);
+    let sprite = ts::geared(stats.sprite, g.weapon, g.armor, frame);
+    if s.age < WELL_RIM {
+        // Three pulls on the rope, each quick and then held.
+        let pulls = 3.0 * (s.age - WELL_CLIMB) / (WELL_RIM - WELL_CLIMB);
+        let up = ((pulls.floor() + (pulls.fract() * 1.6).min(1.0)) / 3.0).min(1.0);
+        let c = v.at(a.draw) + vec2(0.0, (WELL_MOUTH - up) * v.tpx);
+        tiles.draw_sunk(sprite, c.x, c.y, v.zoom, tint, a.flip, up);
+        return;
+    }
+    let t = (s.age - WELL_RIM) / (WELL_OUT - WELL_RIM);
+    // From the rim, where the feet are, down to the ground of the next tile in one short hop.
+    let lift = (1.0 - WELL_MOUTH) * (1.0 - t) + 0.35 * (t * std::f32::consts::PI).sin();
+    draw_shadow(g, tiles, sprite, a.draw, a.flip, true, stats.scale, v);
+    let c = v.at(a.draw) - vec2(0.0, lift * v.tpx);
+    tiles.draw_figure(sprite, c.x, c.y, v.zoom, tint, a.flip, Pose::default());
+    draw_lantern_glow(g, c, a.flip, v);
+}
+
+/// The well's water the one time it goes: heaving at the brim, thrown up and out as the rope is
+/// climbed, and falling in drops that splash and soak into the grass.
+fn draw_well_water(g: &Game, v: &View) {
+    let Some(s) = g.surfacing.filter(|s| s.drains) else { return };
+    let mouth = g.map.well.as_vec2() + vec2(0.5, WELL_MOUTH - 0.05);
+    let c = v.at(mouth);
+    let (water, foam) = (Color::new(0.32, 0.5, 0.86, 1.0), Color::new(0.78, 0.9, 1.0, 1.0));
+    if s.age < WELL_BURST {
+        // It domes and sinks, higher each time, and bubbles.
+        let t = s.age / WELL_BURST;
+        let heave = (t * std::f32::consts::PI * 3.0).sin().abs() * t;
+        let rise = heave * 0.22 * v.tpx;
+        draw_ellipse(c.x, c.y - rise * 0.5, v.tpx * 0.36, v.tpx * 0.1 + rise, 0.0, water);
+        draw_ellipse(c.x, c.y - rise * 0.9, v.tpx * 0.2, v.tpx * 0.03 + rise * 0.4, 0.0, Color { a: 0.5, ..foam });
+        for k in 0..6 {
+            let pop = (s.age * 4.0 + k as f32 * 0.39).fract();
+            let x = c.x + ((k * 5 % 6) as f32 / 5.0 - 0.5) * 0.6 * v.tpx;
+            draw_circle(x, c.y - rise - pop * 0.12 * v.tpx, v.zoom * (0.5 + pop), Color { a: (1.0 - pop) * t, ..foam });
+        }
+        return;
+    }
+    let age = s.age - WELL_BURST;
+    // The column, up and gone, falling back down the shaft.
+    let column = age / 0.32;
+    if column < 1.0 {
+        let tall = (column * std::f32::consts::PI).sin() * 1.3 * v.tpx;
+        let wide = v.tpx * (0.3 - 0.12 * column);
+        draw_rectangle(c.x - wide, c.y - tall, wide * 2.0, tall, Color { a: 0.8, ..water });
+        draw_rectangle(c.x - wide * 0.4, c.y - tall, wide * 0.5, tall, Color { a: 0.6, ..foam });
+        draw_ellipse(c.x, c.y - tall, wide * 1.3, wide * 0.7, 0.0, Color { a: 0.8, ..foam });
+    }
+    for d in splashes(g, age) {
+        if d.since >= 0.0 {
+            continue;
+        }
+        let at = v.at(d.at);
+        let size = (v.zoom * d.size).max(1.0);
+        draw_rectangle(at.x, at.y - d.height * v.tpx, size, size * 1.6, if d.foam { foam } else { water });
+    }
+}
+
+/// A drop of the water thrown out of the well.
+struct Splash {
+    /// Over which spot of ground it is, in tiles, and how high above it.
+    at: Vec2,
+    height: f32,
+    /// Across, in sheet pixels.
+    size: f32,
+    foam: bool,
+    /// Seconds since it landed; negative while it is in the air.
+    since: f32,
+}
+
+/// The well's water `age` seconds after it is thrown out, drop by drop.
+fn splashes(g: &Game, age: f32) -> impl Iterator<Item = Splash> {
+    const DROPS: u32 = 90;
+    const FALL: f32 = 9.0;
+    let well = g.map.well;
+    let mouth = well.as_vec2() + vec2(0.5, WELL_MOUTH - 0.05);
+    (0..DROPS).map(move |k| {
+        let h = hash(well, k.wrapping_mul(0x51_7C));
+        let part = |shift: u32| ((h >> shift) & 0xFF) as f32 / 255.0;
+        let (sin, cos) = (std::f32::consts::TAU * (k as f32 + part(0)) / DROPS as f32).sin_cos();
+        let up = 2.2 + 2.4 * part(8);
+        let flight = 2.0 * up / FALL;
+        let t = age.min(flight);
+        Splash {
+            at: mouth + vec2(cos, sin * 0.8) * (0.6 + 1.1 * part(16)) * t / flight,
+            height: up * t - 0.5 * FALL * t * t,
+            size: 0.6 + 0.9 * part(4),
+            foam: k % 3 == 0,
+            since: age - flight,
+        }
+    })
+}
+
+/// Where the well's water has come down: a ring as each drop lands, over grass that is dark until it dries.
+fn draw_well_puddles(g: &Game, v: &View) {
+    let Some(s) = g.surfacing.filter(|s| s.drains && s.age >= WELL_BURST) else { return };
+    for d in splashes(g, s.age - WELL_BURST).filter(|d| d.since >= 0.0) {
+        let at = v.at(d.at);
+        let dry = ((WELL_DRY - s.age) / 1.2).clamp(0.0, 1.0);
+        let wide = v.zoom * (1.5 + d.size * 1.5);
+        draw_ellipse(at.x, at.y, wide, wide * 0.5, 0.0, Color::new(0.03, 0.07, 0.14, 0.28 * dry));
+        let ring = d.since / 0.3;
+        if ring < 1.0 {
+            let r = v.tpx * (0.05 + 0.14 * ring);
+            let c = Color::new(0.78, 0.9, 1.0, 0.7 * (1.0 - ring));
+            draw_ellipse_lines(at.x, at.y, r, r * 0.5, 0.0, v.zoom * 0.5, c);
+        }
+    }
 }
 
 /// A one-pixel dark outline round a figure, drawn under it when the Outlines
@@ -2714,8 +3115,9 @@ fn draw_minimap(g: &Game) {
             Tile::Wall => Color::from_rgba(110, 100, 120, 255),
             Tile::Floor => Color::from_rgba(55, 50, 62, 255),
             Tile::Grass => Color::from_rgba(45, 75, 40, 255),
-            Tile::Water => Color::from_rgba(40, 70, 130, 255),
+            Tile::Water | Tile::WellFull => Color::from_rgba(40, 70, 130, 255),
             Tile::Stairs
+            | Tile::Stairwell
             | Tile::StairsUp
             | Tile::Rope
             | Tile::BellRope

@@ -52,6 +52,8 @@ pub enum Tile {
     Water,
     /// Leads down: the abbey stair in town, the way deeper in the dungeon.
     Stairs,
+    /// The open well the stair runs down into, beside its head (`Stairs`). It can be seen across, not walked on.
+    Stairwell,
     /// The ladder up to the level above, where the stairs from it come down.
     StairsUp,
     /// A rope hanging beside each level's ladder that climbs straight to town.
@@ -71,13 +73,15 @@ pub enum Tile {
     TowerLadder,
     /// The trapdoor in the belfry floor, back down the tower.
     Hatch,
-    /// Hollowmere's old well, once a rope hangs down it to the caverns.
+    /// Hollowmere's old well, drained: the shaft every rope below climbs, and the way back down.
     Well,
+    /// The old well as a run finds it, full to the brim. Climbing a rope drains it.
+    WellFull,
 }
 
 impl Tile {
     pub fn walkable(self) -> bool {
-        !matches!(self, Tile::Wall | Tile::Tree | Tile::Bell | Tile::Door)
+        !matches!(self, Tile::Wall | Tile::Tree | Tile::Bell | Tile::Door | Tile::WellFull | Tile::Stairwell)
     }
 
     /// Walkable, or a shut door that can be opened: what a route may pass through.
@@ -166,8 +170,7 @@ pub struct Map {
     pub errands: Vec<IVec2>,
     /// Town only: the middle of the meadow where Pell's sheep graze.
     pub pasture: IVec2,
-    /// Town only: the old well, which becomes a way down to the caverns once
-    /// they have been reached through the crypts (see `Game::enter_level`).
+    /// Town only: the old well, full until a rope is first climbed, and from then on the way back down.
     pub well: IVec2,
     /// The last crypt level only: the Warden's hall, as (min corner, size), an
     /// open room around the stair down where the Warden is met.
@@ -291,6 +294,11 @@ impl Map {
     /// Whether `p` lies in a monster closet.
     pub fn in_closet(&self, p: IVec2) -> bool {
         self.closets.iter().any(|&(min, size)| p.cmpge(min).all() && p.cmplt(min + size).all())
+    }
+
+    /// Which way the stair down runs from its head into its well, if it has one (see `sink_stair`).
+    pub fn stair_way(&self) -> Option<IVec2> {
+        DIRS8[..4].iter().copied().find(|&d| self.tile(self.exit + d) == Tile::Stairwell)
     }
 
     /// The cracked wall at `p`, if there is one.
@@ -634,6 +642,7 @@ pub fn generate_to(brief: &Brief, depth: i32, rng: &mut Rng) -> Map {
     braziers(&mut map, rng);
     let mut rng = Rng::new(layout_seed(&map, depth) ^ 0xC4E5);
     chest(&mut map, &mut rng);
+    sink_stair(&mut map);
     // The closets are walled up once all else is laid out; the stash keeps its open mouth.
     for n in 0..map.closets.len() {
         if map.stashed != Some(n) {
@@ -641,6 +650,40 @@ pub fn generate_to(brief: &Brief, depth: i32, rng: &mut Rng) -> Map {
         }
     }
     map
+}
+
+/// Opens the well the stair down runs into, on one side of its head: cut into solid rock where there is some, else in
+/// open floor where everyone can step round it. Where neither fits, the flight is a steep one on the head's own tile.
+/// It draws nothing from the run's stream, so it moves nothing else on the level.
+fn sink_stair(m: &mut Map) {
+    // Towards the camera shows a flight best, tread and riser both; away from it, the treads close up.
+    const WAYS: [IVec2; 4] = [ivec2(0, 1), ivec2(1, 0), ivec2(-1, 0), ivec2(0, -1)];
+    let at = m.exit;
+    let inside = |p: IVec2| p.cmpge(ivec2(1, 1)).all() && p.x < m.w - 1 && p.y < m.h - 1;
+    // The way in is opposite the well if it can be, else from beside it, as in a corner.
+    let straight = WAYS.into_iter().filter(|&d| m.open(at - d));
+    let aside = WAYS.into_iter().filter(|&d| !m.open(at - d) && (m.open(at + d.perp()) || m.open(at - d.perp())));
+    let ways: Vec<IVec2> = straight.chain(aside).filter(|&d| inside(at + d)).collect();
+    let rock = |d: IVec2| {
+        let p = at + d;
+        let side = ivec2(d.y, d.x);
+        [p, p + d, p + side, p - side, p + d + side, p + d - side]
+            .iter()
+            .all(|&q| m.tile(q) == Tile::Wall && m.secret_at(q).is_none() && m.decor(q) == Decor::None)
+    };
+    let floor = |d: IVec2| {
+        let p = at + d;
+        let doorway = DIRS8.iter().any(|&e| matches!(m.tile(p + e), Tile::Door | Tile::OpenDoor));
+        m.tile(p) == Tile::Floor
+            && m.decor(p) == Decor::None
+            && !m.in_closet(p)
+            && !m.in_hall(p)
+            && !doorway
+            && !plugs(m, p)
+    };
+    if let Some(d) = ways.iter().find(|&&d| rock(d)).or_else(|| ways.iter().find(|&&d| floor(d))).copied() {
+        m.set(at + d, Tile::Stairwell);
+    }
 }
 
 /// Share of levels laid out with the way down across the map from the way in.
@@ -681,7 +724,7 @@ fn rope_spot(map: &Map, dist: &[i32]) -> IVec2 {
 
 /// Hollowmere: a village in a forest clearing around the ruined abbey whose
 /// stair leads down into the Underkeep. The layout is fixed (`content::town`);
-/// the forest edge, stray trees and the abbey's crumbling walls vary with the seed.
+/// the forest edge, stray trees and the abbey's toppled pillars vary with the seed.
 fn town(rng: &mut Rng) -> Map {
     let t = &TOWN;
     let (w, h) = (t.size.x, t.size.y);
@@ -696,32 +739,21 @@ fn town(rng: &mut Rng) -> Map {
         }
     }
 
-    // The ruined abbey, open to the south, with the stair down in its nave.
+    // The ruined abbey, open to the south, with the stair down behind the altar in its nave.
     building(&mut m, &t.abbey);
     fill(&mut m, t.nave.min, t.nave.max, Tile::Floor);
+    // The walls stand whole, so the road is the one way in. A pillar here and there has toppled and leaves
+    // its footing strewn with the fallen blocks.
     for &p in t.pillars {
-        m.set(p, Tile::Wall);
-    }
-    // Stretches of the ruin have fallen: a breach in a side or south wall, or a toppled pillar, leaves its
-    // footing strewn with the fallen blocks. The north wall, which only backs onto forest, still stands
-    // whole, so every breach is a way in.
-    let (min, max) = (t.abbey.min, t.abbey.max);
-    for y in min.y..=max.y {
-        for x in min.x..=max.x {
-            let p = ivec2(x, y);
-            let corner = (x == min.x || x == max.x) && (y == min.y || y == max.y);
-            if m.tile(p) != Tile::Wall || corner || (x - t.whole_wall.0).abs() <= t.whole_wall.1 {
-                continue;
-            }
-            // The dice are rolled for the north wall too, so that the rest of the town keeps its shape.
-            if rng.chance(0.12) && y > min.y {
-                m.set(p, Tile::Floor);
-                m.set_decor(p, Decor::Rubble);
-            }
+        if rng.chance(0.12) {
+            m.set_decor(p, Decor::Rubble);
+        } else {
+            m.set(p, Tile::Wall);
         }
     }
     m.exit = t.stair;
     m.set(m.exit, Tile::Stairs);
+    m.set(m.exit + ivec2(1, 0), Tile::Stairwell);
 
     // The bell tower, still standing west of the ruin, with a ladder up to the
     // belfry where the great bell hangs (see `belfry`).
@@ -741,11 +773,9 @@ fn town(rng: &mut Rng) -> Map {
         m.signs.extend(house.sign);
     }
 
-    // The well and the pond. The well is plain water until a rope is found in it.
+    // The well and the pond. The well is full until somebody climbs up it.
     m.well = t.well;
-    for &p in t.well_water {
-        m.set(p, Tile::Water);
-    }
+    m.set(m.well, Tile::WellFull);
     let pond = &t.pond;
     for y in pond.min.y..=pond.max.y {
         for x in pond.min.x..=pond.max.x {
@@ -1398,6 +1428,17 @@ pub fn dress_haunt(m: &mut Map, rng: &mut Rng, min: IVec2, size: IVec2, haunt: H
     furnished(m) > before
 }
 
+/// The row (`along` is X) or column (`along` is Y) of `min..=max` nearest its middle that a rug can run down
+/// without passing under a pillar. A row just north of pillars is a last resort: they rise in front of it.
+fn clear_lane(m: &Map, min: IVec2, max: IVec2, along: IVec2) -> Option<i32> {
+    let across = IVec2::ONE - along;
+    let (first, last) = (min.dot(across), max.dot(across));
+    let mid = (first + last + 1) / 2;
+    let walled = |lane: i32| (min.dot(along)..=max.dot(along)).any(|k| m.tile(along * k + across * lane) == Tile::Wall);
+    let hidden = |lane: i32| along == IVec2::X && lane < last && walled(lane + 1);
+    (first..=last).filter(|&lane| !walled(lane)).min_by_key(|&lane| (hidden(lane), (lane - mid).abs(), -lane))
+}
+
 /// Furnishes the area `min..min + size` with `parts`.
 fn lay_parts(m: &mut Map, rng: &mut Rng, parts: &[Part], min: IVec2, size: IVec2) {
     let max = min + size - 1;
@@ -1406,14 +1447,19 @@ fn lay_parts(m: &mut Map, rng: &mut Rng, parts: &[Part], min: IVec2, size: IVec2
     for part in parts {
         match *part {
             Part::Runner(decor) => {
-                for x in min.x + 1..max.x {
-                    put(m, ivec2(x, mid.y), decor);
+                if let Some(y) = clear_lane(m, min + 1, max - 1, IVec2::X) {
+                    for x in min.x + 1..max.x {
+                        put(m, ivec2(x, y), decor);
+                    }
                 }
             }
             Part::Column { decor, min_room } => {
-                if size.x >= min_room.0 && size.y >= min_room.1 {
+                if size.x >= min_room.0
+                    && size.y >= min_room.1
+                    && let Some(x) = clear_lane(m, min + 1, max - 1, IVec2::Y)
+                {
                     for y in min.y + 1..max.y {
-                        put(m, ivec2(mid.x, y), decor);
+                        put(m, ivec2(x, y), decor);
                     }
                 }
             }
@@ -1844,6 +1890,84 @@ mod tests {
     }
 
     #[test]
+    fn rugs_lie_the_way_they_run() {
+        let (mut across, mut down) = (0, 0);
+        for seed in 0..40 {
+            let mut rng = Rng::new(seed);
+            for depth in 0..=12 {
+                let m = generate(depth, &mut rng);
+                let rug = |p: IVec2| matches!(m.decor(p), Decor::Rug | Decor::RugDown);
+                for p in (0..m.tiles.len()).map(|i| m.pos(i)).filter(|&p| rug(p)) {
+                    let beside = rug(p - IVec2::X) || rug(p + IVec2::X);
+                    let above = rug(p - IVec2::Y) || rug(p + IVec2::Y);
+                    let at = format!("seed {seed} depth {depth}: {:?} at {p}", m.decor(p));
+                    match (beside, above) {
+                        (true, false) => assert_eq!(m.decor(p), Decor::Rug, "{at}"),
+                        (false, true) => assert_eq!(m.decor(p), Decor::RugDown, "{at}"),
+                        _ => {}
+                    }
+                    across += usize::from(beside);
+                    down += usize::from(above);
+                }
+            }
+        }
+        assert!(across > 0 && down > 0, "{across} across, {down} down");
+    }
+
+    #[test]
+    fn rugs_keep_clear_of_pillars() {
+        let mut laid = 0;
+        for seed in 0..60 {
+            let mut rng = Rng::new(seed);
+            for depth in 1..=4 {
+                let m = generate(depth, &mut rng);
+                for &(min, size) in &m.rooms {
+                    let inside = |p: IVec2| p.cmpgt(min).all() && p.cmplt(min + size - 1).all();
+                    for y in min.y + 1..min.y + size.y - 1 {
+                        for p in (min.x + 1..min.x + size.x - 1).map(|x| ivec2(x, y)) {
+                            let way = match m.decor(p) {
+                                Decor::Rug => IVec2::X,
+                                Decor::RugDown => IVec2::Y,
+                                _ => continue,
+                            };
+                            laid += 1;
+                            for q in [p - way, p + way].into_iter().filter(|&q| inside(q)) {
+                                assert_ne!(m.tile(q), Tile::Wall, "seed {seed} depth {depth}: a rug runs under {q}");
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert!(laid > 100, "only {laid} tiles of rug");
+    }
+
+    #[test]
+    fn the_stair_sinks_into_a_well_that_blocks_no_way() {
+        let (mut wells, mut floors) = (0, 0);
+        for seed in 0..40 {
+            let mut rng = Rng::new(seed);
+            for depth in 0..=12 {
+                let m = generate(depth, &mut rng);
+                floors += 1;
+                assert!(
+                    DIRS8.iter().any(|&d| m.can_path(m.exit, d)),
+                    "seed {seed} depth {depth}: the stair is shut in"
+                );
+                let Some(d) = m.stair_way() else { continue };
+                wells += 1;
+                assert_eq!(m.tiles.iter().filter(|&&t| t == Tile::Stairwell).count(), 1);
+                assert!(
+                    [-d, d.perp(), -d.perp()].iter().any(|&e| m.open(m.exit + e)),
+                    "seed {seed} depth {depth}: no way onto the stair"
+                );
+                assert!(!plugs(&m, m.exit + d), "seed {seed} depth {depth}: the well plugs a way");
+            }
+        }
+        assert!(wells * 20 >= floors * 17, "only {wells} of {floors} stairs have a well");
+    }
+
+    #[test]
     fn a_prop_plugs_a_hallway_but_not_a_room() {
         let mut m = Map::filled_sized(12, 9, Theme::for_depth(1));
         fill(&mut m, ivec2(1, 1), ivec2(4, 7), Tile::Floor);
@@ -1861,29 +1985,28 @@ mod tests {
     }
 
     #[test]
-    fn every_breach_in_the_abbey_is_a_way_in_strewn_with_its_stones() {
+    fn the_abbey_walls_stand_whole_but_for_the_road_in() {
         let (abbey, nave, road) = (&TOWN.abbey, &TOWN.nave, &TOWN.lanes[0]);
-        let mut breaches = 0;
         for seed in 0..60 {
             let m = generate(0, &mut Rng::new(seed));
-            let dist = m.distances(m.start);
             for y in abbey.min.y..=abbey.max.y {
                 for x in abbey.min.x..=abbey.max.x {
                     let p = ivec2(x, y);
-                    assert_ne!(m.tile(p), Tile::Grass, "seed {seed}: grass in the abbey at {p}");
                     let inside = p.cmpge(nave.min).all() && p.cmple(nave.max).all();
                     let on_road = p.cmpge(road.min).all() && p.cmple(road.max).all();
-                    if inside || on_road || m.tile(p) == Tile::Wall {
-                        continue;
+                    if !inside && !on_road {
+                        assert_eq!(m.tile(p), Tile::Wall, "seed {seed}: a hole in the abbey wall at {p}");
                     }
-                    breaches += 1;
-                    assert!(y > abbey.min.y, "seed {seed}: a gap onto the forest at {p}");
-                    assert_eq!(m.decor(p), Decor::Rubble, "seed {seed}: an unexplained gap at {p}");
-                    assert_ne!(dist[m.idx(p)], i32::MAX, "seed {seed}: a breach nobody can use at {p}");
                 }
             }
         }
-        assert!(breaches > 60, "only {breaches} breaches: the ruin looks whole");
+    }
+
+    #[test]
+    fn the_abbey_stair_lies_behind_the_altar() {
+        let m = generate(0, &mut Rng::new(1));
+        let altar = m.pos(m.decor.iter().position(|&d| d == Decor::Altar).expect("an altar"));
+        assert!(altar.x == m.exit.x && altar.y > m.exit.y, "altar at {altar}, stair at {}", m.exit);
     }
 
     /// Share of levels (over many seeds and every theme) whose stairs lie across the map.
@@ -2144,8 +2267,8 @@ mod tests {
             assert_eq!(m.tile(m.tower), Tile::TowerLadder);
             assert_eq!(m.tile(ivec2(11, 18)), Tile::OpenDoor, "seed {seed}: the shop door is shut");
             assert_eq!(m.signs.len(), 2, "seed {seed}: the shop and the tavern each hang a sign");
-            assert_eq!(m.tile(m.well), Tile::Water, "seed {seed}: the well is plain water until found");
-            assert!(m.tile(m.well + ivec2(0, -1)).walkable(), "seed {seed}: no room beside the well");
+            assert_eq!(m.tile(m.well), Tile::WellFull, "seed {seed}: the well is full until climbed");
+            assert_ne!(dist[m.idx(m.well + ivec2(0, 1))], i32::MAX, "seed {seed}: no room beside the well");
             assert_ne!(dist[m.idx(m.tower)], i32::MAX, "seed {seed}: bell tower ladder unreachable");
             for &p in m.npc_spots.iter().chain(&m.errands) {
                 assert_ne!(dist[m.idx(p)], i32::MAX, "seed {seed}: townsperson at {p} unreachable");

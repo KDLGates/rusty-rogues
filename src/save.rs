@@ -44,10 +44,11 @@ pub fn from_json(json: &str) -> Result<Game, String> {
     if header.version != VERSION {
         return Err(format!("save format {} (this build reads {VERSION})", header.version));
     }
-    let run: In = serde_json::from_str(json).map_err(|e| e.to_string())?;
+    let mut run: In = serde_json::from_str(json).map_err(|e| e.to_string())?;
     if !run.game.is_consistent() {
         return Err("the saved run doesn't hold together".to_string());
     }
+    run.game.mend_well();
     Ok(run.game)
 }
 

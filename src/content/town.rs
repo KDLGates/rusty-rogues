@@ -1,7 +1,7 @@
 //! Hollowmere's layout as data: where the abbey, the bell tower, the lanes, the
 //! houses, the well and the pond stand, and where each townsperson keeps to. The
 //! generator in `map.rs` stamps these onto a meadow in order and lets the seed
-//! ragged the forest edge, crumble the abbey's walls and scatter a few trees.
+//! ragged the forest edge, topple the abbey's pillars and scatter a few trees.
 
 use super::props::Decor;
 use crate::map::Tile;
@@ -34,19 +34,14 @@ pub struct Town {
     pub nave: Area,
     pub pillars: &'static [IVec2],
     pub stair: IVec2,
-    /// Stretches of the abbey's wall within this many tiles of this column are kept whole (as is
-    /// all of its north wall).
-    pub whole_wall: (i32, i32),
     /// The bell tower, and its ladder up to the belfry.
     pub tower: Building,
     pub tower_ladder: IVec2,
     pub lanes: &'static [Area],
     /// Houses with a door each.
     pub houses: &'static [Building],
-    /// The old well, which is plain water until a rope is found in it, and the
-    /// water round it.
+    /// The old well. Whoever climbs up it comes out on the tile south of it.
     pub well: IVec2,
-    pub well_water: &'static [IVec2],
     /// An elliptical pond: centre, radii, and the box to test within.
     pub pond: Pond,
     pub start: IVec2,
@@ -102,8 +97,7 @@ pub static TOWN: Town = Town {
     abbey: Building { min: ivec2(19, 2), max: ivec2(36, 10), floor: Tile::Floor, door: None, sign: None },
     nave: Area { min: ivec2(20, 3), max: ivec2(35, 9) },
     pillars: &[ivec2(22, 5), ivec2(22, 7), ivec2(33, 5), ivec2(33, 7)],
-    stair: ivec2(28, 5),
-    whole_wall: (27, 2),
+    stair: ivec2(28, 3),
     tower: Building {
         min: ivec2(13, 3),
         max: ivec2(17, 8),
@@ -151,7 +145,6 @@ pub static TOWN: Town = Town {
         },
     ],
     well: ivec2(31, 23),
-    well_water: &[ivec2(31, 23), ivec2(32, 23), ivec2(31, 24), ivec2(32, 24)],
     pond: Pond { centre: (20.0, 28.0), radii: (3.6, 2.3), min: ivec2(15, 24), max: ivec2(25, 32) },
     start: ivec2(27, 31),
     homes: &[
@@ -184,7 +177,7 @@ pub static TOWN: Town = Town {
         Furnishing::Lay(Decor::Counter, &[(8, 15), (9, 15), (10, 15), (12, 15), (13, 15), (14, 15)]),
         Furnishing::Lay(Decor::Barrel, &[(7, 15), (15, 15), (7, 17)]),
         Furnishing::Lay(Decor::Crate, &[(15, 16), (15, 17), (14, 17)]),
-        Furnishing::Lay(Decor::Rug, &[(11, 16), (11, 17)]),
+        Furnishing::Lay(Decor::RugDown, &[(11, 16), (11, 17)]),
         Furnishing::Lay(Decor::Candles, &[(9, 17)]),
         // The Hollow Mere: a hearth in the corner, two tables with stools, and the
         // bar across the back with kegs and bottles behind it.
@@ -194,7 +187,7 @@ pub static TOWN: Town = Town {
         Furnishing::Lay(Decor::Stool, &[(40, 25), (42, 25), (41, 24), (44, 25), (46, 25), (45, 24)]),
         Furnishing::Lay(Decor::Counter, &[(40, 27), (41, 27), (42, 27), (44, 27), (45, 27), (46, 27)]),
         Furnishing::Lay(Decor::Rack, &[(42, 28), (44, 28)]),
-        Furnishing::Lay(Decor::Rug, &[(43, 24), (43, 25), (43, 26)]),
+        Furnishing::Lay(Decor::RugDown, &[(43, 24), (43, 25), (43, 26)]),
         // Homes: a hearth, beds, a table and stools, and the household's stores.
         Furnishing::Lay(Decor::Hearth, &[(46, 13)]),
         Furnishing::Lay(Decor::Bed, &[(40, 13), (41, 13)]),
@@ -202,24 +195,24 @@ pub static TOWN: Town = Town {
         Furnishing::Lay(Decor::Stool, &[(44, 16), (46, 16), (45, 17)]),
         Furnishing::Lay(Decor::Barrel, &[(40, 17)]),
         Furnishing::Lay(Decor::Crate, &[(41, 17)]),
-        Furnishing::Lay(Decor::Rug, &[(43, 15), (43, 16), (43, 17)]),
+        Furnishing::Lay(Decor::RugDown, &[(43, 15), (43, 16), (43, 17)]),
         Furnishing::Lay(Decor::Hearth, &[(13, 25)]),
         Furnishing::Lay(Decor::Bed, &[(7, 25), (7, 26)]),
         Furnishing::Lay(Decor::Table, &[(12, 28)]),
         Furnishing::Lay(Decor::Stool, &[(11, 28), (13, 28), (12, 27)]),
         Furnishing::Lay(Decor::Crate, &[(7, 29)]),
         Furnishing::Lay(Decor::Barrel, &[(8, 29)]),
-        Furnishing::Lay(Decor::Rug, &[(10, 26), (10, 27), (10, 28)]),
+        Furnishing::Lay(Decor::RugDown, &[(10, 26), (10, 27), (10, 28)]),
         Furnishing::Lay(Decor::Candles, &[(9, 25)]),
         // The bell tower's ground floor: a few stores and a candle by the ladder.
         Furnishing::Lay(Decor::Crate, &[(14, 7)]),
         Furnishing::Lay(Decor::Barrel, &[(16, 7)]),
         Furnishing::Lay(Decor::Candles, &[(16, 4)]),
-        // The abbey: an altar at the north end (its banners are Hollowmere's to rehang, see
+        // The abbey: an altar before the stair at the north end (its banners are Hollowmere's to rehang, see
         // `fixtures`), candles still lit here and there, and pews either side of the nave, some of them broken
         // and fallen to rubble.
-        Furnishing::Lay(Decor::Altar, &[(28, 3)]),
-        Furnishing::Lay(Decor::Candles, &[(27, 3), (29, 3), (21, 4), (34, 4), (23, 8), (32, 8)]),
+        Furnishing::Lay(Decor::Altar, &[(28, 5)]),
+        Furnishing::Lay(Decor::Candles, &[(27, 5), (29, 5), (21, 4), (34, 4), (23, 8), (32, 8)]),
         Furnishing::Worn {
             decor: Decor::Pew,
             worn: Decor::Rubble,
@@ -269,7 +262,7 @@ pub static TOWN: Town = Town {
             facing: None,
             at: &[ivec2(32, 22)],
         },
-        // Banners on the abbey's north wall, which never crumbles.
+        // Banners on the abbey's north wall.
         Fixture {
             by: Restoration::Banners,
             undone: Decor::None,

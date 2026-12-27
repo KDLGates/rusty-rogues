@@ -18,6 +18,7 @@ use crate::slots::{self, Card};
 use crate::sounds::Sfx;
 use crate::start::{self, Start};
 use crate::tileset::{self as ts, TILE, Tileset};
+use crate::ui::{measure_text, mouse_position, screen_height, screen_width};
 use crate::vow::{self, Vow};
 use macroquad::prelude::*;
 
@@ -1049,7 +1050,7 @@ impl Menu {
         });
         let note_h = daily_h + if ends.is_some() { 36.0 } else { 0.0 };
 
-        let pw = (screen_width() - 32.0).min(720.0);
+        let pw = (screen_width() - 32.0).min(880.0);
         let inner = pw - 2.0 * PAD;
         // Shrink the text until the page fits the window.
         let mut size = 19.0;

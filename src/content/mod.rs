@@ -160,6 +160,7 @@ mod tests {
             (Decor::ChestOpen, "chest_open"),
             (Decor::NameStone, "name_stone"),
             (Decor::Rested, "rested"),
+            (Decor::RugDown, "rug_down"),
         ];
         assert_eq!(decor.len(), PROPS.len());
         for (d, id) in decor {

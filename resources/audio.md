@@ -140,6 +140,7 @@ Every prompt below already ends with the right exclusions, so paste it as is.
 | `door_close` | 0.5 s |  | A heavy old oak door swung shut in a stone crypt: a brief hinge creak, then one dull, solid wooden thud as it settles into its frame. No echoing slam, no latch ring, no voice, no music. |
 | `stairs` | 1.5 s |  | Several footsteps hurrying down worn stone stairs into a deeper, colder, echoing space. No music. |
 | `rope` | 1.5 s |  | Climbing a hemp rope hand over hand: creaking fibers, effortful gender-neutral breaths, a final scrape onto stone. No words, no music. |
+| `well_drain` | 2 s |  | A brimming old stone well suddenly thrown empty: a deep gurgling heave, a burst of water, heavy drops slapping down on grass and stone, then the rest rushing away down a long echoing shaft. No voice, no music. |
 
 ## Interface
 
@@ -162,7 +163,7 @@ A sound with no files yet plays a stand-in from `Sfx::stand_in` in `src/sounds.r
 `warden_chain`, `warden_cleave`, `brazier_light` and `ember_flare`, `level_up` for `flare`, `denied` for `door_open` and `door_close`, `hit` for `wall_crack`,
 `death_cragback` for `wall_break`, `coin` for `curio`, `door_open` for `chest_open`, `death_skeleton` for `restless_rise`, and `level_up` for `laid_to_rest`); remove the stand-in once the real files are in.
 `warden_chain`, `warden_cleave` and `slag_lob`, `level_up` for `flare`, `denied` for `door_open` and `door_close`, `hit` for `wall_crack`,
-`death_cragback` for `wall_break`, `coin` for `curio`, `door_open` for `chest_open`, `death_cragback` for `death_slagspitter`, `splash` for `slag_impact`, and `death_slime` for `death_hollow_mother`, `egg_break` and `sac_hatch`); remove the stand-in once the real files are in.
+`death_cragback` for `wall_break`, `coin` for `curio`, `door_open` for `chest_open`, `death_cragback` for `death_slagspitter`, `splash` for `slag_impact` and `well_drain`, and `death_slime` for `death_hollow_mother`, `egg_break` and `sac_hatch`); remove the stand-in once the real files are in.
 
 The game trims trailing silence, so short sounds like `ui_move` can be generated at
 0.5 seconds and still play as a quick click.

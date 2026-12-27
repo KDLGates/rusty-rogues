@@ -114,6 +114,9 @@ pub const RESTLESS_FALLEN: usize = 86;
 pub const NAME_STONE: usize = 87;
 // Walk frames: two cells for each mover in `WALK`, in its order, from here on.
 const WALK_CELLS: usize = 88;
+pub const WELL_FULL: usize = 85; // The old well brimming, its rope wound up out of the water.
+// Walk frames: two cells for each mover in `WALK`, in its order, from here on.
+const WALK_CELLS: usize = 86;
 // Then the lamplighter in each combination of gear (see `geared`), after the walk frames
 // so that cells added above shift them along.
 const GEAR_CELLS: usize = WALK_CELLS + 2 * WALK.len();
@@ -248,6 +251,18 @@ impl Tileset {
         });
     }
 
+    /// Draws a sprite lying flat on the ground, mirrored or `turned` a quarter turn clockwise.
+    pub fn draw_flat(&self, idx: usize, at: Vec2, scale: f32, tint: Color, mirrored: bool, turned: bool) {
+        let mut corners = [vec2(0.0, 0.0), vec2(1.0, 0.0), vec2(1.0, 1.0), vec2(0.0, 1.0)];
+        if mirrored {
+            corners = corners.map(|c| vec2(1.0 - c.x, c.y));
+        }
+        if turned {
+            corners = corners.map(|c| vec2(1.0 - c.y, c.x));
+        }
+        self.draw_across(idx, corners.map(|c| at + c * TILE * scale), tint);
+    }
+
     /// Draws a sprite turned clockwise by `rotation` radians about its centre.
     #[allow(clippy::too_many_arguments)]
     pub fn draw_turned(&self, idx: usize, x: f32, y: f32, scale: f32, tint: Color, flip_x: bool, rotation: f32) {
@@ -299,6 +314,14 @@ impl Tileset {
         if pose.white > 0.0 {
             self.figures.draw(idx, at, size, Color::new(1.0, 1.0, 1.0, pose.white), flip_x, true);
         }
+    }
+}
+
+impl Tileset {
+    /// Draws the top `keep` of a figure (0 to 1), for one coming up out of the ground.
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_sunk(&self, idx: usize, x: f32, y: f32, scale: f32, tint: Color, flip_x: bool, keep: f32) {
+        self.figures.draw_sunk(idx, vec2(x, y), vec2(TILE, TILE) * scale, tint, flip_x, keep);
     }
 }
 
@@ -961,6 +984,25 @@ static HI: [(usize, [&str; 16]); 71] = [
         "kdGdGdGdGdGdGdGk",
         ".kkkkkkkkkkkkkk.",
     ]),
+    // The same well before it is drained: water to the brim, and no rope to be seen.
+    (WELL_FULL, [
+        "..kk........kk..",
+        "..kNkkkkkkkkNk..",
+        "..kNnnnnnnnnNk..",
+        "..kNkkkkkkkkNk..",
+        "..kNk......kNk..",
+        "..kNk......kNk..",
+        "..kNk......kNk..",
+        ".kWWWWWWWWWWWWk.",
+        "kWgBbbcbbbbbBgWk",
+        "kgBbbbbbbcbbbBgk",
+        "kgBbcbbbbbbbbBgk",
+        "kWgBBbbbbbbBBgWk",
+        "kgWgWgWgWgWgWgWk",
+        "kGgGdGgGdGgGdGgk",
+        "kdGdGdGdGdGdGdGk",
+        ".kkkkkkkkkkkkkk.",
+    ]),
     // The iron clapper of the great bell.
     (CLAPPER, [
         "................",
@@ -1321,7 +1363,7 @@ static HI: [(usize, [&str; 16]); 71] = [
         "..kkkkkkkkkkkk..",
         "................",
     ]),
-    // A worn red runner. It tiles side to side, so a row of them is one rug.
+    // A worn red runner. It tiles side to side, so a row of them is one rug; `Form::Flat` turns it for a column.
     (RUG, [
         "................",
         "................",

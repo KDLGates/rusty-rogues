@@ -431,6 +431,10 @@ pub fn build(args: &Args, profile: &profile::Profile, seed: u64) -> Result<Scene
     if args.has("--chest") {
         game.peek_at_chest();
     }
+    // `--stair`: stand at the head of the stair down.
+    if args.has("--stair") {
+        game.peek_at_stair();
+    }
     // `--embers`: stand beside the Black Hollows' nearest ember crack.
     if args.has("--embers") {
         game.peek_at_embers();

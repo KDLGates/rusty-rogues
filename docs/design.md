@@ -41,7 +41,8 @@ Tone: melancholy folk-horror with warmth. Humour comes from the townsfolk, never
 Pick one of three save profiles and continue its run or start over. A new run takes a seed (or the date, for the daily
 descent), a starting act (Act I is recommended) and the class template. Spend gold in town, take a
 bounty, give to the fund, descend by the abbey stair. Each level is entered by a ladder; a rope beside it climbs
-straight to town. Levels persist for the run. The Warden gates depth 5; its fall drops the clapper; ringing the
+straight to town through the old well, which the first climb of a run drains. The well then leads back to the
+deepest level reached; the abbey stair always leads to the first. Levels persist for the run. The Warden gates depth 5; its fall drops the clapper; ringing the
 bell in the tower is the ending beat, after which play continues and vows become available. Death ends the run
 and writes a record. Everything is real time; only the Esc menu pauses.
 
@@ -97,7 +98,9 @@ and writes a record. Everything is real time; only the Esc menu pauses.
 | The three save profiles; starting acts | `src/slots.rs`, `src/start.rs` | `slots::COUNT`, `start::ALL` |
 | Drawing, lens, ambient motion | `src/render.rs`, `src/post.rs`, `src/ambient.rs` | per-theme `motion`, palette |
 | How figures, hangings and landmarks are modelled from their sprites | `src/sculpt.rs`, `src/figure.rs` | `SCULPTS` |
+| Doors: frame and leaf, shut and open | `src/door.rs` | block sizes, `SWING` |
 | Stone and ground: panels and how the lamp lights them | `src/masonry.rs` | `Panel` constants |
+| The stair down, built as steps cut into the ground | `sink_stair` in `src/map.rs`; `draw_stair` in `src/render.rs` | `Flight::of`, `KERB` |
 | Tileset, gear art, voxel props | `src/tileset.rs`, `src/voxel.rs` | `COUNT`, `GEAR_TIERS`, `WEAPON_ART`, `ARMOR_ART` |
 | Menus, dialogue windows, gamepad | `src/menu.rs`, `src/talk.rs`, `src/gamepad.rs` | |
 | Sound | `src/sounds.rs`, `src/audio.rs`, `src/sound_file.rs`; prompts in `resources/audio.md` | `Sfx`, `Ambience` |
