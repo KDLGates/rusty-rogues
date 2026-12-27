@@ -70,7 +70,7 @@ there. `SIGN_KEEP_OUT` in `game.rs` lists the HUD's footprint at the large size;
 Run the game to render a frame and save it, then view the PNG:
 
 ```
-cargo run -- --seed 7 [--depth N | --kit NAME | --play SCRIPT [--film DIR [--every N]] | --warden | --fall SECS [--take] | --closet | --flare | --haunt N | --page | --slag SECS | --brood SECS | --brazier [lit] [--far] | --embers | --secret [HITS] | --curios [cursed] | --chest | --stair | --belfry | --gear W,A | --drink | --deeds FACT,.. | --at X,Y | --time SECS | --outline | --dark K | --menu PAGE | --die | --dying SECS | --clash KIND:STAGE | --talk N | --shop] [--profile FILE] [--restored all|lanterns,winch,banners,stair | --fund] --screenshot out.png
+cargo run -- --seed 7 [--depth N | --kit NAME | --play SCRIPT [--film DIR [--every N]] | --warden | --fall SECS [--take] | --closet | --duty N [--near] | --flare | --haunt N | --page | --slag SECS | --brood SECS | --brazier [lit] [--far] | --embers | --secret [HITS] | --curios [cursed] | --chest | --belfry | --gear W,A | --drink | --deeds FACT,.. | --at X,Y | --time SECS | --outline | --dark K | --menu PAGE | --die | --dying SECS | --clash KIND:STAGE | --talk N | --shop] [--profile FILE] [--restored all|lanterns,winch,banners,stair | --fund] --screenshot out.png
 ```
 
 `PAGE` is one of title, resume, copy, delete, class, act, daily, vows, history, journal, trinkets, feats, main, records, pages, help, controls, options or dev (`title` is the launch screen
@@ -143,7 +143,7 @@ A scene can state its goal and setup instead of reaching it by play. Already the
 - Who else: `--clear` (empty the level), `--spawn KIND[*COUNT][@DX,DY]` (repeatable; set down nearest that offset from the
   lamplighter, three paces east if none; monster ids as in `src/content/monsters.rs`), `--unaware` (they haven't noticed the lamplighter yet).
   Both act wherever the lamplighter stands after `--at`, `--depth`, `--kit` and the staging flags.
-- What for: `--until dead|clear|boss|depth:N|level:N` ends the scene when it is so (or when the lamplighter dies, or
+- What for: `--until dead|clear|boss|duty|depth:N|level:N` ends the scene when it is so (or when the lamplighter dies, or
   at `--hold` frames, a minute by default with a goal), and the `RESULT` line says whether it was reached and how many
   frames it took. A bad flag fails that scene with a message, the rest of the batch runs.
 
@@ -199,6 +199,14 @@ something on a floor (an encounter, a goal), ask `Place::suits(Want)` rather tha
 `--shape ID` lays out every floor it suits that way; a script's `"shapes": {"1": "ring"}` does it for one. To look and measure, all
 `-- --ignored --nocapture`: `cargo test floor_plans` (drawn in letters, `SHAPE=ring` for one), `shape_report` (steps, arenas, nooks),
 `shape_depths` (how far the bot gets on each).
+
+## Duties
+
+A floor's duty is a row in `content::duties` (depth, task, gold, words): light the braziers on 1, lead the walking dead man
+to his niche on 2. `src/duty.rs` (a child of `game.rs`) lays it when the floor is made, from an `Rng` of its own, and keeps it in
+`Map::charge`; `Game::duty_standing` is what the HUD and the journal show. It pays once and shows the way down, and never bars the
+stair. A creature with `Traits::restless` lies down when felled and gets up again until it is laid to rest: it is not counted
+as a foe to clear. `--duty N` starts at the floor's duty (`--near` for the end of it), `--until duty` ends a scene when it is done.
 
 ## Chests and lamp oils
 

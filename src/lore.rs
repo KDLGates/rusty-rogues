@@ -393,6 +393,35 @@ pub fn pack_heard(role: Role) -> Option<&'static str> {
     }
 }
 
+// The duties of the wardens' round (see `content::duties`): told on coming to the floor, and the journal's advice.
+pub const DUTY_BRAZIERS_TOLD: &str = "The wardens lit these cellars every night. Their braziers stand cold.";
+pub const DUTY_BRAZIERS_HOW: &str = "Stand beside each brazier and press Space to kneel and light it. The last one \
+                                     shows the way down.";
+/// Lighting one shows where the next stands.
+pub const DUTY_BRAZIERS_NEXT: &str = "Its light finds another, still cold. The place is on your map.";
+pub const DUTY_RETURN_TOLD: &str = "Slow, dragging steps. One of the dead is out of his niche.";
+pub const DUTY_RETURN_HOW: &str = "He can't be put down by force: he only gets up again. Let him follow your lamp to the \
+                                   empty niche with a name over it, step aside, and kneel by him when he stands in it. \
+                                   Or leave him walking, and mind your back.";
+pub const DUTY_KNEEL: &str = "Kneel beside him [Space]";
+pub const DUTY_PAID: &str = "The round is kept on this floor, and the way down shows itself.";
+pub const RESTLESS_FALLS: &str = "He falls, but the dead don't stay down. He will be up again soon.";
+pub const RESTLESS_RISES: &str = "The dead man gets up.";
+pub const RESTLESS_SETTLES: &str = "He knows the place. He stands in his niche. Kneel beside him and press Space.";
+pub const RESTLESS_TURNS: &str = "Nobody said the prayer. He turns back to your light.";
+
+/// Names cut over burial niches.
+pub const NICHE_NAMES: &[&str] = &[
+    "Wat Harrow",
+    "Aldous Wray",
+    "Hew Thorne",
+    "Simon Garth",
+    "Giles Marrow",
+    "Rafe Tully",
+    "Jory Penn",
+    "Ansel Croft",
+];
+
 pub const FEAT_EARNED: &str = "Feat earned";
 
 /// What the journal gives as the objective, by how far the story has got:

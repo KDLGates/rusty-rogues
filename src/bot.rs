@@ -7,7 +7,8 @@
 //!
 //! Headless like `game.rs`: nothing here may call macroquad input, window or drawing functions.
 
-use crate::game::{Game, Input, ItemKind, Kind, Stock, Ware};
+use crate::content::duties;
+use crate::game::{Actor, Game, Input, ItemKind, Kind, Stock, Ware};
 use crate::map::DIRS8;
 use crate::townsfolk::{self, Slot};
 use macroquad::prelude::IVec2;
@@ -95,6 +96,23 @@ pub struct Bot {
     level_depth: i32,
     /// Decisions left before it may change its mind about which monster to hunt.
     repath: i32,
+    /// When, on this level, it set about the floor's duty.
+    duty_since: Option<f32>,
+    /// Where it waits for a walker it is leading home (see `Bot::duty`).
+    wait_at: Option<IVec2>,
+}
+
+/// Seconds the bot gives a floor's duty before it leaves it undone.
+const DUTY_PATIENCE: f32 = 90.0;
+
+/// What the bot does next about a floor's duty.
+enum Chore {
+    /// Walk here.
+    Go(IVec2),
+    /// Kneel to what is beside it, or go on kneeling.
+    Kneel,
+    /// Stand still a moment.
+    Wait,
 }
 
 impl Bot {
@@ -104,9 +122,11 @@ impl Bot {
             style,
             policy: policy.for_style(style),
             target_field: None,
-            level_monsters: g.actors.len() - 1,
+            level_monsters: foes(g).count(),
             level_depth: g.depth,
             repath: 0,
+            duty_since: None,
+            wait_at: None,
         }
     }
 
@@ -130,8 +150,9 @@ impl Bot {
     pub fn decide(&mut self, g: &mut Game) -> Input {
         if g.depth != self.level_depth {
             self.level_depth = g.depth;
-            self.level_monsters = g.actors.len() - 1;
+            self.level_monsters = foes(g).count();
             self.target_field = None;
+            (self.duty_since, self.wait_at) = (None, None);
         }
         let p = g.actors[0].pos;
         let mut input = Input::default();
@@ -141,11 +162,12 @@ impl Bot {
             self.policy.flare && (pressed >= 2 || (hurt && pressed >= 1)) && g.flare_ready <= 0.0 && g.drinking <= 0.0;
         input.quaff = health < self.policy.quaff_below && g.potions > 0 && g.drinking <= 0.0 && g.queasy <= 0.0;
 
-        let remaining = g.actors.len() - 1;
+        let remaining = foes(g).count();
         let cleared = self.level_monsters - remaining.min(self.level_monsters);
         let spent = g.potions == 0 && health < self.policy.disengage_below;
         let hunting =
             !spent && (cleared as f32) < self.policy.clear_share * self.level_monsters as f32 && remaining > 0;
+        let chore = if hunting || spent { None } else { self.duty(g) };
         // `flow` is the distance to the player along open ground.
         let steps = |at: IVec2| g.flow[g.map.idx(at)];
         // What is walled up in a closet is got at by walking up to its wall.
@@ -159,7 +181,9 @@ impl Bot {
 
         // Next to something: the one left open by a whiffed blow first.
         let adjacent = (1..g.actors.len())
-            .filter(|&i| (g.actors[i].pos - p).abs().max_element() <= 1)
+            .filter(|&i| (g.actors[i].pos - p).abs().max_element() <= 1 && !g.actors[i].quiet())
+            // It doesn't trade blows with the one it is leading home.
+            .filter(|&i| chore.is_none() || g.actors[i].restless().is_none())
             .max_by_key(|&i| g.actors[i].exposed > 0.0);
         let crowded = self.policy.back_off && in_reach(g, p) >= 2;
         let escape = crowded
@@ -235,6 +259,10 @@ impl Bot {
             input.dir = g.actors[i].pos - p;
         } else if let Some(chest) = g.map.chest_near(p) {
             input.dir = chest - p;
+        } else if let Some(Chore::Kneel) = chore {
+            input.descend = g.kneeling_at().is_none();
+        } else if let Some(Chore::Wait) = chore {
+            // Nothing: it lets him come.
         } else {
             let chests: Vec<IVec2> = (0..g.map.decor.len())
                 .filter(|&i| g.map.decor[i].def().opens.is_some())
@@ -269,10 +297,14 @@ impl Bot {
                         .min_by_key(|&at| steps(at))
                 })
                 .flatten();
-            let target = if let Some(at) = loot.or(closet) {
+            // Not with a dead man at its heels: loot can wait until he is home.
+            let leading = self.wait_at.is_some();
+            let target = if let Some(at) = loot.or(closet).filter(|_| !leading) {
                 at
             } else if hunting {
-                g.actors[1..].iter().map(|a| way_to(a.pos)).min_by_key(|&m| steps(m)).unwrap()
+                foes(g).map(|a| way_to(a.pos)).min_by_key(|&m| steps(m)).unwrap()
+            } else if let Some(Chore::Go(at)) = chore {
+                at
             } else {
                 g.map.exit
             };
@@ -298,11 +330,77 @@ impl Bot {
         }
         input
     }
+
+    /// The next thing to do about the floor's duty, if there is one it hasn't done or given up on. A diver never stops
+    /// for one. It knows where everything is, as it does when hunting.
+    fn duty(&mut self, g: &Game) -> Option<Chore> {
+        if self.style == Style::Dive {
+            return None;
+        }
+        let charge = g.duty_undone()?;
+        if g.time - *self.duty_since.get_or_insert(g.time) > DUTY_PATIENCE {
+            self.wait_at = None;
+            return None;
+        }
+        let me = g.actors[0].pos;
+        let steps = |at: IVec2| g.flow[g.map.idx(at)];
+        let beside = |at: IVec2| {
+            DIRS8
+                .map(|d| at + d)
+                .into_iter()
+                .filter(|&q| g.map.open(q) && steps(q) != i32::MAX)
+                .min_by_key(|&q| steps(q))
+        };
+        match charge.duty.def().task {
+            duties::Task::Braziers => {
+                if g.kneeling_at().is_some() || g.map.cold_brazier_near(me).is_some() {
+                    return Some(Chore::Kneel);
+                }
+                let cold = g.map.braziers.iter().filter(|&&b| g.map.decor(b).def().light.is_none());
+                cold.filter_map(|&b| beside(b)).min_by_key(|&q| steps(q)).map(Chore::Go)
+            }
+            duties::Task::Return { walker } => {
+                let niche = charge.niche?;
+                let him = g.actors[1..].iter().find(|a| a.alive && a.kind == walker)?;
+                if him.settled > 0.0 {
+                    let near = (niche - me).abs().max_element() <= 1;
+                    return if near { Some(Chore::Kneel) } else { beside(niche).map(Chore::Go) };
+                }
+                if him.down > 0.0 {
+                    return Some(Chore::Wait);
+                }
+                let gap = steps(him.pos);
+                if !him.alert || gap > 5 {
+                    // Within his sight, but no nearer than it need be.
+                    self.wait_at = None;
+                    return Some(Chore::Go(him.pos));
+                }
+                // Past the niche, so that he comes to it first; it waits there, and moves off if he comes on.
+                let spot = self.wait_at.filter(|&w| (w - him.pos).abs().max_element() > 2).or_else(|| {
+                    let from_him = g.map.distances(him.pos);
+                    let front = niche + IVec2::new(0, 1);
+                    (0..from_him.len())
+                        .map(|i| g.map.pos(i))
+                        .filter(|&q| (2..=3).contains(&(q - front).abs().max_element()) && g.map.open(q))
+                        .filter(|&q| g.map.clear_line(q, front) && from_him[g.map.idx(q)] != i32::MAX)
+                        .max_by_key(|&q| (from_him[g.map.idx(q)], q.x, q.y))
+                })?;
+                self.wait_at = Some(spot);
+                // Never so far ahead that he loses the trail.
+                if me == spot || gap > 3 { Some(Chore::Wait) } else { Some(Chore::Go(spot)) }
+            }
+        }
+    }
+}
+
+/// The creatures there is any use in fighting: not one that only gets up again.
+fn foes(g: &Game) -> impl Iterator<Item = &Actor> {
+    g.actors[1..].iter().filter(|a| a.restless().is_none())
 }
 
 /// Monsters within reach of `at`.
 fn in_reach(g: &Game, at: IVec2) -> usize {
-    g.actors[1..].iter().filter(|a| (a.pos - at).abs().max_element() <= 1).count()
+    g.actors[1..].iter().filter(|a| !a.quiet() && (a.pos - at).abs().max_element() <= 1).count()
 }
 
 /// Buys the next gear tier when affordable, then tops up potions. Shopping is

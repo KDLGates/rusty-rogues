@@ -112,7 +112,7 @@ const SIGN: Sculpt = sculpt(
 );
 
 /// The sculpts, by the sprite they shape.
-pub const SCULPTS: [(usize, Sculpt); 33] = [
+pub const SCULPTS: [(usize, Sculpt); 35] = [
     (
         ts::PLAYER,
         Sculpt {
@@ -190,6 +190,24 @@ pub const SCULPTS: [(usize, Sculpt); 33] = [
             rough: 0.0,
         },
     ),
+    (
+        ts::RESTLESS,
+        Sculpt {
+            parts: &[
+                part((4, 12), (0, 6), Upright(0.86), 1.4), // The bound head, sunk forward,
+                part((0, 2), (9, 13), Upright(1.0), 1.8),  // arms hanging,
+                part((11, 13), (9, 13), Upright(1.0), 1.8),
+                part(ALL, (6, 13), Upright(0.7), -0.2), // the wound body, stooped,
+                part(ALL, (15, 15), FOOT, 0.3),
+                part(ALL, (14, 14), Upright(0.8), 0.0), // and the loose hem.
+            ],
+            lumps: &[lump((6.5, 10.0, -2.4), (3.0, 3.8, 1.6), 'B'), lump((6.0, 14.2, -3.0), (2.2, 1.0, 2.2), 'B')],
+            sockets: 1.4,
+            edge: 0.5,
+            rough: 0.0,
+        },
+    ),
+    (ts::RESTLESS_FALLEN, sculpt(&[part((0, 6), ALL, Upright(0.8), 0.6), part(ALL, ALL, Lying(1.2), 0.0)], &[])),
     (
         ts::WARDEN,
         sculpt(
@@ -475,6 +493,7 @@ pub const SCULPTS: [(usize, Sculpt); 33] = [
             &[],
         ),
     ),
+    (ts::NAME_STONE, sculpt(&[part(ALL, ALL, Slab(-0.5, 1.4), 0.0)], &[])),
     (ts::SHOP_SIGN, SIGN),
     (ts::TAVERN_SIGN, SIGN),
 ];

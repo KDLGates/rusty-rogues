@@ -13,6 +13,7 @@
 //! | `shapes` | `ShapeDef`: how a floor's rooms or caves are arranged; `ThemeDef::shapes` says which suit a theme |
 //! | `props` | `PropDef`: how each furnishing is drawn; `Dressing`: recipes for furnishing a room |
 //! | `haunts` | `HauntDef`: how an area is furnished as some creature's home, so its look hints at who lives there |
+//! | `duties` | `DutyDef`: the one thing to be done on a floor besides leaving it, and what it pays |
 //! | `quest` | `Quest`: the boss and its hall, the relic it drops, the ending, and the `Milestone`s |
 //! | `hearsay` | `DECK`: what each villager says of the lamplighter's last trip, by `deeds::Fact` |
 //! | `town` | `Town`: Hollowmere's buildings, lanes, well, pond, and where townsfolk keep to |
@@ -33,6 +34,7 @@
 // saves and generators, and handles for the creatures that only tests name.
 #![allow(dead_code)]
 
+pub mod duties;
 pub mod haunts;
 pub mod hearsay;
 pub mod monsters;
@@ -45,6 +47,7 @@ pub mod town;
 
 #[cfg(test)]
 mod tests {
+    use super::duties::{DUTIES, Duty, Task};
     use super::haunts::{HAUNTS, Haunt};
     use super::monsters::{Kind, MONSTERS};
     use super::props::{DRESSINGS, Decor, Form, PROPS};
@@ -92,6 +95,7 @@ mod tests {
             (Kind::HollowMother, "hollow-mother"),
             (Kind::EggSac, "egg-sac"),
             (Kind::Mite, "mite"),
+            (Kind::Restless, "restless"),
         ];
         assert_eq!(kinds.len(), MONSTERS.len());
         for (kind, id) in kinds {
@@ -154,6 +158,8 @@ mod tests {
             (Decor::BrazierCold, "brazier_cold"),
             (Decor::BrazierLit, "brazier_lit"),
             (Decor::ChestOpen, "chest_open"),
+            (Decor::NameStone, "name_stone"),
+            (Decor::Rested, "rested"),
             (Decor::RugDown, "rug_down"),
         ];
         assert_eq!(decor.len(), PROPS.len());
@@ -171,9 +177,25 @@ mod tests {
         all_distinct("creatures", MONSTERS.iter().map(|m| m.id));
         all_distinct("themes", THEMES.iter().map(|t| t.id));
         all_distinct("props", PROPS.iter().map(|p| p.id));
+        all_distinct("duties", DUTIES.iter().map(|d| d.id));
         all_distinct("dressings", DRESSINGS.iter().map(|d| d.id));
         all_distinct("townsfolk", townsfolk::ALL.iter().map(|p| p.id));
         all_distinct("milestones", QUEST.milestones().map(|m| m.id()));
+    }
+
+    #[test]
+    fn each_duty_has_a_floor_to_itself_that_suits_it() {
+        for (i, d) in DUTIES.iter().enumerate() {
+            assert!(DUTIES[..i].iter().all(|e| e.depth != d.depth), "depth {} has two duties", d.depth);
+            assert_eq!(Duty::of(d.depth), Duty::from_id(d.id));
+            assert!(d.gold > 0 && d.goal.len() <= 32 && d.done.len() <= 32, "{}", d.id);
+            if let Task::Return { walker } = d.task {
+                let def = walker.stats();
+                assert!(def.traits.restless.is_some_and(|r| r.fallen < COUNT), "{} can be put down", def.id);
+                assert!(def.spawn.is_none() && def.xp == 0, "{} would turn up, or pay, for more than its duty", def.id);
+                assert!(!Theme::for_depth(d.depth).is_cave(), "a niche is cut in worked stone");
+            }
+        }
     }
 
     #[test]

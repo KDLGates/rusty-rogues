@@ -128,6 +128,8 @@ Every prompt below already ends with the right exclusions, so paste it as is.
 | `drink` | 1.5 s |  | Pulling the cork from a small glass bottle, one quick gulp, then a soft relieved exhale. Gender-neutral, no words, no music. |
 | `brazier_light` | 1.5 s |  | A cold iron brazier catching light: a quick scrape of flint, then a soft rising whoosh as oiled coals take flame and settle into a low steady crackle. No voice, no bells, no music. |
 | `chest_open` | 1.5 s |  | An old iron-bound wooden chest opened in a stone crypt: a latch snapping free, a short creak of rusted hinges and the lid thudding back, with a faint spill of coin. No voice, no music. |
+| `restless_rise` | 1.5 s |  | A long-dead man in a linen shroud heaving himself upright from a stone floor: a dry creak of old joints, cloth dragging over grit, and one slow, hollow outward breath. No words, no growl, no music. |
+| `laid_to_rest` | 2 s |  | A linen-wrapped body settling onto a stone slab at last: a soft rustle of cloth, a long breath let go, and a single candle catching with a tiny flutter. Peaceful and quiet. No words, no bells, no music. |
 | `level_up` | 1.5 s |  | A warm, rising shimmer like a lantern flame flaring brighter, uplifting and soft. No bells, no chimes, no melody. |
 
 ## Travel
@@ -159,7 +161,7 @@ Every prompt below already ends with the right exclusions, so paste it as is.
 A sound with no files yet plays a stand-in from `Sfx::stand_in` in `src/sounds.rs`
 (currently `death_skeleton` for `death_warden`, `coin` for `clapper`, `swing` for
 `warden_chain`, `warden_cleave`, `brazier_light` and `ember_flare`, `level_up` for `flare`, `denied` for `door_open` and `door_close`, `hit` for `wall_crack`,
-`death_cragback` for `wall_break`, `coin` for `curio`, and `door_open` for `chest_open`); remove the stand-in once the real files are in.
+`death_cragback` for `wall_break`, `coin` for `curio`, `door_open` for `chest_open`, `death_skeleton` for `restless_rise`, and `level_up` for `laid_to_rest`); remove the stand-in once the real files are in.
 `warden_chain`, `warden_cleave` and `slag_lob`, `level_up` for `flare`, `denied` for `door_open` and `door_close`, `hit` for `wall_crack`,
 `death_cragback` for `wall_break`, `coin` for `curio`, `door_open` for `chest_open`, `death_cragback` for `death_slagspitter`, `splash` for `slag_impact` and `well_drain`, and `death_slime` for `death_hollow_mother`, `egg_break` and `sac_hatch`); remove the stand-in once the real files are in.
 

@@ -499,9 +499,20 @@ fn depth_curve() {
 /// the bot that never dodges, but skill alone must not make the game easy: even they die in the deep caverns.
 #[test]
 fn reading_telegraphs_helps_but_does_not_make_it_easy() {
-    let depths = |policy: Policy| -> Vec<i32> { (0..SEEDS).map(|s| play(s, Style::Clear, policy).depth).collect() };
+    let depths = |policy: Policy| -> Vec<i32> {
+        let share = |from: u64| (from..STYLE_SEEDS).step_by(2).map(|s| play(s, Style::Clear, policy).depth).collect();
+        std::thread::scope(|scope| {
+            let odd = scope.spawn(move || -> Vec<i32> { share(1) });
+            let even: Vec<i32> = share(0);
+            [even, odd.join().expect("a run panicked")].concat()
+        })
+    };
     let mean = |d: &[i32]| d.iter().sum::<i32>() as f32 / d.len() as f32;
-    let (plain, skilled) = (depths(TUNED), depths(SKILLED));
+    let (plain, skilled) = std::thread::scope(|scope| {
+        let plain = scope.spawn(|| depths(TUNED));
+        let skilled = depths(SKILLED);
+        (plain.join().expect("a run panicked"), skilled)
+    });
     println!(
         "clear: plain mean {:.1} median {}, skilled mean {:.1} median {}",
         mean(&plain),

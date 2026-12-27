@@ -495,6 +495,7 @@ impl Game {
             Some(Role::Craven) if self.actors[t].hp > 0 => self.break_off(t),
             _ => {}
         }
+        self.unsettle(t);
         self.noise(self.actors[t].pos, BLOW_HEARD);
     }
 

@@ -85,10 +85,12 @@ pub enum Prop {
     Brazier,
     /// The same brazier lit, its coals aglow and flames above.
     BrazierLit,
+    /// One of the dead in a winding sheet on his slab, a candle burning at his head.
+    Rested,
 }
 
 impl Prop {
-    pub const ALL: [Prop; 38] = [
+    pub const ALL: [Prop; 39] = [
         Prop::Skull,
         Prop::Bone,
         Prop::BoneSlant,
@@ -127,6 +129,7 @@ impl Prop {
         Prop::Boulder,
         Prop::Brazier,
         Prop::BrazierLit,
+        Prop::Rested,
     ];
 
     pub fn model(self) -> Model {
@@ -169,6 +172,7 @@ impl Prop {
             Prop::Boulder => boulder(),
             Prop::Brazier => brazier(false),
             Prop::BrazierLit => brazier(true),
+            Prop::Rested => rested(),
         }
     }
 }
@@ -468,7 +472,8 @@ fn mushrooms() -> Model {
 fn brazier(lit: bool) -> Model {
     let mut m = Model::new();
     let iron = rgb(70, 68, 78);
-    let rim = rgb(112, 108, 118);
+    // Brass, so that a cold one still catches the lamp against grey stone.
+    let rim = rgb(214, 158, 74);
     for (foot, top) in [
         (vec3(3.8, 14.8, 0.0), vec3(5.5, 12.5, 4.5)),
         (vec3(12.2, 14.8, 0.0), vec3(10.5, 12.5, 4.5)),
@@ -545,6 +550,26 @@ fn slab() -> Model {
             *v = Some(cut);
         }
     });
+    m
+}
+
+/// One of the dead laid out on his slab, wound in linen from head to foot, with a candle at his head.
+fn rested() -> Model {
+    let mut m = Model::new();
+    let stone = rgb(150, 152, 162);
+    let linen = rgb(214, 204, 176);
+    let fold = rgb(150, 138, 112);
+    m.cuboid(vec3(2.0, 4.0, 0.0), vec3(14.0, 15.0, 2.0), |p| grain(settle(stone, p.z, 3.0), p, 0.1));
+    // Bands across him, a few voxels apart, where the sheet is tied.
+    let wound = |p: Vec3| grain(settle(if (p.x as i32) % 3 == 0 { fold } else { linen }, p.z, 6.0), p, 0.07);
+    m.ellipsoid(vec3(8.6, 10.5, 2.4), vec3(4.8, 2.6, 2.6), wound);
+    m.ellipsoid(vec3(4.0, 10.5, 3.0), vec3(1.9, 1.9, 1.9), wound);
+    m.ellipsoid(vec3(12.8, 10.5, 2.8), vec3(1.2, 1.9, 2.0), wound);
+    // The candle stands behind his head.
+    let c = vec2(3.5, 6.5);
+    m.cylinder(c, 1.2, 0.0, 6.0, |p| grain(settle(rgb(238, 232, 214), p.z, 6.0), p, 0.06));
+    m.cuboid(vec3(c.x - 0.5, c.y - 0.5, 6.0), vec3(c.x + 0.5, c.y + 0.5, 7.0), |_| rgb(SOCKET.0, SOCKET.1, SOCKET.2));
+    m.flames.push(vec3(c.x, c.y, 7.0));
     m
 }
 

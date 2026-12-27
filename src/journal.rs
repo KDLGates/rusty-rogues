@@ -39,30 +39,36 @@ pub fn sections(g: &Game) -> Vec<Section> {
     };
     let gear = |slot, kit: &'static str| g.gear_name(slot).unwrap_or(kit);
     let drunk = g.potions_drunk;
-    vec![
-        Section { heading: "Objective", lines: vec![goal.to_string(), detail.to_string()] },
-        Section {
-            heading: "This run",
-            lines: vec![
-                format!("Now: {place}. Deepest reached: depth {}.", g.deepest),
-                format!("Level {}, {} gold, {} slain.", g.level, g.gold, g.kills),
-                format!(
-                    "Carrying {} {}; {drunk} drunk so far.",
-                    g.potions,
-                    if g.potions == 1 { "potion" } else { "potions" }
-                ),
-                format!(
-                    "Wielding: {}. Wearing: {}.",
-                    gear(Slot::Weapon, lore::KIT_WEAPON),
-                    gear(Slot::Armor, lore::KIT_ARMOR)
-                ),
-                match g.oil {
-                    Some(id) => format!("In the lamp: {}. {}", id.oil().name.to_lowercase(), id.oil().blurb),
-                    None => "In the lamp: plain oil.".to_string(),
-                },
-            ],
-        },
-    ]
+    let mut all = vec![Section { heading: "Objective", lines: vec![goal.to_string(), detail.to_string()] }];
+    if let (Some(duty), Some(charge)) = (g.duty_standing(), &g.map.charge) {
+        let mut lines = vec![duty.line];
+        if !duty.done {
+            lines.push(charge.duty.def().how.to_string());
+        }
+        all.push(Section { heading: "This floor", lines });
+    }
+    all.push(Section {
+        heading: "This run",
+        lines: vec![
+            format!("Now: {place}. Deepest reached: depth {}.", g.deepest),
+            format!("Level {}, {} gold, {} slain.", g.level, g.gold, g.kills),
+            format!(
+                "Carrying {} {}; {drunk} drunk so far.",
+                g.potions,
+                if g.potions == 1 { "potion" } else { "potions" }
+            ),
+            format!(
+                "Wielding: {}. Wearing: {}.",
+                gear(Slot::Weapon, lore::KIT_WEAPON),
+                gear(Slot::Armor, lore::KIT_ARMOR)
+            ),
+            match g.oil {
+                Some(id) => format!("In the lamp: {}. {}", id.oil().name.to_lowercase(), id.oil().blurb),
+                None => "In the lamp: plain oil.".to_string(),
+            },
+        ],
+    });
+    all
 }
 
 #[cfg(test)]
