@@ -22,7 +22,7 @@ path = "src/bin/dev/main.rs"
 [dependencies]
 macroquad = { version = "0.4", features = ["audio"] }
 # Same glam as macroquad's maths types, with serde so runs can be saved.
-glam = { version = "0.27", features = ["serde"] }
+glam = { version = "0.34", features = ["serde"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 symphonia = { version = "0.6", default-features = false, features = ["mp3", "wav", "pcm", "ogg", "vorbis"] }
