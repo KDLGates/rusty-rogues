@@ -1895,6 +1895,7 @@ impl Game {
         }
         let taken = self.fund.give(r, self.gold.min(restore::STEP));
         self.gold -= taken;
+        self.hearsay.spend(self.gold);
         self.fund_changed = true;
         self.sound(Sfx::Purchase);
         if self.fund.restored(r) {
@@ -4088,6 +4089,7 @@ impl Game {
         }
         let price = self.price(ware);
         self.gold -= price;
+        self.hearsay.spend(self.gold);
         self.sound(Sfx::Purchase);
         match ware {
             Ware::Potion => self.potions += 1,
