@@ -2030,6 +2030,8 @@ fn draw_actors(g: &Game, tiles: &Tileset, v: &View) {
         }
         if let (true, Some(restless)) = (a.down > 0.0, a.restless()) {
             draw_fallen(g, tiles, a, restless.fallen, v);
+            continue;
+        }
         if i == 0 && g.surfacing.is_some_and(|s| s.age < WELL_OUT) {
             draw_surfacing(g, tiles, v);
             continue;
@@ -2128,6 +2130,8 @@ fn draw_fallen(g: &Game, tiles: &Tileset, a: &Actor, sprite: usize, v: &View) {
     outline(tiles, v, sprite, s.x, s.y, scale, a.flip);
     let lit = v.torch(light(g, a.draw).max(0.5), a.draw);
     tiles.draw_figure(sprite, s.x, s.y, scale, mix(lit, WHITE, 0.35 * stirring), a.flip, Pose::default());
+}
+
 /// How far down its tile the mouth of the well lies, where whoever climbs it comes into view.
 const WELL_MOUTH: f32 = 0.62;
 

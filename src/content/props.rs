@@ -97,7 +97,7 @@ impl Decor {
     /// ...and one of the dead lying in it, a candle at his head.
     pub const Rested: Decor = Decor(42);
     /// ...and the runner laid up and down, for a column of tiles.
-    pub const RugDown: Decor = Decor(41);
+    pub const RugDown: Decor = Decor(43);
 }
 
 impl fmt::Debug for Decor {
@@ -255,7 +255,7 @@ const fn fixture(id: &'static str, model: Prop) -> PropDef {
 /// Bones, and now and then a skull, lie where they fell.
 pub const BONES: &[Prop] = &[Prop::Skull, Prop::Bone, Prop::BoneSlant];
 
-pub static PROPS: [PropDef; 43] = [
+pub static PROPS: [PropDef; 44] = [
     prop("none", Form::Nothing),
     prop("slab", Form::Standing { model: Prop::Slab, loose: false, mirror: false }),
     PropDef {
