@@ -19,6 +19,10 @@ const ASTRAY: (i32, i32) = (12, 34);
 const ELBOW_ROOM: usize = 5;
 /// Heaps of bones that rise, at most.
 const HEAPS: usize = 8;
+/// Courses of brick it takes to seal the open niche.
+const COURSES: u8 = 3;
+/// Seconds the first candle of the long dusk lasts.
+const DUSK_SECS: f32 = 45.0;
 /// Share of a flooded room's floor that lies under water.
 const FLOODED: f32 = 0.8;
 /// Blows it takes to beat the barred stair open.
@@ -50,6 +54,12 @@ pub struct Charge {
     pub rising: Option<f32>,
     #[serde(default)]
     pub sluices: Vec<Sluice>,
+    /// Courses laid over the open niche.
+    #[serde(default)]
+    pub courses: u8,
+    /// Seconds before the long dusk's flames all go out again.
+    #[serde(default)]
+    pub left: f32,
 }
 
 /// An iron wheel, and the water it holds up.
@@ -100,7 +110,8 @@ impl Actor {
 impl Game {
     /// Gives a new level its duty. It rolls on dice of its own, so the rest of the level is as it would have been.
     pub(super) fn lay_duty(&mut self, dist: &[i32]) {
-        let Some(duty) = Duty::of(self.depth) else { return };
+        let drawn = if self.veteran { Duty::drawn(self.depth, self.town_seed) } else { Duty::of(self.depth) };
+        let Some(duty) = drawn else { return };
         let mut rng = Rng::new(self.town_seed ^ (self.depth as u64).wrapping_mul(LEVEL_SEED) ^ 0xD07E);
         let mut charge = Charge {
             duty,
@@ -112,10 +123,20 @@ impl Game {
             bars: 0,
             rising: None,
             sluices: Vec::new(),
+            courses: 0,
+            left: 0.0,
         };
         match duty.def().task {
             Task::Braziers if self.map.braziers.is_empty() => return,
             Task::Braziers => {}
+            Task::Dusk if self.map.braziers.len() < 2 => return,
+            Task::Dusk => {}
+            Task::Seal { .. } => {
+                let Some(&niche) = self.map.niche_spots(dist, FROM_START, &mut rng).first() else { return };
+                self.map.cut_niche(niche);
+                charge.niche = Some(niche);
+                charge.name = rng.range(0, lore::NICHE_NAMES.len() as i32) as usize;
+            }
             Task::Return { walker } => {
                 // A few niches might suit; take the first with somewhere for him to have strayed to.
                 let laid = self.map.niche_spots(dist, FROM_START, &mut rng).into_iter().find_map(|niche| {
@@ -264,8 +285,15 @@ impl Game {
 
     /// One of the dead beside `post` for each duty left undone above.
     pub(super) fn post_the_undone(&mut self, post: IVec2) {
-        let guards: Vec<Kind> =
-            self.left_undone.iter().filter_map(|&d| Duty::of(d)).map(|duty| duty.def().guard).collect();
+        let guards: Vec<Kind> = self
+            .left_undone
+            .iter()
+            .filter_map(|&d| {
+                let laid = self.levels.get(&d).and_then(|l| l.map.charge.as_ref()).map(|c| c.duty);
+                laid.or_else(|| Duty::of(d))
+            })
+            .map(|duty| duty.def().guard)
+            .collect();
         let mut posted = false;
         for kind in guards {
             let spot = (0..self.map.tiles.len())
@@ -368,6 +396,7 @@ impl Game {
 
     /// Gets the sleeping dead up one by one, once the key has gone.
     pub(super) fn update_duty(&mut self, dt: f32) {
+        self.update_dusk(dt);
         let Some(charge) = self.map.charge.as_mut() else { return };
         let Some(wait) = charge.rising.as_mut() else { return };
         *wait -= dt;
@@ -379,6 +408,62 @@ impl Game {
             && let Some(c) = self.map.charge.as_mut().filter(|c| c.heaps.is_empty())
         {
             c.rising = None;
+        }
+    }
+
+    /// The long dusk: once one flame is lit the rest must follow before it dies.
+    fn update_dusk(&mut self, dt: f32) {
+        if self.duty_undone().is_none_or(|c| c.duty.def().task != Task::Dusk) || self.map.braziers_lit().0 == 0 {
+            return;
+        }
+        let Some(charge) = self.map.charge.as_mut() else { return };
+        if charge.left <= 0.0 {
+            charge.left = DUSK_SECS;
+            return;
+        }
+        charge.left -= dt;
+        if charge.left > 0.0 {
+            return;
+        }
+        for b in self.map.braziers.clone() {
+            self.map.set_decor(b, map::Decor::BrazierCold);
+        }
+        self.sound(Sfx::Denied);
+        self.log(lore::DUTY_DUSK_OUT, ORANGE);
+        self.refresh_view();
+    }
+
+    /// The niche still open beside `p`, to brick up.
+    pub(crate) fn breach_near(&self, p: IVec2) -> Option<IVec2> {
+        let charge = self.duty_undone().filter(|c| matches!(c.duty.def().task, Task::Seal { .. }))?;
+        charge.niche.filter(|&n| (n - p).abs().max_element() <= 1)
+    }
+
+    /// One course laid, and something comes through what is left of the gap.
+    fn lay_course(&mut self) {
+        let Some(charge) = self.map.charge.as_mut() else { return };
+        let (Task::Seal { riser }, Some(niche)) = (charge.duty.def().task, charge.niche) else { return };
+        charge.courses += 1;
+        let courses = charge.courses;
+        self.sound(Sfx::DoorOpen);
+        self.noise(niche, 8);
+        if courses >= COURSES {
+            self.map.set_decor(niche, map::Decor::Rested);
+            self.log(lore::DUTY_SEAL_SHUT, GOLD);
+            self.finish_duty();
+            return;
+        }
+        self.log(lore::DUTY_SEAL_COURSE, ORANGE);
+        let spot = DIRS8
+            .into_iter()
+            .map(|d| niche + d)
+            .find(|&p| self.map.open(p) && self.occupant(p).is_none() && p != self.actors[0].pos);
+        if let Some(at) = spot {
+            let mut a = Actor::new(riser, at, self.depth);
+            a.alert = true;
+            a.cooldown = 1.0;
+            self.actors.push(a);
+            self.sound_at(Sfx::RestlessRise, at);
         }
     }
 
@@ -439,6 +524,16 @@ impl Game {
                 if pressing { lore::DUTY_KNEEL.to_string() } else { def.goal.to_string() }
             }
             Task::Key { .. } => def.goal.to_string(),
+            Task::Seal { .. } => format!("{}: {} of {COURSES}", def.goal, charge.courses),
+            Task::Dusk => {
+                let (lit, all) = self.map.braziers_lit();
+                pressing = lit > 0;
+                if pressing {
+                    format!("{lit} of {all} lit, {:.0}s", charge.left.ceil())
+                } else {
+                    format!("{}: {lit} of {all}", def.goal)
+                }
+            }
             Task::Sluices => {
                 let turned = charge.sluices.iter().filter(|s| s.turned).count();
                 format!("{}: {turned} of {}", def.goal, charge.sluices.len())
@@ -463,6 +558,7 @@ impl Game {
         match self.at_his_niche() {
             Some(i) if self.actors[i].pos == at => self.lay_to_rest(i),
             _ if self.wheel_near(at) == Some(at) => self.turn_wheel(at),
+            _ if self.breach_near(at) == Some(at) => self.lay_course(),
             _ if self.map.decor(at) == map::Decor::BrazierCold => self.light_brazier(at),
             _ => {}
         }
@@ -492,7 +588,9 @@ impl Game {
         let depth = self.depth;
         self.left_undone.retain(|&d| d != depth);
         let gold = charge.duty.def().gold;
-        let braziers = charge.duty.def().task == Task::Braziers;
+        let def = charge.duty.def();
+        let braziers = matches!(def.task, Task::Braziers | Task::Dusk);
+        self.news.push(def.id.to_string());
         self.gold += gold;
         self.sound(Sfx::Coin);
         let me = self.actors[0].draw;
@@ -526,7 +624,7 @@ impl Game {
     /// Where lighting the braziers is the floor's duty, each one lit at `at` puts the nearest cold one not yet seen on
     /// the map, so that the last of them needn't be hunted for.
     pub(super) fn show_next_brazier(&mut self, at: IVec2) {
-        if self.duty_undone().is_none_or(|c| c.duty.def().task != Task::Braziers) {
+        if self.duty_undone().is_none_or(|c| !matches!(c.duty.def().task, Task::Braziers | Task::Dusk)) {
             return;
         }
         let away = self.map.distances(self.actors[0].pos);
@@ -672,6 +770,8 @@ impl Game {
             self.descend();
         }
         match duty.def().task {
+            // Only drawn after a first bell, so no floor's `--duty` reaches them.
+            Task::Seal { .. } | Task::Dusk => return Err("a later duty has no staging".into()),
             Task::Sluices => {
                 let wheel = self.map.charge.as_ref().and_then(|c| c.sluices.first()).ok_or("no wheel here")?.wheel;
                 let from = self.map.distances(wheel);
@@ -1051,6 +1151,60 @@ mod tests {
         (g.actors[0].pos, g.actors[0].draw, g.actors[0].cooldown) = (exit, exit.as_vec2(), 0.0);
         g.update(DT, &USE);
         assert_eq!((g.depth, g.left_undone.clone()), (2, vec![1]));
+    }
+
+    #[test]
+    fn after_the_bell_the_later_duties_can_be_drawn_and_done() {
+        let drawn = |id: &str| {
+            (0..400u64).find_map(|seed| {
+                let depth = (2..=4).find(|&d| Duty::drawn(d, seed).is_some_and(|duty| duty.def().id == id))?;
+                Some((seed, depth))
+            })
+        };
+        for id in ["seal", "dusk"] {
+            assert!(drawn(id).is_some(), "{id}");
+        }
+        let mut sealed = 0;
+        for seed in 0..60 {
+            let mut g = Game::new(seed);
+            g.veteran = true;
+            let Some(depth) = (2..=4).find(|&d| Duty::drawn(d, g.town_seed).is_some_and(|x| x.def().id == "seal"))
+            else {
+                continue;
+            };
+            while g.depth < depth {
+                g.descend();
+            }
+            let Some(niche) = g.map.charge.as_ref().and_then(|c| c.niche) else { continue };
+            g.actors.truncate(1);
+            for _ in 0..COURSES {
+                g.actors.truncate(1);
+                g.stand_beside(niche);
+                g.actors[0].cooldown = 0.0;
+                g.update(DT, &USE);
+                idle(&mut g, KNEEL_TIME + 0.2);
+            }
+            assert!(g.duty_standing().unwrap().done, "seed {seed}");
+            assert_eq!(g.news, ["seal"]);
+            sealed += 1;
+        }
+        assert!(sealed > 3, "only {sealed} floors asked for a niche sealed");
+    }
+
+    #[test]
+    fn the_long_dusk_goes_dark_if_it_is_not_finished_in_time() {
+        let mut g = Game::new(1);
+        g.descend();
+        let charge = g.map.charge.as_mut().expect("floor 1 has a duty");
+        charge.duty = Duty::from_id("dusk").unwrap();
+        if g.map.braziers.len() < 2 {
+            return;
+        }
+        g.actors.truncate(1);
+        let first = g.map.braziers[0];
+        g.map.set_decor(first, map::Decor::BrazierLit);
+        idle(&mut g, DUSK_SECS + 1.0);
+        assert_eq!(g.map.braziers_lit().0, 0);
     }
 
     #[test]

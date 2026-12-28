@@ -431,6 +431,23 @@ pub const HAUL_DONE: &str = "It is up. After a moment the rope comes back down f
 pub const BELFRY_LIGHT: &str = "Far off beyond the forest, where you know of no one, a single light shows.";
 pub const STAIR_FLOODED: &str =
     "The stair down is under black water. The town will not see it drained until the bell has rung.";
+pub const DUTY_SEAL_TOLD: &str = "A niche stands open, and something is pushing through from behind it.";
+pub const DUTY_SEAL_HOW: &str = "Stand beside the open niche and press Space to kneel and lay a course of brick. It takes \
+    three, and something comes through between them.";
+pub const DUTY_SEAL_COURSE: &str = "A course of brick goes in. Something squeezes past it.";
+pub const DUTY_SEAL_SHUT: &str = "The last course goes in. Nothing more comes through.";
+pub const DUTY_DUSK_TOLD: &str = "The long dusk: every flame here must burn at once, and they do not burn long.";
+pub const DUTY_DUSK_HOW: &str =
+    "Light every brazier before the first one you lit burns out. If the flames die, start again.";
+pub const DUTY_DUSK_OUT: &str = "The first flame gutters, and the others go out after it.";
+pub const NEWS_BRAZIERS: &str = "Candles stand in the windows along the cross street this evening.";
+pub const NEWS_RETURN: &str = "Edric has read the name over the niche aloud. Someone has left flowers at the abbey.";
+pub const NEWS_SLUICES: &str =
+    "The water has gone from Bram's cellar too. He is moving kegs back down, being modest about it.";
+pub const NEWS_KEY: &str = "Hask asks to hold the Warden's key. He weighs it a while, and gives it back.";
+pub const NEWS_SEAL: &str = "Mara says the knocking under her floor has stopped. She had not mentioned it before.";
+pub const NEWS_DUSK: &str = "Wren saw every window of the abbey lit, she says, and counted them twice.";
+pub const NEWS_WARDEN: &str = "The town is rigging a tackle over the old well.";
 pub const DUTY_KNEEL: &str = "Kneel beside him [Space]";
 pub const DUTY_PAID: &str = "The round is kept on this floor, and the way down shows itself.";
 pub const RESTLESS_FALLS: &str = "He falls, but the dead don't stay down. He will be up again soon.";

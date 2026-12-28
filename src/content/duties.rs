@@ -4,6 +4,7 @@
 
 use super::monsters::Kind;
 use crate::lore;
+use crate::rng::Rng;
 
 /// A duty in `DUTIES`, by position. Saves write its id.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -21,6 +22,10 @@ pub enum Task {
     Key { riser: Kind },
     /// The floor is half under water. Turn both iron wheels, each of which drains its share.
     Sluices,
+    /// Brick up an open niche, a course at a time, while `riser`s come through it.
+    Seal { riser: Kind },
+    /// Light every brazier before the first one lit burns out.
+    Dusk,
 }
 
 pub struct DutyDef {
@@ -40,9 +45,11 @@ pub struct DutyDef {
     pub how: &'static str,
     /// Who waits beside the boss if it was left undone.
     pub guard: Kind,
+    /// What is different in Hollowmere once it is done.
+    pub news: &'static str,
 }
 
-pub static DUTIES: [DutyDef; 4] = [
+pub static DUTIES: [DutyDef; 6] = [
     DutyDef {
         id: "braziers",
         depth: 1,
@@ -53,6 +60,7 @@ pub static DUTIES: [DutyDef; 4] = [
         done: "Braziers lit",
         how: lore::DUTY_BRAZIERS_HOW,
         guard: Kind::Goblin,
+        news: lore::NEWS_BRAZIERS,
     },
     DutyDef {
         id: "return",
@@ -64,6 +72,7 @@ pub static DUTIES: [DutyDef; 4] = [
         done: "The dead man is at rest",
         how: lore::DUTY_RETURN_HOW,
         guard: Kind::Restless,
+        news: lore::NEWS_RETURN,
     },
     DutyDef {
         id: "sluices",
@@ -75,6 +84,7 @@ pub static DUTIES: [DutyDef; 4] = [
         done: "The crypt is drained",
         how: lore::DUTY_SLUICE_HOW,
         guard: Kind::Slime,
+        news: lore::NEWS_SLUICES,
     },
     DutyDef {
         id: "key",
@@ -86,6 +96,33 @@ pub static DUTIES: [DutyDef; 4] = [
         done: "You have the Warden's key",
         how: lore::DUTY_KEY_HOW,
         guard: Kind::Skeleton,
+        news: lore::NEWS_KEY,
+    },
+    DutyDef {
+        id: "seal",
+        // No floor of its own: drawn for floors 2 to 4 once the bell has rung.
+        depth: 0,
+        task: Task::Seal { riser: Kind::Skeleton },
+        gold: 35,
+        told: lore::DUTY_SEAL_TOLD,
+        goal: "Seal the open niche",
+        done: "The niche is sealed",
+        how: lore::DUTY_SEAL_HOW,
+        guard: Kind::Skeleton,
+        news: lore::NEWS_SEAL,
+    },
+    DutyDef {
+        id: "dusk",
+        // No floor of its own: drawn for floors 2 to 4 once the bell has rung.
+        depth: 0,
+        task: Task::Dusk,
+        gold: 30,
+        told: lore::DUTY_DUSK_TOLD,
+        goal: "Light them all, quickly",
+        done: "Every flame burns",
+        how: lore::DUTY_DUSK_HOW,
+        guard: Kind::Goblin,
+        news: lore::NEWS_DUSK,
     },
 ];
 
@@ -96,7 +133,30 @@ impl Duty {
 
     /// The duty of the floor at `depth`, if it has one.
     pub fn of(depth: i32) -> Option<Duty> {
-        DUTIES.iter().position(|d| d.depth == depth).map(|i| Duty(i as u8))
+        DUTIES.iter().position(|d| depth > 0 && d.depth == depth).map(|i| Duty(i as u8))
+    }
+
+    /// The duty drawn for `depth` once the bell has rung: the second and third floors may trade theirs, and any of
+    /// floors 2 to 4 may ask for a later duty instead. The same seed always draws the same.
+    pub fn drawn(depth: i32, seed: u64) -> Option<Duty> {
+        if !(2..=4).contains(&depth) {
+            return Duty::of(depth);
+        }
+        let mut rng = Rng::new(seed ^ 0xD07F);
+        let swap = rng.chance(0.5);
+        // One later duty on each of two floors at most.
+        let (first, second) = (rng.range(2, 8), rng.range(2, 8));
+        if depth == first {
+            return Duty::from_id("seal");
+        }
+        if depth == second {
+            return Duty::from_id("dusk");
+        }
+        Duty::of(match depth {
+            2 if swap => 3,
+            3 if swap => 2,
+            d => d,
+        })
     }
 
     pub fn from_id(id: &str) -> Option<Duty> {

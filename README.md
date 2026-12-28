@@ -124,7 +124,8 @@ A small real-time roguelike prototype built on [macroquad](https://macroquad.rs)
   prayer. A blow only lays him down for a while. Doing a duty pays, and marks the way down; you may
   also walk past it. On depth 3 half the floor is flooded until you
   turn its two iron wheels. Each duty you leave undone puts another of the dead beside the Warden, and a
-  badly hurt Warden puts its chain through the pillars. On depth 4 the stair is barred: fetch the Warden's key from the far end and get
+  badly hurt Warden puts its chain through the pillars. After your first bell, floors 2 to 4 may trade duties or ask for a later one (sealing a niche, or lighting
+  every brazier before the first burns out). On depth 4 the stair is barred: fetch the Warden's key from the far end and get
   back while the bone heaps rise, or beat the bars open, waking one with every blow.
 - **Braziers**: two to four cold braziers stand against the walls of each level's rooms or nooks,
   mostly off the straight way to the stair. Stand beside one and press Space to kneel and light it;

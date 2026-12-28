@@ -1075,6 +1075,12 @@ pub struct Game {
     /// open with it. Off unless the main loop says otherwise (`set_bell`), so staged and measured runs dig on.
     #[serde(default)]
     pub flooded: bool,
+    /// The bell has rung on this profile before, so later duties join the draw (see `Duty::drawn`).
+    #[serde(default)]
+    pub veteran: bool,
+    /// Duties done since the last visit to town, not yet noticed there.
+    #[serde(default)]
+    pub news: Vec<String>,
     pub town_visits: u32,
     /// Curios carried, at most `curio::MAX_CARRIED` (see `curio.rs`).
     #[serde(default)]
@@ -1297,6 +1303,8 @@ impl Game {
             left_undone: Vec::new(),
             clapper: Clapper::Elsewhere,
             flooded: false,
+            veteran: false,
+            news: Vec::new(),
             checkpoint: false,
             fund: Fund::default(),
             fund_changed: false,
@@ -1463,11 +1471,12 @@ impl Game {
         };
         let fund = std::mem::take(&mut self.fund);
         let records = std::mem::take(&mut self.records);
-        let flooded = self.flooded;
+        let (flooded, veteran) = (self.flooded, self.veteran);
         *self = Game::with_class(seed, class);
         self.records = records;
         // A daily descent is the same hole for everyone.
         self.flooded = flooded && setup.daily.is_none();
+        self.veteran = veteran && setup.daily.is_none();
         // What Hollowmere has been given stays given, whatever the run.
         self.set_fund(fund);
         self.daily = setup.daily;
@@ -1483,6 +1492,7 @@ impl Game {
     /// Told by the main loop whether the bell has ever been rung on this profile.
     pub fn set_bell(&mut self, rung: bool) {
         self.flooded = !rung && self.daily.is_none() && !self.has(Milestone::BellRung);
+        self.veteran = rung && self.daily.is_none();
     }
 
     /// Whether `vow` was sworn for this run.
@@ -1740,6 +1750,14 @@ impl Game {
             }
             map::restore_town(&mut self.map, &self.fund);
             self.spawn_townsfolk();
+            for id in std::mem::take(&mut self.news) {
+                if let Some(duty) = duties::Duty::from_id(&id) {
+                    self.log(duty.def().news, SKYBLUE);
+                }
+            }
+            if self.has(QUEST.boss.slain) && !self.has(QUEST.relic.found) {
+                self.log(lore::NEWS_WARDEN, SKYBLUE);
+            }
         }
         let at = match (depth, arrival) {
             (0, Arrival::Ladder) => self.map.start,
@@ -2915,6 +2933,7 @@ impl Game {
                 _ => match self
                     .niche_to_kneel_at(pos)
                     .or_else(|| self.wheel_near(pos))
+                    .or_else(|| self.breach_near(pos))
                     .or_else(|| self.map.cold_brazier_near(pos))
                 {
                     Some(at) if ready => {
@@ -3373,7 +3392,8 @@ impl Game {
             GOLD,
         );
         self.shake = self.shake.max(0.1);
-        if self.duty_undone().is_some_and(|c| c.duty.def().task == duties::Task::Braziers) {
+        if self.duty_undone().is_some_and(|c| matches!(c.duty.def().task, duties::Task::Braziers | duties::Task::Dusk))
+        {
             self.finish_duty();
         }
     }
