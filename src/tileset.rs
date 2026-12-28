@@ -115,9 +115,11 @@ pub const NAME_STONE: usize = 87;
 /// The Warden's key, lying where it fell from its hook, and the bars over a stair.
 pub const WARDEN_KEY: usize = 88;
 pub const GRATE: usize = 89;
+/// An iron sluice wheel.
+pub const SLUICE_WHEEL: usize = 90;
 pub const WELL_FULL: usize = 88; // The old well brimming, its rope wound up out of the water.
 // Walk frames: two cells for each mover in `WALK`, in its order, from here on.
-const WALK_CELLS: usize = 91;
+const WALK_CELLS: usize = 92;
 // Then the lamplighter in each combination of gear (see `geared`), after the walk frames
 // so that cells added above shift them along.
 const GEAR_CELLS: usize = WALK_CELLS + 2 * WALK.len();
@@ -492,7 +494,7 @@ const ART: [(usize, [&str; 8]); 0] = [];
 /// The 16x16 sprites, drawn in `hi_palette` with dark outlines. Creatures and
 /// people face right.
 #[rustfmt::skip]
-static HI: [(usize, [&str; 16]); 74] = [
+static HI: [(usize, [&str; 16]); 75] = [
     // Steps down into the dark.
     (STAIRS, [
         "dddddddddddddddd",
@@ -1778,6 +1780,24 @@ static HI: [(usize, [&str; 16]); 74] = [
         ".kgk.kg.kg.kgGk.",
         ".kGGGGGGGGGGGGk.",
         ".kkkkkkkkkkkkkk.",
+        "................",
+    ]),
+    (SLUICE_WHEEL, [
+        "................",
+        ".....kkkkkk.....",
+        "...kkgggggGkk...",
+        "..kggkkkkkkgGk..",
+        "..kgk.kgk..kGk..",
+        ".kgk..kgk...kGk.",
+        ".kgkkkkgkkkkkGk.",
+        ".kgggggyygggggk.",
+        ".kgkkkkgkkkkkGk.",
+        ".kgk..kgk...kGk.",
+        "..kgk.kgk..kGk..",
+        "..kgGkkkkkkGGk..",
+        "...kkGGGGGGkk...",
+        ".....kkkkkk.....",
+        "................",
         "................",
     ]),
     // Ember oil: the flask every lamp oil comes in, filled with its own colour.

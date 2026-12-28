@@ -1689,6 +1689,14 @@ fn draw_sign(g: &Game, v: &View) {
 }
 
 fn draw_items(g: &Game, tiles: &Tileset, v: &View) {
+    for s in g.map.charge.iter().flat_map(|c| &c.sluices).filter(|s| g.map.is_visible(s.wheel)) {
+        let at = s.wheel.as_vec2();
+        let p = v.at(at);
+        // Turned, it shows dull.
+        let lit = v.torch(light(g, at), at);
+        let tint = if s.turned { mix(lit, BLACK, 0.45) } else { lit };
+        tiles.draw(ts::SLUICE_WHEEL, p.x, p.y, v.zoom, tint, false);
+    }
     if g.barred() && g.map.is_visible(g.map.exit) {
         let at = g.map.exit.as_vec2();
         let s = v.at(at);
@@ -3148,6 +3156,10 @@ fn draw_minimap(g: &Game) {
             c = Color::from_rgba(250, 210, 80, 255);
         }
         if g.items.iter().any(|it| it.kind == ItemKind::Key && it.pos == map.pos(i)) {
+            c = Color::from_rgba(250, 210, 80, 255);
+        }
+        let wheel = |s: &crate::game::Sluice| !s.turned && s.wheel == map.pos(i);
+        if map.charge.as_ref().is_some_and(|duty| duty.sluices.iter().any(wheel)) {
             c = Color::from_rgba(250, 210, 80, 255);
         }
         if !map.visible[i] {

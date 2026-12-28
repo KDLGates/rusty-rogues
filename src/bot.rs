@@ -352,6 +352,13 @@ impl Bot {
                 .min_by_key(|&q| steps(q))
         };
         match charge.duty.def().task {
+            duties::Task::Sluices => {
+                if g.kneeling_at().is_some() || g.wheel_near(me).is_some() {
+                    return Some(Chore::Kneel);
+                }
+                let wheels = charge.sluices.iter().filter(|s| !s.turned);
+                wheels.filter_map(|s| beside(s.wheel)).min_by_key(|&q| steps(q)).map(Chore::Go)
+            }
             duties::Task::Key { .. } => {
                 let key = g.items.iter().find(|it| it.kind == ItemKind::Key)?;
                 Some(Chore::Go(key.pos))

@@ -411,6 +411,11 @@ pub const DUTY_KEY_TAKEN: &str = "The key comes off its hook. Behind you, bone s
 pub const DUTY_BAR_BLOW: &str = "Iron rings. Something in the bones stirs.";
 pub const DUTY_BAR_BROKEN: &str = "The last bar gives way.";
 pub const DUTY_BARRED: &str = "The grate is barred. Strike it (Space) or find the key.";
+pub const DUTY_SLUICE_TOLD: &str =
+    "Black water lies over half the floor. The wardens left two iron wheels to drain it.";
+pub const DUTY_SLUICE_HOW: &str = "Find each iron wheel, stand beside it and press Space to kneel and turn it. Each one \
+    lowers the water on its half of the floor.";
+pub const DUTY_SLUICE_TURNED: &str = "The wheel groans round. Somewhere below, water starts to run.";
 pub const DUTY_KNEEL: &str = "Kneel beside him [Space]";
 pub const DUTY_PAID: &str = "The round is kept on this floor, and the way down shows itself.";
 pub const RESTLESS_FALLS: &str = "He falls, but the dead don't stay down. He will be up again soon.";

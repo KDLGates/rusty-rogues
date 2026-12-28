@@ -19,6 +19,8 @@ pub enum Task {
     /// Take the key from the far end of a hall of sleeping dead and get it to the barred stair. Each heap of bones is
     /// one of `risers`, and they get up, nearest first, once the key leaves its place. The stair can also be beaten open.
     Key { riser: Kind },
+    /// The floor is half under water. Turn both iron wheels, each of which drains its share.
+    Sluices,
 }
 
 pub struct DutyDef {
@@ -38,7 +40,7 @@ pub struct DutyDef {
     pub how: &'static str,
 }
 
-pub static DUTIES: [DutyDef; 3] = [
+pub static DUTIES: [DutyDef; 4] = [
     DutyDef {
         id: "braziers",
         depth: 1,
@@ -58,6 +60,16 @@ pub static DUTIES: [DutyDef; 3] = [
         goal: "Lead the dead man to his niche",
         done: "The dead man is at rest",
         how: lore::DUTY_RETURN_HOW,
+    },
+    DutyDef {
+        id: "sluices",
+        depth: 3,
+        task: Task::Sluices,
+        gold: 35,
+        told: lore::DUTY_SLUICE_TOLD,
+        goal: "Turn the sluice wheels",
+        done: "The crypt is drained",
+        how: lore::DUTY_SLUICE_HOW,
     },
     DutyDef {
         id: "key",
