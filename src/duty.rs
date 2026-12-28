@@ -19,6 +19,8 @@ const ASTRAY: (i32, i32) = (12, 34);
 const ELBOW_ROOM: usize = 5;
 /// Heaps of bones that rise, at most.
 const HEAPS: usize = 8;
+/// Share of a flooded room's floor that lies under water.
+const FLOODED: f32 = 0.8;
 /// Blows it takes to beat the barred stair open.
 pub const BAR_BLOWS: u8 = 10;
 /// Seconds between one heap rising and the next.
@@ -46,6 +48,16 @@ pub struct Charge {
     /// Seconds until the next heap rises, once they have been woken for good.
     #[serde(default)]
     pub rising: Option<f32>,
+    #[serde(default)]
+    pub sluices: Vec<Sluice>,
+}
+
+/// An iron wheel, and the water it holds up.
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+pub struct Sluice {
+    pub wheel: IVec2,
+    pub water: Vec<IVec2>,
+    pub turned: bool,
 }
 
 /// What there is to be done about a floor's duty just now, for the line on screen.
@@ -90,8 +102,17 @@ impl Game {
     pub(super) fn lay_duty(&mut self, dist: &[i32]) {
         let Some(duty) = Duty::of(self.depth) else { return };
         let mut rng = Rng::new(self.town_seed ^ (self.depth as u64).wrapping_mul(LEVEL_SEED) ^ 0xD07E);
-        let mut charge =
-            Charge { duty, done: false, niche: None, name: 0, found: false, heaps: Vec::new(), bars: 0, rising: None };
+        let mut charge = Charge {
+            duty,
+            done: false,
+            niche: None,
+            name: 0,
+            found: false,
+            heaps: Vec::new(),
+            bars: 0,
+            rising: None,
+            sluices: Vec::new(),
+        };
         match duty.def().task {
             Task::Braziers if self.map.braziers.is_empty() => return,
             Task::Braziers => {}
@@ -106,6 +127,10 @@ impl Game {
                 self.actors.push(Actor::new(walker, at, self.depth));
                 charge.niche = Some(niche);
                 charge.name = rng.range(0, lore::NICHE_NAMES.len() as i32) as usize;
+            }
+            Task::Sluices => {
+                let Some(sluices) = self.flood(dist, &mut rng) else { return };
+                charge.sluices = sluices;
             }
             Task::Key { .. } => {
                 let Some(key) = self.hang_key(dist, &mut rng) else { return };
@@ -132,6 +157,102 @@ impl Game {
             })
             .collect();
         (!spots.is_empty()).then(|| spots[rng.range(0, spots.len() as i32) as usize])
+    }
+
+    /// Floods the rooms of each half of the floor and stands a wheel for each, out of the water and across the floor
+    /// from what it drains.
+    fn flood(&mut self, dist: &[i32], rng: &mut Rng) -> Option<Vec<Sluice>> {
+        let mid = self.map.rooms.iter().map(|&(o, s)| o.x * 2 + s.x).sum::<i32>() / self.map.rooms.len().max(1) as i32;
+        let mut pools = [Vec::new(), Vec::new()];
+        for &(min, size) in &self.map.rooms.clone() {
+            let side = usize::from(min.x * 2 + size.x > mid);
+            for y in min.y..min.y + size.y {
+                for x in min.x..min.x + size.x {
+                    let p = ivec2(x, y);
+                    let clear =
+                        [self.map.start, self.map.rope, self.map.exit].iter().all(|&q| (q - p).abs().max_element() > 2);
+                    if self.map.tile(p) == Tile::Floor
+                        && self.map.decor(p) == map::Decor::None
+                        && !self.map.in_closet(p)
+                        && !self.map.in_hall(p)
+                        // A cracked wall keeps a dry floor before it.
+                        && self.map.secrets.iter().all(|s| (s.pos - p).abs().max_element() > 1)
+                        && clear
+                        && rng.chance(FLOODED)
+                    {
+                        pools[side].push(p);
+                    }
+                }
+            }
+        }
+        if pools.iter().any(Vec::is_empty) {
+            return None;
+        }
+        let mut sluices: Vec<Sluice> = Vec::new();
+        for side in 0..2 {
+            // Dry, reachable floor, as far from its own water as can be had.
+            let wet: Vec<IVec2> = pools.concat();
+            let from = self.map.distances(pools[side][pools[side].len() / 2]);
+            let spots: Vec<IVec2> = (0..from.len())
+                .map(|i| self.map.pos(i))
+                .filter(|&p| {
+                    let i = self.map.idx(p);
+                    self.map.tile(p) == Tile::Floor
+                        && self.map.decor(p) == map::Decor::None
+                        && !wet.contains(&p)
+                        && !self.map.in_closet(p)
+                        && !self.map.in_hall(p)
+                        && dist[i] >= 4
+                        && dist[i] != i32::MAX
+                        && from[i] != i32::MAX
+                        // Clear of anything else that Space would see to first.
+                        && self.map.chest_near(p).is_none()
+                        && self.map.braziers.iter().all(|&b| (b - p).abs().max_element() > 2)
+                        && [self.map.start, self.map.rope, self.map.exit]
+                            .iter()
+                            .all(|&q| (q - p).abs().max_element() > 2)
+                        && sluices.iter().all(|s| (s.wheel - p).abs().max_element() > 6)
+                        && self.occupant(p).is_none()
+                        && !self.items.iter().any(|it| it.pos == p)
+                })
+                .collect();
+            let best = spots.iter().map(|&p| from[self.map.idx(p)]).max()?;
+            let far: Vec<IVec2> = spots.into_iter().filter(|&p| from[self.map.idx(p)] * 4 >= best * 3).collect();
+            let wheel = far[rng.range(0, far.len() as i32) as usize];
+            sluices.push(Sluice { wheel, water: pools[side].clone(), turned: false });
+        }
+        for &p in sluices.iter().flat_map(|s| &s.water) {
+            self.map.set(p, Tile::Water);
+        }
+        Some(sluices)
+    }
+
+    /// The wheel still to be turned within reach of `p`.
+    pub(crate) fn wheel_near(&self, p: IVec2) -> Option<IVec2> {
+        let sluices = &self.duty_undone()?.sluices;
+        sluices.iter().find(|s| !s.turned && (s.wheel - p).abs().max_element() <= 1).map(|s| s.wheel)
+    }
+
+    /// The wheel at `at` goes round and its water runs away. The last one finishes the duty.
+    fn turn_wheel(&mut self, at: IVec2) {
+        let Some(charge) = self.map.charge.as_mut() else { return };
+        let Some(sluice) = charge.sluices.iter_mut().find(|s| s.wheel == at && !s.turned) else { return };
+        sluice.turned = true;
+        let water = std::mem::take(&mut sluice.water);
+        let all = charge.sluices.iter().all(|s| s.turned);
+        for p in water {
+            if self.map.tile(p) == Tile::Water {
+                self.map.set(p, Tile::Floor);
+            }
+        }
+        self.sound(Sfx::DoorOpen);
+        self.shake = self.shake.max(0.15);
+        self.noise(at, 10);
+        self.log(lore::DUTY_SLUICE_TURNED, ORANGE);
+        self.refresh_view();
+        if all {
+            self.finish_duty();
+        }
     }
 
     /// Lays the key in the room furthest off both the ladder and the stair, and returns where.
@@ -285,6 +406,10 @@ impl Game {
                 if pressing { lore::DUTY_KNEEL.to_string() } else { def.goal.to_string() }
             }
             Task::Key { .. } => def.goal.to_string(),
+            Task::Sluices => {
+                let turned = charge.sluices.iter().filter(|s| s.turned).count();
+                format!("{}: {turned} of {}", def.goal, charge.sluices.len())
+            }
         };
         Some(Standing { line, done: false, pressing })
     }
@@ -304,6 +429,7 @@ impl Game {
     pub(super) fn finish_kneel(&mut self, at: IVec2) {
         match self.at_his_niche() {
             Some(i) if self.actors[i].pos == at => self.lay_to_rest(i),
+            _ if self.wheel_near(at) == Some(at) => self.turn_wheel(at),
             _ if self.map.decor(at) == map::Decor::BrazierCold => self.light_brazier(at),
             _ => {}
         }
@@ -511,6 +637,19 @@ impl Game {
             self.descend();
         }
         match duty.def().task {
+            Task::Sluices => {
+                let wheel = self.map.charge.as_ref().and_then(|c| c.sluices.first()).ok_or("no wheel here")?.wheel;
+                let from = self.map.distances(wheel);
+                let want = if near { 1 } else { 5 };
+                let spot = (0..from.len())
+                    .filter(|&i| from[i] == want)
+                    .map(|i| self.map.pos(i))
+                    .find(|&p| self.map.open(p) && self.occupant(p).is_none());
+                let p = spot.ok_or("nowhere to stand by the wheel")?;
+                (self.actors[0].pos, self.actors[0].draw) = (p, p.as_vec2());
+                self.camera = p.as_vec2();
+                self.refresh_view();
+            }
             Task::Key { .. } => {
                 let key =
                     self.items.iter().find(|it| it.kind == ItemKind::Key).map(|it| it.pos).ok_or("no key here")?;
@@ -818,6 +957,36 @@ mod tests {
         }
         println!("of {runs}: braziers {braziers}, dead man {returned}");
         assert!(braziers * 4 >= runs * 3 && returned * 2 >= runs, "braziers {braziers}, dead man {returned} of {runs}");
+    }
+
+    #[test]
+    fn turning_both_wheels_drains_the_floor() {
+        for seed in 0..20 {
+            let mut g = Game::new(seed);
+            g.stage_duty(3, false).unwrap();
+            g.actors.truncate(1);
+            g.map.ambushes.clear();
+            let wet = |g: &Game| g.map.tiles.iter().filter(|&&t| t == Tile::Water).count();
+            let sluices = g.map.charge.as_ref().unwrap().sluices.clone();
+            assert_eq!(sluices.len(), 2, "seed {seed}");
+            let dist = g.map.distances(g.map.start);
+            for s in &sluices {
+                assert_ne!(dist[g.map.idx(s.wheel)], i32::MAX, "seed {seed}: the wheel can be walked to");
+            }
+            let before = wet(&g);
+            for (n, s) in sluices.iter().enumerate() {
+                assert!(!g.duty_standing().unwrap().done);
+                g.stand_beside(s.wheel);
+                g.actors[0].cooldown = 0.0;
+                g.update(DT, &USE);
+                idle(&mut g, KNEEL_TIME + 0.2);
+                let line = g.duty_standing().unwrap();
+                let turned = g.map.charge.as_ref().unwrap().sluices[n].turned;
+                assert!(turned && wet(&g) < before, "seed {seed} wheel {n}: {line:?}");
+            }
+            assert!(g.duty_standing().unwrap().done, "seed {seed}");
+            assert_eq!(wet(&g), before - sluices.iter().map(|s| s.water.len()).sum::<usize>());
+        }
     }
 
     #[test]

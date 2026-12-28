@@ -2877,7 +2877,11 @@ impl Game {
                         return;
                     }
                 }
-                _ => match self.niche_to_kneel_at(pos).or_else(|| self.map.cold_brazier_near(pos)) {
+                _ => match self
+                    .niche_to_kneel_at(pos)
+                    .or_else(|| self.wheel_near(pos))
+                    .or_else(|| self.map.cold_brazier_near(pos))
+                {
                     Some(at) if ready => {
                         self.kneeling = Some((at, KNEEL_TIME));
                         self.stride = None;
@@ -5977,7 +5981,7 @@ fn warden_cleave() -> crate::content::monsters::CleaveSpec {
 
 #[path = "duty.rs"]
 mod duty;
-pub use duty::Charge;
+pub use duty::{Charge, Sluice};
 #[path = "packs.rs"]
 mod packs;
 pub use packs::{Part, Role};

@@ -118,7 +118,8 @@ A small real-time roguelike prototype built on [macroquad](https://macroquad.rs)
   lit marks the next on your map. On depth 2 a dead man
   has got up: let him follow your lamp to the niche with his name over it, then kneel and say the
   prayer. A blow only lays him down for a while. Doing a duty pays, and marks the way down; you may
-  also walk past it. On depth 4 the stair is barred: fetch the Warden's key from the far end and get
+  also walk past it. On depth 3 half the floor is flooded until you
+  turn its two iron wheels. On depth 4 the stair is barred: fetch the Warden's key from the far end and get
   back while the bone heaps rise, or beat the bars open, waking one with every blow.
 - **Braziers**: two to four cold braziers stand against the walls of each level's rooms or nooks,
   mostly off the straight way to the stair. Stand beside one and press Space to kneel and light it;
