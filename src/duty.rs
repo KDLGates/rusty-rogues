@@ -255,6 +255,39 @@ impl Game {
         }
     }
 
+    /// Called on taking the stair down: a duty still undone is remembered.
+    pub(super) fn leave_duty(&mut self) {
+        if self.duty_undone().is_some() && !self.left_undone.contains(&self.depth) {
+            self.left_undone.push(self.depth);
+        }
+    }
+
+    /// One of the dead beside `post` for each duty left undone above.
+    pub(super) fn post_the_undone(&mut self, post: IVec2) {
+        let guards: Vec<Kind> =
+            self.left_undone.iter().filter_map(|&d| Duty::of(d)).map(|duty| duty.def().guard).collect();
+        let mut posted = false;
+        for kind in guards {
+            let spot = (0..self.map.tiles.len())
+                .map(|i| self.map.pos(i))
+                .filter(|&p| {
+                    self.map.in_hall(p)
+                        && self.map.tile(p) == Tile::Floor
+                        && self.occupant(p).is_none()
+                        && (p - post).abs().max_element() >= 2
+                })
+                .min_by_key(|&p| ((p - post).length_squared(), p.y, p.x));
+            if let Some(p) = spot {
+                let guard = Actor::new(kind, p, self.depth);
+                self.actors.push(guard);
+                posted = true;
+            }
+        }
+        if posted {
+            self.log(lore::WARDEN_NOT_ALONE, ORANGE);
+        }
+    }
+
     /// Lays the key in the room furthest off both the ladder and the stair, and returns where.
     fn hang_key(&mut self, dist: &[i32], rng: &mut Rng) -> Option<IVec2> {
         let from_exit = self.map.distances(self.map.exit);
@@ -456,6 +489,8 @@ impl Game {
     pub(super) fn finish_duty(&mut self) {
         let Some(charge) = self.map.charge.as_mut().filter(|c| !c.done) else { return };
         charge.done = true;
+        let depth = self.depth;
+        self.left_undone.retain(|&d| d != depth);
         let gold = charge.duty.def().gold;
         let braziers = charge.duty.def().task == Task::Braziers;
         self.gold += gold;
@@ -987,6 +1022,35 @@ mod tests {
             assert!(g.duty_standing().unwrap().done, "seed {seed}");
             assert_eq!(wet(&g), before - sluices.iter().map(|s| s.water.len()).sum::<usize>());
         }
+    }
+
+    #[test]
+    fn each_duty_left_undone_waits_beside_the_warden() {
+        for seed in 0..10 {
+            let mut alone = Game::new(seed);
+            let mut skipper = Game::new(seed);
+            for g in [&mut alone, &mut skipper] {
+                for _ in 0..4 {
+                    g.descend();
+                }
+            }
+            skipper.left_undone = vec![1, 2, 3, 4];
+            alone.descend();
+            skipper.descend();
+            let in_hall = |g: &Game| g.actors[1..].iter().filter(|a| g.map.in_hall(a.pos)).count();
+            assert_eq!(in_hall(&skipper), in_hall(&alone) + 4, "seed {seed}");
+        }
+    }
+
+    #[test]
+    fn taking_the_stair_leaves_the_duty_undone() {
+        let mut g = Game::new(3);
+        g.descend();
+        g.actors.truncate(1);
+        let exit = g.map.exit;
+        (g.actors[0].pos, g.actors[0].draw, g.actors[0].cooldown) = (exit, exit.as_vec2(), 0.0);
+        g.update(DT, &USE);
+        assert_eq!((g.depth, g.left_undone.clone()), (2, vec![1]));
     }
 
     #[test]

@@ -38,6 +38,8 @@ pub struct DutyDef {
     pub done: &'static str,
     /// The journal's word on how to go about it.
     pub how: &'static str,
+    /// Who waits beside the boss if it was left undone.
+    pub guard: Kind,
 }
 
 pub static DUTIES: [DutyDef; 4] = [
@@ -50,6 +52,7 @@ pub static DUTIES: [DutyDef; 4] = [
         goal: "Light the braziers",
         done: "Braziers lit",
         how: lore::DUTY_BRAZIERS_HOW,
+        guard: Kind::Goblin,
     },
     DutyDef {
         id: "return",
@@ -60,6 +63,7 @@ pub static DUTIES: [DutyDef; 4] = [
         goal: "Lead the dead man to his niche",
         done: "The dead man is at rest",
         how: lore::DUTY_RETURN_HOW,
+        guard: Kind::Restless,
     },
     DutyDef {
         id: "sluices",
@@ -70,6 +74,7 @@ pub static DUTIES: [DutyDef; 4] = [
         goal: "Turn the sluice wheels",
         done: "The crypt is drained",
         how: lore::DUTY_SLUICE_HOW,
+        guard: Kind::Slime,
     },
     DutyDef {
         id: "key",
@@ -80,6 +85,7 @@ pub static DUTIES: [DutyDef; 4] = [
         goal: "Take the Warden's key",
         done: "You have the Warden's key",
         how: lore::DUTY_KEY_HOW,
+        guard: Kind::Skeleton,
     },
 ];
 
