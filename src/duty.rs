@@ -17,6 +17,12 @@ const FROM_START: i32 = 10;
 const ASTRAY: (i32, i32) = (12, 34);
 /// Open tiles there must be about where the walker starts, so that he doesn't plug a passage.
 const ELBOW_ROOM: usize = 5;
+/// Heaps of bones that rise, at most.
+const HEAPS: usize = 8;
+/// Blows it takes to beat the barred stair open.
+pub const BAR_BLOWS: u8 = 10;
+/// Seconds between one heap rising and the next.
+const RISE_EVERY: f32 = 0.9;
 /// Seconds before he gets up that he begins to stir.
 pub const STIRS: f32 = 2.0;
 
@@ -31,6 +37,15 @@ pub struct Charge {
     pub name: usize,
     /// The lamplighter has seen the niche, and so knows where to go.
     pub found: bool,
+    /// Bone heaps still asleep.
+    #[serde(default)]
+    pub heaps: Vec<IVec2>,
+    /// Blows left on the bars over the stair; 0 is open.
+    #[serde(default)]
+    pub bars: u8,
+    /// Seconds until the next heap rises, once they have been woken for good.
+    #[serde(default)]
+    pub rising: Option<f32>,
 }
 
 /// What there is to be done about a floor's duty just now, for the line on screen.
@@ -75,7 +90,8 @@ impl Game {
     pub(super) fn lay_duty(&mut self, dist: &[i32]) {
         let Some(duty) = Duty::of(self.depth) else { return };
         let mut rng = Rng::new(self.town_seed ^ (self.depth as u64).wrapping_mul(LEVEL_SEED) ^ 0xD07E);
-        let mut charge = Charge { duty, done: false, niche: None, name: 0, found: false };
+        let mut charge =
+            Charge { duty, done: false, niche: None, name: 0, found: false, heaps: Vec::new(), bars: 0, rising: None };
         match duty.def().task {
             Task::Braziers if self.map.braziers.is_empty() => return,
             Task::Braziers => {}
@@ -90,6 +106,11 @@ impl Game {
                 self.actors.push(Actor::new(walker, at, self.depth));
                 charge.niche = Some(niche);
                 charge.name = rng.range(0, lore::NICHE_NAMES.len() as i32) as usize;
+            }
+            Task::Key { .. } => {
+                let Some(key) = self.hang_key(dist, &mut rng) else { return };
+                charge.heaps = self.heap_bones(dist, key, &mut rng);
+                charge.bars = BAR_BLOWS;
             }
         }
         self.map.charge = Some(charge);
@@ -111,6 +132,127 @@ impl Game {
             })
             .collect();
         (!spots.is_empty()).then(|| spots[rng.range(0, spots.len() as i32) as usize])
+    }
+
+    /// Lays the key in the room furthest off both the ladder and the stair, and returns where.
+    fn hang_key(&mut self, dist: &[i32], rng: &mut Rng) -> Option<IVec2> {
+        let from_exit = self.map.distances(self.map.exit);
+        let free = |g: &Game, p: IVec2| {
+            g.map.tile(p) == Tile::Floor
+                && g.map.open(p)
+                && g.map.decor(p) == map::Decor::None
+                && !g.map.in_closet(p)
+                && !g.map.in_hall(p)
+                && g.occupant(p).is_none()
+                && !g.items.iter().any(|it| it.pos == p)
+                && dist[g.map.idx(p)] != i32::MAX
+        };
+        let spots: Vec<IVec2> = (0..from_exit.len()).map(|i| self.map.pos(i)).filter(|&p| free(self, p)).collect();
+        let worth = |p: IVec2| dist[self.map.idx(p)].min(from_exit[self.map.idx(p)]);
+        let best = spots.iter().map(|&p| worth(p)).max()?;
+        let far: Vec<IVec2> = spots.into_iter().filter(|&p| worth(p) * 4 >= best * 3).collect();
+        let at = far[rng.range(0, far.len() as i32) as usize];
+        self.items.push(Item { kind: ItemKind::Key, pos: at });
+        Some(at)
+    }
+
+    /// Lays the heaps that will rise: round the key and along the way from it back to the stair.
+    fn heap_bones(&mut self, dist: &[i32], key: IVec2, rng: &mut Rng) -> Vec<IVec2> {
+        let from_key = self.map.distances(key);
+        let mut spots: Vec<IVec2> = (0..from_key.len())
+            .filter(|&i| (2..=24).contains(&from_key[i]) && dist[i] >= 6 && dist[i] != i32::MAX)
+            .map(|i| self.map.pos(i))
+            .filter(|&p| {
+                self.map.tile(p) == Tile::Floor
+                    && self.map.decor(p) == map::Decor::None
+                    && !self.map.in_closet(p)
+                    && !self.map.in_hall(p)
+                    && DIRS8.into_iter().filter(|&d| self.map.open(p + d)).count() >= 3
+            })
+            .collect();
+        let mut heaps: Vec<IVec2> = Vec::new();
+        while heaps.len() < HEAPS && !spots.is_empty() {
+            let p = spots.swap_remove(rng.range(0, spots.len() as i32) as usize);
+            // Spread out, so that they don't get up in a huddle.
+            if heaps.iter().all(|&q| (p - q).abs().max_element() > 1) {
+                self.map.set_decor(p, map::Decor::Bones);
+                heaps.push(p);
+            }
+        }
+        heaps
+    }
+
+    /// Whether the stair down is barred.
+    pub fn barred(&self) -> bool {
+        self.map.charge.as_ref().is_some_and(|c| c.bars > 0)
+    }
+
+    /// One blow on the bars over the stair. Each wakes the nearest heap.
+    pub(super) fn strike_bars(&mut self) {
+        if self.actors[0].cooldown > 0.0 {
+            return;
+        }
+        self.actors[0].cooldown = 0.45;
+        let Some(charge) = self.map.charge.as_mut() else { return };
+        charge.bars = charge.bars.saturating_sub(1);
+        let broken = charge.bars == 0;
+        self.sound(Sfx::Deflect);
+        self.shake = self.shake.max(0.12);
+        self.noise(self.actors[0].pos, 8);
+        self.rise_one();
+        self.log(if broken { lore::DUTY_BAR_BROKEN } else { lore::DUTY_BAR_BLOW }, ORANGE);
+    }
+
+    /// Takes the key: the bars are open to it, the duty is done, and the dead begin to get up.
+    pub(super) fn take_key(&mut self) {
+        let Some(charge) = self.map.charge.as_mut() else { return };
+        charge.bars = 0;
+        charge.rising = Some(RISE_EVERY);
+        self.log(lore::DUTY_KEY_TAKEN, ORANGE);
+        self.finish_duty();
+    }
+
+    /// Gets the sleeping dead up one by one, once the key has gone.
+    pub(super) fn update_duty(&mut self, dt: f32) {
+        let Some(charge) = self.map.charge.as_mut() else { return };
+        let Some(wait) = charge.rising.as_mut() else { return };
+        *wait -= dt;
+        if *wait > 0.0 {
+            return;
+        }
+        *wait = RISE_EVERY;
+        if !self.rise_one()
+            && let Some(c) = self.map.charge.as_mut().filter(|c| c.heaps.is_empty())
+        {
+            c.rising = None;
+        }
+    }
+
+    /// The heap nearest the lamplighter gets up, if one has room to. Whether one did.
+    fn rise_one(&mut self) -> bool {
+        let Some(charge) = &self.map.charge else { return false };
+        let Task::Key { riser } = charge.duty.def().task else { return false };
+        let me = self.actors[0].pos;
+        let away = self.map.distances(me);
+        let next = charge
+            .heaps
+            .iter()
+            .copied()
+            .filter(|&p| self.occupant(p).is_none())
+            .min_by_key(|&p| (away[self.map.idx(p)], p.x, p.y));
+        let Some(at) = next else { return false };
+        if let Some(c) = self.map.charge.as_mut() {
+            c.heaps.retain(|&p| p != at);
+        }
+        self.map.set_decor(at, map::Decor::None);
+        let mut a = Actor::new(riser, at, self.depth);
+        a.alert = true;
+        a.cooldown = 1.0;
+        let draw = a.draw;
+        self.actors.push(a);
+        self.sound_at(Sfx::RestlessRise, at);
+        self.burst(draw, riser.blood(), 6);
+        true
     }
 
     /// Told on first coming to the floor.
@@ -142,6 +284,7 @@ impl Game {
                 pressing = self.at_his_niche().is_some();
                 if pressing { lore::DUTY_KNEEL.to_string() } else { def.goal.to_string() }
             }
+            Task::Key { .. } => def.goal.to_string(),
         };
         Some(Standing { line, done: false, pressing })
     }
@@ -368,6 +511,20 @@ impl Game {
             self.descend();
         }
         match duty.def().task {
+            Task::Key { .. } => {
+                let key =
+                    self.items.iter().find(|it| it.kind == ItemKind::Key).map(|it| it.pos).ok_or("no key here")?;
+                let from_key = self.map.distances(key);
+                let want = if near { 1 } else { 5 };
+                let spot = (0..from_key.len())
+                    .filter(|&i| from_key[i] == want)
+                    .map(|i| self.map.pos(i))
+                    .find(|&p| self.map.tile(p) == Tile::Floor && self.map.open(p) && self.occupant(p).is_none());
+                let p = spot.ok_or("nowhere to stand by the key")?;
+                (self.actors[0].pos, self.actors[0].draw) = (p, p.as_vec2());
+                self.camera = p.as_vec2();
+                self.refresh_view();
+            }
             Task::Braziers => self.peek_at_brazier(false, false),
             Task::Return { walker } => {
                 let niche = self.map.charge.as_ref().and_then(|c| c.niche).ok_or("this floor has no niche")?;
@@ -440,7 +597,7 @@ mod tests {
     fn every_floor_with_a_duty_can_be_given_it() {
         for seed in 0..80 {
             let mut g = Game::new(seed);
-            for depth in 1..=3 {
+            for depth in 1..=4 {
                 g.descend();
                 assert_eq!(g.map.charge.as_ref().map(|c| c.duty), Duty::of(depth), "seed {seed} depth {depth}");
                 let Some(charge) = &g.map.charge else { continue };
@@ -661,5 +818,52 @@ mod tests {
         }
         println!("of {runs}: braziers {braziers}, dead man {returned}");
         assert!(braziers * 4 >= runs * 3 && returned * 2 >= runs, "braziers {braziers}, dead man {returned} of {runs}");
+    }
+
+    #[test]
+    fn the_key_opens_the_way_and_the_bones_get_up() {
+        for seed in 0..20 {
+            let mut g = Game::new(seed);
+            g.stage_duty(4, true).unwrap();
+            g.actors.truncate(1);
+            g.map.ambushes.clear();
+            assert!(g.barred(), "seed {seed}");
+            let heaps = g.map.charge.as_ref().unwrap().heaps.len();
+            assert!(heaps >= 3, "seed {seed}: only {heaps} heaps");
+            let key = g.items.iter().find(|it| it.kind == ItemKind::Key).unwrap().pos;
+            g.actors[0].pos = key;
+            g.on_player_moved();
+            assert!(!g.barred() && g.duty_standing().unwrap().done);
+            g.actors[0].max_hp = 9999;
+            g.actors[0].hp = 9999;
+            idle(&mut g, RISE_EVERY * (heaps as f32 + 2.0));
+            assert_eq!(g.map.charge.as_ref().unwrap().heaps.len(), 0, "seed {seed}");
+            assert_eq!(g.actors.len(), heaps + 1);
+        }
+    }
+
+    #[test]
+    fn the_bars_can_be_beaten_open_and_every_blow_wakes_one() {
+        let mut g = Game::new(3);
+        g.stage_duty(4, false).unwrap();
+        g.actors.truncate(1);
+        g.map.ambushes.clear();
+        g.actors[0].max_hp = 9999;
+        g.actors[0].hp = 9999;
+        let exit = g.map.exit;
+        g.actors[0].pos = exit;
+        let heaps = g.map.charge.as_ref().unwrap().heaps.len();
+        for blow in 0..BAR_BLOWS {
+            assert!(g.barred() && g.depth == 4, "blow {blow}");
+            g.actors[0].pos = exit;
+            g.actors[0].cooldown = 0.0;
+            g.update(DT, &USE);
+        }
+        assert!(!g.barred());
+        assert_eq!(g.actors.len() - 1, heaps.min(BAR_BLOWS as usize));
+        assert!(!g.duty_standing().unwrap().done, "beating it down is no duty done");
+        g.actors.truncate(1);
+        g.update(DT, &USE);
+        assert_eq!(g.depth, 5);
     }
 }

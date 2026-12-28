@@ -352,6 +352,10 @@ impl Bot {
                 .min_by_key(|&q| steps(q))
         };
         match charge.duty.def().task {
+            duties::Task::Key { .. } => {
+                let key = g.items.iter().find(|it| it.kind == ItemKind::Key)?;
+                Some(Chore::Go(key.pos))
+            }
             duties::Task::Braziers => {
                 if g.kneeling_at().is_some() || g.map.cold_brazier_near(me).is_some() {
                     return Some(Chore::Kneel);
