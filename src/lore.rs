@@ -403,6 +403,14 @@ pub const DUTY_RETURN_TOLD: &str = "Slow, dragging steps. One of the dead is out
 pub const DUTY_RETURN_HOW: &str = "He can't be put down by force: he only gets up again. Let him follow your lamp to the \
                                    empty niche with a name over it, step aside, and kneel by him when he stands in it. \
                                    Or leave him walking, and mind your back.";
+pub const DUTY_KEY_TOLD: &str =
+    "The stair down is barred. The Warden's key is somewhere far off on this floor, among sleeping bones.";
+pub const DUTY_KEY_HOW: &str = "Find the key at the far end of the hall of bones and pick it up, then get to the stair: \
+    the bone heaps get up, nearest first. Or stand on the barred stair and press Space again and again to beat it open.";
+pub const DUTY_KEY_TAKEN: &str = "The key comes off its hook. Behind you, bone scrapes on stone.";
+pub const DUTY_BAR_BLOW: &str = "Iron rings. Something in the bones stirs.";
+pub const DUTY_BAR_BROKEN: &str = "The last bar gives way.";
+pub const DUTY_BARRED: &str = "The grate is barred. Strike it (Space) or find the key.";
 pub const DUTY_KNEEL: &str = "Kneel beside him [Space]";
 pub const DUTY_PAID: &str = "The round is kept on this floor, and the way down shows itself.";
 pub const RESTLESS_FALLS: &str = "He falls, but the dead don't stay down. He will be up again soon.";

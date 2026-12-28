@@ -16,6 +16,9 @@ pub enum Task {
     Braziers,
     /// One of the dead walks: lead `walker` to the empty niche with his name over it, and lay him to rest there.
     Return { walker: Kind },
+    /// Take the key from the far end of a hall of sleeping dead and get it to the barred stair. Each heap of bones is
+    /// one of `risers`, and they get up, nearest first, once the key leaves its place. The stair can also be beaten open.
+    Key { riser: Kind },
 }
 
 pub struct DutyDef {
@@ -35,7 +38,7 @@ pub struct DutyDef {
     pub how: &'static str,
 }
 
-pub static DUTIES: [DutyDef; 2] = [
+pub static DUTIES: [DutyDef; 3] = [
     DutyDef {
         id: "braziers",
         depth: 1,
@@ -55,6 +58,16 @@ pub static DUTIES: [DutyDef; 2] = [
         goal: "Lead the dead man to his niche",
         done: "The dead man is at rest",
         how: lore::DUTY_RETURN_HOW,
+    },
+    DutyDef {
+        id: "key",
+        depth: 4,
+        task: Task::Key { riser: Kind::Skeleton },
+        gold: 40,
+        told: lore::DUTY_KEY_TOLD,
+        goal: "Take the Warden's key",
+        done: "You have the Warden's key",
+        how: lore::DUTY_KEY_HOW,
     },
 ];
 

@@ -490,6 +490,8 @@ impl Actor {
 pub enum ItemKind {
     Potion,
     Gold(i32),
+    /// The Warden's key, the duty of one floor (see `duty.rs`).
+    Key,
     /// What the quest's boss drops, carried home (see `content::quest::Relic`).
     Relic,
     Curio(CurioId),
@@ -1392,6 +1394,7 @@ impl Game {
             self.look_for_niche();
             self.update_oiled(dt);
             self.update_monsters(dt);
+            self.update_duty(dt);
             self.update_embers(dt);
             self.update_doors(dt);
             self.update_npcs(dt);
@@ -2860,6 +2863,7 @@ impl Game {
                     self.sound(Sfx::Denied);
                     self.log(QUEST.boss.blocks, RED);
                 }
+                Tile::Stairs if self.barred() => self.strike_bars(),
                 Tile::Stairs => return self.descend(),
                 Tile::StairsUp => return self.ascend(),
                 Tile::Rope => return self.climb_rope(),
@@ -3394,6 +3398,7 @@ impl Game {
                 }
                 ItemKind::Relic => self.take_relic(),
                 ItemKind::Page => self.take_page(),
+                ItemKind::Key => self.take_key(),
             }
         }
     }
@@ -3404,6 +3409,7 @@ impl Game {
             Tile::Stairs if self.depth == 0 => {
                 self.log("The abbey stair leads to the top of the Underkeep. Press [Space] to descend.", GOLD)
             }
+            Tile::Stairs if self.barred() => self.log(lore::DUTY_BARRED, GOLD),
             Tile::Stairs => self.log("Stairs lead down. Press [Space] to descend.", GOLD),
             Tile::StairsUp if self.depth == 1 => {
                 self.log("A ladder climbs back up to Hollowmere. Press [Space] to climb.", GOLD)

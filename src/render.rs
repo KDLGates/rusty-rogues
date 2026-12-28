@@ -1689,6 +1689,11 @@ fn draw_sign(g: &Game, v: &View) {
 }
 
 fn draw_items(g: &Game, tiles: &Tileset, v: &View) {
+    if g.barred() && g.map.is_visible(g.map.exit) {
+        let at = g.map.exit.as_vec2();
+        let s = v.at(at);
+        tiles.draw(ts::GRATE, s.x, s.y, v.zoom, v.torch(light(g, at), at), false);
+    }
     for it in &g.items {
         if !g.map.is_visible(it.pos) {
             continue;
@@ -1711,6 +1716,10 @@ fn draw_items(g: &Game, tiles: &Tileset, v: &View) {
             ItemKind::Oil(id) => {
                 draw_relic_gleam(g, s, phase, v);
                 id.oil().sprite
+            }
+            ItemKind::Key => {
+                draw_relic_gleam(g, s, phase, v);
+                ts::WARDEN_KEY
             }
             ItemKind::Relic => {
                 draw_relic_gleam(g, s, phase, v);
@@ -3136,6 +3145,9 @@ fn draw_minimap(g: &Game) {
             c = Color::from_rgba(255, 150, 40, 255);
         }
         if map.charge.as_ref().is_some_and(|duty| duty.found && !duty.done && duty.niche == Some(map.pos(i))) {
+            c = Color::from_rgba(250, 210, 80, 255);
+        }
+        if g.items.iter().any(|it| it.kind == ItemKind::Key && it.pos == map.pos(i)) {
             c = Color::from_rgba(250, 210, 80, 255);
         }
         if !map.visible[i] {
