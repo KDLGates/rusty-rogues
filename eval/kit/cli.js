@@ -1,6 +1,6 @@
 // The commands every framework has. A game's eval/run.js is one line: require('./kit/cli.js').main(require.resolve('./framework.js'))
 'use strict';
-const fs = require('fs'), path = require('path'), store = require('./store.js'), D = require('./dossier.js'), J = require('./judge.js'), { Session, resolve } = require('./session.js'), { sumUp } = require('./interest.js');
+const fs = require('fs'), path = require('path'), store = require('./store.js'), D = require('./dossier.js'), R = require('./report.js'), J = require('./judge.js'), { Session, resolve } = require('./session.js'), { sumUp } = require('./interest.js');
 const HELP = `
 Playing (costs no tokens)
   about                                   bots, starting points, signals, actions
@@ -24,9 +24,9 @@ async function main(framework) {
   const fw = require(framework), argv = process.argv.slice(2), opt = (k, d) => { const i = argv.indexOf('--' + k); return i < 0 ? d : argv[i + 1]; }, pos = argv.filter((a, i) => !a.startsWith('--') && !(i && argv[i - 1].startsWith('--'))), [cmd, ...a] = pos;
   const list = (k, all) => { const v = opt(k); if (!v) return all; const l = v.split(','), no = l.filter(x => !all.includes(x)); if (no.length) throw new Error(`No ${k.slice(0, -1)} called ${no.join(', ')}. There are: ${all.join(', ')}`); return l; };
   const at = (b, ...f) => path.join(store.dir(fw), b, ...f), save = (f, x) => { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, x); return path.relative(process.cwd(), f); };
-  const rules = runs => fw.rules.map(r => { const c = r.check(runs); return { id: r.id, text: r.text, proposed: !!r.proposed, ok: c ? c.ok : null, saw: c ? (c.ok === null ? 'too close to call: ' : '') + c.saw : '' }; });
+  const rules = runs => R.rules(fw, runs);
   const play = async (batch, jobs) => {
-    if (/[^\w.-]/.test(batch || '/')) throw new Error('A batch name is letters, digits, dots and dashes'); const { playAll } = require('./pool.js'), t = Date.now(), build = store.build(fw); jobs.forEach(j => { j.build = build; });
+    if (/[^\w.-]/.test(batch || '/')) throw new Error('A batch name is letters, digits, dots and dashes'); const { playAll } = require('./pool.js'), t = Date.now(), build = store.build(fw), ruler = store.ruler(fw); jobs.forEach(j => { j.build = build; j.ruler = ruler; });
     const all = await playAll(framework, jobs, { workers: +opt('workers') || undefined, tell: (n, of) => { if (process.stderr.isTTY) process.stderr.write(`\r${n}/${of}`); } }), bad = all.filter(r => r.error), ok = all.filter(r => !r.error); bad.slice(0, 5).forEach(r => console.log(`FAILED ${r.id}: ${r.error}`)); if (!ok.length) throw new Error('No run finished');
     const f = store.write(fw, batch, ok); console.log(`${ok.length} runs on build ${build} in ${((Date.now() - t) / 1000).toFixed(0)} s, ${bad.length} failed. ${(fs.statSync(f).size / 1024).toFixed(0)} KB in ${path.relative(process.cwd(), f)}`); return bad.length;
   };

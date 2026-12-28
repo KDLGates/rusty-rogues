@@ -3,7 +3,7 @@
 const { Worker, isMainThread, parentPort, workerData } = require('worker_threads'), os = require('os');
 async function play(fw, job) {
   const { Session, resolve } = require('./session.js'), { sumUp } = require('./interest.js'); let s;
-  try { s = await Session.open(fw, resolve(job.recipe)); await s.to(s.t0 + (job.seconds || fw.tempo.limit)); const r = await s.record(); return { id: job.id, build: job.build, bot: job.recipe.bot, ...r, sum: sumUp(fw, r) }; }
+  try { s = await Session.open(fw, resolve(job.recipe)); await s.to(s.t0 + (job.seconds || fw.tempo.limit)); const r = await s.record(); return { id: job.id, build: job.build, ruler: job.ruler, bot: job.recipe.bot, ...r, sum: sumUp(fw, r) }; }
   catch (e) { return { id: job.id, error: String(e.stack || e).split('\n').slice(0, 4).join(' | ') }; } finally { if (s && s.world) await s.close(); }
 }
 if (!isMainThread && workerData && workerData.framework) { const fw = require(workerData.framework); parentPort.on('message', async j => parentPort.postMessage(await play(fw, j))); }
