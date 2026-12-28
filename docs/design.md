@@ -13,7 +13,7 @@ Update this file in the same PR as any change that alters a pillar, a rule or th
 ## What it is
 
 A real-time, grid-based action roguelike. The lamplighter of a dying village, Hollowmere, descends
-beneath the abbey, lays the Warden to rest at depth 5, brings back the great bell's clapper and rings
+beneath the abbey, lays the Warden to rest at depth 5, gets the great bell's clapper up the old well from depth 7 and rings
 it, then keeps going into caverns that never end. Depth is the score. The goal for the project: a
 well-engineered, fast action roguelite that is compelling, fun, clever, well-designed, highly polished
 and memorable.
@@ -42,7 +42,7 @@ Pick one of three save profiles and continue its run or start over. A new run ta
 descent), a starting act (Act I is recommended) and the class template. Spend gold in town, take a
 bounty, give to the fund, descend by the abbey stair. Each level is entered by a ladder; a rope beside it climbs
 straight to town through the old well, which the first climb of a run drains. The well then leads back to the
-deepest level reached; the abbey stair always leads to the first. Levels persist for the run. The Warden gates depth 5; its fall drops the clapper; ringing the
+deepest level reached; the abbey stair always leads to the first. Levels persist for the run. The Warden gates depth 5; its fall sends the clapper down to be carried and hauled up from depth 7; ringing the
 bell in the tower is the ending beat, after which play continues and vows become available. Death ends the run
 and writes a record. Everything is real time; only the Esc menu pauses.
 
@@ -85,6 +85,7 @@ and writes a record. Everything is real time; only the Esc menu pauses.
 | The night's plan: what shape each floor takes and which encounters it holds | `src/night.rs`, `src/content/nights.rs` | `Scheme`, `NIGHTS`, `Script`, `Night::brief` |
 | How those encounters are laid out and play out | `src/packs.rs` | `Role`, `sizes`, `CALL_TIME`, `RIVAL_BLOW` |
 | A floor's duty: what the lamplighter is there to do on it, and the walking dead man | `src/duty.rs`, `src/content/duties.rs` | `DUTIES`, `Charge`, `Restless`, `KNOWN`, `ASTRAY` |
+| The bell's clapper: carried down to the old well's foot and hauled up | `src/clapper.rs` | `Clapper`, `WELL_DEPTH`, `HAUL_SECS` |
 | The shapes of floors, and the places on them that things can be set in | `src/ground.rs`, `src/content/shapes.rs` | `SHAPES`, `ThemeDef::shapes`, `Want`, `Place` |
 | Level and town generation | `src/map.rs` | `MAP_W`, `MAP_H`, theme layout specs |
 | What the town says of your last trip, and what you are known for | `src/deeds.rs`, `src/content/hearsay.rs` | `Fact`, `Marks`, `DECK`, `MAX_LINE` |

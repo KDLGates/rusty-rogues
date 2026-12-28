@@ -133,7 +133,7 @@ pub const CLAPPER_CARRIED: &str = "Clapper: ring the bell";
 /// Log lines of the Warden's story: trying its stair, laying it to rest, what falls from its robes.
 pub const WARDEN_BLOCKS: &str = "The Warden keeps this stair. It will not let you pass.";
 pub const WARDEN_LAID_TO_REST: &str = "The Warden is laid to rest.";
-pub const WARDEN_DROP: &str = "Something heavy and iron falls from its robes.";
+pub const WARDEN_DROP: &str = "The bell's clapper falls from its robes and goes clanging away down the stair.";
 pub const CLAPPER_TAKEN: &str = "You take up the clapper of the great bell. Brother Edric will want to see it.";
 /// What the Warden's chain and cleave say when they land.
 pub const WARDEN_CHAINED: &str = "The Warden's chain catches you and drags you in!";
@@ -418,6 +418,17 @@ pub const DUTY_SLUICE_HOW: &str = "Find each iron wheel, stand beside it and pre
 pub const DUTY_SLUICE_TURNED: &str = "The wheel groans round. Somewhere below, water starts to run.";
 pub const WARDEN_BREAKS_PILLAR: &str = "The chain goes through the pillar, and the pillar comes down.";
 pub const WARDEN_NOT_ALONE: &str = "What you left undone waits beside the Warden.";
+pub const CLAPPER_LIFTED: &str =
+    "You get both arms round the clapper. You can't fight like this. [Space] sets it down.";
+pub const CLAPPER_HANDS_FULL: &str = "Your hands are full. [Space] sets the clapper down.";
+pub const CLAPPER_TOO_HEAVY: &str = "It is far too heavy to climb with. It goes the only way left: down.";
+pub const CLAPPER_SMASH: &str = "You bring the clapper down on it. The thud carries a long way.";
+pub const CLAPPER_ROLLED: &str = "The clapper rolls into the stream and is carried off, down toward the well.";
+pub const HAUL_BEGINS: &str = "You hitch the clapper to the rope. Far above, Hask calls the pull.";
+pub const HAUL_FOULED: &str = "A gloamwing settles on the rope. The haul stops.";
+pub const HAUL_LIGHT: &str = "Someone leans over the well with a lamp. You can see how close it is.";
+pub const HAUL_DONE: &str = "It is up. After a moment the rope comes back down for you.";
+pub const BELFRY_LIGHT: &str = "Far off beyond the forest, where you know of no one, a single light shows.";
 pub const DUTY_KNEEL: &str = "Kneel beside him [Space]";
 pub const DUTY_PAID: &str = "The round is kept on this floor, and the way down shows itself.";
 pub const RESTLESS_FALLS: &str = "He falls, but the dead don't stay down. He will be up again soon.";
@@ -449,8 +460,10 @@ pub const OBJECTIVE_WARDEN: [&str; 2] = [
     "Lay the Warden to rest",
     "It holds the stair down at depth 5, in the one wide hall of the Ossuary, and will not let you pass.",
 ];
-pub const OBJECTIVE_CLAPPER: [&str; 2] =
-    ["Take up the bell's clapper", "It fell from the Warden's robes, where the body crumbled to dust."];
+pub const OBJECTIVE_CLAPPER: [&str; 2] = [
+    "Get the clapper to the old well",
+    "It fell down the stair from the Warden's robes. Carry it to where the well comes down, at depth 7.",
+];
 pub const OBJECTIVE_RING_BELOW: [&str; 2] = [
     "Ring the great bell",
     "You carry the clapper. Climb back to Hollowmere, then up the bell tower west of the abbey ruin.",

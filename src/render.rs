@@ -1697,6 +1697,19 @@ fn draw_items(g: &Game, tiles: &Tileset, v: &View) {
         let tint = if s.turned { mix(lit, BLACK, 0.45) } else { lit };
         tiles.draw(ts::SLUICE_WHEEL, p.x, p.y, v.zoom, tint, false);
     }
+    // The rope down the old well's shaft, with the light it comes down in.
+    if let Some(c) = g.map.shaft.filter(|&c| g.map.is_visible(c)) {
+        let p = v.at(c.as_vec2());
+        let half = v.tpx * 0.5;
+        draw_circle(p.x + half, p.y + half, v.tpx * 0.9, Color::new(0.75, 0.8, 0.9, 0.12));
+        let x = p.x + half;
+        draw_line(x, p.y - v.tpx * 2.5, x, p.y + half, v.zoom * 1.5, Color::new(0.6, 0.5, 0.32, 0.9));
+    }
+    if g.hands_full() {
+        let at = g.player().draw;
+        let p = v.at(at);
+        tiles.draw(ts::CLAPPER, p.x, p.y - v.tpx * 0.75, v.zoom, v.torch(light(g, at), at), false);
+    }
     if g.barred() && g.map.is_visible(g.map.exit) {
         let at = g.map.exit.as_vec2();
         let s = v.at(at);
@@ -1869,7 +1882,7 @@ fn draw_fall(g: &Game, f: &Fall, tiles: &Tileset, v: &View) {
         let u = (age - rise_from) / (FALL_END - rise_from);
         let a = (u * PI).sin();
         let column = Color::new(0.75, 0.85, 1.0, 0.1 * a);
-        draw_rectangle(feet.x - v.tpx * 0.45, feet.y - v.tpx * 3.5, v.tpx * 0.9, v.tpx * 3.5, column);
+        draw_rectangle(feet.x - v.tpx * 0.75, feet.y - v.tpx * 3.5, v.tpx * 0.9, v.tpx * 3.5, column);
         draw_rectangle(feet.x - v.tpx * 0.2, feet.y - v.tpx * 3.5, v.tpx * 0.4, v.tpx * 3.5, column);
         let grow = k + u * 0.3;
         let sz = v.tpx * grow;
@@ -2804,13 +2817,14 @@ fn draw_hud(g: &Game, tiles: &Tileset, titled: bool) {
     let carrying = g.carrying_relic();
     // Likewise a bounty under way, from Captain Hask.
     let bounty = g.bounty.filter(|b| b.stage != Stage::Offered);
-    // And what there is to be done on this floor.
+    // And what there is to be done on this floor, or with the clapper.
     let duty = g.duty_standing();
+    let clapper = g.clapper_line();
     let (row_h, text) = (27.0 * u, 24.0 * u);
     let panel_w = 308.0 * u;
     let line_h = |shown: bool, h: f32| if shown { h * u } else { 0.0 };
     let (relic_h, duty_h, bounty_h) =
-        (line_h(carrying, 34.0), line_h(duty.is_some(), 30.0), line_h(bounty.is_some(), 30.0));
+        (line_h(carrying, 34.0), line_h(duty.is_some() || clapper.is_some(), 30.0), line_h(bounty.is_some(), 30.0));
     let panel_h = (66.0 + 3.0 * 27.0) * u + relic_h + duty_h + bounty_h;
     draw_rectangle(12.0, 12.0, panel_w, panel_h, Color::new(0.0, 0.0, 0.0, 0.68));
     // The panel glows gold for a moment after a level-up.
@@ -2837,6 +2851,10 @@ fn draw_hud(g: &Game, tiles: &Tileset, titled: bool) {
             _ => GOLD,
         };
         shadow_text(&duty.line, 24.0, y, 20.0 * u, color);
+    }
+
+    if let Some(line) = clapper {
+        shadow_text(&line, 24.0, stats_y + 3.0 * row_h + relic_h, 20.0 * u, GOLD);
     }
 
     if let Some(b) = bounty {
@@ -3160,6 +3178,9 @@ fn draw_minimap(g: &Game) {
         }
         let wheel = |s: &crate::game::Sluice| !s.turned && s.wheel == map.pos(i);
         if map.charge.as_ref().is_some_and(|duty| duty.sluices.iter().any(wheel)) {
+            c = Color::from_rgba(250, 210, 80, 255);
+        }
+        if map.shaft == Some(map.pos(i)) {
             c = Color::from_rgba(250, 210, 80, 255);
         }
         if !map.visible[i] {
