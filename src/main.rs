@@ -34,6 +34,7 @@ mod rng;
 mod save;
 mod scene;
 mod sculpt;
+mod serve;
 mod slots;
 mod sound_file;
 mod sounds;
@@ -129,6 +130,10 @@ fn open_run(
 
 fn main() {
     let args = scene::Args::from_env();
+    // `--serve`: a run driven from outside, a request at a time, with no window (see `serve`).
+    if args.has("--serve") {
+        std::process::exit(serve::run());
+    }
     // `--headless`: scenes are played and reported with no window at all (see `batch`).
     if args.has("--headless") {
         std::process::exit(batch::headless(&args));

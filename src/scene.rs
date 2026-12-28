@@ -36,6 +36,7 @@ pub const SETUP_FLAGS: &[&str] = &[
     "--pack",
     "--shape",
     "--duty",
+    "--from",
 ];
 
 /// A command line, or one line of a batch file.
@@ -312,6 +313,12 @@ pub fn build(args: &Args, profile: &profile::Profile, seed: u64) -> Result<Scene
     }
     // Edric's records live in the profile; the run works on a copy of them.
     game.records = profile.records.clone();
+    // `--from <file>`: the run saved there, as `serve` keeps it, in place of a new one. The flags below act on it.
+    if let Some(path) = args.value("--from") {
+        let json = std::fs::read_to_string(&path).map_err(|e| format!("--from {path}: {e}"))?;
+        let state: crate::serve::State = serde_json::from_str(&json).map_err(|e| format!("--from {path}: {e}"))?;
+        game = crate::save::from_json(&state.game).map_err(|e| format!("--from {path}: {e}"))?;
+    }
     // `--depth <n>`: start n levels below town, handy for checking the generators.
     for _ in 0..args.number("--depth").unwrap_or(0) {
         game.descend();

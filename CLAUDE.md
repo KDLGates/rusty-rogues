@@ -156,6 +156,16 @@ A scene can state its goal and setup instead of reaching it by play. Already the
 New scene flags go in `scene::build` so all three paths read them; a scene that needs the interactive loop is an error
 in `batch::set_up`.
 
+### Driving and judging runs (`eval/`)
+
+`--serve` (`src/serve.rs`) plays a run a request at a time over JSON lines: step, save, go back, take the controls, hand them to a
+bot. A run goes on from its save exactly as it would have; `Game::moment` holds what an ordinary save leaves out, so a new
+`#[serde(skip)]` field that changes how a run plays belongs there too (a test fails if one is missed). `--from FILE` starts a scene from such a save.
+
+`eval/` is this game's own evaluation framework on top of it: `cargo build --release`, then `node eval/run.js` lists what it does (batches
+of bot runs, before and after comparisons, taking over any moment, pictures, a dossier for a judge). `eval/framework.js` and `eval/rubric.md`
+are this game's; `eval/kit/` is a copy from the shared repository, so don't edit it here. A rule marked `proposed` is a question for the owner.
+
 ## Classes
 
 A class is an entry in `class::ALL` (`src/class.rs`): plain data holding its overview, kit, traits and

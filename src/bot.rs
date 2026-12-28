@@ -12,11 +12,12 @@ use crate::game::{Actor, Game, Input, ItemKind, Kind, Stock, Ware};
 use crate::map::DIRS8;
 use crate::townsfolk::{self, Slot};
 use macroquad::prelude::IVec2;
+use serde::{Deserialize, Serialize};
 
 /// Seconds a player takes to react to a telegraph.
 pub const REACTION: f32 = 0.2;
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub enum Style {
     /// Hunts down every monster on each level, then takes the stairs.
     ClearAll,
@@ -32,7 +33,7 @@ pub enum Style {
 /// How the bot plays. `TUNED`'s reflexes came from `tune_bot`, a random search
 /// that keeps whichever knobs play clearing runs deepest on a separate set of
 /// seeds. `clear_share` is fixed at "most but not all" of each level.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub struct Policy {
     /// Drink a potion below this fraction of health.
     pub quaff_below: f32,
@@ -85,7 +86,8 @@ impl Style {
         [("clear", Style::Clear), ("clear-all", Style::ClearAll), ("explore", Style::Explore), ("dive", Style::Dive)];
 }
 
-/// The bot at play: how it plays, and where it is headed.
+/// The bot at play: how it plays, and where it is headed. It can be kept with a run (see `serve`).
+#[derive(Clone, Serialize, Deserialize)]
 pub struct Bot {
     style: Style,
     policy: Policy,
