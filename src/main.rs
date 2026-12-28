@@ -116,6 +116,7 @@ fn open_run(
             *game = *saved;
             game.records = records;
             game.set_fund(profile.fund.clone());
+            game.set_bell(profile.bell_rung);
             false
         }
         save::Load::Discarded(why) => {
@@ -376,6 +377,7 @@ async fn window_main() {
             profile = slots.profile(slot).load();
             game.records = profile.records.clone();
             game.set_fund(profile.fund.clone());
+            game.set_bell(profile.bell_rung);
             game.restart_with(class::DEFAULT, game::Setup::default());
             fresh = open_run(&slots.save(slot), &profile, &mut game, &mut menu.notice);
             menu.vows = profile.vows.clone();

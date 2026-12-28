@@ -118,9 +118,9 @@ const TIPS: &[[&str; 2]] = &[
 
 /// The card shown when the lamplighter rings the great bell: a title, then lines.
 pub const ENDING: &[&str] = &[
-    "THE BELL RINGS AGAIN",
-    "For the first time since that winter, Hollowmere hears its voice.",
-    "Your lamp still burns, and the Underkeep is still below.",
+    "ACT I IS FINISHED",
+    "For the first time since that winter, Hollowmere hears its bell.",
+    "The road on is not open yet. Below the well the water has drained: dig as deep as you dare.",
 ];
 
 /// The banner as the Warden falls.
@@ -429,6 +429,8 @@ pub const HAUL_FOULED: &str = "A gloamwing settles on the rope. The haul stops."
 pub const HAUL_LIGHT: &str = "Someone leans over the well with a lamp. You can see how close it is.";
 pub const HAUL_DONE: &str = "It is up. After a moment the rope comes back down for you.";
 pub const BELFRY_LIGHT: &str = "Far off beyond the forest, where you know of no one, a single light shows.";
+pub const STAIR_FLOODED: &str =
+    "The stair down is under black water. The town will not see it drained until the bell has rung.";
 pub const DUTY_KNEEL: &str = "Kneel beside him [Space]";
 pub const DUTY_PAID: &str = "The round is kept on this floor, and the way down shows itself.";
 pub const RESTLESS_FALLS: &str = "He falls, but the dead don't stay down. He will be up again soon.";

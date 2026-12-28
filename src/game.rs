@@ -1071,6 +1071,10 @@ pub struct Game {
     /// Where the bell's clapper is on its way home.
     #[serde(default)]
     pub clapper: Clapper,
+    /// The stair under the well is still flooded: the bell has not rung in any run of this profile. Endless depths
+    /// open with it. Off unless the main loop says otherwise (`set_bell`), so staged and measured runs dig on.
+    #[serde(default)]
+    pub flooded: bool,
     pub town_visits: u32,
     /// Curios carried, at most `curio::MAX_CARRIED` (see `curio.rs`).
     #[serde(default)]
@@ -1292,6 +1296,7 @@ impl Game {
             levels: BTreeMap::new(),
             left_undone: Vec::new(),
             clapper: Clapper::Elsewhere,
+            flooded: false,
             checkpoint: false,
             fund: Fund::default(),
             fund_changed: false,
@@ -1458,8 +1463,11 @@ impl Game {
         };
         let fund = std::mem::take(&mut self.fund);
         let records = std::mem::take(&mut self.records);
+        let flooded = self.flooded;
         *self = Game::with_class(seed, class);
         self.records = records;
+        // A daily descent is the same hole for everyone.
+        self.flooded = flooded && setup.daily.is_none();
         // What Hollowmere has been given stays given, whatever the run.
         self.set_fund(fund);
         self.daily = setup.daily;
@@ -1470,6 +1478,11 @@ impl Game {
             self.vows.push(info.vow);
             self.log(info.oath, GOLD);
         }
+    }
+
+    /// Told by the main loop whether the bell has ever been rung on this profile.
+    pub fn set_bell(&mut self, rung: bool) {
+        self.flooded = !rung && self.daily.is_none() && !self.has(Milestone::BellRung);
     }
 
     /// Whether `vow` was sworn for this run.
@@ -2879,6 +2892,10 @@ impl Game {
                     self.log(QUEST.boss.blocks, RED);
                 }
                 Tile::Stairs if self.barred() => self.strike_bars(),
+                Tile::Stairs if self.flooded && self.depth == WELL_DEPTH => {
+                    self.sound(Sfx::Denied);
+                    self.log(lore::STAIR_FLOODED, SKYBLUE);
+                }
                 Tile::Stairs => {
                     self.leave_duty();
                     return self.descend();
@@ -3438,6 +3455,7 @@ impl Game {
                 self.log("The abbey stair leads to the top of the Underkeep. Press [Space] to descend.", GOLD)
             }
             Tile::Stairs if self.barred() => self.log(lore::DUTY_BARRED, GOLD),
+            Tile::Stairs if self.flooded && self.depth == WELL_DEPTH => self.log(lore::STAIR_FLOODED, SKYBLUE),
             Tile::Stairs => self.log("Stairs lead down. Press [Space] to descend.", GOLD),
             Tile::StairsUp if self.depth == 1 => {
                 self.log("A ladder climbs back up to Hollowmere. Press [Space] to climb.", GOLD)
@@ -3476,6 +3494,7 @@ impl Game {
             self.log("The rope moves, but the bell has no clapper. It makes no sound.", GRAY);
         } else {
             self.reach(QUEST.finale.reached);
+            self.flooded = false;
             if self.armor <= self.class().start.armor {
                 self.events.push(Event::Feat(Feat::PlainCloth));
             }
@@ -3932,7 +3951,8 @@ impl Game {
             .collect();
         // A trip goes one floor below the deepest reached. Only the Warden's stair stops that, so it is capped
         // at the boss's floor until the boss has fallen (anyone below it has already got past).
-        let trip = (deepest + 1).max(2).min(QUEST.boss.depth.max(deepest + 1));
+        let drowned = if self.flooded { WELL_DEPTH } else { i32::MAX };
+        let trip = (deepest + 1).max(2).min(QUEST.boss.depth.max(deepest + 1)).min(drowned);
         // Braziers left cold on the deepest level reached.
         closets.extend(self.levels.iter().filter(|&(&depth, _)| depth >= deepest).filter_map(|(&depth, level)| {
             let (lit, all) = level.map.braziers_lit();
@@ -8891,6 +8911,26 @@ mod tests {
         assert_eq!(g.walkers[w].pos, from, "they swap places");
         assert!(g.talk.is_none());
         assert!(g.messages.iter().any(|m| townsfolk::PASSERSBY[g.walkers[w].what].remarks.contains(&m.text.as_str())));
+    }
+
+    #[test]
+    fn the_stair_under_the_well_is_flooded_until_the_bell_has_rung() {
+        let press = |g: &mut Game| {
+            let exit = g.map.exit;
+            (g.actors[0].pos, g.actors[0].draw, g.actors[0].cooldown) = (exit, exit.as_vec2(), 0.0);
+            g.update(DT, &Input { descend: true, ..Default::default() });
+        };
+        let mut g = Game::new(3);
+        g.set_bell(false);
+        while g.depth < WELL_DEPTH {
+            g.descend();
+        }
+        g.actors.truncate(1);
+        press(&mut g);
+        assert_eq!(g.depth, WELL_DEPTH);
+        g.set_bell(true);
+        press(&mut g);
+        assert_eq!(g.depth, WELL_DEPTH + 1);
     }
 
     #[test]

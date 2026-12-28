@@ -90,7 +90,8 @@ A small real-time roguelike prototype built on [macroquad](https://macroquad.rs)
 - **The clapper**: carry it in both arms (slow, no blows, no flare; Space sets it down, on a foe it hits
   very hard, and beside a stream on depth 6 it rolls in and washes down) to the old well's foot on depth
   7, hitch it and hold the rock for about 50 seconds while the town hauls, clearing gloamwings off the
-  rope. Then climb the town's bell tower and ring the great bell, for the run's ending beat.
+  rope. Then climb the town's bell tower and ring the great bell, for the run's ending beat: Act I is finished. The stair below the well stays flooded until the bell has
+  rung once on your save profile; after that the depths go on without end.
 - **Electric eels**: nearly every lake in the caverns (depths 6-8) hides one, and about one lake
   in five deeper down. It patrols unseen under the water, stalks you along the shore and bursts out
   when you wade in or come close. It bites anyone at the water's edge, and every few seconds
