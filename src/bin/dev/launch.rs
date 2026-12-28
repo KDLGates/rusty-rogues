@@ -42,6 +42,7 @@ pub const SCENES: &[Scene] = &[
     Scene { label: "The walking dead man of floor 2", args: &["--duty", "2"] },
     Scene { label: "The walking dead man, by his niche", args: &["--duty", "2", "--near"] },
     Scene { label: "The sluice wheels of floor 3", args: &["--duty", "3"] },
+    Scene { label: "The well's foot, carrying the clapper", args: &["--well"] },
     Scene { label: "The Warden's key and the sleeping dead, floor 4", args: &["--duty", "4"] },
 ];
 

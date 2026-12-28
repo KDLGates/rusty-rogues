@@ -377,6 +377,10 @@ pub fn build(args: &Args, profile: &profile::Profile, seed: u64) -> Result<Scene
         }
         game.meet_boss();
     }
+    // `--well`: at the old well's foot with the clapper in hand.
+    if args.has("--well") {
+        game.stage_well();
+    }
     // `--fall <secs>`: lay the Warden to rest and hold the scene that many seconds later.
     // With `--take`, then step onto the clapper and hold that moment instead.
     let fall: Option<f32> = args.number("--fall");

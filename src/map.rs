@@ -175,6 +175,9 @@ pub struct Map {
     /// The last crypt level only: the Warden's hall, as (min corner, size), an
     /// open room around the stair down where the Warden is met.
     pub hall: Option<(IVec2, IVec2)>,
+    /// The well's foot only: the spot under the old well's shaft.
+    #[serde(default)]
+    pub shaft: Option<IVec2>,
     /// Worked-stone levels only: the rooms, as (min corner, size).
     pub rooms: Vec<(IVec2, IVec2)>,
     /// Monster closets, as (min corner, size): small dead-end chambers where a
@@ -240,6 +243,7 @@ impl Map {
             pasture: IVec2::ZERO,
             well: IVec2::ZERO,
             hall: None,
+            shaft: None,
             rooms: Vec::new(),
             closets: Vec::new(),
             stashed: None,

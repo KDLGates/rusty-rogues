@@ -1068,6 +1068,9 @@ pub struct Game {
     /// Floors left by the stair down with their duty undone. Each puts one more of the dead beside the Warden.
     #[serde(default)]
     pub left_undone: Vec<i32>,
+    /// Where the bell's clapper is on its way home.
+    #[serde(default)]
+    pub clapper: Clapper,
     pub town_visits: u32,
     /// Curios carried, at most `curio::MAX_CARRIED` (see `curio.rs`).
     #[serde(default)]
@@ -1288,6 +1291,7 @@ impl Game {
             town_seed,
             levels: BTreeMap::new(),
             left_undone: Vec::new(),
+            clapper: Clapper::Elsewhere,
             checkpoint: false,
             fund: Fund::default(),
             fund_changed: false,
@@ -1399,6 +1403,7 @@ impl Game {
             self.update_oiled(dt);
             self.update_monsters(dt);
             self.update_duty(dt);
+            self.update_haul(dt);
             self.update_embers(dt);
             self.update_doors(dt);
             self.update_npcs(dt);
@@ -1701,6 +1706,9 @@ impl Game {
                     }
                     self.map = map::generate_to(&brief, depth, &mut self.rng);
                     self.populate();
+                    if depth == WELL_DEPTH {
+                        self.lay_well_foot();
+                    }
                     if let Some(run_rng) = run_rng {
                         self.rng = run_rng;
                     }
@@ -1728,6 +1736,7 @@ impl Game {
             (_, Arrival::StairsDown) => self.map.exit,
             (_, Arrival::Rope) => self.map.rope,
         };
+        self.lay_clapper();
         self.make_room(at);
         let p = &mut self.actors[0];
         p.pos = at;
@@ -2863,7 +2872,7 @@ impl Game {
         if input.quaff {
             self.quaff();
         }
-        if input.descend {
+        if input.descend && !(ready && self.handle_clapper()) {
             match self.map.tile(pos) {
                 Tile::Stairs if self.boss_alive() => {
                     self.sound(Sfx::Denied);
@@ -2940,6 +2949,11 @@ impl Game {
     fn flare(&mut self) -> usize {
         if self.depth == 0 {
             self.log("There is nothing here to drive off.", GRAY);
+            return 0;
+        }
+        if self.hands_full() {
+            self.sound(Sfx::Denied);
+            self.log(lore::CLAPPER_HANDS_FULL, GRAY);
             return 0;
         }
         if self.flare_ready > 0.0 {
@@ -3409,7 +3423,8 @@ impl Game {
                         i += 1;
                     }
                 }
-                ItemKind::Relic => self.take_relic(),
+                // Lifted with both hands, on purpose (see `handle_clapper`).
+                ItemKind::Relic => {}
                 ItemKind::Page => self.take_page(),
                 ItemKind::Key => self.take_key(),
             }
@@ -3470,6 +3485,7 @@ impl Game {
             self.shake = 0.6;
             self.actors[0].cooldown = 1.5;
             self.log("You hang the clapper and pull. The great bell rings out over Hollowmere.", GOLD);
+            self.log(lore::BELFRY_LIGHT, SKYBLUE);
         }
     }
 
@@ -4185,6 +4201,7 @@ impl Game {
         let stats = self.actors[i].kind.stats();
         match self.occupant(to) {
             // Monsters fight the player, and each other only across a quarrel.
+            Some(_) if i == 0 && self.hands_full() => false,
             Some(j) if self.hostile(i, j) => {
                 if i == 0 {
                     self.stride = None;
@@ -4196,7 +4213,8 @@ impl Game {
             Some(_) => false,
             None => {
                 let wading = self.map.tile(to) == Tile::Water && !self.actors[i].kind.swims();
-                let slow = if wading || self.actors[i].slowed > 0.0 { WATER_SLOWDOWN } else { 1.0 };
+                let laden = i == 0 && self.hands_full();
+                let slow = if wading || laden || self.actors[i].slowed > 0.0 { WATER_SLOWDOWN } else { 1.0 };
                 // Diagonal steps cover sqrt(2) tiles, so they take that much longer:
                 // moving diagonally is never faster than moving straight.
                 let length = d.as_vec2().length();
@@ -4706,7 +4724,7 @@ impl Game {
         f.dropped = true;
         let (pos, at) = (f.pos, f.draw);
         let (base, per_depth) = QUEST.boss.gold;
-        self.items.push(Item { kind: ItemKind::Relic, pos });
+        self.clapper = Clapper::Fallen;
         self.items.push(Item { kind: ItemKind::Gold(base + self.depth * per_depth), pos });
         self.sound_at(Sfx::Clapper, pos);
         self.shake = self.shake.max(0.3);
@@ -4826,11 +4844,14 @@ impl Game {
         self.quaff();
     }
 
-    /// Steps onto the relic where it lies (for `--fall --take` screenshots).
+    /// Goes down after the relic and lifts it (for `--fall --take` screenshots).
     pub fn take_relic_for_screenshot(&mut self) {
+        if self.clapper == Clapper::Fallen {
+            self.descend();
+        }
         if let Some(at) = self.items.iter().find(|it| it.kind == ItemKind::Relic).map(|it| it.pos) {
             self.arrive(at);
-            self.on_player_moved();
+            self.handle_clapper();
         }
     }
 
@@ -6020,6 +6041,9 @@ fn warden_cleave() -> crate::content::monsters::CleaveSpec {
     Kind::Warden.stats().traits.cleave.expect("the Warden cleaves")
 }
 
+#[path = "clapper.rs"]
+mod clapper;
+pub use clapper::{Clapper, WELL_DEPTH};
 #[path = "duty.rs"]
 mod duty;
 pub use duty::{Charge, Sluice};
@@ -8697,39 +8721,25 @@ mod tests {
     }
 
     #[test]
-    fn laying_the_warden_to_rest_drops_the_clapper() {
+    fn laying_the_warden_to_rest_sends_the_clapper_down_the_stair() {
         let (mut g, w) = warden_level(3);
-        let at = g.actors[w].pos;
         g.actors[w].hp = 1;
         g.attack(0, w);
         assert!(!g.boss_alive());
         assert!(g.milestones.contains(&QUEST.boss.slain));
         g.actors.retain(|a| a.alive);
         g.update_fall(FALL_DROP);
-        assert!(g.items.iter().any(|it| it.kind == ItemKind::Relic && it.pos == at));
+        assert!(!g.items.iter().any(|it| it.kind == ItemKind::Relic), "not on this floor");
 
-        g.actors[0].pos = at;
-        g.on_player_moved();
-        assert!(g.milestones.contains(&QUEST.relic.found));
-        assert!(!g.items.iter().any(|it| it.kind == ItemKind::Relic));
-
-        // The way down opens, and the Warden doesn't rise again.
         g.actors[0].pos = g.map.exit;
         g.update(DT, &Input { descend: true, ..Default::default() });
         assert_eq!(g.depth, QUEST.boss.depth + 1);
+        let at = g.items.iter().find(|it| it.kind == ItemKind::Relic).map(|it| it.pos).expect("it lies below");
+        assert!((at - g.map.start).abs().max_element() <= 1);
         g.ascend();
-        assert_eq!(g.depth, QUEST.boss.depth);
         assert!(!g.boss_alive());
-
-        // Back in town, Brother Edric asks for the clapper.
-        g.climb_rope();
-        let edric = g.npcs.iter().position(|n| n.person().name == "Brother Edric").unwrap();
-        g.talk_to(edric);
-        let talk = g.talk.as_ref().unwrap();
-        assert!(matches!(
-            talk.person().topics[talk.topic].when,
-            townsfolk::When::Milestone(Milestone::BellClapperFound)
-        ));
+        g.descend();
+        assert_eq!(g.items.iter().filter(|it| it.kind == ItemKind::Relic).count(), 1, "and only once");
     }
 
     /// The Warden reels and topples before the clapper falls from its robes,
@@ -8756,62 +8766,26 @@ mod tests {
         assert!(!heard(&g, Sfx::Clapper));
         g.update(DT, &Input::default());
         g.update(DT, &Input::default());
-        assert!(clapper(&g) && heard(&g, Sfx::Clapper), "the clapper drops with a clang");
-        assert_eq!(g.items.iter().filter(|it| it.kind == ItemKind::Relic).count(), 1, "and only once");
+        assert!(g.clapper == Clapper::Fallen && heard(&g, Sfx::Clapper), "the clapper drops with a clang");
 
         for _ in 0..((FALL_END - FALL_DROP) / DT) as usize + 2 {
             g.update(DT, &Input::default());
         }
         assert!(g.fall.is_none(), "the fall plays out");
-        assert_eq!(g.items.iter().filter(|it| it.kind == ItemKind::Relic).count(), 1);
     }
 
-    /// Taking up the clapper puts up its banner and marks it carried until the bell rings.
+    /// The town has the clapper once it is hauled up, and it is marked until the bell rings.
     #[test]
     fn taking_the_clapper_is_marked_until_the_bell_rings() {
-        let (mut g, w) = warden_level(3);
-        let at = g.actors[w].pos;
-        g.actors[w].hp = 1;
-        g.attack(0, w);
-        g.actors.retain(|a| a.alive);
-        g.update_fall(FALL_DROP);
+        let mut g = Game::new(3);
         assert!(!g.carrying_relic());
-        g.actors[0].pos = at;
-        g.on_player_moved();
+        g.take_relic();
         assert!(g.carrying_relic());
         let banner = g.banner.as_ref().expect("a banner goes up");
         assert_eq!(banner.lines, QUEST.relic.banner);
         assert_eq!(banner.icon, Some(ts::CLAPPER));
         g.reach(QUEST.finale.reached);
         assert!(!g.carrying_relic(), "once hung, it is no longer carried");
-    }
-
-    #[test]
-    fn the_clapper_waits_where_it_fell() {
-        let (mut g, w) = warden_level(3);
-        let at = g.actors[w].pos;
-        g.actors[w].hp = 1;
-        g.attack(0, w);
-        g.actors.retain(|a| a.alive);
-
-        // Leaving it on the floor, by the stair down or the rope, it is still there on the way back.
-        g.actors[0].pos = g.map.exit;
-        g.update(DT, &Input { descend: true, ..Default::default() });
-        assert_eq!(g.depth, QUEST.boss.depth + 1);
-        g.climb_rope();
-        g.descend_well();
-        g.ascend();
-        assert_eq!(g.depth, QUEST.boss.depth);
-        assert!(!g.boss_alive());
-        assert!(g.items.iter().any(|it| it.kind == ItemKind::Relic && it.pos == at), "the clapper waits");
-        g.actors[0].pos = at;
-        g.on_player_moved();
-        assert!(g.milestones.contains(&QUEST.relic.found));
-
-        // Once it's taken, it doesn't come back.
-        g.descend();
-        g.ascend();
-        assert!(!g.items.iter().any(|it| it.kind == ItemKind::Relic));
     }
 
     #[test]

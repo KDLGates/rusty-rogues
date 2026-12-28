@@ -70,7 +70,7 @@ there. `SIGN_KEEP_OUT` in `game.rs` lists the HUD's footprint at the large size;
 Run the game to render a frame and save it, then view the PNG:
 
 ```
-cargo run -- --seed 7 [--depth N | --kit NAME | --play SCRIPT [--film DIR [--every N]] | --warden | --fall SECS [--take] | --closet | --duty N [--near] | --flare | --haunt N | --page | --slag SECS | --brood SECS | --brazier [lit] [--far] | --embers | --secret [HITS] | --curios [cursed] | --chest | --belfry | --gear W,A | --drink | --deeds FACT,.. | --at X,Y | --time SECS | --outline | --dark K | --menu PAGE | --die | --dying SECS | --clash KIND:STAGE | --talk N | --shop] [--profile FILE] [--restored all|lanterns,winch,banners,stair | --fund] --screenshot out.png
+cargo run -- --seed 7 [--depth N | --kit NAME | --play SCRIPT [--film DIR [--every N]] | --warden | --fall SECS [--take] | --closet | --duty N [--near] | --well | --flare | --haunt N | --page | --slag SECS | --brood SECS | --brazier [lit] [--far] | --embers | --secret [HITS] | --curios [cursed] | --chest | --belfry | --gear W,A | --drink | --deeds FACT,.. | --at X,Y | --time SECS | --outline | --dark K | --menu PAGE | --die | --dying SECS | --clash KIND:STAGE | --talk N | --shop] [--profile FILE] [--restored all|lanterns,winch,banners,stair | --fund] --screenshot out.png
 ```
 
 `PAGE` is one of title, resume, copy, delete, class, act, daily, vows, history, journal, trinkets, feats, main, records, pages, help, controls, options or dev (`title` is the launch screen
@@ -207,6 +207,9 @@ to his niche on 2, turn the two sluice wheels on 3, take the Warden's key on 4 (
 `Map::charge`; `Game::duty_standing` is what the HUD and the journal show. It pays once and shows the way down, and never bars the
 stair. One left undone when the stair is taken (`Game::left_undone`) posts its `guard` in the Warden's hall. A creature with `Traits::restless` lies down when felled and gets up again until it is laid to rest: it is not counted
 as a foe to clear. `--duty N` starts at the floor's duty (`--near` for the end of it), `--until duty` ends a scene when it is done.
+
+The bell's clapper (`src/clapper.rs`, a child of `game.rs`) falls from the Warden to depth 6, is carried
+(`Game::hands_full`) to `Map::shaft` on depth 7 and hauled up; `BellClapperFound` means the town has it. `--well` starts there.
 
 ## Chests and lamp oils
 
