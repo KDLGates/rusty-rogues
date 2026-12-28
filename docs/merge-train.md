@@ -1,8 +1,8 @@
 # Merge train
 
-> **Status (2026-10-07):** not installed. GitHub Actions can't run (billing), so sessions merge their own
-> PRs in ascending order after local checks (`.claude/skills/steward/SKILL.md`). This page is the design
-> for automating that once Actions is available again.
+> **Status (2026-10-07):** not installed. Sessions merge their own PRs in ascending order after local checks
+> (`.claude/skills/steward/SKILL.md`). This page is the design for automating that. Since 2026-12-25 CI runs
+> only by hand and on Linux, to stay inside the free Actions minutes, and the train would start it for every PR.
 
 Open PRs land on `main` one at a time in ascending number order. A PR waits until every
 lower-numbered open PR has merged or closed. This is a GitHub Actions workflow plus a script, so it
@@ -68,7 +68,7 @@ front, so approve it and the next run merges it.
   to let the others through, or close it.
 - **GitHub's native merge queue is not an option here:** it is only offered on organization-owned
   repositories. This replaces it for one repository.
-- **Every update of `main` re-tests the next PR on all platforms**, so the line moves at the speed of
+- **Every update of `main` re-tests the next PR**, so the line moves at the speed of
   one CI run per PR. That is the cost of merging only commits that were tested on top of `main`.
 - **Scheduled runs can be delayed by GitHub**, and a run is cancelled if it exceeds 15 minutes.
   The script stops after 8 merges per run and the next trigger carries on.

@@ -1,92 +1,36 @@
+# Runs only by hand (Actions, CI, Run workflow), on Linux: the checks to run before pushing are the local ones in
+# CLAUDE.md. Running this on every push, on three platforms, used up the account's free Actions minutes.
 name: CI
 
 on:
-  push:
-    branches: [main]
-  pull_request:
   workflow_dispatch:
 
 permissions:
   contents: read
 
-# A newer push to the same branch or PR supersedes an in-flight run.
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
 env:
   CARGO_TERM_COLOR: always
-  # X11/GL and ALSA headers that miniquad and its audio link against on Linux.
-  LINUX_DEPS: libx11-dev libxi-dev libgl1-mesa-dev libasound2-dev libudev-dev
 
 jobs:
-  lint:
-    name: Format and clippy
+  check:
+    name: Format, clippy and tests (Linux)
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
       - name: Install system libraries
-        # Try a plain install first; refreshing the package index is the slow part.
+        # X11/GL and ALSA headers that miniquad and its audio link against on Linux.
         run: |
-          sudo apt-get install -y --no-install-recommends $LINUX_DEPS ||
-            { sudo apt-get update && sudo apt-get install -y --no-install-recommends $LINUX_DEPS; }
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libx11-dev libxi-dev libgl1-mesa-dev libasound2-dev libudev-dev
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --check
       - run: cargo clippy --all-targets --locked -- -D warnings
-
-  # Each platform's tests run as two parallel shards (see test.yml). The "Test (...)" jobs below
-  # only wait for them and report one result, so each platform keeps its single status check name.
-  linux:
-    name: Shards (Linux)
-    uses: ./.github/workflows/test.yml
-    with:
-      os: ubuntu-latest
-      toolchain: stable
-
-  windows-msvc:
-    name: Shards (Windows MSVC)
-    uses: ./.github/workflows/test.yml
-    with:
-      os: windows-latest
-      toolchain: stable
-
-  windows-gnu:
-    name: Shards (Windows GNU)
-    uses: ./.github/workflows/test.yml
-    with:
-      os: windows-latest
-      # The toolchain that needs build.rs's libimm32 shim.
-      toolchain: stable-x86_64-pc-windows-gnu
-
-  test-linux:
-    name: Test (Linux)
-    needs: linux
-    if: always()
-    runs-on: ubuntu-latest
-    steps:
-      - run: |
-          echo "::error::Test shards for Linux: ${{ needs.linux.result }}"
-          test "${{ needs.linux.result }}" = success
-
-  test-windows-msvc:
-    name: Test (Windows MSVC)
-    needs: windows-msvc
-    if: always()
-    runs-on: ubuntu-latest
-    steps:
-      - run: |
-          echo "::error::Test shards for Windows MSVC: ${{ needs.windows-msvc.result }}"
-          test "${{ needs.windows-msvc.result }}" = success
-
-  test-windows-gnu:
-    name: Test (Windows GNU)
-    needs: windows-gnu
-    if: always()
-    runs-on: ubuntu-latest
-    steps:
-      - run: |
-          echo "::error::Test shards for Windows GNU: ${{ needs.windows-gnu.result }}"
-          test "${{ needs.windows-gnu.result }}" = success
+      - run: cargo test --locked

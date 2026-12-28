@@ -1,13 +1,13 @@
 ---
 name: steward
-description: How a session drives its own PR here. PRs merge in ascending number order, by the session itself after local checks while Actions is down, or through the merge train when it is installed.
+description: How a session drives its own PR here. PRs merge in ascending number order, by the session itself after local checks, or through the merge train when it is installed.
 ---
 
 # Driving a PR in Rusty Rogues
 
-## While GitHub Actions is unavailable (current)
+## Without the merge train (current)
 
-Actions can't run (billing), CI is not required, and branch protection on `main` is off. Local checks
+CI runs only by hand, to save Actions minutes. It is not required, and branch protection on `main` is off. Local checks
 are the evidence. Kris's decision (2026-10-07): sessions merge their own PRs in queue order.
 
 1. **Wait your turn.** Merge only when every lower-numbered open, non-draft PR has merged or closed.
@@ -22,7 +22,7 @@ are the evidence. Kris's decision (2026-10-07): sessions merge their own PRs in 
    auto-merge off. Then tell the coordinator it landed so the next PR can go.
 5. A draft is not waited for and is not merged; mark it ready when it is.
 
-A red or "unstable" Actions status is expected and not a reason to wait.
+A PR normally has no Actions status at all. That is not a reason to wait.
 
 ## When the merge train is installed
 
