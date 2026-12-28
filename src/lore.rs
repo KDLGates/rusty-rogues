@@ -416,6 +416,8 @@ pub const DUTY_SLUICE_TOLD: &str =
 pub const DUTY_SLUICE_HOW: &str = "Find each iron wheel, stand beside it and press Space to kneel and turn it. Each one \
     lowers the water on its half of the floor.";
 pub const DUTY_SLUICE_TURNED: &str = "The wheel groans round. Somewhere below, water starts to run.";
+pub const WARDEN_BREAKS_PILLAR: &str = "The chain goes through the pillar, and the pillar comes down.";
+pub const WARDEN_NOT_ALONE: &str = "What you left undone waits beside the Warden.";
 pub const DUTY_KNEEL: &str = "Kneel beside him [Space]";
 pub const DUTY_PAID: &str = "The round is kept on this floor, and the way down shows itself.";
 pub const RESTLESS_FALLS: &str = "He falls, but the dead don't stay down. He will be up again soon.";

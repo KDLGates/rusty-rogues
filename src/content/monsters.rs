@@ -201,6 +201,8 @@ pub struct ChainSpec {
     pub catch: &'static str,
     /// Heard as the swing starts.
     pub sound: Sfx,
+    /// Badly hurt, the chain goes through a pillar and brings it down.
+    pub breaks_pillars: bool,
 }
 
 /// A cleave: up close it heaves its weapon back for `windup` seconds, then sweeps
@@ -848,6 +850,7 @@ pub static MONSTERS: [MonsterDef; 14] = [
                 first: 1.5,
                 catch: lore::WARDEN_CHAINED,
                 sound: Sfx::WardenChain,
+                breaks_pillars: true,
             }),
             cleave: Some(CleaveSpec {
                 windup: 0.4,

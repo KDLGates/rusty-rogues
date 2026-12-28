@@ -205,7 +205,7 @@ something on a floor (an encounter, a goal), ask `Place::suits(Want)` rather tha
 A floor's duty is a row in `content::duties` (depth, task, gold, words): light the braziers on 1, lead the walking dead man
 to his niche on 2, turn the two sluice wheels on 3, take the Warden's key on 4 (its stair is barred until then, or until beaten open). `src/duty.rs` (a child of `game.rs`) lays it when the floor is made, from an `Rng` of its own, and keeps it in
 `Map::charge`; `Game::duty_standing` is what the HUD and the journal show. It pays once and shows the way down, and never bars the
-stair. A creature with `Traits::restless` lies down when felled and gets up again until it is laid to rest: it is not counted
+stair. One left undone when the stair is taken (`Game::left_undone`) posts its `guard` in the Warden's hall. A creature with `Traits::restless` lies down when felled and gets up again until it is laid to rest: it is not counted
 as a foe to clear. `--duty N` starts at the floor's duty (`--near` for the end of it), `--until duty` ends a scene when it is done.
 
 ## Chests and lamp oils

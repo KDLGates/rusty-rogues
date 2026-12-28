@@ -1065,6 +1065,9 @@ pub struct Game {
     pub weapon: u8,
     pub armor: u8,
     pub deepest: i32,
+    /// Floors left by the stair down with their duty undone. Each puts one more of the dead beside the Warden.
+    #[serde(default)]
+    pub left_undone: Vec<i32>,
     pub town_visits: u32,
     /// Curios carried, at most `curio::MAX_CARRIED` (see `curio.rs`).
     #[serde(default)]
@@ -1284,6 +1287,7 @@ impl Game {
             events: Vec::new(),
             town_seed,
             levels: BTreeMap::new(),
+            left_undone: Vec::new(),
             checkpoint: false,
             fund: Fund::default(),
             fund_changed: false,
@@ -2329,12 +2333,14 @@ impl Game {
 
     fn populate(&mut self) {
         let dist = self.map.distances(self.map.start);
-        if self.depth == QUEST.boss.depth && !self.has(QUEST.boss.slain) {
+        let boss_here = self.depth == QUEST.boss.depth && !self.has(QUEST.boss.slain);
+        if boss_here {
             // The boss keeps the door: it stands beside the stair down.
             let post = self.boss_post();
             let mut boss = Actor::new(QUEST.boss.monster, post, self.depth);
             boss.alert = self.vowed(Vow::WakingChain);
             self.actors.push(boss);
+            self.post_the_undone(post);
         }
         let to_exit = self.map.distances(self.map.exit);
         let signature = self.map.theme.def().signature.as_ref();
@@ -2864,7 +2870,10 @@ impl Game {
                     self.log(QUEST.boss.blocks, RED);
                 }
                 Tile::Stairs if self.barred() => self.strike_bars(),
-                Tile::Stairs => return self.descend(),
+                Tile::Stairs => {
+                    self.leave_duty();
+                    return self.descend();
+                }
                 Tile::StairsUp => return self.ascend(),
                 Tile::Rope => return self.climb_rope(),
                 Tile::BellRope => self.ring_bell(),
@@ -5070,7 +5079,7 @@ impl Game {
             }
 
             if alert {
-                if sees && self.actors[i].kind.casts_chain() && self.cast_chain(i) {
+                if (sees || self.breaks_cover(i)) && self.actors[i].kind.casts_chain() && self.cast_chain(i) {
                     continue;
                 }
                 if sees && let Some(lob) = self.actors[i].kind.stats().traits.lob {
@@ -5422,6 +5431,22 @@ impl Game {
     /// The tiles a chain cast from `from` toward `at` would sweep, nearest first:
     /// a straight line out to `reach`, stopped by walls and pillars.
     pub fn chain_path(&self, from: IVec2, at: IVec2, reach: i32) -> Vec<IVec2> {
+        self.chain_path_through(from, at, reach, false)
+    }
+
+    /// A pillar of the boss's hall.
+    fn pillar(&self, p: IVec2) -> bool {
+        self.map.in_hall(p) && self.map.tile(p) == Tile::Wall
+    }
+
+    /// Whether monster `i` is hurt enough to put its chain through a pillar.
+    fn breaks_cover(&self, i: usize) -> bool {
+        let a = &self.actors[i];
+        a.kind.stats().traits.chain.is_some_and(|c| c.breaks_pillars) && a.hp * 2 <= a.max_hp
+    }
+
+    /// [`Game::chain_path`], which `through` lets pass one pillar.
+    fn chain_path_through(&self, from: IVec2, at: IVec2, reach: i32, through: bool) -> Vec<IVec2> {
         let dir = (at - from).as_vec2().normalize_or_zero();
         let mut path: Vec<IVec2> = Vec::new();
         let mut last = from;
@@ -5430,8 +5455,16 @@ impl Game {
             if p == last {
                 continue;
             }
-            if (p - from).abs().max_element() > reach || !self.map.can_step(last, p - last) {
+            if (p - from).abs().max_element() > reach {
                 break;
+            }
+            if !self.map.can_step(last, p - last) {
+                // Into the one pillar, and out of its far side.
+                let into = self.pillar(p) && !path.iter().any(|&q| self.pillar(q));
+                let out = self.pillar(last) && self.map.tile(p).walkable();
+                if !(through && (into || out)) {
+                    break;
+                }
             }
             path.push(p);
             last = p;
@@ -5449,7 +5482,7 @@ impl Game {
         if self.actors[i].chain_ready > 0.0 || !(2..=spec.reach).contains(&range) {
             return false;
         }
-        let path = self.chain_path(from, at, spec.reach);
+        let path = self.chain_path_through(from, at, spec.reach, self.breaks_cover(i));
         if !path.contains(&at) {
             return false;
         }
@@ -5472,6 +5505,14 @@ impl Game {
         let path = std::mem::take(&mut self.actors[i].chain_path);
         self.actors[i].chain = 0.0;
         let (from, ppos) = (self.actors[i].pos, self.actors[0].pos);
+        if let Some(&p) = path.iter().find(|&&p| self.pillar(p)) {
+            self.map.set(p, Tile::Floor);
+            self.burst(p.as_vec2(), GRAY, 18);
+            self.shake = self.shake.max(0.3);
+            self.noise(p, 10);
+            self.log(lore::WARDEN_BREAKS_PILLAR, ORANGE);
+            self.refresh_view();
+        }
         // Iron links rattle out along the whole path either way.
         for &p in &path {
             let vel = (p - from).as_vec2().normalize_or_zero() * 2.0 - vec2(0.0, 1.0);
