@@ -3,3 +3,4 @@
 /cache/
 /screenshot-*.png
 __pycache__/
+/eval/runs/

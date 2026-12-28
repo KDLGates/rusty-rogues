@@ -878,7 +878,7 @@ impl Sign {
 
 /// One frame of player intent, decoupled from the keyboard so the simulation
 /// can be driven by tests.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, Serialize, Deserialize)]
 pub struct Input {
     pub dir: IVec2,
     pub quaff: bool,
@@ -933,12 +933,29 @@ struct Level {
 }
 
 /// The lamplighter coming up out of the old well, for the renderer.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Serialize, Deserialize)]
 pub struct Surfacing {
     /// Seconds in; see `WELL_BURST` and those after it.
     pub age: f32,
     /// The well was full: this is the climb that drains it.
     pub drains: bool,
+}
+
+/// What a save leaves out, being over in a moment, but the simulation goes by. With it a run goes on from a save exactly
+/// as it would have (see `serve`). A new `serde(skip)` field that changes how a run plays belongs here too.
+#[derive(Serialize, Deserialize)]
+pub struct Moment {
+    hitstop: f32,
+    flow: Vec<i32>,
+    flow_origin: IVec2,
+    last_stir: f32,
+    kneeling: Option<(IVec2, f32)>,
+    hold_after_talk: bool,
+    offer: Option<CurioId>,
+    call_gap: f32,
+    surfacing: Option<Surfacing>,
+    /// `Actor::punished`, for each of the actors.
+    punished: Vec<bool>,
 }
 
 /// Where the player comes out on entering a level.
@@ -1212,6 +1229,38 @@ fn no_flow() -> IVec2 {
 }
 
 impl Game {
+    /// What `save::to_json` leaves out of this run.
+    pub fn moment(&self) -> Moment {
+        Moment {
+            hitstop: self.hitstop,
+            flow: self.flow.clone(),
+            flow_origin: self.flow_origin,
+            last_stir: self.last_stir,
+            kneeling: self.kneeling,
+            hold_after_talk: self.hold_after_talk,
+            offer: self.offer,
+            call_gap: self.call_gap,
+            surfacing: self.surfacing,
+            punished: self.actors.iter().map(|a| a.punished).collect(),
+        }
+    }
+
+    /// Puts back what `moment` kept, on the run it was kept with.
+    pub fn resume(&mut self, m: Moment) {
+        self.hitstop = m.hitstop;
+        self.flow = m.flow;
+        self.flow_origin = m.flow_origin;
+        self.last_stir = m.last_stir;
+        self.kneeling = m.kneeling;
+        self.hold_after_talk = m.hold_after_talk;
+        self.offer = m.offer;
+        self.call_gap = m.call_gap;
+        self.surfacing = m.surfacing;
+        for (a, punished) in self.actors.iter_mut().zip(m.punished) {
+            a.punished = punished;
+        }
+    }
+
     pub fn new(seed: u64) -> Self {
         Self::with_class(seed, class::DEFAULT)
     }
