@@ -112,11 +112,9 @@ pub const LENS: usize = 84;
 pub const RESTLESS: usize = 85;
 pub const RESTLESS_FALLEN: usize = 86;
 pub const NAME_STONE: usize = 87;
+pub const WELL_FULL: usize = 88; // The old well brimming, its rope wound up out of the water.
 // Walk frames: two cells for each mover in `WALK`, in its order, from here on.
-const WALK_CELLS: usize = 88;
-pub const WELL_FULL: usize = 85; // The old well brimming, its rope wound up out of the water.
-// Walk frames: two cells for each mover in `WALK`, in its order, from here on.
-const WALK_CELLS: usize = 86;
+const WALK_CELLS: usize = 89;
 // Then the lamplighter in each combination of gear (see `geared`), after the walk frames
 // so that cells added above shift them along.
 const GEAR_CELLS: usize = WALK_CELLS + 2 * WALK.len();
@@ -491,7 +489,7 @@ const ART: [(usize, [&str; 8]); 0] = [];
 /// The 16x16 sprites, drawn in `hi_palette` with dark outlines. Creatures and
 /// people face right.
 #[rustfmt::skip]
-static HI: [(usize, [&str; 16]); 71] = [
+static HI: [(usize, [&str; 16]); 72] = [
     // Steps down into the dark.
     (STAIRS, [
         "dddddddddddddddd",

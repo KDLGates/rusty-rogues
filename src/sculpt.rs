@@ -112,7 +112,7 @@ const SIGN: Sculpt = sculpt(
 );
 
 /// The sculpts, by the sprite they shape.
-pub const SCULPTS: [(usize, Sculpt); 35] = [
+pub const SCULPTS: [(usize, Sculpt); 36] = [
     (
         ts::PLAYER,
         Sculpt {

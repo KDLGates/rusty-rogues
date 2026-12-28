@@ -65,7 +65,7 @@ pub enum Sfx {
     LaidToRest,
 }
 
-pub const ALL_SFX: [Sfx; 52] = [
+pub const ALL_SFX: [Sfx; 53] = [
     Sfx::Step,
     Sfx::Splash,
     Sfx::Swing,
