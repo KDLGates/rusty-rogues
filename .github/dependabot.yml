@@ -8,6 +8,9 @@ updates:
     groups:
       crates:
         patterns: ["*"]
+    # It has to match the one macroquad uses, or nothing compiles. See Cargo.toml.
+    ignore:
+      - dependency-name: glam
 
   # Keeps the workflow's action versions current.
   - package-ecosystem: github-actions
