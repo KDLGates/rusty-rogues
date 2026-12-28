@@ -365,7 +365,13 @@ impl Bot {
                 let key = g.items.iter().find(|it| it.kind == ItemKind::Key)?;
                 Some(Chore::Go(key.pos))
             }
-            duties::Task::Braziers => {
+            duties::Task::Seal { .. } => {
+                if g.kneeling_at().is_some() || g.breach_near(me).is_some() {
+                    return Some(Chore::Kneel);
+                }
+                beside(charge.niche?).map(Chore::Go)
+            }
+            duties::Task::Braziers | duties::Task::Dusk => {
                 if g.kneeling_at().is_some() || g.map.cold_brazier_near(me).is_some() {
                     return Some(Chore::Kneel);
                 }

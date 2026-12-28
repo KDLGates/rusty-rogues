@@ -186,8 +186,11 @@ mod tests {
     #[test]
     fn each_duty_has_a_floor_to_itself_that_suits_it() {
         for (i, d) in DUTIES.iter().enumerate() {
-            assert!(DUTIES[..i].iter().all(|e| e.depth != d.depth), "depth {} has two duties", d.depth);
-            assert_eq!(Duty::of(d.depth), Duty::from_id(d.id));
+            // Depth 0 is a later duty, with no floor of its own.
+            if d.depth > 0 {
+                assert!(DUTIES[..i].iter().all(|e| e.depth != d.depth), "depth {} has two duties", d.depth);
+                assert_eq!(Duty::of(d.depth), Duty::from_id(d.id));
+            }
             assert!(d.gold > 0 && d.goal.len() <= 32 && d.done.len() <= 32, "{}", d.id);
             if let Task::Return { walker } = d.task {
                 let def = walker.stats();
