@@ -2725,4 +2725,18 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn no_tree_grows_inside_a_house() {
+        for seed in 0..50 {
+            let m = town(&mut Rng::new(seed));
+            for house in TOWN.houses {
+                for y in house.min.y..=house.max.y {
+                    for x in house.min.x..=house.max.x {
+                        assert_ne!(m.tile(ivec2(x, y)), Tile::Tree, "seed {seed} at {x},{y}");
+                    }
+                }
+            }
+        }
+    }
 }
