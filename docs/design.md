@@ -96,6 +96,7 @@ and writes a record. Everything is real time; only the Esc menu pauses.
 | Profile, daily seed, history | `src/profile.rs` | `Profile`, `VERSION` |
 | Bestiary and torn pages; hints and feats; journal | `src/records.rs`, `src/notebook.rs`, `src/journal.rs` | `notebook::HINTS`, `journal::sections` |
 | Saves | `src/save.rs` | `VERSION` |
+| Options kept between launches | `src/settings_file.rs` | `menu::Settings`, `scene::VIEW_FLAGS` |
 | The three save profiles; starting acts | `src/slots.rs`, `src/start.rs` | `slots::COUNT`, `start::ALL` |
 | Drawing, lens, ambient motion | `src/render.rs`, `src/post.rs`, `src/ambient.rs` | per-theme `motion`, palette |
 | How figures, hangings and landmarks are modelled from their sprites | `src/sculpt.rs`, `src/figure.rs` | `SCULPTS` |
@@ -122,4 +123,4 @@ content without playing there; the rows are measured from the bot and a test fai
 
 Proposals and open questions are kept in the Master Design Document under "Not built yet" and "Long-term
 direction and open questions", so this file does not go stale: the Act II proposal (the Smoulder, hub Lowmere), the
-Cinderstrand second-adventure module, more classes, settings persistence, and the owner's open lore threads.
+Cinderstrand second-adventure module, more classes, and the owner's open lore threads.

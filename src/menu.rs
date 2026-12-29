@@ -24,8 +24,12 @@ use macroquad::prelude::*;
 
 const MIN_ZOOM: f32 = 2.0;
 const MAX_ZOOM: f32 = 8.0;
+/// The window's size when the game isn't fullscreen.
+pub const WINDOW_SIZE: (i32, i32) = (1280, 800);
 
-#[derive(Clone, PartialEq)]
+/// The options, kept between launches (see `settings_file`).
+#[derive(Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct Settings {
     pub zoom: f32,
     pub minimap: bool,
@@ -43,7 +47,8 @@ pub struct Settings {
     pub master: f32,
     pub effects: f32,
     pub ambience: f32,
-    /// How far the picture is darkened to night beyond the lamp, from 0 to 1.
+    /// How far the picture is darkened to night beyond the lamp, from 0 to 1. Only `--dark` sets it.
+    #[serde(skip)]
     pub night: f32,
 }
 
@@ -75,6 +80,16 @@ impl Settings {
         self.master * self.ambience
     }
 
+    /// The settings with every number brought within what the options page offers.
+    pub fn clamped(mut self) -> Self {
+        self.zoom = self.zoom.round().clamp(MIN_ZOOM, MAX_ZOOM);
+        self.text_size = self.text_size.min(crate::ui::SIZES.len() - 1);
+        for volume in [&mut self.master, &mut self.effects, &mut self.ambience] {
+            *volume = volume.clamp(0.0, 1.0);
+        }
+        self
+    }
+
     /// In-game shortcuts for the view options.
     pub fn hotkeys(&mut self) {
         let pressed = |keys: &[KeyCode]| keys.iter().any(|&k| is_key_pressed(k));
@@ -100,6 +115,11 @@ impl Settings {
     fn toggle_fullscreen(&mut self) {
         self.fullscreen = !self.fullscreen;
         set_fullscreen(self.fullscreen);
+        // Windows would otherwise keep the whole screen's size for the window, title bar and all.
+        if cfg!(windows) && !self.fullscreen {
+            let (w, h) = WINDOW_SIZE;
+            request_new_screen_size(w as f32, h as f32);
+        }
     }
 }
 

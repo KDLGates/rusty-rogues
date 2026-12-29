@@ -35,6 +35,7 @@ mod save;
 mod scene;
 mod sculpt;
 mod serve;
+mod settings_file;
 mod slots;
 mod sound_file;
 mod sounds;
@@ -49,12 +50,22 @@ mod voxel;
 use macroquad::prelude::*;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+/// The options the player left, for a launch that plays in the window. Screenshots and batches
+/// start from the defaults, so what they draw doesn't depend on the machine.
+fn kept_settings() -> Option<menu::Settings> {
+    let args = scene::Args::from_env();
+    let played = !["--screenshot", "--batch", "--export-tileset"].iter().any(|f| args.has(f));
+    played.then(|| settings_file::load(&settings_file::path()))
+}
+
 fn conf() -> Conf {
+    let (window_width, window_height) = menu::WINDOW_SIZE;
     Conf {
         window_title: lore::GAME_NAME.to_owned(),
-        window_width: 1280,
-        window_height: 800,
+        window_width,
+        window_height,
         window_resizable: true,
+        fullscreen: kept_settings().is_some_and(|s| s.fullscreen),
         ..Default::default()
     }
 }
@@ -192,6 +203,16 @@ async fn window_main() {
             eprintln!("{why}");
             std::process::exit(2);
         });
+    // The options as they were left, under whatever view flags this launch was given. A change is
+    // written back, unless a flag is standing in for one of them.
+    let mut kept = kept_settings();
+    if let Some(left) = &kept {
+        settings = left.clone();
+        scene::apply_view_flags(&args, &mut settings);
+    }
+    if scene::VIEW_FLAGS.iter().any(|f| args.has(f)) {
+        kept = None;
+    }
     let mut post = post::Post::new();
     // `--play <script>`: feed the run these inputs, 60 frames a second whatever the machine's speed, in place of
     // the keyboard (see `parse_script`). The same seed and script always play out the same, so a fight can be
@@ -450,6 +471,15 @@ async fn window_main() {
             audio.play(sfx, gain, &settings);
         }
         audio.update(&game.ambience(), &settings, get_frame_time());
+
+        if let Some(left) = &mut kept
+            && *left != settings
+        {
+            left.clone_from(&settings);
+            if let Err(e) = settings_file::write(&settings_file::path(), left) {
+                eprintln!("Couldn't save the settings: {e}");
+            }
+        }
 
         frames += 1;
         if let Some(frames_of_script) = &script {
