@@ -2194,7 +2194,9 @@ fn draw_actors(g: &Game, tiles: &Tileset, v: &View) {
         } else {
             v.torch(light(g, a.draw).max(0.6), a.draw)
         };
-        let (corner, scale) = sized(s, stats.scale, v);
+        let (mut corner, scale) = sized(s, stats.scale, v);
+        // The shadow, the lamp's glow and all else stay where they are: only the figure leaves the ground.
+        corner.y -= ts::stride_lift(stats.sprite, frame) * scale;
         outline(tiles, v, sprite, corner.x, corner.y, scale, a.flip);
         tiles.draw_figure(sprite, corner.x, corner.y, scale, tint, a.flip, pose);
         if stats.boss.is_some() {

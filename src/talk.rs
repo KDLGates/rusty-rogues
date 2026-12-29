@@ -9,7 +9,7 @@ use crate::restore;
 use crate::sounds::Sfx;
 use crate::tileset::Tileset;
 use crate::townsfolk::{self, Slot};
-use crate::ui::{measure_text, mouse_position, screen_height, screen_width};
+use crate::ui::{self, measure_text, mouse_position, screen_height, screen_width};
 use macroquad::prelude::*;
 
 const NUMBER_KEYS: [KeyCode; 9] = [
@@ -24,14 +24,28 @@ const NUMBER_KEYS: [KeyCode; 9] = [
     KeyCode::Key9,
 ];
 
-pub fn frame(g: &mut Game, tiles: &Tileset) {
+/// The conversation portraits, one for each of `townsfolk::ALL` in order.
+pub struct Portraits(Vec<Texture2D>);
+
+impl Portraits {
+    pub fn load() -> Self {
+        let load = |person: &townsfolk::Townsperson| {
+            let texture = Texture2D::from_file_with_format(person.portrait, Some(ImageFormat::Png));
+            texture.set_filter(FilterMode::Nearest);
+            texture
+        };
+        Self(townsfolk::ALL.iter().map(load).collect())
+    }
+}
+
+pub fn frame(g: &mut Game, tiles: &Tileset, portraits: &Portraits) {
     let Some(talk) = &g.talk else { return };
     if talk.shopping {
         shop(g, tiles);
     } else if talk.funding {
         fund(g);
     } else {
-        conversation(g, tiles);
+        conversation(g, portraits);
     }
 }
 
@@ -41,10 +55,11 @@ fn mouse_moved() -> bool {
     mouse_delta_position() != Vec2::ZERO
 }
 
-fn conversation(g: &mut Game, tiles: &Tileset) {
+fn conversation(g: &mut Game, portraits: &Portraits) {
     let keys = Keys::read();
     let talk = g.talk.as_ref().expect("conversation open");
     let person = talk.person();
+    let face = &portraits.0[talk.who];
     let text = talk.text(g.deepest);
     let labels: Vec<String> = if talk.choices().is_empty() {
         vec!["Continue".into()]
@@ -72,7 +87,8 @@ fn conversation(g: &mut Game, tiles: &Tileset) {
     // Layout: a box along the bottom of the screen with a portrait on the left.
     let (sw, sh) = (screen_width(), screen_height());
     let w = (sw - 32.0).min(880.0);
-    let portrait = 96.0;
+    let scale = ui::whole(3.0);
+    let portrait = face.width() * scale;
     let text_x = PAD + portrait + 24.0;
     let lines: Vec<String> = text.lines().flat_map(|l| wrap(l, w - text_x - PAD, 22.0)).collect();
     let row_h = 32.0;
@@ -85,9 +101,9 @@ fn conversation(g: &mut Game, tiles: &Tileset) {
 
     // Portrait.
     let (px, py) = (x + PAD, y + 24.0);
-    draw_rectangle(px, py, portrait, portrait, Color::new(0.12, 0.11, 0.15, 1.0));
-    draw_rectangle_lines(px, py, portrait, portrait, 2.0, Color::new(0.95, 0.78, 0.4, 0.25));
-    tiles.draw(person.sprite, px + 8.0, py + 8.0, (portrait - 16.0) / 8.0, WHITE, false);
+    let size = DrawTextureParams { dest_size: Some(vec2(portrait, portrait)), ..Default::default() };
+    draw_texture_ex(face, px, py, WHITE, size);
+    draw_rectangle_lines(px - 2.0, py - 2.0, portrait + 4.0, portrait + 4.0, 4.0, Color::new(0.95, 0.78, 0.4, 0.5));
 
     shadow_text(person.name, x + text_x, y + 46.0, 28.0, GOLD_TEXT);
     let name_w = measure_text(person.name, None, 28, 1.0).width;

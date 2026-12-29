@@ -73,6 +73,13 @@ pub fn in_menu<T>(draw: impl FnOnce() -> T) -> T {
     out
 }
 
+/// The nearest magnification to `scale` that gives every pixel of a picture the same whole number
+/// of screen pixels, so pixel art drawn in a menu stays even.
+pub fn whole(scale: f32) -> f32 {
+    let k = menu_scale();
+    (scale * k).round().max(1.0) / k
+}
+
 pub fn screen_width() -> f32 {
     macroquad::prelude::screen_width() / menu_scale()
 }
