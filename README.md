@@ -302,6 +302,7 @@ palette, ambience and signs) plus a place in `BANDS`; a new prop or room dressin
 | `src/oil.rs` | Lamp oils as data: what each does to the flare |
 | `src/class.rs` | Player classes as data (the lamplighter): overview, starting template and level-up growth |
 | `src/save.rs` | Saving and loading a run, and where the save lives |
+| `src/settings_file.rs` | The options, kept between launches in `settings.json` |
 | `src/slots.rs` | The three save profiles: which files are whose, what the title screen shows of each, copying and deleting |
 | `src/start.rs` | Where a run may begin, as data: the starting acts |
 | `src/profile.rs` | The profile kept across runs (history, best depth, vows unlocked), the daily seed and date helpers |

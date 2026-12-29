@@ -559,17 +559,8 @@ pub fn build(args: &Args, profile: &profile::Profile, seed: u64) -> Result<Scene
         };
         game.set_health(hp.ok_or_else(|| format!("--hp {text:?}: a number of health, or a percentage like 50%"))?);
     }
-    // `--flat`: start with the miniature lens off. `--outline`: draw figures with their dark
-    // outline, as the Outlines option does.
-    // `--text N`: the interface size, an index into `ui::SIZES` (0 normal, 1 large, 2 huge).
-    let settings = menu::Settings {
-        tilt_shift: !args.has("--flat"),
-        outlines: args.has("--outline"),
-        text_size: args.number("--text").unwrap_or(crate::ui::DEFAULT_SIZE),
-        // `--dark K`: the scene at night beyond the lamp, from 0 to 1.
-        night: args.number("--dark").unwrap_or(0.0),
-        ..Default::default()
-    };
+    let mut settings = menu::Settings::default();
+    apply_view_flags(args, &mut settings);
     // `--time <secs>`: set the clock, to catch a moment of the ambient motion on a screenshot.
     if let Some(secs) = args.number("--time") {
         game.time = secs;
@@ -592,6 +583,28 @@ pub fn build(args: &Args, profile: &profile::Profile, seed: u64) -> Result<Scene
     }
     let goal = args.value("--until").map(|g| Goal::parse(&g)).transpose()?;
     Ok(Scene { game, settings, script, frozen, dying_at, played: 0, bot, goal })
+}
+
+/// The flags that say how the picture is drawn. A run given one of them leaves the kept settings as
+/// they are (see `settings_file`).
+pub const VIEW_FLAGS: &[&str] = &["--flat", "--outline", "--text", "--dark"];
+
+/// `--flat`: start with the miniature lens off. `--outline`: draw figures with their dark outline, as
+/// the Outlines option does. `--text N`: the interface size, an index into `ui::SIZES` (0 normal,
+/// 1 large, 2 huge). `--dark K`: the scene at night beyond the lamp, from 0 to 1.
+pub fn apply_view_flags(args: &Args, settings: &mut menu::Settings) {
+    if args.has("--flat") {
+        settings.tilt_shift = false;
+    }
+    if args.has("--outline") {
+        settings.outlines = true;
+    }
+    if let Some(size) = args.number("--text") {
+        settings.text_size = size;
+    }
+    if let Some(night) = args.number("--dark") {
+        settings.night = night;
+    }
 }
 
 #[cfg(test)]
