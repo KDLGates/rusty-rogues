@@ -127,14 +127,15 @@ pub struct Ambush {
 }
 
 /// A cracked stretch of crypt wall. It is a plain `Tile::Wall` until it has taken
-/// `SECRET_BLOWS` blows, then it crumbles and opens on the little cache behind it.
+/// `SECRET_BLOWS` blows, or had a creature thrown against it, then it crumbles and opens on whatever lies behind: a
+/// little cache, or, where `cache` is empty, another part of the floor and a short way to it.
 /// Floor lies just south of it, so its face shows the cracks (see `render.rs`).
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub struct Secret {
     pub pos: IVec2,
     /// Blows it has taken so far.
     pub hits: u8,
-    /// The cache chamber behind the wall: one or two tiles, hidden in solid rock.
+    /// The cache chamber behind the wall: one or two tiles, hidden in solid rock. None behind a short way through.
     pub cache: Vec<IVec2>,
 }
 
@@ -310,19 +311,19 @@ impl Map {
         self.secrets.iter().find(|s| s.pos == p)
     }
 
-    /// Whose haunt `p` lies in, if anyone's.
+    /// Whose haunt `p` lies in, if anyone's. A closet may lie in the rock of a cut corner, within the rectangle a room
+    /// takes up; the smaller of the two is the one `p` is in.
     pub fn haunt(&self, p: IVec2) -> Option<Haunt> {
-        self.haunts.iter().find(|&&(min, size, _)| p.cmpge(min).all() && p.cmplt(min + size).all()).map(|h| h.2)
+        let holds = |h: &&(IVec2, IVec2, Haunt)| p.cmpge(h.0).all() && p.cmplt(h.0 + h.1).all();
+        self.haunts.iter().filter(holds).min_by_key(|h| h.1.element_product()).map(|h| h.2)
     }
 
     /// The rooms kept as shrines, as (min corner, size): those with candles in a corner.
     pub fn shrine_rooms(&self) -> Vec<(IVec2, IVec2)> {
         let candles = |&p: &IVec2| self.decor(p) == Decor::Candles;
-        let corners = |min: IVec2, size: IVec2| {
-            let max = min + size - 1;
-            [min, ivec2(max.x, min.y), ivec2(min.x, max.y), max]
-        };
-        self.rooms.iter().copied().filter(|&(min, size)| corners(min, size).iter().any(candles)).collect()
+        let corners = [Corner::TopLeft, Corner::TopRight, Corner::BottomLeft, Corner::BottomRight];
+        let shrine = |&(min, size): &(IVec2, IVec2)| corners.iter().any(|&c| candles(&tucked(self, min, size, c)));
+        self.rooms.iter().copied().filter(shrine).collect()
     }
 
     pub fn decor(&self, p: IVec2) -> Decor {
@@ -640,6 +641,7 @@ pub fn generate_to(brief: &Brief, depth: i32, rng: &mut Rng) -> Map {
             if rng.chance(chance) {
                 secret_wall(&mut map, &mut rng, &dist);
             }
+            short_ways(&mut map, &mut rng);
         }
     }
     // Last, so that a brazier never stands in a doorway or crowds a door.
@@ -1112,6 +1114,57 @@ fn secret_wall(m: &mut Map, rng: &mut Rng, dist: &[i32]) {
     }
 }
 
+/// Most short ways through a level can have, and how many steps each must save.
+const SHORT_WAYS: usize = 3;
+const SHORT_WAY_SAVES: i32 = 16;
+/// The most tiles from a cracked wall to the open floor on its far side.
+const SHORT_WAY_LONGEST: i32 = 7;
+
+/// Cracks up to `SHORT_WAYS` walls that stand, two to seven tiles thick, between parts of the level a long walk apart,
+/// so that breaking one through changes the lie of the floor. Like any cracked wall it is struck from the south; from
+/// the far side it is the end of a short blind passage.
+fn short_ways(m: &mut Map, rng: &mut Rng) {
+    let mut spots: Vec<IVec2> = (0..m.tiles.len()).map(|i| m.pos(i)).filter(|&p| m.tile(p) == Tile::Wall).collect();
+    for i in (1..spots.len()).rev() {
+        spots.swap(i, rng.range(0, i as i32 + 1) as usize);
+    }
+    let up = ivec2(0, -1);
+    let plain = |m: &Map, p: IVec2| m.tile(p) == Tile::Floor && m.open(p) && !m.in_hall(p) && !m.in_closet(p);
+    let mut cut = 0;
+    for at in spots {
+        if cut == SHORT_WAYS {
+            return;
+        }
+        let near = at - up;
+        // How far up the next open ground is, with rock to either side all the way.
+        let Some(thick) = (1..=SHORT_WAY_LONGEST + 1).find(|&k| m.tile(at + up * k) != Tile::Wall) else { continue };
+        let far = at + up * thick;
+        let crowded = m.secrets.iter().any(|s| (s.pos - at).abs().max_element() < 8)
+            || [m.start, m.exit, m.rope].iter().any(|&q| (q - at).abs().max_element() < 5);
+        if !(2..=SHORT_WAY_LONGEST).contains(&thick)
+            || !plain(m, near)
+            || !plain(m, far)
+            || m.decor(at) != Decor::None
+            || crowded
+        {
+            continue;
+        }
+        let sealed = (0..thick).all(|k| {
+            let p = at + up * k;
+            m.decor(p) == Decor::None && [-1, 1].iter().all(|&x| m.tile(p + ivec2(x, 0)) == Tile::Wall)
+        });
+        let walk = m.distances(near)[m.idx(far)];
+        if !sealed || walk == i32::MAX || walk < thick + SHORT_WAY_SAVES {
+            continue;
+        }
+        for k in 1..thick {
+            m.set(at + up * k, Tile::Floor);
+        }
+        m.secrets.push(Secret { pos: at, hits: 0, cache: Vec::new() });
+        cut += 1;
+    }
+}
+
 /// Hangs doors in the doorways of some rooms. A room only gets them if every
 /// way in is a plain one-tile gap in its wall, so a room with doors can only be
 /// entered through them; one with a wider breach, or whose doorway would lead
@@ -1143,7 +1196,7 @@ fn hang_doors(m: &mut Map, rng: &mut Rng, doors: &Doors) {
             if m.tile(p + side) != Tile::Wall || m.tile(p - side) != Tile::Wall {
                 return false; // Wider than one tile.
             }
-            if m.tile(p + out) == Tile::Wall {
+            if m.tile(p + out) == Tile::Wall || m.tile(p - out) == Tile::Wall {
                 return true; // A burial niche, not a way in.
             }
             let near_door = DIRS8.iter().any(|&d| matches!(m.tile(p + d), Tile::Door | Tile::OpenDoor));
@@ -1360,13 +1413,20 @@ fn furnish(m: &mut Map, rng: &mut Rng) {
         }
         Furnish::Rooms { styles, .. } => {
             let landing = m.theme.def().signature.as_ref().map(|sig| sig.landing);
+            // Dealt like a deck, so that one floor's rooms are as unlike each other as they can be.
+            let mut deck: Vec<(Style, i32)> = Vec::new();
             for (n, (min, size)) in m.rooms.clone().into_iter().enumerate() {
                 // The arrival room has its theme's own look, if it has one.
                 if let (0, Some(landing)) = (n, landing) {
                     lay_parts(m, rng, landing.parts, min, size);
                     continue;
                 }
-                match weighted(rng, styles) {
+                if deck.iter().all(|card| card.1 == 0) {
+                    deck = styles.to_vec();
+                }
+                let card = weighted(rng, &(0..deck.len()).map(|n| (n, deck[n].1)).collect::<Vec<_>>());
+                deck[card].1 -= 1;
+                match deck[card].0 {
                     Style::Dress(dressing) => lay_parts(m, rng, dressing.parts, min, size),
                     // A room the boss's hall swallowed may have nowhere left to dress.
                     Style::Haunt(haunt) => {
@@ -1432,15 +1492,57 @@ pub fn dress_haunt(m: &mut Map, rng: &mut Rng, min: IVec2, size: IVec2, haunt: H
     furnished(m) > before
 }
 
-/// The row (`along` is X) or column (`along` is Y) of `min..=max` nearest its middle that a rug can run down
-/// without passing under a pillar. A row just north of pillars is a last resort: they rise in front of it.
-fn clear_lane(m: &Map, min: IVec2, max: IVec2, along: IVec2) -> Option<i32> {
+/// The tiles a rug can lie on in the room `min..=max`, down the row (`along` is X) or column (`along` is Y) with the
+/// longest clear run, and of those the one nearest its middle. It stops a tile short of the walls and never passes
+/// under a pillar. A row just north of pillars is a last resort: they rise in front of it.
+fn clear_lane(m: &Map, min: IVec2, max: IVec2, along: IVec2) -> Vec<IVec2> {
     let across = IVec2::ONE - along;
-    let (first, last) = (min.dot(across), max.dot(across));
+    let (first, last) = (min.dot(across) + 1, max.dot(across) - 1);
     let mid = (first + last + 1) / 2;
-    let walled = |lane: i32| (min.dot(along)..=max.dot(along)).any(|k| m.tile(along * k + across * lane) == Tile::Wall);
-    let hidden = |lane: i32| along == IVec2::X && lane < last && walled(lane + 1);
-    (first..=last).filter(|&lane| !walled(lane)).min_by_key(|&lane| (hidden(lane), (lane - mid).abs(), -lane))
+    let at = |lane: i32, k: i32| along * k + across * lane;
+    let run = |lane: i32| {
+        let (mut best, mut from) = ((0, 0), min.dot(along));
+        for k in min.dot(along)..=max.dot(along) + 1 {
+            if k > max.dot(along) || m.tile(at(lane, k)) == Tile::Wall {
+                if k - from > best.1 - best.0 {
+                    best = (from, k);
+                }
+                from = k + 1;
+            }
+        }
+        (best.0 + 1, best.1 - 1)
+    };
+    let hidden = |lane: i32, (from, to): (i32, i32)| {
+        along == IVec2::X && lane < last && (from..to).any(|k| m.tile(at(lane + 1, k)) == Tile::Wall)
+    };
+    (first..=last)
+        .map(|lane| (lane, run(lane)))
+        .filter(|&(_, (from, to))| to > from)
+        .min_by_key(|&(lane, run)| (hidden(lane, run), run.0 - run.1, (lane - mid).abs(), -lane))
+        .map(|(lane, (from, to))| (from..to).map(|k| at(lane, k)).collect())
+        .unwrap_or_default()
+}
+
+/// The floor nearest a corner of the room `min..min + size`, or the middle of its top wall, on the straight way from
+/// there to the middle of the room.
+fn tucked(m: &Map, min: IVec2, size: IVec2, corner: Corner) -> IVec2 {
+    let (max, mid) = (min + size - 1, min + size / 2);
+    let from = match corner {
+        Corner::TopLeft => min,
+        Corner::TopRight => ivec2(max.x, min.y),
+        Corner::BottomLeft => ivec2(min.x, max.y),
+        Corner::BottomRight => max,
+        Corner::TopMiddle => ivec2(mid.x, min.y),
+    };
+    let steps = (mid - from).abs().max_element().max(1);
+    let way = (mid - from).as_vec2() / steps as f32;
+    (0..=steps).map(|k| from + (way * k as f32).round().as_ivec2()).find(|&p| m.tile(p) != Tile::Wall).unwrap_or(mid)
+}
+
+/// Where something hung on the north wall of a room goes in column `x`: the first wall above floor from the top.
+fn top_wall(m: &Map, min: IVec2, size: IVec2, x: i32) -> IVec2 {
+    let floor = (min.y..min.y + size.y).find(|&y| m.tile(ivec2(x, y)) != Tile::Wall).unwrap_or(min.y);
+    ivec2(x, floor - 1)
 }
 
 /// Furnishes the area `min..min + size` with `parts`.
@@ -1451,19 +1553,14 @@ fn lay_parts(m: &mut Map, rng: &mut Rng, parts: &[Part], min: IVec2, size: IVec2
     for part in parts {
         match *part {
             Part::Runner(decor) => {
-                if let Some(y) = clear_lane(m, min + 1, max - 1, IVec2::X) {
-                    for x in min.x + 1..max.x {
-                        put(m, ivec2(x, y), decor);
-                    }
+                for p in clear_lane(m, min, max, IVec2::X) {
+                    put(m, p, decor);
                 }
             }
             Part::Column { decor, min_room } => {
-                if size.x >= min_room.0
-                    && size.y >= min_room.1
-                    && let Some(x) = clear_lane(m, min + 1, max - 1, IVec2::Y)
-                {
-                    for y in min.y + 1..max.y {
-                        put(m, ivec2(x, y), decor);
+                if size.x >= min_room.0 && size.y >= min_room.1 {
+                    for p in clear_lane(m, min, max, IVec2::Y) {
+                        put(m, p, decor);
                     }
                 }
             }
@@ -1482,29 +1579,43 @@ fn lay_parts(m: &mut Map, rng: &mut Rng, parts: &[Part], min: IVec2, size: IVec2
                 }
             }
             Part::At { decor, corner } => {
-                let at = match corner {
-                    Corner::TopLeft => min,
-                    Corner::TopRight => ivec2(max.x, min.y),
-                    Corner::BottomLeft => ivec2(min.x, max.y),
-                    Corner::BottomRight => max,
-                    Corner::TopMiddle => ivec2(mid.x, min.y),
-                };
-                put(m, at, decor);
+                put(m, tucked(m, min, size, corner), decor);
+            }
+            Part::Ranks { decor, step } => {
+                for y in (min.y + 2..max.y).step_by(step.1 as usize) {
+                    for x in min.x + 1..max.x {
+                        // Counted from the middle, so that both sides of the way up it match.
+                        let off = (x - mid.x).abs();
+                        if off > 0 && (off - 1) % step.0 == step.0 - 1 {
+                            put(m, ivec2(x, y), decor);
+                        }
+                    }
+                }
+            }
+            Part::Walls { decor, step } => {
+                for x in (min.x + 1..max.x).step_by(step as usize) {
+                    let column = || (min.y..=max.y).map(move |y| ivec2(x, y));
+                    let ends =
+                        [column().find(|&p| m.tile(p) == Tile::Floor), column().rfind(|&p| m.tile(p) == Tile::Floor)];
+                    for p in ends.into_iter().flatten() {
+                        put(m, p, decor);
+                    }
+                }
             }
             Part::Hang { decor, along, min_width } => {
                 if size.x < min_width {
                     continue;
                 }
-                let row = min.y - 1;
+                let spot = |m: &Map, x: i32| top_wall(m, min, size, x);
                 match along {
-                    Along::Middle => hang(m, ivec2(mid.x, row), decor),
+                    Along::Middle => hang(m, spot(m, mid.x), decor),
                     Along::Quarters => {
-                        hang(m, ivec2(min.x + size.x / 4, row), decor);
-                        hang(m, ivec2(max.x - size.x / 4, row), decor);
+                        hang(m, spot(m, min.x + size.x / 4), decor);
+                        hang(m, spot(m, max.x - size.x / 4), decor);
                     }
                     Along::Alternate => {
                         for x in (min.x..=max.x).filter(|x| (x - min.x) % 2 == 1) {
-                            hang(m, ivec2(x, row), decor);
+                            hang(m, spot(m, x), decor);
                         }
                     }
                 }
@@ -1547,6 +1658,12 @@ fn strew(m: &mut Map, rng: &mut Rng, min: IVec2, size: IVec2, d: Decor, n: i32, 
 /// the open tiles beside it are all joined through those at its corners. Nothing is ever cut off then, and nobody
 /// is sent the long way round either.
 fn plugs(m: &Map, p: IVec2) -> bool {
+    // Nor may anything stand in the blind way behind a cracked wall: it is a passage as soon as the wall is down.
+    let behind = |s: &Secret| s.pos.x == p.x && (p.y..s.pos.y).all(|y| m.tile(ivec2(p.x, y)) != Tile::Wall);
+    if m.secrets.iter().any(|s| s.cache.is_empty() && p.y < s.pos.y && s.pos.y - p.y <= SHORT_WAY_LONGEST && behind(s))
+    {
+        return true;
+    }
     // The eight tiles round `p` in order, each a straight step from the next.
     const RING: [IVec2; 8] =
         [ivec2(0, -1), ivec2(1, -1), ivec2(1, 0), ivec2(1, 1), ivec2(0, 1), ivec2(-1, 1), ivec2(-1, 0), ivec2(-1, -1)];
@@ -1570,6 +1687,10 @@ fn put(m: &mut Map, p: IVec2, d: Decor) {
             if m.in_closet(p) || plugs(m, p) {
                 return;
             }
+            // Two pieces corner to corner would make a wall between them.
+            if DIRS8.iter().any(|&d| d.x * d.y != 0 && m.decor(p + d).blocks()) {
+                return;
+            }
         }
         m.decor[i] = d;
     }
@@ -1587,7 +1708,9 @@ fn hang(m: &mut Map, p: IVec2, d: Decor) {
 fn moss(m: &mut Map, rng: &mut Rng, min: IVec2, size: IVec2) {
     for _ in 0..size.x * size.y / 3 {
         let p = min + ivec2(rng.range(0, size.x), rng.range(0, size.y));
-        m.set(p, Tile::Grass);
+        if m.tile(p) == Tile::Floor {
+            m.set(p, Tile::Grass);
+        }
     }
 }
 
@@ -1609,7 +1732,12 @@ fn niches(m: &mut Map, rng: &mut Rng, rooms: &[(IVec2, IVec2)], chance: f32) {
             let solid = [p + out, p + side, p - side, p + out + side, p + out - side].iter().all(|&q| {
                 m.in_bounds(q) && q.x > 0 && q.y > 0 && q.x < m.w - 1 && q.y < m.h - 1 && m.tile(q) == Tile::Wall
             });
-            if m.tile(p) == Tile::Wall && solid && (p.x + p.y) % 2 == 0 && rng.chance(chance) {
+            if m.tile(p) == Tile::Wall
+                && m.tile(p - out) == Tile::Floor
+                && solid
+                && (p.x + p.y) % 2 == 0
+                && rng.chance(chance)
+            {
                 m.set(p, Tile::Floor);
             }
         }
@@ -1669,9 +1797,12 @@ impl Map {
     }
 }
 
+/// Points nearer than this are joined directly even where passages wind: a crooked way there is only a longer one.
+const STRAIGHT: i32 = 16;
+
 /// Corridor between two points: one L-bend, or a crooked chain of them.
 fn corridor(m: &mut Map, rng: &mut Rng, a: IVec2, b: IVec2, winding: bool) {
-    if !winding {
+    if !winding || (a - b).abs().element_sum() < STRAIGHT {
         tunnel(m, rng, a, b, REUSE);
         return;
     }
@@ -1874,7 +2005,7 @@ mod tests {
                         let at = seen[next];
                         next += 1;
                         for q in DIRS8.iter().filter(|&&d| m.can_path(at, d)).map(|&d| at + d) {
-                            if (q - p).abs().max_element() <= 2 && !seen.contains(&q) {
+                            if (q - p).abs().max_element() <= 3 && !seen.contains(&q) {
                                 seen.push(q);
                             }
                         }
@@ -2364,8 +2495,13 @@ mod tests {
                         ring.filter(|&p| m.tile(p).passable()).partition(|&p| m.doors.iter().any(|d| d.pos == p));
                     if !doors.is_empty() {
                         doored += 1;
-                        // Every other gap in the wall is a niche, leading nowhere.
-                        for p in others {
+                        // Every other gap in the wall is a niche or the back of a cracked wall, leading nowhere.
+                        let blind = |p: IVec2| {
+                            m.secrets
+                                .iter()
+                                .any(|s| s.pos.x == p.x && (1..=SHORT_WAY_LONGEST).contains(&(s.pos.y - p.y)))
+                        };
+                        for p in others.into_iter().filter(|&p| !blind(p)) {
                             let ways = DIRS8[..4].iter().filter(|&&d| m.tile(p + d).passable()).count();
                             assert_eq!(ways, 1, "seed {seed} depth {depth}: a doored room left open at {p}");
                         }

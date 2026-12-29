@@ -203,6 +203,8 @@ const DOOR_SUSPICION: f32 = 8.0;
 pub const POTION_CAP: i32 = 5;
 /// Mixed with the depth to seed a daily descent's levels.
 const LEVEL_SEED: u64 = 0x9E37_79B9_7F4A_7C15;
+/// What is left in a quiet room lies within this many steps of its farthest corner from the ladder.
+const QUIET_DEEP: i32 = 4;
 /// Share of monster closets that hold a curio among their gold, and of cracked-wall
 /// caches that hold one instead of gold alone.
 const CLOSET_CURIO: f32 = 0.25;
@@ -2518,19 +2520,27 @@ impl Game {
             if !self.rng.chance(POTION_RATE) {
                 continue;
             }
-            if let Some(pos) = self.free_tile(&dist, 3) {
+            if let Some(pos) = self.quiet_tile(&dist).or_else(|| self.free_tile(&dist, 3)) {
                 self.items.push(Item { kind: ItemKind::Potion, pos });
-            }
-        }
-        for _ in 0..self.rng.range(3, 8) {
-            if let Some(pos) = self.free_tile(&dist, 3) {
-                let amount = self.rng.range(1, 6) + self.depth * 2;
-                self.items.push(Item { kind: ItemKind::Gold(amount), pos });
             }
         }
         self.place_page();
         self.stock_hideaways();
         self.stage_night(roamers, &dist);
+        // The floor's gold goes first to the rooms with nothing else in them, in as many heaps as that takes.
+        let heaps = self.rng.range(3, 8);
+        let mut gold: i32 = (0..heaps).map(|_| self.rng.range(1, 6) + self.depth * 2).sum();
+        let mut left = heaps.max((self.quiet_rooms().len() as i32).min(gold));
+        while left > 0 {
+            // An even share, give or take.
+            let share = gold / left;
+            let amount = if left == 1 { gold } else { (share + self.rng.range(-share / 3, share / 3 + 1)).max(1) };
+            if let Some(pos) = self.quiet_tile(&dist).or_else(|| self.free_tile(&dist, 3)) {
+                self.items.push(Item { kind: ItemKind::Gold(amount), pos });
+            }
+            gold -= amount;
+            left -= 1;
+        }
         self.lay_duty(&dist);
     }
 
@@ -2849,6 +2859,55 @@ impl Game {
             }
         }
         None
+    }
+
+    /// Reachable open floor, away from the ways in where there is any, in one of the rooms that hold nothing yet.
+    fn quiet_tile(&mut self, dist: &[i32]) -> Option<IVec2> {
+        let rooms = self.quiet_rooms();
+        if rooms.is_empty() {
+            return None;
+        }
+        let first = self.rng.range(0, rooms.len() as i32) as usize;
+        // A room may have no floor to spare, flooded or full of furniture; then the next will do.
+        let (min, size) = (0..rooms.len())
+            .map(|n| rooms[(first + n) % rooms.len()])
+            .find(|r| (0..r.1.x * r.1.y).any(|n| self.spare(r.0 + ivec2(n % r.1.x, n / r.1.x), dist)))?;
+        let spots: Vec<IVec2> = (0..size.x * size.y)
+            .map(|n| min + ivec2(n % size.x, n / size.x))
+            .filter(|&p| self.spare(p, dist))
+            .collect();
+        let deep = spots.iter().map(|&p| dist[self.map.idx(p)]).max()?;
+        let far: Vec<IVec2> = spots.into_iter().filter(|&p| dist[self.map.idx(p)] >= deep - QUIET_DEEP).collect();
+        Some(far[self.rng.range(0, far.len() as i32) as usize])
+    }
+
+    /// Whether something can be left lying at `p`: bare, dry, reachable floor with nothing on it.
+    fn spare(&self, p: IVec2, dist: &[i32]) -> bool {
+        self.map.tile(p) == Tile::Floor
+            && self.map.open(p)
+            && dist[self.map.idx(p)] != i32::MAX
+            && !self.map.in_closet(p)
+            && self.occupant(p).is_none()
+            && !self.items.iter().any(|it| it.pos == p)
+    }
+
+    /// The rooms (in a cave, the roomy parts) that hold nothing to find or to fight as the level stands: no creature,
+    /// thing, brazier or chest in them, and nobody's haunt.
+    fn quiet_rooms(&self) -> Vec<(IVec2, IVec2)> {
+        let m = &self.map;
+        let rooms: Vec<(IVec2, IVec2)> =
+            if m.rooms.is_empty() { m.places.iter().map(|p| (p.min, p.size)).collect() } else { m.rooms.clone() };
+        let is_quiet = |&(min, size): &(IVec2, IVec2)| {
+            let inside = |p: IVec2| p.cmpge(min).all() && p.cmplt(min + size).all();
+            ![m.start, m.exit].into_iter().any(inside)
+                && !m.in_hall(min + size / 2)
+                && !self.actors.iter().any(|a| inside(a.pos))
+                && !self.items.iter().any(|it| inside(it.pos))
+                && !m.braziers.iter().any(|&b| inside(b))
+                && !m.haunts.iter().any(|h| (h.0, h.1) == (min, size))
+                && !m.decor.iter().enumerate().any(|(i, d)| d.def().opens.is_some() && inside(m.pos(i)))
+        };
+        rooms.into_iter().filter(is_quiet).collect()
     }
 
     /// A monster for the tile `p`: in a creature's haunt, more often than not
@@ -4338,8 +4397,15 @@ impl Game {
         p.flip = if d.x != 0 { d.x < 0 } else { p.flip };
         self.stride = None;
         self.sound(Sfx::Swing);
+        self.crack_wall(k, 1);
+        true
+    }
+
+    /// Strikes cracked wall `k` as hard as `blows` of the lamplighter's; enough of them bring it down.
+    fn crack_wall(&mut self, k: usize, blows: u8) {
+        let at = self.map.secrets[k].pos;
         let grit = Color::from_rgba(150, 150, 160, 255);
-        self.map.secrets[k].hits += 1;
+        self.map.secrets[k].hits += blows;
         let hits = self.map.secrets[k].hits;
         if hits < map::SECRET_BLOWS {
             self.sound_at(Sfx::WallCrack, at);
@@ -4348,16 +4414,20 @@ impl Game {
             let line = if hits == 1 { "Dust sifts from the crack." } else { "The wall groans. One more blow." };
             self.log(line, LIGHTGRAY);
         } else {
-            self.map.secrets.remove(k);
+            let broken = self.map.secrets.remove(k);
             self.map.set(at, Tile::Floor);
             let i = self.map.idx(at);
             self.map.decor[i] = map::Decor::Rubble;
             self.sound_at(Sfx::WallBreak, at);
             self.burst(at.as_vec2(), grit, 22);
             self.shake = self.shake.max(0.3);
-            self.log("The wall crumbles, and a hollow lies open behind it.", GOLD);
+            let line = if broken.cache.is_empty() {
+                "The wall crumbles. There's a way through."
+            } else {
+                "The wall crumbles, and a hollow lies open behind it."
+            };
+            self.log(line, GOLD);
         }
-        true
     }
 
     /// Whether actor `i` will open a shut door: the lamplighter, any monster on
@@ -4578,6 +4648,10 @@ impl Game {
             a.cooldown = a.cooldown.max(stagger);
         }
         if walled {
+            // Thrown at a cracked wall, it goes through.
+            if let Some(k) = self.map.secrets.iter().position(|s| s.pos == to) {
+                self.crack_wall(k, map::SECRET_BLOWS);
+            }
             self.slam(t);
         } else if let Some(j) = blocker.filter(|&j| j != 0) {
             let other = &mut self.actors[j];
@@ -7682,6 +7756,7 @@ mod tests {
             for x in -3..w + 3 {
                 let lake = (0..w).contains(&x) && (0..h).contains(&y);
                 g.map.set(min + ivec2(x, y), if lake { Tile::Water } else { Tile::Floor });
+                g.map.set_decor(min + ivec2(x, y), map::Decor::None);
             }
         }
         (g, min)
@@ -8253,6 +8328,15 @@ mod tests {
     #[test]
     fn gloamwings_dart_away_after_biting() {
         let mut g = duel(Kind::Gloamwing, 1);
+        // Open floor all round, to dart away over.
+        let at = g.actors[0].pos;
+        for p in (0..g.map.tiles.len()).map(|i| g.map.pos(i)).collect::<Vec<_>>() {
+            if (p - at).abs().max_element() <= 5 && p.cmpgt(IVec2::ZERO).all() {
+                g.map.set(p, Tile::Floor);
+                g.map.set_decor(p, map::Decor::None);
+            }
+        }
+        g.flow = g.map.distances(at);
         let mut bites = 0;
         for _ in 0..(6.0 / DT) as usize {
             let hp = g.actors[0].hp;
@@ -9258,15 +9342,68 @@ mod tests {
         assert!((rate - expected).abs() < 0.015, "potion drop rate {rate}, expected {expected}");
     }
 
+    #[test]
+    fn nearly_every_room_holds_something_and_few_are_plain_boxes() {
+        let (mut rooms, mut quiet, mut boxes, mut big) = (0, 0, 0, 0);
+        for seed in 0..16 {
+            let mut g = Game::new(seed);
+            for _ in 1..=map::LAST_CRYPT {
+                g.descend();
+                rooms += g.map.rooms.len();
+                quiet += g.quiet_rooms().len();
+                for &(min, size) in g.map.rooms.iter().filter(|r| r.1.min_element() >= 5) {
+                    let max = min + size - 1;
+                    let corners = [min, max, ivec2(min.x, max.y), ivec2(max.x, min.y)];
+                    big += 1;
+                    boxes += corners.iter().all(|&c| g.map.tile(c) != Tile::Wall) as usize;
+                }
+            }
+        }
+        assert!(quiet * 20 <= rooms, "{quiet} of {rooms} rooms have nothing in them");
+        assert!(boxes * 3 <= big, "{boxes} of {big} rooms are plain boxes");
+    }
+
+    /// How many rooms of each floor hold nothing at all, and what a floor holds besides:
+    /// `cargo test dull_report -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn dull_report() {
+        const N: u64 = 40;
+        println!("depth  rooms  quiet  gold  foes  floor  passage");
+        let mut runs: Vec<Game> = (0..N).map(Game::new).collect();
+        for depth in 1..=8 {
+            runs.iter_mut().for_each(|g| g.descend());
+            let mean = |f: &dyn Fn(&Game) -> usize| runs.iter().map(f).sum::<usize>() as f32 / N as f32;
+            let gold = |g: &Game| {
+                g.items.iter().map(|i| if let ItemKind::Gold(n) = i.kind { n as usize } else { 0 }).sum::<usize>()
+            };
+            let outside = |g: &Game| {
+                let within = |p: IVec2| g.map.rooms.iter().any(|&(o, s)| p.cmpge(o).all() && p.cmplt(o + s).all());
+                (0..g.map.tiles.len()).filter(|&i| g.map.tiles[i].walkable() && !within(g.map.pos(i))).count()
+            };
+            println!(
+                "{depth:>5}  {:>5.1}  {:>5.1}  {:>4.0}  {:>4.1}  {:>5.0}  {:>7.0}",
+                mean(&|g| if g.map.rooms.is_empty() { g.map.places.len() } else { g.map.rooms.len() }),
+                mean(&|g| g.quiet_rooms().len()),
+                mean(&gold),
+                mean(&|g| g.actors.len() - 1),
+                mean(&|g| g.map.tiles.iter().filter(|t| t.walkable()).count()),
+                mean(&outside),
+            );
+        }
+    }
+
     /// A crypt level with a cracked wall, the lamplighter standing before it and
-    /// nothing else about.
-    fn secret_level() -> Game {
+    /// nothing else about: one over a cache, or one with a way through behind it.
+    fn secret_level(cache: bool) -> Game {
         for seed in 0..200 {
             let mut g = Game::new(seed);
             for _ in 0..map::LAST_CRYPT {
                 g.descend();
+                g.map.secrets.retain(|s| s.cache.is_empty() != cache);
                 if let Some(s) = g.map.secrets.first() {
                     let at = s.pos + ivec2(0, 1);
+                    g.map.secrets.truncate(1);
                     g.actors.truncate(1);
                     put_player(&mut g, at);
                     return g;
@@ -9278,20 +9415,27 @@ mod tests {
 
     #[test]
     fn some_crypt_levels_hide_a_cracked_wall_over_a_sealed_cache() {
-        let (mut levels, mut with) = (0, 0);
+        let (mut levels, mut caches, mut ways) = (0, 0, 0);
         for seed in 0..40 {
             let mut g = Game::new(seed);
             for depth in 1..=map::LAST_CRYPT + 3 {
                 g.descend();
-                levels += 1;
+                levels += (depth <= map::LAST_CRYPT) as i32;
                 let m = &g.map;
                 assert!(depth <= map::LAST_CRYPT || m.secrets.is_empty(), "a cracked wall in the caves");
-                with += !m.secrets.is_empty() as i32;
                 let reach = m.distances(m.start);
                 for s in &m.secrets {
                     assert_eq!(m.tile(s.pos), Tile::Wall);
                     assert_eq!(m.tile(s.pos + ivec2(0, 1)), Tile::Floor, "no floor before the crack");
-                    assert!((1..=2).contains(&s.cache.len()) && s.hits == 0);
+                    assert!(s.cache.len() <= 2 && s.hits == 0);
+                    // With no cache behind it, it stands at the end of a blind way off another part of the floor.
+                    if s.cache.is_empty() {
+                        ways += 1;
+                        let walk = m.distances(s.pos + ivec2(0, 1))[m.idx(s.pos - ivec2(0, 1))];
+                        assert!(walk != i32::MAX && walk >= 16, "seed {seed}: it saves only {walk} steps");
+                        continue;
+                    }
+                    caches += 1;
                     for &c in &s.cache {
                         assert_eq!(m.tile(c), Tile::Floor);
                         assert_eq!(reach[m.idx(c)], i32::MAX, "the cache is open to the level");
@@ -9308,13 +9452,14 @@ mod tests {
                 }
             }
         }
-        let share = with as f32 / (levels as f32 * map::LAST_CRYPT as f32 / (map::LAST_CRYPT + 3) as f32);
-        assert!((0.2..=0.6).contains(&share), "{share:.2} of crypt levels have a cracked wall");
+        let share = |n: i32| n as f32 / levels as f32;
+        assert!((0.2..=0.6).contains(&share(caches)), "{:.2} of crypt levels have a cache", share(caches));
+        assert!((1.0..=3.0).contains(&share(ways)), "{:.2} short ways a crypt level", share(ways));
     }
 
     #[test]
     fn three_blows_break_a_cracked_wall_and_open_the_cache() {
-        let mut g = secret_level();
+        let mut g = secret_level(true);
         let (at, from) = (g.map.secrets[0].pos, g.actors[0].pos);
         let cache = g.map.secrets[0].cache.clone();
         for blow in 1..=map::SECRET_BLOWS {
@@ -9338,8 +9483,21 @@ mod tests {
     }
 
     #[test]
+    fn a_creature_thrown_at_a_cracked_wall_goes_through_and_opens_a_short_way() {
+        let mut g = secret_level(false);
+        let (at, below) = (g.map.secrets[0].pos, g.actors[0].pos);
+        let far = at - ivec2(0, 1);
+        let before = g.map.distances(below)[g.map.idx(far)];
+        g.actors.push(Actor::new(Kind::Rat, below, 1));
+        g.knock_back(1, ivec2(0, -1), 0.5);
+        assert!(g.map.secrets.is_empty() && g.map.tile(at) == Tile::Floor, "the wall stands");
+        assert_eq!(g.map.distances(below)[g.map.idx(far)], 2);
+        assert!(before >= 16, "it was {before} steps round");
+    }
+
+    #[test]
     fn a_cracked_wall_only_gives_to_blows_straight_on() {
-        let mut g = secret_level();
+        let mut g = secret_level(true);
         let (at, from) = (g.map.secrets[0].pos, g.actors[0].pos);
         // A step beside it, and a diagonal bump into it, leave it be.
         for dir in [ivec2(1, -1), ivec2(-1, -1)] {
@@ -9709,6 +9867,8 @@ mod tests {
         let stirred = |keys: bool, secs: f32| {
             let mut g = Game::new(7);
             g.peek_into_closet();
+            // Only the pack: nothing else on the floor is to end the wait.
+            g.actors.retain(|a| a.kind == Kind::Player || a.closet.is_some());
             g.curios = if keys { vec![CurioId::WardensKeys] } else { Vec::new() };
             for _ in 0..(secs / DT) as usize {
                 g.update(DT, &Input::default());

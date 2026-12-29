@@ -106,6 +106,21 @@ pub enum StonePlan {
     Wings,
 }
 
+/// What a room is cut to within the rectangle it takes up. The middle of the rectangle is always open floor.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Outline {
+    /// The whole of it, four square corners.
+    Square,
+    /// Two halls run together, one across and one down: an ell, a tee or a cross, as they happen to fall.
+    Joined,
+    /// Rounded off all about.
+    Round,
+    /// Square, but with its corners cut away.
+    Canted,
+    /// Worn and fallen in along its walls, with one corner lost under the rock.
+    Fallen,
+}
+
 /// How a cave is hollowed out.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Rock {

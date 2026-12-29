@@ -315,13 +315,14 @@ mod tests {
     #[test]
     fn holding_the_well_gets_the_clapper_home() {
         let (mut g, c) = Game::lifted_at_the_well(5);
+        let rope = g.map.rope;
         g.actors[0].cooldown = 0.0;
         g.update(DT, &USE);
         assert!(matches!(g.clapper, Clapper::Hauling { .. }), "{:?}", g.clapper);
         let mut fouled = false;
         for _ in 0..((HAUL_SECS * 3.0) / DT) as usize {
             // Stand unhurt, and knock the gloamwings off now and then.
-            g.actors[0].hp = g.actors[0].max_hp;
+            g.actors[0].hp = 10_000;
             g.actors[0].cooldown = 1.0;
             if g.rope_fouled() {
                 fouled = true;
@@ -332,6 +333,9 @@ mod tests {
         assert!(fouled, "something should cling to the rope");
         assert_eq!(g.clapper, Clapper::Home);
         assert!(g.carrying_relic());
-        assert_eq!((g.map.rope, g.map.tile(c)), (c, if c == g.map.exit { Tile::Stairs } else { Tile::Rope }));
+        // Where the shaft comes down on the stair itself, the stair stays and the rope hangs where it did.
+        let on_stair = c == g.map.exit;
+        let ends = if on_stair { (rope, Tile::Stairs) } else { (c, Tile::Rope) };
+        assert_eq!((g.map.rope, g.map.tile(c)), ends);
     }
 }

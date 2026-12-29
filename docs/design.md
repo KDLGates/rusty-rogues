@@ -86,7 +86,7 @@ and writes a record. Everything is real time; only the Esc menu pauses.
 | How those encounters are laid out and play out | `src/packs.rs` | `Role`, `sizes`, `CALL_TIME`, `RIVAL_BLOW` |
 | A floor's duty: what the lamplighter is there to do on it, and the walking dead man | `src/duty.rs`, `src/content/duties.rs` | `DUTIES`, `Charge`, `Restless`, `KNOWN`, `ASTRAY` |
 | The bell's clapper: carried down to the old well's foot and hauled up | `src/clapper.rs` | `Clapper`, `WELL_DEPTH`, `HAUL_SECS` |
-| The shapes of floors, and the places on them that things can be set in | `src/ground.rs`, `src/content/shapes.rs` | `SHAPES`, `ThemeDef::shapes`, `Want`, `Place` |
+| The shapes of floors, and the places on them that things can be set in | `src/ground.rs`, `src/content/shapes.rs` | `SHAPES`, `Outline`, `ThemeDef::shapes`, `Want`, `Place` |
 | Level and town generation | `src/map.rs` | `MAP_W`, `MAP_H`, theme layout specs |
 | What the town says of your last trip, and what you are known for | `src/deeds.rs`, `src/content/hearsay.rs` | `Fact`, `Marks`, `DECK`, `MAX_LINE` |
 | Gear tiers and shop stock, townsfolk, dialogue | `src/townsfolk.rs` | `GEAR`, `POTION_PRICE`, `WARDEN_DISCOUNT` |

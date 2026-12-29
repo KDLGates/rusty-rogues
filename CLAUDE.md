@@ -209,6 +209,11 @@ suit a theme. `Night::shape(seed, depth)` plans it, never the last floor's again
 need (`Scheme::wants`). `ground.rs` (a child of `map.rs`) makes floors until one has them, and `survey` records every roomy
 part as a `map::Place` in `Map::places`: ways in, on a circuit or not, whether the way down must cross it, steps from the ladder. To set
 something on a floor (an encounter, a goal), ask `Place::suits(Want)` rather than searching tiles, and add a `Want` if none fits.
+Within a shape no two rooms are cut alike: `RoomsSpec::outlines` weighs a `shapes::Outline` for each (joined halls, round, canted,
+fallen in, square), so `Map::rooms` holds the rectangle a room takes up and not all of it is floor: only its middle always is. Check `tile` before
+using a spot, and use `map::tucked` for its corners. Dressings are dealt like a deck (`furnish`), never none. No room may stand empty: `Game::quiet_rooms` lists
+those with nothing in them and the floor's gold and potions go there first (a test holds it to one in twenty; `cargo test dull_report` counts).
+`map::short_ways` cracks walls between parts of a floor a long walk apart: a `Secret` with no `cache`, opened by blows or by a foe knocked into it.
 `--shape ID` lays out every floor it suits that way; a script's `"shapes": {"1": "ring"}` does it for one. To look and measure, all
 `-- --ignored --nocapture`: `cargo test floor_plans` (drawn in letters, `SHAPE=ring` for one), `shape_report` (steps, arenas, nooks),
 `shape_depths` (how far the bot gets on each).

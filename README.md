@@ -34,7 +34,7 @@ A small real-time roguelike prototype built on [macroquad](https://macroquad.rs)
   the haunts of the things that live there (nests and sacks for rats, ooze and urns for slimes,
   gilt cups and coin for goblins, headstones and bone heaps for the dead, stalagmites for bats,
   boulders for crawlers), and their keepers turn up there more often than not, but not always.
-  Now and then a pack lies in wait in a walled-up monster closet, often with its own dressing: dust sifts from the wall and something stirs behind it, and if you pass close by the whole wall comes down and they are all out at once; and now and then a cracked wall hides a small cache: three blows break it open onto gold, or a curio. Some crypt rooms are shut behind doors, which block the way and
+  Now and then a pack lies in wait in a walled-up monster closet, often with its own dressing: dust sifts from the wall and something stirs behind it, and if you pass close by the whole wall comes down and they are all out at once; and now and then a cracked wall hides a small cache: three blows break it open onto gold, or a curio, while other cracked walls close off short cuts across the floor, and a foe knocked into one brings it down. Some crypt rooms are shut behind doors, which block the way and
   the view until opened; about one monster in five is a patroller that walks the halls,
   opens doors and shuts them behind it, and grows wary of any door you leave standing open. Each band of depths has its own layout and palette, getting darker and less
   welcoming on the way down: the pillared Undercroft (1), Crypt (2-3), Ossuary (4-5), Caverns
