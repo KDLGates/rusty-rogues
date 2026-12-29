@@ -106,6 +106,7 @@ and writes a record. Everything is real time; only the Esc menu pauses.
 | Tileset, gear art, voxel props | `src/tileset.rs`, `src/voxel.rs` | `COUNT`, `GEAR_TIERS`, `WEAPON_ART`, `ARMOR_ART` |
 | Menus, dialogue windows, gamepad | `src/menu.rs`, `src/talk.rs`, `src/gamepad.rs` | |
 | Sound | `src/sounds.rs`, `src/audio.rs`, `src/sound_file.rs`; prompts in `resources/audio.md` | `Sfx`, `Ambience` |
+| Music | `src/content/scores.rs`, `src/conductor.rs` (headless), `src/synth.rs`, `src/music.rs`; `Game::mood` | a theme's `score`, `ScoreDef`, `Layer` |
 | Scripted scenes and batch runs | `src/scene.rs`, `src/loadout.rs`, `src/batch.rs` | flags in `scene::build`; `scene::Goal` |
 | Driving a run from outside, and judging many | `src/serve.rs`, `eval/` | `Request`, `Game::moment`; `framework.js`, `rubric.md` |
 | Balance bot and checkpoints | `src/bot.rs`, `src/balance.rs`, `src/checkpoint.rs` | `bot::Style`, `Policy`; the gate tests; `checkpoint::ALL` |

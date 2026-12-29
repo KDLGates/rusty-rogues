@@ -29,7 +29,7 @@ numbers; those live in the code it names. `docs/art-style.md` holds the rules fo
 ## Code
 
 - Keep game logic headless so it can be tested. `Game::update` takes an `Input` struct rather
-  than reading the keyboard, and nothing in `game.rs`, `map.rs`, `fov.rs`, `bot.rs` or `townsfolk.rs`
+  than reading the keyboard, and nothing in `game.rs`, `map.rs`, `fov.rs`, `bot.rs`, `conductor.rs`, `synth.rs` or `townsfolk.rs`
   may call macroquad input, window or drawing functions. Rendering and UI live in `render.rs`,
   `ambient.rs`, `post.rs`, `masonry.rs`, `door.rs`, `figure.rs`, `menu.rs`, `talk.rs`, `ui.rs`, `abilities.rs` and
   `batch.rs`. `scene.rs` (flags to a ready run, stepping it) is headless too.
@@ -46,6 +46,9 @@ numbers; those live in the code it names. `docs/art-style.md` holds the rules fo
   Files are used as downloaded; `sound_file.rs` decodes and cleans them up, so don't ask for
   manual conversion or editing. `tools/generate_sounds.py` generates missing sounds via the
   ElevenLabs API (key in `ELEVENLABS_API_KEY`; never write the key to a file).
+- Music is synthesized, not recorded. A place's sound is a `ScoreDef` in `content::scores` (its theme names it); the
+  `conductor.rs` picks phrases from `Game::mood`, and every phrase of a score must sit over any other that can sound
+  with it. After changing one, listen: `cargo test --release music_demo -- --ignored` writes scenes to `target/music`.
 - Adding a tileset cell means appending a constant and bumping `COUNT` in `tileset.rs`. Caches
   and custom sheets of the old size are then ignored and regenerated automatically.
 - A new monster or townsperson needs a row in `SCULPTS` (`src/sculpt.rs`), which says what solid stands behind each region
