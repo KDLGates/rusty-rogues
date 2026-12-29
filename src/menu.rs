@@ -47,6 +47,7 @@ pub struct Settings {
     pub master: f32,
     pub effects: f32,
     pub ambience: f32,
+    pub music: f32,
     /// How far the picture is darkened to night beyond the lamp, from 0 to 1. Only `--dark` sets it.
     #[serde(skip)]
     pub night: f32,
@@ -66,6 +67,7 @@ impl Default for Settings {
             master: 0.8,
             effects: 0.8,
             ambience: 0.6,
+            music: 0.6,
             night: 0.0,
         }
     }
@@ -80,11 +82,15 @@ impl Settings {
         self.master * self.ambience
     }
 
+    pub fn music_level(&self) -> f32 {
+        self.master * self.music
+    }
+
     /// The settings with every number brought within what the options page offers.
     pub fn clamped(mut self) -> Self {
         self.zoom = self.zoom.round().clamp(MIN_ZOOM, MAX_ZOOM);
         self.text_size = self.text_size.min(crate::ui::SIZES.len() - 1);
-        for volume in [&mut self.master, &mut self.effects, &mut self.ambience] {
+        for volume in [&mut self.master, &mut self.effects, &mut self.ambience, &mut self.music] {
             *volume = volume.clamp(0.0, 1.0);
         }
         self
@@ -1296,7 +1302,7 @@ impl Menu {
             self.back_to_main();
             return Action::None;
         }
-        const BACK: usize = 11;
+        const BACK: usize = 12;
         self.navigate(keys, BACK + 1);
 
         let on_off = |b: bool| Some(if b { "On" } else { "Off" }.to_string());
@@ -1306,6 +1312,7 @@ impl Menu {
             ("Master volume".to_string(), percent(s.master)),
             ("Effects volume".to_string(), percent(s.effects)),
             ("Ambience volume".to_string(), percent(s.ambience)),
+            ("Music volume".to_string(), percent(s.music)),
             ("Minimap".to_string(), on_off(s.minimap)),
             ("Screen shake".to_string(), on_off(s.screen_shake)),
             ("Tilt-shift".to_string(), on_off(s.tilt_shift)),
@@ -1340,25 +1347,26 @@ impl Menu {
             0 if step != 0 => s.zoom_by(step as f32),
             // Clicking or confirming zoom cycles through the levels.
             0 if activated.is_some() => s.zoom = if s.zoom >= MAX_ZOOM { MIN_ZOOM } else { s.zoom + 1.0 },
-            1..=3 if step != 0 || activated.is_some() => {
+            1..=4 if step != 0 || activated.is_some() => {
                 let volume = match self.selected {
                     1 => &mut s.master,
                     2 => &mut s.effects,
-                    _ => &mut s.ambience,
+                    3 => &mut s.ambience,
+                    _ => &mut s.music,
                 };
                 // Arrows step by 10%; clicking or confirming cycles, wrapping to 0.
                 let next = if step != 0 { *volume + step as f32 * 0.1 } else { (*volume + 0.1) % 1.05 };
                 *volume = (next.clamp(0.0, 1.0) * 10.0).round() / 10.0;
             }
-            4..=9 if step != 0 || activated.is_some() => match self.selected {
-                4 => s.minimap = !s.minimap,
-                5 => s.screen_shake = !s.screen_shake,
-                6 => s.tilt_shift = !s.tilt_shift,
-                7 => s.outlines = !s.outlines,
-                8 => s.ambient = !s.ambient,
+            5..=10 if step != 0 || activated.is_some() => match self.selected {
+                5 => s.minimap = !s.minimap,
+                6 => s.screen_shake = !s.screen_shake,
+                7 => s.tilt_shift = !s.tilt_shift,
+                8 => s.outlines = !s.outlines,
+                9 => s.ambient = !s.ambient,
                 _ => s.toggle_fullscreen(),
             },
-            10 if step != 0 || activated.is_some() => {
+            11 if step != 0 || activated.is_some() => {
                 let n = crate::ui::SIZES.len() as i32;
                 s.text_size = (s.text_size as i32 + if step != 0 { step } else { 1 }).rem_euclid(n) as usize;
             }

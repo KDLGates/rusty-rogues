@@ -8,6 +8,7 @@ mod checkpoint;
 #[cfg(test)]
 mod checkpoint_tests;
 mod class;
+mod conductor;
 mod content;
 mod curio;
 mod deeds;
@@ -22,6 +23,7 @@ mod lore;
 mod map;
 mod masonry;
 mod menu;
+mod music;
 mod night;
 mod notebook;
 mod oil;
@@ -40,6 +42,7 @@ mod slots;
 mod sound_file;
 mod sounds;
 mod start;
+mod synth;
 mod talk;
 mod tileset;
 mod townsfolk;
@@ -167,6 +170,7 @@ async fn window_main() {
         std::process::exit(code);
     }
     let mut audio = audio::Audio::load().await;
+    let mut music = music::Music::default();
     println!("{}", audio.describe());
     let seed = arg_value("--seed")
         .and_then(|s| s.parse().ok())
@@ -472,6 +476,12 @@ async fn window_main() {
             audio.play(sfx, gain, &settings);
         }
         audio.update(&game.ambience(), &settings, get_frame_time());
+        // A screenshot is silent, so it needn't wait for the music to be written.
+        if auto_shot.is_none() {
+            // The title screen has the town's music, whatever run lies beneath it.
+            let mood = if menu.on_title() { conductor::Mood::title() } else { game.mood() };
+            music.update(&mood, settings.music_level(), get_frame_time()).await;
+        }
 
         if let Some(left) = &mut kept
             && *left != settings

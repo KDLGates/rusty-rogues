@@ -6,6 +6,7 @@
 use crate::bounty::{self, Bounty, Stage, Task};
 use crate::checkpoint;
 use crate::class::{self, Class};
+use crate::conductor::{Mood, Tension};
 use crate::content::duties;
 use crate::content::props::Decor;
 use crate::content::quest::QUEST;
@@ -56,6 +57,8 @@ const BRAZIER_SPARKS: usize = 14;
 /// Townsfolk hold still while the player is within this many tiles.
 const TALK_RANGE: i32 = 4;
 /// Tiles away at which a nearby ambience layer (water, candles) fades to nothing.
+/// A foe on the hunt this near (in king's moves) is a fight, seen or not.
+const THREAT_REACH: i32 = 5;
 const AMBIENT_REACH: i32 = 6;
 /// How far Pell's sheep stray from the middle of their pasture.
 const PASTURE: i32 = 3;
@@ -1686,6 +1689,31 @@ impl Game {
         }
         layers.push((QUEST.boss.hall.ambience, hall));
         std::iter::once((def.ambience, 1.0)).chain(layers.into_iter().filter(|&(_, gain)| gain > 0.0)).collect()
+    }
+
+    /// What the soundtrack is told of the run (see `conductor.rs`).
+    pub fn mood(&self) -> Mood {
+        let me = &self.actors[0];
+        let mut tension = Tension::Calm;
+        for foe in self.actors[1..].iter().filter(|a| a.alive && !a.submerged && a.kind.stats().traits.hatch.is_none())
+        {
+            let steps = (foe.pos - me.pos).abs().max_element();
+            let seen = self.map.is_visible(foe.pos);
+            let hunting = foe.alert && (seen || steps <= THREAT_REACH);
+            tension = tension.max(match hunting {
+                true if foe.kind == QUEST.boss.monster => Tension::Boss,
+                true => Tension::Fight,
+                false if seen => Tension::Wary,
+                false => Tension::Calm,
+            });
+        }
+        Mood {
+            score: self.map.theme.def().score,
+            tension,
+            hurt: self.depth > 0 && me.hp * 10 <= me.max_hp * 3,
+            dead: self.dead,
+            bell: self.has(townsfolk::Milestone::BellRung),
+        }
     }
 
     /// How close the nearest spot matching `is` lies to the player: 1 underfoot,
@@ -6261,6 +6289,23 @@ mod tests {
             .expect("a visible tile at that distance");
         g.actors.push(Actor::new(kind, g.map.pos(i), 1));
         g
+    }
+
+    #[test]
+    fn the_music_hears_what_threatens() {
+        let mut g = duel(Kind::Rat, 2);
+        g.actors[1].alert = false;
+        assert_eq!(g.mood().tension, Tension::Wary);
+        g.actors[1].alert = true;
+        assert_eq!(g.mood().tension, Tension::Fight);
+        g.actors[1].kind = QUEST.boss.monster;
+        assert_eq!(g.mood().tension, Tension::Boss);
+        g.actors[1].alive = false;
+        let mood = g.mood();
+        assert_eq!((mood.tension, mood.hurt, mood.dead), (Tension::Calm, false, false));
+        assert_eq!(mood.score, g.map.theme.def().score);
+        g.actors[0].hp = 1;
+        assert!(g.mood().hurt);
     }
 
     #[test]

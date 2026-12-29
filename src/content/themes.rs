@@ -13,6 +13,7 @@ use super::props::{
     RUNNER, SCRIPTORIUM, SHRINE, STORES, WEBBED,
 };
 use super::shapes::{Outline, Shape};
+use crate::content::scores::Score;
 use crate::lore;
 use crate::sounds::Ambience;
 use crate::voxel::Prop;
@@ -118,6 +119,8 @@ pub struct ThemeDef {
     pub palette: Palette,
     /// The background loop for the place.
     pub ambience: Ambience,
+    /// The music heard there.
+    pub score: Score,
     /// How loud the sound of nearby water is laid over the bed, 0 to 1 (a bed that is
     /// already all water needs it only to bring the water closer).
     pub water_layer: f32,
@@ -374,6 +377,7 @@ pub static THEMES: [ThemeDef; 7] = [
             floor: PLAIN, wall: PLAIN, moss: PLAIN, water: PLAIN, vignette: 0.0, night: 0.0, motes: Motes::None,
         },
         ambience: Ambience::Town,
+        score: Score::Town,
         water_layer: 1.0,
         signs: Signs { fixed: Some(lore::SIGN_TOWN), first: None },
         litter: None,
@@ -416,6 +420,7 @@ pub static THEMES: [ThemeDef; 7] = [
             vignette: 0.1, night: 0.0, motes: Motes::Dust,
         },
         ambience: Ambience::Undercroft,
+        score: Score::Cellars,
         water_layer: 1.0,
         signs: Signs { fixed: Some(lore::SIGN_UNDERCROFT), first: None },
         litter: None,
@@ -461,6 +466,7 @@ pub static THEMES: [ThemeDef; 7] = [
             floor: PLAIN, wall: PLAIN, moss: PLAIN, water: PLAIN, vignette: 0.25, night: 0.0, motes: Motes::Dust,
         },
         ambience: Ambience::Crypt,
+        score: Score::Halls,
         water_layer: 1.0,
         signs: Signs { fixed: None, first: Some(lore::HINT_CRYPT) },
         litter: Some(Litter { odds: 40, props: BONES }),
@@ -502,6 +508,7 @@ pub static THEMES: [ThemeDef; 7] = [
             vignette: 0.55, night: 0.0, motes: Motes::Dust,
         },
         ambience: Ambience::Ossuary,
+        score: Score::Bones,
         water_layer: 1.0,
         signs: Signs { fixed: None, first: Some(lore::HINT_OSSUARY) },
         litter: Some(Litter { odds: 5, props: BONES }),
@@ -536,6 +543,7 @@ pub static THEMES: [ThemeDef; 7] = [
             floor: PLAIN, wall: PLAIN, moss: PLAIN, water: PLAIN, vignette: 0.3, night: 0.0, motes: Motes::None,
         },
         ambience: Ambience::Caverns,
+        score: Score::Caves,
         water_layer: 1.0,
         signs: Signs { fixed: None, first: Some(lore::HINT_CAVERNS) },
         litter: None,
@@ -572,6 +580,7 @@ pub static THEMES: [ThemeDef; 7] = [
             vignette: 0.45, night: 0.0, motes: Motes::None,
         },
         ambience: Ambience::DrownedCaves,
+        score: Score::DeepWater,
         water_layer: 0.5,
         signs: Signs { fixed: None, first: Some(lore::HINT_DROWNED) },
         litter: None,
@@ -609,6 +618,7 @@ pub static THEMES: [ThemeDef; 7] = [
             vignette: 0.7, night: 0.0, motes: Motes::Embers,
         },
         ambience: Ambience::BlackHollows,
+        score: Score::Hollows,
         water_layer: 1.0,
         signs: Signs { fixed: None, first: Some(lore::HINT_HOLLOWS) },
         litter: None,

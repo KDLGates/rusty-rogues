@@ -259,8 +259,18 @@ Sound effects and ambient loops load from `assets/sounds/`. They're created with
 setting; `python tools/generate_sounds.py` generates any missing ones through the ElevenLabs
 API (it needs `ELEVENLABS_API_KEY` set). Files work exactly as downloaded (WAV at any sample rate, MP3 or Ogg): the game
 resamples, trims, levels and loops them itself. Any sound without a file is silent. Volumes
-are in **Esc → Options**, and **Esc → Developer → Reload sounds** picks up new files
+(effects, ambience and music each have their own) are in **Esc → Options**, and **Esc → Developer → Reload sounds** picks up new files
 without restarting.
+
+## Music
+
+The soundtrack is original and ships no audio files: the game plays it itself. Each kind of place has a
+score (tempo, mode and pools of short phrases, in `src/content/scores.rs`), and the music is put
+together from those pools as you play, so it never runs the same way twice. It follows the run: a slow
+tread when something is near, drums and a driving figure in a fight (answered on the next beat, brought
+in on the next bar), voices over the Warden, a heartbeat when you're badly hurt, and a long breath out
+when it's over. To hear it without playing, `MUSIC_OUT=music cargo test --release music_demo -- --ignored`
+writes a few scenes as WAV files.
 
 ## Design
 
@@ -325,6 +335,10 @@ palette, ambience and signs) plus a place in `BANDS`; a new prop or room dressin
 | `src/sounds.rs` | Sound catalog: every effect and ambience loop, and its file name |
 | `src/audio.rs` | Loads and plays sounds, crossfades ambience |
 | `src/sound_file.rs` | Decodes WAV/MP3/Ogg and resamples, trims, levels and loops it for playback |
+| `src/content/scores.rs` | The soundtrack as data: each place's tempo, mode and phrases |
+| `src/conductor.rs` | Picks what the music does from how the run is going, on the beat |
+| `src/synth.rs` | The instruments, synthesized |
+| `src/music.rs` | Writes the phrases in the background and plays them |
 | `src/bin/dev/` | The development launcher (`rusty-rogues-dev`): window, and `launch.rs` for what it offers and the command line it builds |
 | `build.rs` | Windows-GNU link fix (see below) |
 
