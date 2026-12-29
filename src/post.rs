@@ -51,6 +51,9 @@ pub struct Lens {
 
 pub struct Post {
     material: Material,
+    /// The glow, mist and lamp shafts, and the small layer they are drawn to.
+    haze_material: Material,
+    haze: Option<RenderTarget>,
     target: Option<RenderTarget>,
     /// A small layer for things far out of focus (see `begin_soft`).
     soft: Option<RenderTarget>,
@@ -71,31 +74,39 @@ void main() {
 }
 "#;
 
-const FRAGMENT: &str = r#"#version 100
+/// How many times coarser than the screen the glow, mist and lamp shafts are worked out.
+/// All three are soft, and doing them for every screen pixel cost more than the rest of the frame.
+const HAZE_SHRINK: f32 = 4.0;
+
+/// What both of the lens's shaders declare.
+macro_rules! common {
+    () => {
+        r#"#version 100
 precision highp float;
 varying highp vec2 uv;
 uniform sampler2D Texture;
-uniform sampler2D Figures;
-uniform vec2 screen;
 uniform vec2 margin;
 uniform vec2 size;
-uniform float tilt;
-uniform float focus;
-uniform float band;
-uniform float ramp;
-uniform float blur;
+uniform float texel_px;
+uniform vec2 lamp;
+
+float luma(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }
+"#
+    };
+}
+
+/// Drawn small, over the lens's target: the glow of bright things and the light in the
+/// mist as colour to add, and how thick the mist is as alpha.
+const HAZE: &str = concat!(
+    common!(),
+    r#"
 uniform float bloom;
 uniform float glow_radius;
-uniform vec2 lamp;
 uniform vec2 anchor;
-uniform float texel_px;
 uniform float time;
-uniform float night;
 
 const int TAPS = 24;
 const float GOLDEN = 2.39996323;
-
-float luma(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }
 
 float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 float noise(vec2 p) {
@@ -108,9 +119,53 @@ float fbm(vec2 p) {
     return noise(p) * 0.5 + noise(p * 2.03 + 7.1) * 0.28 + noise(p * 4.1 - 3.7) * 0.15 + noise(p * 8.3) * 0.07;
 }
 
+void main() {
+    vec2 texel = 1.0 / size;
+    // A disc of taps on a golden-angle spiral gathering light for the glow.
+    vec3 glow = vec3(0.0);
+    for (int i = 1; i <= TAPS; i++) {
+        float f = float(i);
+        float r = sqrt(f / float(TAPS));
+        vec2 dir = vec2(cos(f * GOLDEN), sin(f * GOLDEN)) * r;
+        vec3 g = texture2D(Texture, uv + dir * glow_radius * texel).rgb;
+        glow += g * smoothstep(0.55, 0.95, luma(g)) * (1.0 - r * 0.5);
+    }
+
+    vec2 t = uv * size;
+    vec2 p = (t - margin - anchor) / (texel_px * 16.0);
+    vec2 d = (t - margin - lamp) / (texel_px * 16.0);
+    // Light and shadow drawn out along the line from the lamp.
+    float shaft = 0.0;
+    vec2 to = lamp + margin - t;
+    for (int i = 1; i <= 8; i++) shaft += luma(texture2D(Texture, (t + to * (float(i) - 0.5) / 8.0 * 0.6) / size).rgb);
+    shaft = shaft / 8.0;
+    float m = fbm(p * 0.42 + vec2(time * 0.05, -time * 0.03) + fbm(p * 0.8 - time * 0.04) * 1.1);
+    m = smoothstep(0.40, 0.95, m);
+    vec3 warm = vec3(0.95, 0.60, 0.27) * exp(-dot(d, d) / 11.0);
+    vec3 light = glow / float(TAPS) * bloom + warm * (0.10 + 0.20 * m) * smoothstep(0.03, 0.30, shaft) * 0.75;
+    gl_FragColor = vec4(clamp(light, 0.0, 1.0), m);
+}
+"#
+);
+
+const FRAGMENT: &str = concat!(
+    common!(),
+    r#"
+uniform sampler2D Figures;
+uniform sampler2D Haze;
+uniform vec2 screen;
+uniform float tilt;
+uniform float focus;
+uniform float band;
+uniform float ramp;
+uniform float blur;
+uniform float night;
+
+const int TAPS = 16;
+const float GOLDEN = 2.39996323;
+
 // Everything below works in target pixels `t`, so marks stay put on the ground.
 float figure(vec2 t) { return step(0.62, texture2D(Figures, t / size).a); }
-vec3 look(vec2 t) { return texture2D(Texture, t / size).rgb; }
 
 vec3 graded(vec3 c, vec2 t) {
     vec2 d = (t - margin - lamp) / (texel_px * 16.0);
@@ -118,27 +173,16 @@ vec3 graded(vec3 c, vec2 t) {
     return c * mix(vec3(1.0), mix(vec3(0.20, 0.30, 0.52), vec3(1.16, 0.95, 0.86), near), night);
 }
 
-vec3 mist(vec2 t, vec3 c) {
-    vec2 p = (t - margin - anchor) / (texel_px * 16.0);
-    vec2 d = (t - margin - lamp) / (texel_px * 16.0);
-    float r = length(d);
-    // Light and shadow drawn out along the line from the lamp.
-    float shaft = 0.0;
-    vec2 to = lamp + margin - t;
-    for (int i = 1; i <= 8; i++) shaft += luma(look(t + to * (float(i) - 0.5) / 8.0 * 0.6));
-    shaft = shaft / 8.0;
-    float m = fbm(p * 0.42 + vec2(time * 0.05, -time * 0.03) + fbm(p * 0.8 - time * 0.04) * 1.1);
-    m = smoothstep(0.40, 0.95, m);
+vec3 mist(vec2 t, vec3 c, vec4 haze) {
+    float r = length((t - margin - lamp) / (texel_px * 16.0));
     // Foes wade through it rather than vanish.
-    m *= 1.0 - 0.6 * figure(t);
+    float m = haze.a * (1.0 - 0.6 * figure(t));
     // Thin round the lamp, banked up in the dark beyond.
     float bank = smoothstep(2.5, 8.5, r);
     vec3 cold = mix(vec3(0.10, 0.145, 0.21), vec3(0.055, 0.085, 0.14), night);
-    vec3 warm = vec3(0.95, 0.60, 0.27) * exp(-r * r / 11.0);
     c = graded(c, t) * mix(1.10, 0.90, bank * m);
     c += cold * m * bank * 0.55;
-    c += warm * (0.10 + 0.20 * m) * smoothstep(0.03, 0.30, shaft) * 0.75;
-    return c;
+    return c + haze.rgb;
 }
 
 void main() {
@@ -153,61 +197,63 @@ void main() {
     // How far out of focus this pixel is: zero inside the band, easing to one.
     float t = smoothstep(band, band + ramp, abs(q.y - focus) / screen.y);
     float radius = t * t * blur;
-    vec3 base = texture2D(Texture, st).rgb;
+    vec3 c = texture2D(Texture, st).rgb;
 
-    // A disc of taps on a golden-angle spiral: one set sized by the blur, one
-    // wider set gathering light for the glow.
-    vec3 sum = base;
-    vec3 glow = vec3(0.0);
-    for (int i = 1; i <= TAPS; i++) {
-        float f = float(i);
-        float r = sqrt(f / float(TAPS));
-        vec2 dir = vec2(cos(f * GOLDEN), sin(f * GOLDEN)) * r;
-        // In focus, every blur tap would land on this pixel anyway.
-        sum += radius < 0.25 ? base : texture2D(Texture, st + dir * radius * texel).rgb;
-        vec3 g = texture2D(Texture, st + dir * glow_radius * texel).rgb;
-        glow += g * smoothstep(0.55, 0.95, luma(g)) * (1.0 - r * 0.5);
+    // A disc of taps on a golden-angle spiral, sized by the blur. In focus, every
+    // tap would land on this pixel anyway.
+    if (radius >= 0.25) {
+        for (int i = 1; i <= TAPS; i++) {
+            float f = float(i);
+            vec2 dir = vec2(cos(f * GOLDEN), sin(f * GOLDEN)) * sqrt(f / float(TAPS));
+            c += texture2D(Texture, st + dir * radius * texel).rgb;
+        }
+        c /= float(TAPS + 1);
     }
-    vec3 c = sum / float(TAPS + 1);
-    c += glow / float(TAPS) * bloom;
 
-    c = mist(st * size, c);
+    c = mist(st * size, c, texture2D(Haze, st));
     // A little more colour and contrast, like a photo of a painted model.
     float l = luma(c);
     c = mix(vec3(l), c, 1.18);
     c = mix(c, c * c * (3.0 - 2.0 * c), 0.22);
     gl_FragColor = vec4(clamp(c, 0.0, 1.0), 1.0);
 }
-"#;
+"#
+);
 
 impl Post {
     pub fn new() -> Self {
-        let material = load_material(
-            ShaderSource::Glsl { vertex: VERTEX, fragment: FRAGMENT },
-            MaterialParams {
-                uniforms: vec![
-                    UniformDesc::new("screen", UniformType::Float2),
-                    UniformDesc::new("margin", UniformType::Float2),
-                    UniformDesc::new("size", UniformType::Float2),
-                    UniformDesc::new("tilt", UniformType::Float1),
-                    UniformDesc::new("focus", UniformType::Float1),
-                    UniformDesc::new("band", UniformType::Float1),
-                    UniformDesc::new("ramp", UniformType::Float1),
-                    UniformDesc::new("blur", UniformType::Float1),
-                    UniformDesc::new("bloom", UniformType::Float1),
-                    UniformDesc::new("glow_radius", UniformType::Float1),
-                    UniformDesc::new("lamp", UniformType::Float2),
-                    UniformDesc::new("anchor", UniformType::Float2),
-                    UniformDesc::new("texel_px", UniformType::Float1),
-                    UniformDesc::new("time", UniformType::Float1),
-                    UniformDesc::new("night", UniformType::Float1),
-                ],
-                textures: vec!["Figures".to_string()],
-                ..Default::default()
-            },
-        )
-        .expect("the lens shader compiles");
-        Self { material, target: None, soft: None, figures: None }
+        let load = |fragment: &'static str, textures: &[&str]| {
+            load_material(
+                ShaderSource::Glsl { vertex: VERTEX, fragment },
+                MaterialParams {
+                    uniforms: [
+                        ("screen", UniformType::Float2),
+                        ("margin", UniformType::Float2),
+                        ("size", UniformType::Float2),
+                        ("tilt", UniformType::Float1),
+                        ("focus", UniformType::Float1),
+                        ("band", UniformType::Float1),
+                        ("ramp", UniformType::Float1),
+                        ("blur", UniformType::Float1),
+                        ("bloom", UniformType::Float1),
+                        ("glow_radius", UniformType::Float1),
+                        ("lamp", UniformType::Float2),
+                        ("anchor", UniformType::Float2),
+                        ("texel_px", UniformType::Float1),
+                        ("time", UniformType::Float1),
+                        ("night", UniformType::Float1),
+                    ]
+                    .map(|(name, kind)| UniformDesc::new(name, kind))
+                    .to_vec(),
+                    textures: textures.iter().map(|t| t.to_string()).collect(),
+                    ..Default::default()
+                },
+            )
+            .expect("the lens shader compiles")
+        };
+        let material = load(FRAGMENT, &["Figures", "Haze"]);
+        let haze_material = load(HAZE, &[]);
+        Self { material, haze_material, haze: None, target: None, soft: None, figures: None }
     }
 
     /// The margin around the screen, in whole pixels.
@@ -299,28 +345,58 @@ impl Post {
     }
 
     /// Puts what was drawn since `begin` on screen through the lens.
-    pub fn finish(&self, lens: &Lens) {
-        set_default_camera();
-        let Some(target) = &self.target else { return };
+    pub fn finish(&mut self, lens: &Lens) {
+        let Some(target) = self.target.clone() else { return set_default_camera() };
         let (w, h) = (screen_width(), screen_height());
-        self.material.set_uniform("screen", vec2(w, h));
-        self.material.set_uniform("margin", Self::margin());
-        self.material.set_uniform("size", vec2(target.texture.width(), target.texture.height()));
-        self.material.set_uniform("tilt", lens.tilt);
-        self.material.set_uniform("focus", lens.focus);
-        self.material.set_uniform("band", lens.band);
-        self.material.set_uniform("ramp", lens.ramp);
-        self.material.set_uniform("blur", lens.blur);
-        self.material.set_uniform("bloom", lens.bloom);
-        self.material.set_uniform("glow_radius", h * 0.025);
-        self.material.set_uniform("lamp", lens.lamp);
-        self.material.set_uniform("anchor", lens.anchor);
-        self.material.set_uniform("texel_px", lens.texel);
-        self.material.set_uniform("time", lens.time);
-        self.material.set_uniform("night", lens.night);
+        let margin = Self::margin();
+        let size = vec2(target.texture.width(), target.texture.height());
+        for material in [&self.material, &self.haze_material] {
+            material.set_uniform("screen", vec2(w, h));
+            material.set_uniform("margin", margin);
+            material.set_uniform("size", size);
+            material.set_uniform("tilt", lens.tilt);
+            material.set_uniform("focus", lens.focus);
+            material.set_uniform("band", lens.band);
+            material.set_uniform("ramp", lens.ramp);
+            material.set_uniform("blur", lens.blur);
+            material.set_uniform("bloom", lens.bloom);
+            material.set_uniform("glow_radius", h * 0.025);
+            material.set_uniform("lamp", lens.lamp);
+            material.set_uniform("anchor", lens.anchor);
+            material.set_uniform("texel_px", lens.texel);
+            material.set_uniform("time", lens.time);
+            material.set_uniform("night", lens.night);
+        }
+
+        // The soft things first, on their own small layer.
+        let (hw, hh) = ((size.x / HAZE_SHRINK).ceil() as u32, (size.y / HAZE_SHRINK).ceil() as u32);
+        if self.haze.as_ref().is_none_or(|t| (t.texture.width() as u32, t.texture.height() as u32) != (hw, hh)) {
+            let haze = render_target(hw, hh);
+            haze.texture.set_filter(FilterMode::Linear);
+            self.haze = Some(haze);
+        }
+        let haze = self.haze.clone().expect("just made");
+        set_camera(&Camera2D {
+            zoom: vec2(2.0 / size.x, 2.0 / size.y),
+            target: vec2(w.max(1.0), h.max(1.0)).round() * 0.5,
+            render_target: Some(haze.clone()),
+            ..Default::default()
+        });
+        gl_use_material(&self.haze_material);
+        draw_texture_ex(
+            &target.texture,
+            -margin.x,
+            -margin.y,
+            WHITE,
+            DrawTextureParams { dest_size: Some(size), ..Default::default() },
+        );
+        gl_use_default_material();
+
+        set_default_camera();
         if let Some(figures) = &self.figures {
             self.material.set_texture("Figures", figures.texture.clone());
         }
+        self.material.set_texture("Haze", haze.texture.clone());
         gl_use_material(&self.material);
         draw_texture_ex(
             &target.texture,
