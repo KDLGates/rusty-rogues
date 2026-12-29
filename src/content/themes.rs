@@ -8,8 +8,11 @@
 
 use super::haunts::Haunt;
 use super::monsters::Kind;
-use super::props::{BARE, BONES, CELLAR, Decor, Dressing, HOLLOW_FUNGUS_LIGHT, LARDER, Light, RUNNER, SHRINE, WEBBED};
-use super::shapes::Shape;
+use super::props::{
+    BONES, CELLAR, CHAPEL, CHARNEL, DORTER, Decor, Dressing, FALLEN, HOLLOW_FUNGUS_LIGHT, LARDER, Light, REFECTORY,
+    RUNNER, SCRIPTORIUM, SHRINE, STORES, WEBBED,
+};
+use super::shapes::{Outline, Shape};
 use crate::lore;
 use crate::sounds::Ambience;
 use crate::voxel::Prop;
@@ -212,6 +215,8 @@ pub struct RoomsSpec {
     pub max: usize,
     pub w: (i32, i32),
     pub h: (i32, i32),
+    /// What its rooms are cut to, by weight; the smallest are always left square.
+    pub outlines: &'static [(Outline, i32)],
     /// Corridors wander through random waypoints instead of a single bend.
     pub winding: bool,
     /// Rows of pillars in rooms big enough.
@@ -383,17 +388,22 @@ pub static THEMES: [ThemeDef; 7] = [
         id: "undercroft",
         name: "Undercroft",
         layout: Layout::Rooms(RoomsSpec {
-            max: 10, w: (8, 16), h: (6, 11), winding: false,
+            max: 10, w: (8, 17), h: (7, 13), winding: false,
+            outlines: &[(Outline::Joined, 5), (Outline::Canted, 2), (Outline::Fallen, 2), (Outline::Square, 2)],
             pillars: Some(Pillars { inset: 2, step: 3, min_room: (7, 6) }),
             moss: Some(0.15), flood: None, niches: None, doors: DOORS, secrets: SECRETS,
         }),
         shapes: &[(Shape::Scattered, 2), (Shape::Gallery, 3), (Shape::Ring, 2), (Shape::Halls, 2), (Shape::Wings, 1)],
         furnish: Furnish::Rooms {
             styles: &[
-                (Style::Dress(&RUNNER), 4),
+                (Style::Dress(&RUNNER), 2),
                 (Style::Dress(&SHRINE), 2),
-                (Style::Dress(&WEBBED), 2),
-                (Style::Dress(&BARE), 2),
+                (Style::Dress(&WEBBED), 1),
+                (Style::Dress(&REFECTORY), 2),
+                (Style::Dress(&STORES), 2),
+                (Style::Dress(&DORTER), 2),
+                (Style::Dress(&SCRIPTORIUM), 1),
+                (Style::Dress(&FALLEN), 1),
                 (Style::Haunt(Haunt::Rats), 2),
                 (Style::Haunt(Haunt::Slimes), 1),
             ],
@@ -425,7 +435,8 @@ pub static THEMES: [ThemeDef; 7] = [
         id: "crypt",
         name: "Crypt",
         layout: Layout::Rooms(RoomsSpec {
-            max: 14, w: (5, 13), h: (4, 9), winding: false,
+            max: 14, w: (5, 14), h: (5, 11), winding: false,
+            outlines: &[(Outline::Joined, 4), (Outline::Round, 3), (Outline::Canted, 2), (Outline::Fallen, 2), (Outline::Square, 2)],
             pillars: None, moss: Some(0.25), flood: Some(0.2), niches: Some(0.35), doors: DOORS, secrets: SECRETS,
         }),
         shapes: &[(Shape::Scattered, 2), (Shape::Gallery, 2), (Shape::Ring, 2), (Shape::Wings, 2), (Shape::Warren, 1)],
@@ -433,8 +444,11 @@ pub static THEMES: [ThemeDef; 7] = [
             styles: &[
                 (Style::Haunt(Haunt::Dead), 4),
                 (Style::Dress(&SHRINE), 2),
-                (Style::Dress(&WEBBED), 2),
-                (Style::Dress(&BARE), 2),
+                (Style::Dress(&WEBBED), 1),
+                (Style::Dress(&CHAPEL), 2),
+                (Style::Dress(&SCRIPTORIUM), 1),
+                (Style::Dress(&CHARNEL), 1),
+                (Style::Dress(&FALLEN), 1),
                 (Style::Haunt(Haunt::Goblins), 2),
                 (Style::Haunt(Haunt::Rats), 1),
                 (Style::Haunt(Haunt::Slimes), 1),
@@ -461,7 +475,8 @@ pub static THEMES: [ThemeDef; 7] = [
         id: "ossuary",
         name: "Ossuary",
         layout: Layout::Rooms(RoomsSpec {
-            max: 22, w: (3, 8), h: (3, 6), winding: true,
+            max: 22, w: (4, 9), h: (3, 8), winding: true,
+            outlines: &[(Outline::Fallen, 5), (Outline::Joined, 3), (Outline::Round, 2), (Outline::Square, 1)],
             pillars: None, moss: None, flood: None, niches: Some(0.6), doors: DOORS, secrets: SECRETS,
         }),
         shapes: &[(Shape::Scattered, 2), (Shape::Warren, 3), (Shape::Ring, 2), (Shape::Wings, 2), (Shape::Gallery, 1)],
@@ -469,8 +484,10 @@ pub static THEMES: [ThemeDef; 7] = [
             styles: &[
                 (Style::Haunt(Haunt::Dead), 5),
                 (Style::Dress(&SHRINE), 1),
-                (Style::Dress(&WEBBED), 2),
-                (Style::Dress(&BARE), 1),
+                (Style::Dress(&WEBBED), 1),
+                (Style::Dress(&CHARNEL), 2),
+                (Style::Dress(&CHAPEL), 1),
+                (Style::Dress(&FALLEN), 1),
                 (Style::Haunt(Haunt::Goblins), 2),
                 (Style::Haunt(Haunt::Rats), 1),
                 (Style::Haunt(Haunt::Slimes), 1),

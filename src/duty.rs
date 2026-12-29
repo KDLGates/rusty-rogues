@@ -193,6 +193,7 @@ impl Game {
                     let clear =
                         [self.map.start, self.map.rope, self.map.exit].iter().all(|&q| (q - p).abs().max_element() > 2);
                     if self.map.tile(p) == Tile::Floor
+                        && dist[self.map.idx(p)] != i32::MAX
                         && self.map.decor(p) == map::Decor::None
                         && !self.map.in_closet(p)
                         && !self.map.in_hall(p)
@@ -227,7 +228,7 @@ impl Game {
                         && dist[i] != i32::MAX
                         && from[i] != i32::MAX
                         // Clear of anything else that Space would see to first.
-                        && self.map.chest_near(p).is_none()
+                        && DIRS8.iter().all(|&d| self.map.chest_near(p + d).is_none())
                         && self.map.braziers.iter().all(|&b| (b - p).abs().max_element() > 2)
                         && [self.map.start, self.map.rope, self.map.exit]
                             .iter()
@@ -777,9 +778,10 @@ impl Game {
                 let from = self.map.distances(wheel);
                 let want = if near { 1 } else { 5 };
                 let spot = (0..from.len())
-                    .filter(|&i| from[i] == want)
+                    .filter(|&i| (want..want + 3).contains(&from[i]))
                     .map(|i| self.map.pos(i))
-                    .find(|&p| self.map.open(p) && self.occupant(p).is_none());
+                    .filter(|&p| self.map.open(p) && self.occupant(p).is_none())
+                    .min_by_key(|&p| from[self.map.idx(p)]);
                 let p = spot.ok_or("nowhere to stand by the wheel")?;
                 (self.actors[0].pos, self.actors[0].draw) = (p, p.as_vec2());
                 self.camera = p.as_vec2();
@@ -814,7 +816,7 @@ impl Game {
                             .max_by_key(|&p| (p - sees).length_squared())
                     })
                 };
-                if near && let Some(p) = spots(self, front, front, [6, 5, 4]) {
+                if near && let Some(p) = spots(self, front, front, [4, 5, 6]) {
                     (self.actors[i].pos, self.actors[i].draw) = (p, p.as_vec2());
                 }
                 let him = self.actors[i].pos;

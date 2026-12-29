@@ -83,7 +83,8 @@ that is not yet decided, so don't write about other callings as canon. The class
     somewhere deeper still. No map reaches this far. (Open: what burns below.)
 - **Cracked walls**: now and then a stretch of crypt wall, from the Undercroft to the
   Ossuary, is cracked through. Struck three times it crumbles, opening on a small hollow
-  behind it that holds old gold and, sometimes, a curio. Nobody says who left them there.
+  behind it that holds old gold and, sometimes, a curio. Nobody says who left them there. Others close off a short
+  way to another part of the floor, and a creature thrown hard against any of them goes through it.
 - **The wardens' last round**: the order walked the crypts every dusk with a lamp, and each floor had its duty: light the braziers, see that every one of the dead lies in his niche, work the sluices, keep the keys. Nobody has walked it since the bells stopped.
 - **The ropes**: every landing below has a ladder up to the landing above, and beside it a
   rope that climbs straight back to town, up the shaft of the old well. Nobody has explained who keeps them hung. (Open.)

@@ -6,7 +6,7 @@
 //! it, and another is made if something is wanting, so any generator serves any plan.
 
 use super::*;
-use crate::content::shapes::{Ground, Rock, Rooms, Shape, Stone, StonePlan};
+use crate::content::shapes::{Ground, Outline, Rock, Rooms, Shape, Stone, StonePlan};
 
 /// How many floors are made in search of one that has all it should. The best of them is kept.
 const TRIES: usize = 8;
@@ -124,7 +124,11 @@ fn lay_out(shape: Shape, depth: i32, rng: &mut Rng) -> Map {
     // The stairs go on the reachable tile farthest from the ladder, or across the map:
     // the farthest of the tiles nearest the start's mirror image.
     let dist = map.distances(map.start);
-    let dry: Vec<usize> = (0..dist.len()).filter(|&i| dist[i] != i32::MAX && map.tiles[i] != Tile::Water).collect();
+    // On worked stone it is in a room, never half way along a passage.
+    let roomy =
+        |p: IVec2| map.rooms.is_empty() || map.rooms.iter().any(|&(o, s)| p.cmpge(o).all() && p.cmplt(o + s).all());
+    let dry: Vec<usize> =
+        (0..dist.len()).filter(|&i| dist[i] != i32::MAX && map.tiles[i] != Tile::Water && roomy(map.pos(i))).collect();
     let mirror = ivec2(map.w - 1, map.h - 1) - map.start;
     let gap = |i: usize| (map.pos(i) - mirror).as_vec2().length();
     let nearest = dry.iter().map(|&i| gap(i)).fold(f32::MAX, f32::min);
@@ -163,22 +167,145 @@ fn crowds(a: Room, b: Room, gap: i32) -> bool {
     (a.0 - gap).cmplt(b.0 + b.1).all() && (b.0 - gap).cmplt(a.0 + a.1).all()
 }
 
-/// The hall a gallery's rooms open off: the length of the map along `u`.
-fn gallery(rng: &mut Rng, u: Vec2) -> Room {
-    let (long, wide) = (rng.range(74, 84), 5);
-    let room = |span: i32, breadth: i32, rng: &mut Rng| {
-        let len = span * long / 100;
-        let aside = (breadth - wide) / 2 + rng.range(-4, 5);
-        ((span - len) / 2, len, aside)
+/// Steps from one room to another, wall to wall: 0 if they overlap or touch.
+fn apart(a: Room, b: Room) -> i32 {
+    (a.0 - b.0 - b.1).max(b.0 - a.0 - a.1).max(IVec2::ZERO).element_sum()
+}
+
+/// The hall a gallery's rooms open off, the length of the map along `u`: the rectangle it takes up, and the stretches
+/// of floor in it, each a step to one side of the last.
+fn gallery(rng: &mut Rng, u: Vec2) -> (Room, Vec<Room>) {
+    let (long, wide) = (rng.range(74, 84), 9);
+    let lengthwise = u.x != 0.0;
+    let (span, breadth) = if lengthwise { (MAP_W, MAP_H) } else { (MAP_H, MAP_W) };
+    let len = span * long / 100;
+    let (at, aside) = ((span - len) / 2, (breadth - wide) / 2 + rng.range(-5, 6));
+    let turned = |x: i32, y: i32| if lengthwise { ivec2(x, y) } else { ivec2(y, x) };
+    let stretches = rng.range(2, 4);
+    let mut side = rng.range(0, 2);
+    let mut floors = Vec::new();
+    for n in 0..stretches {
+        let (from, to) = (len * n / stretches, len * (n + 1) / stretches);
+        // It runs on past the next one's beginning, so the two open wide on each other.
+        let over = if n + 1 < stretches { 4 } else { 0 };
+        let w = rng.range(4, 6);
+        let off = if side == 0 { 0 } else { wide - w };
+        floors.push((turned(at + from, aside + off), turned(to - from + over, w)));
+        side = 1 - side;
+        // Where two stretches stand either side of the middle, a landing joins them.
+        if over > 0 {
+            floors.push((turned(at + to, aside), turned(over, wide)));
+        }
+    }
+    ((turned(at, aside), turned(len, wide)), floors)
+}
+
+/// Cuts a room to an outline within the rectangle it takes up. What is left always hangs together, middle and all.
+fn cut(m: &mut Map, rng: &mut Rng, (min, size): Room, outline: Outline) {
+    let mid = size / 2;
+    let small = size.min_element() < 5;
+    let mut keep = vec![true; (size.x * size.y) as usize];
+    let mut trim = |lose: &dyn Fn(IVec2) -> bool| {
+        for d in inside((IVec2::ZERO, size)) {
+            if lose(d) {
+                keep[(d.y * size.x + d.x) as usize] = false;
+            }
+        }
     };
-    if u.x != 0.0 {
-        let (at, len, aside) = room(MAP_W, MAP_H, rng);
-        (ivec2(at, aside), ivec2(len, wide))
-    } else {
-        let (at, len, aside) = room(MAP_H, MAP_W, rng);
-        (ivec2(aside, at), ivec2(wide, len))
+    match outline {
+        Outline::Square => {}
+        _ if small => {}
+        Outline::Joined => {
+            // Each hall is about half the room's breadth, and lies to one side of the middle or the other, or on it.
+            let mut hall = |across: i32, middle: i32| {
+                let wide = rng.range((across * 2 / 5).max(3), (across * 3 / 5).max(3) + 1);
+                let lo = (middle - wide + 1).max(0);
+                let hi = middle.min(across - wide);
+                let from = if rng.chance(0.7) { if rng.chance(0.5) { lo } else { hi } } else { rng.range(lo, hi + 1) };
+                from..from + wide
+            };
+            let (row, column) = (hall(size.y, mid.y), hall(size.x, mid.x));
+            trim(&|d| !row.contains(&d.y) && !column.contains(&d.x));
+        }
+        Outline::Round => {
+            let (c, r) = ((size - 1).as_vec2() / 2.0, size.as_vec2() / 2.0 + 0.1);
+            trim(&|d| ((d.as_vec2() - c) / r).length_squared() > 1.0);
+        }
+        Outline::Canted => {
+            let cant = rng.range(1, (size.min_element() / 3).max(2) + 1);
+            trim(&|d| {
+                let e = d.min(size - 1 - d);
+                e.x + e.y < cant
+            });
+        }
+        Outline::Fallen => {
+            // How far each wall has come in, wavering as it goes, and a heap in one corner.
+            let mut worn = |along: i32, deep: i32| -> Vec<i32> {
+                let mut depth = rng.range(0, 2);
+                let mut step = |depth: &mut i32| {
+                    *depth = (*depth + rng.range(-1, 2)).clamp(0, deep);
+                    *depth
+                };
+                (0..along).map(|_| step(&mut depth)).collect()
+            };
+            let deep = |across: i32| (across / 4).min(2);
+            let (top, bottom) = (worn(size.x, deep(size.y)), worn(size.x, deep(size.y)));
+            let (left, right) = (worn(size.y, deep(size.x)), worn(size.y, deep(size.x)));
+            let heap = ivec2(rng.range(0, 2), rng.range(0, 2)) * (size - 1);
+            let reach = size.min_element() as f32 * (0.35 + rng.f32() * 0.25);
+            trim(&|d| {
+                let e = size - 1 - d;
+                d.y < top[d.x as usize]
+                    || e.y < bottom[d.x as usize]
+                    || d.x < left[d.y as usize]
+                    || e.x < right[d.y as usize]
+                    || (d - heap).as_vec2().length() < reach
+            });
+        }
+    }
+    // The middle and all round it stay, and with them whatever they still join.
+    let mut next: Vec<IVec2> = vec![mid];
+    for d in inside((mid - 1, IVec2::splat(3))).filter(|d| d.cmpge(IVec2::ZERO).all() && d.cmplt(size).all()) {
+        keep[(d.y * size.x + d.x) as usize] = true;
+    }
+    while let Some(d) = next.pop() {
+        if d.cmplt(IVec2::ZERO).any() || d.cmpge(size).any() || !keep[(d.y * size.x + d.x) as usize] {
+            continue;
+        }
+        keep[(d.y * size.x + d.x) as usize] = false;
+        m.set(min + d, Tile::Floor);
+        next.extend(DIRS8[..4].iter().map(|&s| d + s));
     }
 }
+
+/// How far a passage tile must be from every room to have a halt cut there, how big halts are, and the most a floor has.
+const HALT_AWAY: i32 = 5;
+const HALT: (i32, i32) = (4, 7);
+const HALTS: usize = 3;
+
+/// Breaks the longest bare passages with a small chamber on the way, and returns them.
+fn halts(m: &mut Map, rng: &mut Rng, rooms: &[Room], outlines: &[(Outline, i32)]) -> Vec<Room> {
+    let mut found: Vec<Room> = Vec::new();
+    let passages: Vec<IVec2> = (0..m.tiles.len()).filter(|&i| m.tiles[i] == Tile::Floor).map(|i| m.pos(i)).collect();
+    for _ in 0..200 {
+        if found.len() == HALTS || passages.is_empty() {
+            break;
+        }
+        let at = passages[rng.range(0, passages.len() as i32) as usize];
+        let size = ivec2(rng.range(HALT.0, HALT.1), rng.range(HALT.0, HALT.1));
+        let r: Room = (at - size / 2, size);
+        let on_map = r.0.cmpgt(IVec2::ONE).all() && (r.0 + r.1).cmplt(ivec2(m.w, m.h) - 1).all();
+        if on_map && rooms.iter().chain(&found).all(|&o| apart(r, o) >= HALT_AWAY) {
+            let outline = weighted(rng, outlines);
+            cut(m, rng, r, outline);
+            found.push(r);
+        }
+    }
+    found
+}
+
+/// How far off its nearest neighbour a room may stand, wall to wall.
+const NEIGHBOURS: i32 = 6;
 
 /// Rooms first, then corridors, to the shape's plan. Returns the map with its rooms;
 /// the player starts in the first, which on a level laid out `across` is the rearmost.
@@ -188,18 +315,21 @@ fn rooms_and_corridors(rng: &mut Rng, theme: Theme, spec: &RoomsSpec, stone: &St
     let sizes = stone.rooms.as_ref().unwrap_or(&own);
     let middle = ivec2(m.w, m.h) / 2;
     let u = across.unwrap_or(Vec2::X);
+    // No two rings bend alike.
+    let bend = vec2(rng.range(29, 42) as f32, rng.range(28, 40) as f32) / 100.0;
 
     // What no other room may stand on, and where rooms may go besides.
     let hall = (stone.plan == StonePlan::Gallery).then(|| gallery(rng, u));
+    let (hall, stretches) = hall.unzip();
     let mut rooms: Vec<Room> = Vec::new();
     if stone.plan == StonePlan::Ring {
-        let size = ivec2(rng.range(7, 11), rng.range(6, 8));
-        rooms.push((middle - size / 2, size));
+        let size = ivec2(rng.range(7, 13), rng.range(6, 10));
+        rooms.push((middle - size / 2 + ivec2(rng.range(-4, 5), rng.range(-2, 3)), size));
     }
     let fits = |r: Room| match stone.plan {
         StonePlan::Scattered | StonePlan::Gallery => true,
         StonePlan::Ring => {
-            let off = (centre(r) - middle).as_vec2() / vec2(m.w as f32 * 0.37, m.h as f32 * 0.35);
+            let off = (centre(r) - middle).as_vec2() / (vec2(m.w as f32, m.h as f32) * bend);
             (0.8..=1.25).contains(&off.length())
         }
         // Solid rock down the middle.
@@ -214,11 +344,28 @@ fn rooms_and_corridors(rng: &mut Rng, theme: Theme, spec: &RoomsSpec, stone: &St
         }
         let size = ivec2(rng.range(sizes.w.0, sizes.w.1), rng.range(sizes.h.0, sizes.h.1));
         let r = (ivec2(rng.range(1, m.w - size.x - 1), rng.range(1, m.h - size.y - 1)), size);
-        if fits(r) && !rooms.iter().chain(&hall).any(|&o| crowds(r, o, 2)) {
+        // Each is set down close by another, so that the floor is rooms more than the ways between them.
+        let close = |o: &Room| apart(r, *o) <= NEIGHBOURS;
+        let side = |r: &Room| (centre(*r) - middle).as_vec2().dot(u) < 0.0;
+        let placed = match stone.plan {
+            StonePlan::Scattered => rooms.is_empty() || rooms.iter().any(close),
+            StonePlan::Gallery => hall.iter().any(close),
+            StonePlan::Ring => true,
+            // Each wing grows from a room of its own.
+            StonePlan::Wings => {
+                let mut wing = rooms.iter().filter(|o| side(o) == side(&r)).peekable();
+                wing.peek().is_none() || wing.any(close)
+            }
+        };
+        if fits(r) && placed && !rooms.iter().chain(&hall).any(|&o| crowds(r, o, 2)) {
             rooms.push(r);
         }
     }
-    for &(min, size) in rooms.iter().chain(&hall) {
+    for &room in &rooms {
+        let outline = weighted(rng, spec.outlines);
+        cut(&mut m, rng, room, outline);
+    }
+    for &(min, size) in stretches.iter().flatten() {
         fill(&mut m, min, min + size - 1, Tile::Floor);
     }
 
@@ -239,7 +386,10 @@ fn rooms_and_corridors(rng: &mut Rng, theme: Theme, spec: &RoomsSpec, stone: &St
         StonePlan::Gallery => {
             let (min, size) = hall.expect("a gallery has its hall");
             for &r in &rooms {
-                let door = centre(r).clamp(min, min + size - 1);
+                let door = inside((min, size))
+                    .filter(|&p| stretches.iter().flatten().any(|&(o, s)| p.cmpge(o).all() && p.cmplt(o + s).all()))
+                    .min_by_key(|&p| (p - centre(r)).abs().element_sum())
+                    .expect("a hall has a floor");
                 corridor(&mut m, rng, centre(r), door, spec.winding);
             }
         }
@@ -301,6 +451,8 @@ fn rooms_and_corridors(rng: &mut Rng, theme: Theme, spec: &RoomsSpec, stone: &St
     m.start = centre(rooms[0]);
     rooms.extend(heart);
     rooms.extend(hall);
+    let halts = halts(&mut m, rng, &rooms, spec.outlines);
+    rooms.extend(halts);
     m.rooms = rooms;
     m
 }
@@ -321,6 +473,17 @@ fn joined(rooms: &[usize], gap: impl Fn(usize, usize) -> i32) -> Vec<(usize, usi
     links
 }
 
+/// How a room's pillars stand.
+#[derive(Clone, Copy)]
+enum Stand {
+    /// Row on row.
+    Rows,
+    /// Down either side, the middle open.
+    Aisle,
+    /// Row on row once; some have fallen.
+    Ruined,
+}
+
 /// A worked-stone level to `spec`: rooms and corridors, then pillars in the
 /// rooms big enough, moss or a flood in each room but the first, and burial niches.
 fn rooms_level(rng: &mut Rng, theme: Theme, spec: &RoomsSpec, stone: &Stone, across: Option<Vec2>) -> Map {
@@ -331,12 +494,23 @@ fn rooms_level(rng: &mut Rng, theme: Theme, spec: &RoomsSpec, stone: &Stone, acr
             if size.x < pillars.min_room.0 || size.y < pillars.min_room.1 {
                 continue;
             }
-            // Each pillar stands alone in open floor, so none can cut a path.
-            let inset = pillars.inset;
-            for y in (min.y + inset..min.y + size.y - inset).step_by(pillars.step) {
-                for x in (min.x + inset..min.x + size.x - inset).step_by(pillars.step) {
+            let inset = pillars.inset + rng.range(0, 2);
+            let step = pillars.step + rng.range(0, 2) as usize;
+            let stand = weighted(rng, &[(Stand::Rows, 3), (Stand::Aisle, 3), (Stand::Ruined, 2)]);
+            let (lo, hi) = (min + inset, min + size - inset);
+            let wide = size.x >= size.y;
+            for y in (lo.y..hi.y).step_by(step) {
+                for x in (lo.x..hi.x).step_by(step) {
                     let p = ivec2(x, y);
-                    if p != m.start && DIRS8.iter().all(|d| m.tile(p + *d) == Tile::Floor) {
+                    // An aisle keeps the two outermost rows along the room.
+                    let (k, last) = if wide { (y - lo.y, hi.y - 1 - y) } else { (x - lo.x, hi.x - 1 - x) };
+                    let stands = match stand {
+                        Stand::Rows => true,
+                        Stand::Aisle => k == 0 || last < step as i32,
+                        Stand::Ruined => rng.chance(0.55),
+                    };
+                    // Each pillar stands alone in open floor, so none can cut a path.
+                    if stands && p != m.start && DIRS8.iter().all(|d| m.tile(p + *d) == Tile::Floor) {
                         m.set(p, Tile::Wall);
                     }
                 }
@@ -353,7 +527,7 @@ fn rooms_level(rng: &mut Rng, theme: Theme, spec: &RoomsSpec, stone: &Stone, acr
             for y in min.y..min.y + size.y {
                 for x in min.x..min.x + size.x {
                     let d = (ivec2(x, y).as_vec2() + 0.5 - c) / r;
-                    if d.length_squared() < 1.0 {
+                    if d.length_squared() < 1.0 && m.tile(ivec2(x, y)) == Tile::Floor {
                         m.set(ivec2(x, y), Tile::Water);
                     }
                 }

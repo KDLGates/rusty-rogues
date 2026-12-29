@@ -350,45 +350,25 @@ pub enum Part {
     /// A row down the middle of the room, wall to wall.
     Runner(Decor),
     /// A column down the middle of the room, in rooms at least `min_room` across (width, height).
-    Column {
-        decor: Decor,
-        min_room: (i32, i32),
-    },
+    Column { decor: Decor, min_room: (i32, i32) },
     /// One prop every `step` tiles each way across the floor, inside the walls.
-    Grid {
-        decor: Decor,
-        step: usize,
-    },
+    Grid { decor: Decor, step: usize },
     /// Rows of graves, every other tile: `carved` where the dice of the place fall that way
     /// (two in five), `plain` elsewhere.
-    Graves {
-        plain: Decor,
-        carved: Decor,
-    },
-    At {
-        decor: Decor,
-        corner: Corner,
-    },
+    Graves { plain: Decor, carved: Decor },
+    /// Rank on rank across the floor, one every `step` tiles (across, down), with a way left clear up the middle.
+    Ranks { decor: Decor, step: (i32, i32) },
+    /// Along the foot of the walls to the north and south, one every `step` tiles.
+    Walls { decor: Decor, step: i32 },
+    /// In a corner of the room, or as near it as there is floor.
+    At { decor: Decor, corner: Corner },
     /// Hung on the room's top wall, in rooms at least `min_width` wide.
-    Hang {
-        decor: Decor,
-        along: Along,
-        min_width: i32,
-    },
+    Hang { decor: Decor, along: Along, min_width: i32 },
     /// A few at random spots on the floor.
-    Scatter {
-        decor: Decor,
-        count: (i32, i32),
-    },
+    Scatter { decor: Decor, count: (i32, i32) },
     /// `base` of them, plus one for every `per` tiles of the area (0: none), at most `cap`
     /// (0: no limit), on bare floor at random; if `by_wall`, only where a wall is beside it.
-    Strew {
-        decor: Decor,
-        base: i32,
-        per: i32,
-        cap: i32,
-        by_wall: bool,
-    },
+    Strew { decor: Decor, base: i32, per: i32, cap: i32, by_wall: bool },
 }
 
 impl Part {
@@ -398,6 +378,8 @@ impl Part {
             Part::Runner(decor)
             | Part::Column { decor, .. }
             | Part::Grid { decor, .. }
+            | Part::Ranks { decor, .. }
+            | Part::Walls { decor, .. }
             | Part::At { decor, .. }
             | Part::Hang { decor, .. }
             | Part::Scatter { decor, .. }
@@ -419,8 +401,6 @@ pub struct Dressing {
     pub parts: &'static [Part],
 }
 
-/// Left as it is.
-pub static BARE: Dressing = Dressing { id: "bare", parts: &[] };
 /// A runner down the hall (the undercroft's cellars).
 pub static RUNNER: Dressing = Dressing { id: "runner", parts: &[Part::Runner(Decor::Rug)] };
 /// Candles in the corners under banners.
@@ -470,4 +450,87 @@ pub static WEBBED: Dressing = Dressing {
     ],
 };
 
-pub static DRESSINGS: [&Dressing; 6] = [&BARE, &RUNNER, &SHRINE, &WEBBED, &CELLAR, &LARDER];
+/// Pews before an altar, where the wardens prayed over their dead.
+pub static CHAPEL: Dressing = Dressing {
+    id: "chapel",
+    parts: &[
+        Part::At { decor: Decor::Altar, corner: Corner::TopMiddle },
+        Part::At { decor: Decor::Candles, corner: Corner::TopLeft },
+        Part::At { decor: Decor::Candles, corner: Corner::TopRight },
+        Part::Hang { decor: Decor::Banner, along: Along::Quarters, min_width: 7 },
+        Part::Column { decor: Decor::RugDown, min_room: (7, 6) },
+        Part::Ranks { decor: Decor::Pew, step: (2, 3) },
+    ],
+};
+/// Where the brothers slept: beds down both walls, and what they left behind.
+pub static DORTER: Dressing = Dressing {
+    id: "dorter",
+    parts: &[
+        Part::Walls { decor: Decor::Bed, step: 3 },
+        Part::Strew { decor: Decor::Stool, base: 1, per: 40, cap: 3, by_wall: true },
+        Part::Strew { decor: Decor::Candles, base: 1, per: 0, cap: 0, by_wall: true },
+        Part::Scatter { decor: Decor::Rubble, count: (0, 3) },
+    ],
+};
+/// Tables still set about with stools, some of them overturned.
+pub static REFECTORY: Dressing = Dressing {
+    id: "refectory",
+    parts: &[
+        Part::Ranks { decor: Decor::Table, step: (4, 3) },
+        Part::Strew { decor: Decor::Stool, base: 2, per: 16, cap: 7, by_wall: false },
+        Part::Strew { decor: Decor::Goblets, base: 1, per: 60, cap: 2, by_wall: false },
+        Part::Strew { decor: Decor::Candles, base: 1, per: 0, cap: 0, by_wall: true },
+    ],
+};
+/// Goods stacked where they were carried in, never to be carried out.
+pub static STORES: Dressing = Dressing {
+    id: "stores",
+    parts: &[
+        Part::Walls { decor: Decor::Barrel, step: 2 },
+        Part::Strew { decor: Decor::Crate, base: 2, per: 18, cap: 8, by_wall: false },
+        Part::Strew { decor: Decor::Sack, base: 1, per: 30, cap: 4, by_wall: false },
+    ],
+};
+/// The records room: shelves along the walls and a table to write at.
+pub static SCRIPTORIUM: Dressing = Dressing {
+    id: "scriptorium",
+    parts: &[
+        Part::Walls { decor: Decor::Rack, step: 2 },
+        Part::Ranks { decor: Decor::Table, step: (3, 4) },
+        Part::Strew { decor: Decor::Candles, base: 1, per: 50, cap: 2, by_wall: false },
+        Part::Strew { decor: Decor::Stool, base: 1, per: 40, cap: 2, by_wall: false },
+    ],
+};
+/// Where the bones were put when the niches were full.
+pub static CHARNEL: Dressing = Dressing {
+    id: "charnel",
+    parts: &[
+        Part::Hang { decor: Decor::Shelf, along: Along::Alternate, min_width: 0 },
+        Part::Strew { decor: Decor::BonePile, base: 1, per: 14, cap: 6, by_wall: true },
+        Part::Strew { decor: Decor::Bones, base: 2, per: 12, cap: 8, by_wall: false },
+    ],
+};
+/// The roof has come down: boulders and broken stone, and fungus where the damp gets in.
+pub static FALLEN: Dressing = Dressing {
+    id: "fallen",
+    parts: &[
+        Part::Strew { decor: Decor::Boulder, base: 1, per: 22, cap: 5, by_wall: false },
+        Part::Strew { decor: Decor::Rubble, base: 2, per: 9, cap: 12, by_wall: false },
+        Part::Strew { decor: Decor::Mushrooms, base: 1, per: 25, cap: 4, by_wall: true },
+    ],
+};
+
+pub static DRESSINGS: [&Dressing; 12] = [
+    &RUNNER,
+    &SHRINE,
+    &WEBBED,
+    &CELLAR,
+    &LARDER,
+    &CHAPEL,
+    &DORTER,
+    &REFECTORY,
+    &STORES,
+    &SCRIPTORIUM,
+    &CHARNEL,
+    &FALLEN,
+];
