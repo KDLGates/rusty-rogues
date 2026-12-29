@@ -9867,6 +9867,8 @@ mod tests {
         let stirred = |keys: bool, secs: f32| {
             let mut g = Game::new(7);
             g.peek_into_closet();
+            // Only the pack: nothing else on the floor is to end the wait.
+            g.actors.retain(|a| a.kind == Kind::Player || a.closet.is_some());
             g.curios = if keys { vec![CurioId::WardensKeys] } else { Vec::new() };
             for _ in 0..(secs / DT) as usize {
                 g.update(DT, &Input::default());
