@@ -164,7 +164,9 @@ bot. A run goes on from its save exactly as it would have; `Game::moment` holds 
 
 `eval/` is this game's own evaluation framework on top of it: `cargo build --release`, then `node eval/run.js` lists what it does (batches
 of bot runs, before and after comparisons, taking over any moment, pictures, a dossier for a judge). `eval/framework.js` and `eval/rubric.md`
-are this game's; `eval/kit/` is a copy from the shared repository, so don't edit it here. A rule marked `proposed` is a question for the owner.
+are this game's; `eval/kit/` is a copy of Fun Lab's kit, a recommendation:
+change or drop parts where this game needs something else (a changed copy is never written over). After changing the framework or the
+kit, play the earlier build again before comparing batches. A rule marked `proposed` is a question for the owner.
 
 ## Classes
 
