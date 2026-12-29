@@ -192,7 +192,7 @@ pub static TOWN: Town = Town {
         Furnishing::Lay(Decor::Hearth, &[(46, 13)]),
         Furnishing::Lay(Decor::Bed, &[(40, 13), (41, 13)]),
         Furnishing::Lay(Decor::Table, &[(45, 16)]),
-        Furnishing::Lay(Decor::Stool, &[(44, 16), (46, 16), (45, 17)]),
+        Furnishing::Lay(Decor::Stool, &[(44, 16), (46, 16), (45, 15)]),
         Furnishing::Lay(Decor::Barrel, &[(40, 17)]),
         Furnishing::Lay(Decor::Crate, &[(41, 17)]),
         Furnishing::Lay(Decor::RugDown, &[(43, 15), (43, 16), (43, 17)]),
