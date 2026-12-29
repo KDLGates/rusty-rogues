@@ -29,7 +29,7 @@ numbers; those live in the code it names. `docs/art-style.md` holds the rules fo
 ## Code
 
 - Keep game logic headless so it can be tested. `Game::update` takes an `Input` struct rather
-  than reading the keyboard, and nothing in `game.rs`, `map.rs`, `fov.rs`, `bot.rs`, `conductor.rs`, `synth.rs` or `townsfolk.rs`
+  than reading the keyboard, and nothing in `game.rs`, `map.rs`, `fov.rs`, `bot.rs`, `conductor.rs` or `townsfolk.rs`
   may call macroquad input, window or drawing functions. Rendering and UI live in `render.rs`,
   `ambient.rs`, `post.rs`, `masonry.rs`, `door.rs`, `figure.rs`, `menu.rs`, `talk.rs`, `ui.rs`, `abilities.rs` and
   `batch.rs`. `scene.rs` (flags to a ready run, stepping it) is headless too.
@@ -46,9 +46,11 @@ numbers; those live in the code it names. `docs/art-style.md` holds the rules fo
   Files are used as downloaded; `sound_file.rs` decodes and cleans them up, so don't ask for
   manual conversion or editing. `tools/generate_sounds.py` generates missing sounds via the
   ElevenLabs API (key in `ELEVENLABS_API_KEY`; never write the key to a file).
-- Music is synthesized, not recorded. A place's sound is a `ScoreDef` in `content::scores` (its theme names it); the
-  `conductor.rs` picks phrases from `Game::mood`, and every phrase of a score must sit over any other that can sound
-  with it. After changing one, listen: `cargo test --release music_demo -- --ignored` writes scenes to `target/music`.
+- Music is composed in `tools/compose/pieces.py` and recorded on sampled instruments by `compose.py` into `assets/music/`
+  (never edit those files or `music.json` by hand). A place's music is a `ScoreDef` in `content::scores` (its theme names it); the
+  `conductor.rs` picks sections and stems from `Game::mood`. Any section of a set must be able to follow any other, and `core`
+  must stand alone. No synthesized instruments. `cargo test music_demo -- --ignored` writes scenes to `target/music`.
+- Ambience is background: a bed that is busy in itself (moving water) gets a lower `Ambience::volume`.
 - Adding a tileset cell means appending a constant and bumping `COUNT` in `tileset.rs`. Caches
   and custom sheets of the old size are then ignored and regenerated automatically.
 - A townsperson with a conversation has a portrait (`Townsperson::portrait`): paint it in `tools/paint_portraits.py`
@@ -290,7 +292,9 @@ A new piece is a row in `restore::ALL` (and its `Restoration` variant, art and `
   `src/content/` point at them.
 - Licensing (see LICENSE): code is MIT; creative content (setting, story, characters, names,
   in-game text, pixel art, `resources/`) is CC BY-NC-ND 4.0, even inside source files. Write
-  original content only; never copy third-party text, art or code into the project. The one
-  exception is AI-generated audio in `assets/sounds/`, made with ElevenLabs on its free plan
+  original content only: compositions, text and art are the game's own. Third-party material to make them from (such as
+  the recorded notes the music is played on) is fine if it is public domain, or under an attribution or copyleft
+  licence that permits commercial use; credit it beside the files and in `lore::CREDITS`. AI-generated audio
+  in `assets/sounds/` is made with ElevenLabs on its free plan
   (non-commercial, attribution to elevenlabs.io required). Each file there must be listed in
   `assets/sounds/CREDITS.md`, and the in-game credit (`lore::CREDITS`) must stay.

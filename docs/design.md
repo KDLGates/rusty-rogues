@@ -73,7 +73,8 @@ and writes a record. Everything is real time; only the Esc menu pauses.
 - **Canon first.** Read `resources/lore.md` before writing text; update it in the same PR when canon changes;
   never resolve its Open threads without the owner.
 - **One look.** New art follows [art-style.md](art-style.md), in every act.
-- **Original content only**, and audio credited as in `assets/sounds/CREDITS.md` (see LICENSE).
+- **Original compositions, text and art.** What they are made from may be third-party if it is public domain, or under an attribution
+  or copyleft licence that permits commercial use, and is credited (`assets/music/CREDITS.md`, `assets/sounds/CREDITS.md`; see LICENSE).
 - **Pull requests** land on `main` in ascending number order after the local checks in CLAUDE.md pass.
 
 ## Where each system lives
@@ -106,7 +107,7 @@ and writes a record. Everything is real time; only the Esc menu pauses.
 | Tileset, gear art, voxel props | `src/tileset.rs`, `src/voxel.rs` | `COUNT`, `GEAR_TIERS`, `WEAPON_ART`, `ARMOR_ART` |
 | Menus, dialogue windows, gamepad | `src/menu.rs`, `src/talk.rs`, `src/gamepad.rs` | |
 | Sound | `src/sounds.rs`, `src/audio.rs`, `src/sound_file.rs`; prompts in `resources/audio.md` | `Sfx`, `Ambience` |
-| Music | `src/content/scores.rs`, `src/conductor.rs` (headless), `src/synth.rs`, `src/music.rs`; `Game::mood` | a theme's `score`, `ScoreDef`, `Layer` |
+| Music | `src/content/scores.rs`, `src/conductor.rs` (headless), `src/music.rs`, `tools/compose/`; `Game::mood` | a theme's `score`, `ScoreDef`, `Stem`, `pieces.py` |
 | Scripted scenes and batch runs | `src/scene.rs`, `src/loadout.rs`, `src/batch.rs` | flags in `scene::build`; `scene::Goal` |
 | Driving a run from outside, and judging many | `src/serve.rs`, `eval/` | `Request`, `Game::moment`; `framework.js`, `rubric.md` |
 | Balance bot and checkpoints | `src/bot.rs`, `src/balance.rs`, `src/checkpoint.rs` | `bot::Style`, `Policy`; the gate tests; `checkpoint::ALL` |
