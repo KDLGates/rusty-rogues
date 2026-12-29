@@ -239,6 +239,12 @@ A chest is a prop whose `PropDef::opens` names what it becomes; `map::chest` sta
 discarded on load, and a change that would load wrongly rather than fail needs `save::VERSION`
 bumped.
 
+## Settings
+
+`menu::Settings` is saved whole to `settings.json` beside the saves (`src/settings_file.rs`), one for the installation
+rather than one per profile, whenever it changes. A new option needs only its field and a default. Screenshots and
+batches don't read it, and a launch with a view flag (`scene::VIEW_FLAGS`) doesn't write it.
+
 ## Save profiles and starting acts
 
 The title screen offers `slots::COUNT` profiles (`src/slots.rs`), each a save and a profile file of its own; the first uses
