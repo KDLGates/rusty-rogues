@@ -355,6 +355,12 @@ fn class_rows(daily: bool, vows_open: bool) -> Vec<ClassRow> {
     rows
 }
 
+/// What menu text is set in: the size dialogue is spoken at, so every page reads as easily as a
+/// conversation. Nothing to be read goes below it unless the window is too small to hold the page.
+const READ: f32 = 22.0;
+/// From one line of `READ` text to the next.
+const READ_LINE: f32 = 28.0;
+
 const ROW_H: f32 = 40.0;
 pub(crate) const PAD: f32 = 32.0;
 const HEADER_H: f32 = 84.0;
@@ -371,9 +377,9 @@ const FAINT_TEXT: Color = Color::new(0.5, 0.48, 0.54, 1.0);
 
 /// A profile's card, top to bottom: its name, room for this many lines about it, its rows, and
 /// copy and delete along the foot.
-const CARD_HEAD_H: f32 = 40.0;
+const CARD_HEAD_H: f32 = 42.0;
 const CARD_LINES: usize = 4;
-const CARD_LINE_H: f32 = 22.0;
+const CARD_LINE_H: f32 = 27.0;
 const CARD_ROW_H: f32 = 36.0;
 const CARD_FOOT_H: f32 = 32.0;
 
@@ -666,12 +672,12 @@ impl Menu {
         let entries = self.entries();
         self.navigate(keys, entries.len());
 
-        let pw = 420.0;
+        let pw = 560.0;
         let ph = 120.0 + entries.len() as f32 * ROW_H + FOOTER_H;
         let (x, y) = panel(pw, ph);
         // The game's name as the menu's title.
         centered(&lore::GAME_NAME.to_uppercase(), x, pw, y + 58.0, 44.0, GOLD_TEXT);
-        centered("Paused", x, pw, y + 88.0, 20.0, DIM_TEXT);
+        centered("Paused", x, pw, y + 88.0, READ, DIM_TEXT);
         divider(x, pw, y + 104.0);
 
         let rows: Vec<(String, Option<String>)> = entries.iter().map(|e| (e.label().to_string(), None)).collect();
@@ -760,7 +766,7 @@ impl Menu {
                 String::new()
             };
             let summary = format!("Level {}  -  {} gold  -  {} kills{best}", game.level, game.gold, game.kills);
-            centered(&summary, 0.0, w, y + 56.0, 20.0, BODY_TEXT);
+            centered(&summary, 0.0, w, y + 56.0, READ, BODY_TEXT);
             y += death_h;
         }
 
@@ -792,13 +798,13 @@ impl Menu {
                 let x = (w / 2.0 + (j as f32 - 1.0) * col_w).round();
                 let rect = Rect::new(x, y + i as f32 * row_h, col_w, row_h);
                 let value = (entry == Entry::Daily).then_some(today.as_str());
-                if self.row(first + i * 2 + j, rect, entry.label(), value, if tight { 20.0 } else { 24.0 }) {
+                if self.row(first + i * 2 + j, rect, entry.label(), value, if tight { READ } else { 24.0 }) {
                     picked = Some(first + i * 2 + j);
                 }
             }
         }
         if let Some(notice) = &self.notice {
-            centered(notice, 0.0, w, h - 40.0, 18.0, GOLD_TEXT);
+            centered(notice, 0.0, w, h - 42.0, READ, GOLD_TEXT);
         }
         let hint = match (self.resumable(), game.dead) {
             (true, _) => gamepad::hint(
@@ -814,7 +820,9 @@ impl Menu {
                 "D-pad: select or change profile   A: choose",
             ),
         };
-        centered(hint, 0.0, w, h - 16.0, 18.0, DIM_TEXT);
+        // On a dark ground too: the log beneath runs along here.
+        draw_rectangle(0.0, h - 38.0, w, 38.0, ground);
+        centered(hint, 0.0, w, h - 16.0, READ, DIM_TEXT);
 
         if let Some(slot) = open {
             self.notice = None;
@@ -848,7 +856,7 @@ impl Menu {
         centered(&profile_name(slot), r.x, r.w, r.y + 30.0, 26.0, head);
         for (i, line) in card_lines(&card).iter().enumerate() {
             // A narrow window gets smaller lines rather than ones that leave the card.
-            let mut size = 18.0;
+            let mut size = READ;
             while size > 12.0 && crate::ui::width(line, size) > r.w - 16.0 {
                 size -= 1.0;
             }
@@ -888,7 +896,7 @@ impl Menu {
                 }
                 let lit = if open { self.selected == at } else { on };
                 let color = if lit { GOLD_TEXT } else { FAINT_TEXT };
-                centered(card_label(entry, &card), rect.x, rect.w, rect.y + 18.0, 17.0, color);
+                centered(card_label(entry, &card), rect.x, rect.w, rect.y + 19.0, READ, color);
                 clicked = clicked.or((on && click).then_some(at));
             }
         }
@@ -910,7 +918,7 @@ impl Menu {
         let mut rows: Vec<(String, Option<String>)> =
             others.iter().map(|&s| (profile_name(s), card_lines(&self.cards[s]).into_iter().next())).collect();
         rows.push(("Cancel".to_string(), None));
-        let clicked = self.list_sized(x + PAD, y + HEADER_H, pw - 2.0 * PAD, &rows, ROW_H, 22.0);
+        let clicked = self.list_sized(x + PAD, y + HEADER_H, pw - 2.0 * PAD, &rows, ROW_H, READ);
         footer(x, y, pw, ph, choose_hint());
         match clicked.or(keys.confirm.then_some(self.selected)) {
             Some(i) if i < others.len() => {
@@ -949,18 +957,18 @@ impl Menu {
         );
         let pw = (screen_width() - 32.0).min(560.0);
         let inner = pw - 2.0 * PAD;
-        let lines = wrap(&text, inner, 20.0);
+        let lines = wrap(&text, inner, READ);
         let told = card_lines(&self.cards[losing]);
-        let text_h = (lines.len() + told.len()) as f32 * 26.0 + 28.0;
+        let text_h = (lines.len() + told.len()) as f32 * READ_LINE + 28.0;
         let ph = HEADER_H + text_h + 2.0 * ROW_H + FOOTER_H;
         let (x, y) = panel(pw, ph);
         page_title(&title, x, y, pw);
         for (i, line) in told.iter().enumerate() {
-            centered(line, x, pw, y + HEADER_H + 14.0 + i as f32 * 26.0, 20.0, GOLD_TEXT);
+            centered(line, x, pw, y + HEADER_H + 14.0 + i as f32 * READ_LINE, READ, GOLD_TEXT);
         }
-        let below = y + HEADER_H + 26.0 + told.len() as f32 * 26.0;
+        let below = y + HEADER_H + 26.0 + told.len() as f32 * READ_LINE;
         for (i, line) in lines.iter().enumerate() {
-            shadow_text(line, x + PAD, below + i as f32 * 26.0, 20.0, BODY_TEXT);
+            shadow_text(line, x + PAD, below + i as f32 * READ_LINE, READ, BODY_TEXT);
         }
         let rows = [("Cancel".to_string(), None), (act, None)];
         let clicked = self.list(x + PAD, y + HEADER_H + text_h, inner, &rows);
@@ -989,9 +997,9 @@ impl Menu {
         }
         let count = start::ALL.len();
         self.navigate(keys, count);
-        let pw = (screen_width() - 32.0).min(640.0);
+        let pw = (screen_width() - 32.0).min(760.0);
         let inner = pw - 2.0 * PAD;
-        let blurb_h = start::ALL.iter().map(|s| wrap(s.blurb, inner, 18.0).len()).max().unwrap_or(1) as f32 * 24.0;
+        let blurb_h = start::ALL.iter().map(|s| wrap(s.blurb, inner, READ).len()).max().unwrap_or(1) as f32 * READ_LINE;
         let ph = HEADER_H + count as f32 * ROW_H + blurb_h + 40.0 + FOOTER_H;
         let (x, y) = panel(pw, ph);
         page_title("STARTING ACT", x, y, pw);
@@ -1008,10 +1016,10 @@ impl Menu {
                 (format!("{}: {}", s.act, s.name), mark)
             })
             .collect();
-        let clicked = self.list_sized(x + PAD, y + HEADER_H, inner, &rows, ROW_H, 20.0);
+        let clicked = self.list_sized(x + PAD, y + HEADER_H, inner, &rows, ROW_H, READ);
         let blurb_y = y + HEADER_H + count as f32 * ROW_H + 30.0;
-        for (i, line) in wrap(start::ALL[self.selected].blurb, inner, 18.0).iter().enumerate() {
-            shadow_text(line, x + PAD, blurb_y + i as f32 * 24.0, 18.0, DIM_TEXT);
+        for (i, line) in wrap(start::ALL[self.selected].blurb, inner, READ).iter().enumerate() {
+            shadow_text(line, x + PAD, blurb_y + i as f32 * READ_LINE, READ, DIM_TEXT);
         }
         footer(x, y, pw, ph, choose_hint());
         if let Some(i) = clicked.or(keys.confirm.then_some(self.selected)) {
@@ -1042,42 +1050,37 @@ impl Menu {
         self.navigate(keys, row_count);
         let class = &class::ALL[self.class];
         // The daily descent says which day's dungeon it is.
-        let daily_h = if self.daily { 44.0 } else { 0.0 };
+        let daily_h = if self.daily { 34.0 } else { 0.0 };
         // Starting over a suspended run says so before it is lost.
         let ends = self.cards[self.slot].run.as_ref().map(|run| match run.depth {
-            0 => "This ends the run you have suspended in town. The rest of the profile is kept.".to_string(),
-            d => format!("This ends the run you have suspended on depth {d}. The rest of the profile is kept."),
+            0 => "Ends the run suspended in town. The rest of the profile is kept.".to_string(),
+            d => format!("Ends the run suspended on depth {d}. The rest of the profile is kept."),
         });
-        let note_h = daily_h + if ends.is_some() { 36.0 } else { 0.0 };
 
-        let pw = (screen_width() - 32.0).min(880.0);
+        let pw = (screen_width() - 32.0).min(1050.0);
         let inner = pw - 2.0 * PAD;
         // Shrink the text until the page fits the window.
-        let mut size = 19.0;
+        const CLASS_ROW_H: f32 = 34.0;
+        let mut size = READ;
         let (ops, content_h) = loop {
             let (ops, h) = class_layout(class, count, inner, size);
-            let rows_h = row_count as f32 * ROW_H;
-            if HEADER_H + h + note_h + rows_h + FOOTER_H <= screen_height() - 16.0 || size <= 13.0 {
+            let rows_h = row_count as f32 * CLASS_ROW_H;
+            if HEADER_H + h + daily_h + rows_h + FOOTER_H <= screen_height() - 16.0 || size <= 13.0 {
                 break (ops, h);
             }
             size -= 1.0;
         };
-        let ph = HEADER_H + content_h + note_h + row_count as f32 * ROW_H + FOOTER_H;
+        let ph = HEADER_H + content_h + daily_h + row_count as f32 * CLASS_ROW_H + FOOTER_H;
         let (x, y) = panel(pw, ph);
         page_title(if self.daily { "THE DAILY DESCENT" } else { "CHOOSE YOUR CALLING" }, x, y, pw);
         let top = y + HEADER_H;
         for op in &ops {
-            let tx = if op.center {
-                x + PAD + ((inner - measure_text(&op.text, None, op.size as u16, 1.0).width) / 2.0).round()
-            } else {
-                x + PAD + op.x
-            };
-            shadow_text(&op.text, tx, top + op.y, op.size, op.color);
+            shadow_text(&op.text, x + PAD + op.x, top + op.y, op.size, op.color);
         }
         // The class's figure beside its overview.
         let scale = 6.0;
         let sprite = ts::geared(class.sprite, class.start.weapon, class.start.armor, None);
-        let (fx, fy) = (x + PAD + 4.0, top + size * 4.4);
+        let (fx, fy) = (x + PAD + 4.0, top + size * 2.1);
         tiles.draw(sprite, fx, fy, scale, WHITE, false);
         // Below it, the figure as Mara's gear is bought, a tier at a time (if it has art for gear).
         // Every other tier, so the row stays beside the portrait and clear of the text: first, middle, last.
@@ -1085,9 +1088,9 @@ impl Menu {
             (1..ts::GEAR_TIERS as u8).step_by(2).map(|t| ts::geared(class.sprite, t, t, None)).collect();
         if ladder.iter().all(|&cell| cell != class.sprite) {
             let below = fy + TILE * scale;
-            shadow_text("In Mara's gear", fx - 2.0, below + size * 1.1, size * 0.75, DIM_TEXT);
+            shadow_text("In Mara's gear", fx - 2.0, below + size, size, DIM_TEXT);
             for (i, &cell) in ladder.iter().enumerate() {
-                tiles.draw(cell, fx - 2.0 + i as f32 * 33.0, below + size * 1.4, 4.0, WHITE, false);
+                tiles.draw(cell, fx - 2.0 + i as f32 * 42.0, below + size * 1.3, 4.0, WHITE, false);
             }
         }
 
@@ -1096,22 +1099,19 @@ impl Menu {
             let best = profile.daily_best(day).map_or("none yet".to_string(), |d| format!("depth {d}"));
             let line =
                 format!("{}  -  the same dungeon for all, today  -  your best: {best}", profile::date_string(day));
-            centered(&line, x, pw, top + content_h + 24.0, 18.0, BODY_TEXT);
-        }
-        if let Some(line) = &ends {
-            centered(line, x, pw, top + content_h + daily_h + 20.0, 18.0, GOLD_TEXT);
+            centered(&line, x, pw, top + content_h + 20.0, READ, BODY_TEXT);
         }
         let vows = if self.vows.is_empty() { "None".to_string() } else { format!("{} sworn", self.vows.len()) };
         let rows: Vec<(String, Option<String>)> = which
             .iter()
             .map(|row| match row {
-                ClassRow::Begin => ("Begin".to_string(), None),
+                ClassRow::Begin => ("Begin".to_string(), ends.clone()),
                 ClassRow::Start => ("Starting act".to_string(), Some(self.start.act.to_string())),
                 ClassRow::Vows => ("Vows".to_string(), Some(vows.clone())),
                 ClassRow::Back => ("Back".to_string(), None),
             })
             .collect();
-        let clicked = self.list(x + PAD, top + content_h + note_h, inner, &rows);
+        let clicked = self.list_sized(x + PAD, top + content_h + daily_h, inner, &rows, CLASS_ROW_H, READ);
         let hint = if count > 1 {
             gamepad::hint(
                 "A/D: class   W/S: select   Enter: choose   Esc: back",
@@ -1156,10 +1156,9 @@ impl Menu {
             return Action::None;
         }
         self.navigate(keys, count + 1);
-        let pw = (screen_width() - 32.0).min(640.0);
+        let pw = (screen_width() - 32.0).min(760.0);
         let inner = pw - 2.0 * PAD;
-        let blurb_size = 18.0;
-        let blurb_h = vow::ALL.iter().map(|i| wrap(i.blurb, inner, blurb_size).len()).max().unwrap_or(1) as f32 * 24.0;
+        let blurb_h = vow::ALL.iter().map(|i| wrap(i.blurb, inner, READ).len()).max().unwrap_or(1) as f32 * READ_LINE;
         let ph = HEADER_H + (count + 1) as f32 * ROW_H + blurb_h + 40.0 + FOOTER_H;
         let (x, y) = panel(pw, ph);
         page_title("SWEAR VOWS", x, y, pw);
@@ -1174,8 +1173,8 @@ impl Menu {
             Some(info) => info.blurb,
             None => "A vow is a handicap, sworn before the stair. It is marked on the run in your history.",
         };
-        for (i, line) in wrap(text, inner, blurb_size).iter().enumerate() {
-            shadow_text(line, x + PAD, blurb_y + i as f32 * 24.0, blurb_size, DIM_TEXT);
+        for (i, line) in wrap(text, inner, READ).iter().enumerate() {
+            shadow_text(line, x + PAD, blurb_y + i as f32 * READ_LINE, READ, DIM_TEXT);
         }
         footer(x, y, pw, ph, "W/S: select   Enter: swear or forswear   Esc: back");
         match clicked.or(keys.confirm.then_some(self.selected)) {
@@ -1201,9 +1200,9 @@ impl Menu {
             self.back_to_main();
             return Action::None;
         }
-        const RUN_H: f32 = 50.0;
+        const RUN_H: f32 = 62.0;
         let runs = profile.history.len();
-        let pw = (screen_width() - 32.0).min(760.0);
+        let pw = (screen_width() - 32.0).min(960.0);
         let inner = pw - 2.0 * PAD;
         // As many runs as the window fits, up to ten.
         let room = screen_height() - 16.0 - HEADER_H - 56.0 - ROW_H - FOOTER_H;
@@ -1229,10 +1228,10 @@ impl Menu {
             let daily = if daily > 0 { format!("  -  {daily} daily") } else { String::new() };
             format!("Best depth {}  -  {runs} runs{daily}", profile.best_depth)
         };
-        centered(&summary, x, pw, y + HEADER_H + 22.0, 20.0, GOLD_TEXT);
+        centered(&summary, x, pw, y + HEADER_H + 22.0, READ, GOLD_TEXT);
         let top = y + HEADER_H + 56.0;
         if runs == 0 {
-            centered("Your first descent will be written here.", x, pw, top + 30.0, 18.0, DIM_TEXT);
+            centered("Your first descent will be written here.", x, pw, top + 30.0, READ, DIM_TEXT);
         }
         for (i, run) in profile.history.iter().rev().skip(self.scroll).take(shown).enumerate() {
             let row_y = top + i as f32 * RUN_H;
@@ -1243,17 +1242,17 @@ impl Menu {
                 run.level,
                 profile::clock(run.time)
             );
-            shadow_text(&head, x + PAD, row_y + 20.0, 20.0, BODY_TEXT);
-            shadow_text(&run.cause(), x + PAD, row_y + 40.0, 17.0, DIM_TEXT);
+            shadow_text(&head, x + PAD, row_y + 22.0, READ, BODY_TEXT);
+            shadow_text(&run.cause(), x + PAD, row_y + 49.0, READ, DIM_TEXT);
             let tags = run.tags().join("  -  ");
-            let tw = measure_text(&tags, None, 17, 1.0).width;
-            shadow_text(&tags, x + pw - PAD - tw, row_y + 40.0, 17.0, GOLD_TEXT);
+            let tw = measure_text(&tags, None, READ as u16, 1.0).width;
+            shadow_text(&tags, x + pw - PAD - tw, row_y + 49.0, READ, GOLD_TEXT);
             draw_rectangle(x + PAD, row_y + RUN_H - 3.0, inner, 1.0, Color::new(0.95, 0.78, 0.4, 0.12));
         }
         if max_scroll > 0 {
             let note = format!("{}-{} of {runs}", self.scroll + 1, self.scroll + shown);
-            let nw = measure_text(&note, None, 18, 1.0).width;
-            shadow_text(&note, x + pw - PAD - nw, y + HEADER_H + 22.0, 18.0, DIM_TEXT);
+            let nw = measure_text(&note, None, READ as u16, 1.0).width;
+            shadow_text(&note, x + pw - PAD - nw, y + HEADER_H + 22.0, READ, DIM_TEXT);
         }
         let panel_bottom = top + list_h;
         self.selected = 0;
@@ -1299,7 +1298,7 @@ impl Menu {
             ),
             ("Back".to_string(), None),
         ];
-        let pw = 460.0;
+        let pw = 560.0;
         let ph = HEADER_H + rows.len() as f32 * ROW_H + FOOTER_H + 12.0;
         let (x, y) = panel(pw, ph);
         page_title("OPTIONS", x, y, pw);
@@ -1364,11 +1363,11 @@ impl Menu {
             format!("Torn pages  {}/{}", pages.len() - records.pages_left(), pages.len()),
         ];
 
-        let pw = (screen_width() - 32.0).min(900.0);
+        let pw = (screen_width() - 32.0).min(1050.0);
         let inner = pw - 2.0 * PAD;
         let list_w = (inner * 0.34).round();
         let detail_w = inner - list_w - 28.0;
-        let (tab_h, row_h, size) = (40.0, 34.0, 18.0);
+        let (tab_h, row_h) = (40.0, 34.0);
 
         // A/D or a click on a tab switches between them.
         let tab_rect = |i: usize| Rect::new(PAD + i as f32 * inner / 2.0, HEADER_H - 6.0, inner / 2.0, tab_h - 4.0);
@@ -1381,14 +1380,22 @@ impl Menu {
 
         // Every entry's text is laid out up front, on both tabs, so the panel keeps one size
         // as the selection moves and the tabs change.
-        let beast_layouts: Vec<_> = beasts.iter().map(|b| beast_layout(b, records, detail_w, size)).collect();
-        let page_layouts: Vec<_> = pages.iter().map(|p| page_layout(p, records, detail_w, size)).collect();
         let tallest = |layouts: &[(Vec<Op>, f32)]| layouts.iter().map(|l| l.1).fold(0.0, f32::max);
+        let rows_h = beasts.len().max(pages.len()) as f32 * row_h;
+        // The text gives way a little if the longest entry wouldn't fit the window.
+        let mut size = READ;
+        let (beast_layouts, page_layouts, content_h) = loop {
+            let of_beasts: Vec<_> = beasts.iter().map(|b| beast_layout(b, records, detail_w, size)).collect();
+            let of_pages: Vec<_> = pages.iter().map(|p| page_layout(p, records, detail_w, size)).collect();
+            let h = rows_h.max(tallest(&of_beasts)).max(tallest(&of_pages));
+            if HEADER_H + tab_h + h + 16.0 + FOOTER_H <= screen_height() - 16.0 || size <= 16.0 {
+                break (of_beasts, of_pages, h);
+            }
+            size -= 1.0;
+        };
         let count = if bestiary { beasts.len() } else { pages.len() };
         self.selected = self.selected.min(count - 1);
         self.navigate(keys, count);
-        let rows_h = beasts.len().max(pages.len()) as f32 * row_h;
-        let content_h = rows_h.max(tallest(&beast_layouts)).max(tallest(&page_layouts));
         let ph = HEADER_H + tab_h + content_h + 16.0 + FOOTER_H;
         let (x, y) = panel(pw, ph);
         page_title("EDRIC'S RECORDS", x, y, pw);
@@ -1418,7 +1425,7 @@ impl Menu {
         } else {
             pages.iter().map(|p| (if records.has_page(p.id) { p.title } else { "- - -" }.to_string(), None)).collect()
         };
-        self.list_sized(x + PAD, top, list_w, &rows, row_h, 20.0);
+        self.list_sized(x + PAD, top, list_w, &rows, row_h, READ);
         let divider_x = x + PAD + list_w + 14.0;
         draw_rectangle(divider_x, top + 4.0, 1.0, content_h - 8.0, Color::new(0.95, 0.78, 0.4, 0.2));
         let layouts = if bestiary { &beast_layouts } else { &page_layouts };
@@ -1441,14 +1448,14 @@ impl Menu {
             "Generated assets are cached on first run and reused after. Regenerating deletes the cache, rolls new ones, and starts a new run.",
             sounds,
         ];
-        let lines: Vec<String> = notes.iter().flat_map(|n| wrap(n, pw - 2.0 * PAD, 18.0)).collect();
-        let text_h = lines.len() as f32 * 24.0 + 16.0;
+        let lines: Vec<String> = notes.iter().flat_map(|n| wrap(n, pw - 2.0 * PAD, READ)).collect();
+        let text_h = lines.len() as f32 * READ_LINE + 16.0;
         let ph = HEADER_H + text_h + 3.0 * ROW_H + FOOTER_H + 8.0;
         let (x, y) = panel(pw, ph);
         page_title("DEVELOPER", x, y, pw);
         for (i, line) in lines.iter().enumerate() {
             let color = if i == 0 || line.starts_with("Sounds:") { BODY_TEXT } else { DIM_TEXT };
-            shadow_text(line, x + PAD, y + HEADER_H + 14.0 + i as f32 * 24.0, 18.0, color);
+            shadow_text(line, x + PAD, y + HEADER_H + 14.0 + i as f32 * READ_LINE, READ, color);
         }
         let rows = [
             ("Regenerate assets & restart".to_string(), None),
@@ -1495,8 +1502,8 @@ impl Menu {
     /// Headed text to read, always at a readable size: what doesn't fit the window goes on further
     /// pages. With `lead`, the first line under each heading stands out.
     fn text_page(&mut self, keys: &Keys, title: &str, sections: &[(&str, &[&str])], lead: bool) -> Action {
-        let size = 20.0;
-        let pw = (screen_width() - 32.0).min(860.0);
+        let size = READ;
+        let pw = (screen_width() - 32.0).min(940.0);
         let (layout, _) = layout_sections(sections, pw - 2.0 * PAD, size);
         let room = screen_height() - 16.0 - HEADER_H - ROW_H - FOOTER_H - size * 0.8;
         let pages = paginate(&layout, room, size * 1.4);
@@ -1530,8 +1537,8 @@ impl Menu {
         }
         let hint = if pages.len() > 1 {
             let note = format!("Page {} of {}", self.scroll + 1, pages.len());
-            let nw = measure_text(&note, None, 18, 1.0).width;
-            shadow_text(&note, x + pw - PAD - nw, y + 46.0, 18.0, DIM_TEXT);
+            let nw = measure_text(&note, None, READ as u16, 1.0).width;
+            shadow_text(&note, x + pw - PAD - nw, y + 46.0, READ, DIM_TEXT);
             gamepad::hint("A/D or wheel: turn the page   Enter or Esc: back", "D-pad: turn the page   A or B: back")
         } else {
             back_hint()
@@ -1557,11 +1564,11 @@ impl Menu {
             self.navigate(keys, count);
         }
 
-        let pw = (screen_width() - 32.0).min(960.0);
+        let pw = (screen_width() - 32.0).min(1050.0);
         let inner = pw - 2.0 * PAD;
         let list_w = (inner * 0.45).round();
         let detail_w = inner - list_w - 28.0;
-        let (sub_h, row_h, size) = (34.0, 36.0, 20.0);
+        let (sub_h, row_h, size) = (34.0, 36.0, READ);
         // Every curio is laid out up front, so the panel keeps one size as the selection moves.
         let layouts: Vec<_> = known.iter().map(|&(id, at)| trinket_layout(id, at, game, detail_w, size)).collect();
         let tallest = layouts.iter().map(|l| l.1).fold(0.0, f32::max);
@@ -1574,8 +1581,8 @@ impl Menu {
         centered(&tally, x, pw, y + HEADER_H + 6.0, size, DIM_TEXT);
         let top = y + HEADER_H + sub_h;
         if count == 0 {
-            for (i, line) in wrap(lore::NO_TRINKETS, inner, size + 2.0).iter().enumerate() {
-                centered(line, x, pw, top + 60.0 + i as f32 * 28.0, size + 2.0, BODY_TEXT);
+            for (i, line) in wrap(lore::NO_TRINKETS, inner, size).iter().enumerate() {
+                centered(line, x, pw, top + 60.0 + i as f32 * 28.0, size, BODY_TEXT);
             }
             footer(x, y, pw, ph, gamepad::hint("Esc: back", "B: back"));
             return Action::None;
@@ -1594,7 +1601,7 @@ impl Menu {
                 (id.curio().name.to_string(), place)
             })
             .collect();
-        self.list_sized(x + PAD, top, list_w, &rows, row_h, 20.0);
+        self.list_sized(x + PAD, top, list_w, &rows, row_h, READ);
         let divider_x = x + PAD + list_w + 14.0;
         draw_rectangle(divider_x, top + 4.0, 1.0, content_h - 8.0, Color::new(0.95, 0.78, 0.4, 0.2));
 
@@ -1616,7 +1623,7 @@ impl Menu {
                 button.h,
                 Color::new(1.0, 0.85, 0.5, if over { 0.2 } else { 0.1 }),
             );
-            centered("Put it down", button.x, button.w, button.y + 23.0, 20.0, GOLD_TEXT);
+            centered("Put it down", button.x, button.w, button.y + 24.0, READ, GOLD_TEXT);
             dropped = keys.confirm || (over && is_mouse_button_pressed(MouseButton::Left));
         }
         let hint = if droppable {
@@ -1637,10 +1644,10 @@ impl Menu {
     /// The feats: what each asks, and whether it has been earned.
     fn feats_page(&mut self, keys: &Keys, profile: &Profile) -> Action {
         let notebook = &profile.notebook;
-        let pw = (screen_width() - 32.0).min(640.0);
+        let pw = (screen_width() - 32.0).min(760.0);
         let inner = pw - 2.0 * PAD;
-        let size = 20.0;
-        let line_h = size * 1.4;
+        let size = READ;
+        let line_h = READ_LINE;
         // (text, baseline below the top, colour, size, right-aligned)
         let mut ops = Vec::new();
         let mut dy = 12.0;
@@ -1650,15 +1657,15 @@ impl Menu {
             dy += line_h + 8.0;
             let (color, mark) = if earned { (GOLD_TEXT, "Earned") } else { (BODY_TEXT, "Not yet") };
             ops.push((name.to_string(), dy, color, size, false));
-            ops.push((mark.to_string(), dy, if earned { GOLD_TEXT } else { DIM_TEXT }, size - 2.0, true));
-            for line in wrap(how, inner, size - 2.0) {
+            ops.push((mark.to_string(), dy, if earned { GOLD_TEXT } else { DIM_TEXT }, size, true));
+            for line in wrap(how, inner, size) {
                 dy += line_h;
-                ops.push((line, dy, DIM_TEXT, size - 2.0, false));
+                ops.push((line, dy, DIM_TEXT, size, false));
             }
         }
         dy += line_h + 8.0;
         let seen = format!("Hints shown so far: {} of {}.", notebook.hints_seen(), notebook::HINTS.len());
-        ops.push((seen, dy, DIM_TEXT, size - 2.0, false));
+        ops.push((seen, dy, DIM_TEXT, size, false));
         let content_h = dy + 12.0;
         let ph = HEADER_H + content_h + ROW_H + FOOTER_H;
         let (x, y) = panel(pw, ph);
@@ -1671,19 +1678,19 @@ impl Menu {
     }
 
     fn controls_page(&mut self, keys: &Keys) -> Action {
-        let pw = (screen_width() - 32.0).min(800.0);
+        let pw = (screen_width() - 32.0).min(920.0);
         let line = 30.0;
         let controls = if gamepad::active() { lore::PAD_CONTROLS } else { lore::CONTROLS };
         let content_h = controls.len() as f32 * line + 8.0;
         let ph = HEADER_H + content_h + ROW_H + FOOTER_H;
         let (x, y) = panel(pw, ph);
         page_title("CONTROLS", x, y, pw);
-        let keys_w = controls.iter().map(|(k, _)| measure_text(k, None, 20, 1.0).width).fold(0.0, f32::max);
+        let keys_w = controls.iter().map(|(k, _)| measure_text(k, None, READ as u16, 1.0).width).fold(0.0, f32::max);
         let split = x + PAD + keys_w + 28.0;
         for (i, (keys_text, action)) in controls.iter().enumerate() {
             let row_y = y + HEADER_H + i as f32 * line + 20.0;
-            shadow_text(keys_text, x + PAD, row_y, 20.0, GOLD_TEXT);
-            shadow_text(action, split, row_y, 20.0, BODY_TEXT);
+            shadow_text(keys_text, x + PAD, row_y, READ, GOLD_TEXT);
+            shadow_text(action, split, row_y, READ, BODY_TEXT);
         }
         self.back_row(keys, x, y + HEADER_H + content_h, pw, ph, back_hint())
     }
@@ -1755,14 +1762,13 @@ impl Menu {
 }
 
 /// A line of text placed on the class page: `y` is the baseline below the page's
-/// top, `x` the offset from its left edge (unless `center`ed on the page).
+/// top, `x` the offset from its left edge.
 struct Op {
     x: f32,
     y: f32,
     text: String,
     size: f32,
     color: Color,
-    center: bool,
 }
 
 /// Lays out the class page's text at font `size`: the class and its overview, its
@@ -1770,37 +1776,38 @@ struct Op {
 fn class_layout(class: &Class, count: usize, inner: f32, size: f32) -> (Vec<Op>, f32) {
     let mut ops = Vec::new();
     let mut y = 0.0;
-    let line_h = size * 1.35;
-    let put = |ops: &mut Vec<Op>, x: f32, y: f32, text: &str, size: f32, color: Color, center: bool| {
-        ops.push(Op { x, y, text: text.to_string(), size, color, center });
+    let line_h = size * 1.27;
+    let width = |text: &str, size: f32| measure_text(text, None, size as u16, 1.0).width;
+    let put = |ops: &mut Vec<Op>, x: f32, y: f32, text: &str, size: f32, color: Color| {
+        ops.push(Op { x, y, text: text.to_string(), size, color });
     };
 
-    // Which class, with arrows to the others once there are some.
-    y += size * 1.9;
+    // Which class, with arrows to the others once there are some, and its role beside it.
+    y += size * 1.2;
     let name = if count > 1 { format!("<   {}   >", class.name) } else { class.name.to_string() };
-    put(&mut ops, 0.0, y, &name, size * 1.5, GOLD_TEXT, true);
-    y += line_h;
-    put(&mut ops, 0.0, y, class.role, size, DIM_TEXT, true);
+    let (name_w, role_w) = (width(&name, size * 1.5), width(class.role, size));
+    let x = ((inner - name_w - 16.0 - role_w) / 2.0).round();
+    put(&mut ops, x, y, &name, size * 1.5, GOLD_TEXT);
+    put(&mut ops, x + name_w + 16.0, y, class.role, size, DIM_TEXT);
 
     // Overview, with room for the class's figure on the left.
-    let figure = 16.0 * 6.0 + 16.0;
+    let (figure_w, figure_h) = (148.0, 112.0);
     let top = y + size * 0.6;
     let mut text_y = top;
     for (i, paragraph) in class.overview.iter().enumerate() {
         if i > 0 {
             text_y += size * 0.5;
         }
-        for line in wrap(paragraph, inner - figure, size) {
+        for line in wrap(paragraph, inner - figure_w, size) {
             text_y += line_h;
-            put(&mut ops, figure, text_y, &line, size, BODY_TEXT, false);
+            put(&mut ops, figure_w, text_y, &line, size, BODY_TEXT);
         }
     }
-    y = text_y.max(top + figure + size) + size * 0.5;
+    y = text_y.max(top + figure_h + size) + size * 0.5;
 
-    // The starting template.
+    // The starting template: its numbers in a row, then what it carries.
     y += size * 1.2;
-    put(&mut ops, 0.0, y, "Starting template", size * 1.15, GOLD_TEXT, false);
-    y += size * 0.35;
+    put(&mut ops, 0.0, y, "Starting template", size * 1.15, GOLD_TEXT);
     let t = &class.start;
     let stats = [
         ("Health", t.hp.to_string()),
@@ -1808,37 +1815,44 @@ fn class_layout(class: &Class, count: usize, inner: f32, size: f32) -> (Vec<Op>,
         ("Gold", t.gold.to_string()),
         ("Potions", t.potions.to_string()),
     ];
-    for pair in stats.chunks(2) {
-        y += line_h;
-        for (i, (label, value)) in pair.iter().enumerate() {
-            let x = i as f32 * inner * 0.5;
-            put(&mut ops, x, y, label, size, DIM_TEXT, false);
-            put(&mut ops, x + inner * 0.2, y, value, size, BODY_TEXT, false);
-        }
+    y += line_h;
+    for (i, (label, value)) in stats.iter().enumerate() {
+        let x = i as f32 * inner * 0.25;
+        put(&mut ops, x, y, label, size, DIM_TEXT);
+        put(&mut ops, x + width(label, size) + 14.0, y, value, size, BODY_TEXT);
     }
     y += line_h;
     let growth = format!("Each level: +{} health, +{} attack, and a full heal", t.hp_per_level, t.atk_per_level);
-    put(&mut ops, 0.0, y, &growth, size, DIM_TEXT, false);
+    put(&mut ops, 0.0, y, &growth, size, DIM_TEXT);
+    // As many things to a line as fit.
+    y += line_h;
+    let mut x = 0.0;
     for item in class.kit {
-        y += line_h;
-        put(&mut ops, 0.0, y, &format!("-  {item}"), size, BODY_TEXT, false);
+        let item = format!("-  {item}");
+        let w = width(&item, size);
+        if x > 0.0 && x + w > inner {
+            x = 0.0;
+            y += line_h;
+        }
+        put(&mut ops, x, y, &item, size, BODY_TEXT);
+        x += w + 28.0;
     }
 
     // What sets it apart.
-    y += size * 0.8;
+    y += size * 0.5;
     for (name, what) in class.traits {
-        let lead = measure_text(name, None, size as u16, 1.0).width + 12.0;
+        let lead = width(name, size) + 12.0;
         let lines = wrap(what, inner - lead, size);
         y += line_h;
-        put(&mut ops, 0.0, y, name, size, GOLD_TEXT, false);
+        put(&mut ops, 0.0, y, name, size, GOLD_TEXT);
         for (i, line) in lines.iter().enumerate() {
             if i > 0 {
                 y += line_h;
             }
-            put(&mut ops, lead, y, line, size, BODY_TEXT, false);
+            put(&mut ops, lead, y, line, size, BODY_TEXT);
         }
     }
-    (ops, y + size * 0.8)
+    (ops, y + size * 0.5)
 }
 
 /// Lays out one creature's entry in the bestiary at font `size`: what Edric has
@@ -1855,7 +1869,7 @@ fn beast_layout(
     let line_h = size * 1.35;
     let mut y = size * 1.4;
     let put = |ops: &mut Vec<Op>, x: f32, y: f32, text: &str, size: f32, color: Color| {
-        ops.push(Op { x, y, text: text.to_string(), size, color, center: false });
+        ops.push(Op { x, y, text: text.to_string(), size, color });
     };
     if kills == 0 {
         put(&mut ops, 0.0, y, "Not yet recorded", size * 1.3, GOLD_TEXT);
@@ -1868,7 +1882,7 @@ fn beast_layout(
     put(&mut ops, 0.0, y, e.name, size * 1.3, GOLD_TEXT);
     y += line_h * 0.9;
     let slain = if kills == 1 { "Slain once".to_string() } else { format!("Slain {kills} times") };
-    put(&mut ops, 0.0, y, &slain, size * 0.9, DIM_TEXT);
+    put(&mut ops, 0.0, y, &slain, size, DIM_TEXT);
     y += size * 0.3;
     for line in wrap(e.entry, width, size) {
         y += line_h;
@@ -1883,20 +1897,15 @@ fn beast_layout(
         for pair in records::numbers(*kind).chunks(2) {
             y += line_h;
             for (i, (label, value)) in pair.iter().enumerate() {
-                let x = i as f32 * width * 0.5;
-                put(&mut ops, x, y, label, size * 0.9, DIM_TEXT);
-                put(&mut ops, x + width * 0.17, y, value, size * 0.9, BODY_TEXT);
+                let x = i as f32 * width * 0.55;
+                put(&mut ops, x, y, label, size, DIM_TEXT);
+                put(&mut ops, x + width * 0.22, y, value, size, BODY_TEXT);
             }
         }
-        y += line_h * 0.9;
-        put(
-            &mut ops,
-            0.0,
-            y,
-            "Each depth below its first adds 3 health and a little to its blows.",
-            size * 0.8,
-            DIM_TEXT,
-        );
+        for line in wrap("Each depth below its first adds 3 health and a little to its blows.", width, size) {
+            y += line_h;
+            put(&mut ops, 0.0, y, &line, size, DIM_TEXT);
+        }
     } else {
         y += line_h;
         let wait = format!("Its numbers follow after {} kills ({kills} so far).", lore::KILLS_FOR_NUMBERS);
@@ -1924,7 +1933,7 @@ fn page_layout(page: &lore::TornPage, records: &records::Records, width: f32, si
     let line_h = size * 1.35;
     let mut y = size * 1.4;
     let put = |ops: &mut Vec<Op>, y: f32, text: &str, size: f32, color: Color| {
-        ops.push(Op { x: 0.0, y, text: text.to_string(), size, color, center: false });
+        ops.push(Op { x: 0.0, y, text: text.to_string(), size, color });
     };
     let found = records.has_page(page.id);
     put(&mut ops, y, if found { page.title } else { "Not yet found" }, size * 1.3, GOLD_TEXT);
@@ -1943,7 +1952,7 @@ fn page_layout(page: &lore::TornPage, records: &records::Records, width: f32, si
     } else {
         format!("Lies in a shrine on depths {} to {}.", page.from, page.to)
     };
-    put(&mut ops, y, &hint, size * 0.9, DIM_TEXT);
+    put(&mut ops, y, &hint, size, DIM_TEXT);
     (ops, y + size)
 }
 
@@ -1957,7 +1966,7 @@ fn trinket_layout(id: CurioId, at: Whereabouts, game: &Game, width: f32, size: f
     let line_h = size * 1.35;
     let mut ops = Vec::new();
     let put = |ops: &mut Vec<Op>, x: f32, y: f32, text: &str, size: f32, color: Color| {
-        ops.push(Op { x, y, text: text.to_string(), size, color, center: false });
+        ops.push(Op { x, y, text: text.to_string(), size, color });
     };
     let beside = TRINKET_ICON + 14.0;
     put(&mut ops, beside, 26.0, c.name, size * 1.25, if c.curse.is_some() { CURSE_TEXT } else { GOLD_TEXT });
@@ -1968,7 +1977,7 @@ fn trinket_layout(id: CurioId, at: Whereabouts, game: &Game, width: f32, size: f
         Whereabouts::Lying(depth) => format!("Lying on depth {depth}"),
         Whereabouts::Known => "Not found on this run".to_string(),
     };
-    put(&mut ops, beside, 48.0, &place, size * 0.9, DIM_TEXT);
+    put(&mut ops, beside, 48.0, &place, size, DIM_TEXT);
     let mut y = TRINKET_ICON + 8.0;
     for line in wrap(c.blurb, width, size) {
         y += line_h;
@@ -2013,7 +2022,7 @@ fn divider(x: f32, pw: f32, y: f32) {
 }
 
 pub(crate) fn footer(x: f32, y: f32, pw: f32, ph: f32, hint: &str) {
-    centered(hint, x, pw, y + ph - 18.0, 18.0, DIM_TEXT);
+    centered(hint, x, pw, y + ph - 17.0, READ, DIM_TEXT);
 }
 
 pub(crate) fn centered(text: &str, x: f32, w: f32, baseline: f32, size: f32, color: Color) {

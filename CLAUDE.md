@@ -61,7 +61,8 @@ Interface text goes through `render::shadow_text` (`ui::text`): struck twice and
 reads on a small screen. Lay the HUD out in `ui::px(..)` / `ui::scale()` units, since Options > Text size (normal,
 large, huge; `--text N` for screenshots) scales it. Menus and dialogue
 lay out in their own pixels and `ui::in_menu` magnifies them; `menu.rs` and `talk.rs` must take `screen_width`,
-`screen_height`, `mouse_position` and `measure_text` from `ui`, not macroquad. The action bar (`abilities.rs`) has one slot per key-pressed
+`screen_height`, `mouse_position` and `measure_text` from `ui`, not macroquad. Menu text is `menu::READ`, the size
+dialogue is spoken at: make room by widening the panel or cutting words, not by setting type smaller. The action bar (`abilities.rs`) has one slot per key-pressed
 ability (potion, lamp flare), drawn from shapes, not tileset cells; a new ability is a `Slot` plus an icon function
 there. `SIGN_KEEP_OUT` in `game.rs` lists the HUD's footprint at the large size; update it if the HUD moves.
 
