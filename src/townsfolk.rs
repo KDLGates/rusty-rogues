@@ -84,6 +84,8 @@ pub struct Townsperson {
     pub name: &'static str,
     pub role: &'static str,
     pub sprite: usize,
+    /// Their face in a conversation: a PNG, painted by `tools/paint_portraits.py`.
+    pub portrait: &'static [u8],
     /// How far they shuffle from home, in tiles (0 = stays put). Anyone with
     /// something to say stays within a step of home and holds still while the
     /// player is near, so nobody has to be chased down for a word.
@@ -127,6 +129,7 @@ pub const ALL: [Townsperson; 6] = [
         name: "Mara",
         role: "Provisioner",
         sprite: ts::SHOPKEEPER,
+        portrait: include_bytes!("../assets/portraits/mara.png"),
         wander: 0,
         keeps_fund: false,
         remarks: [
@@ -208,6 +211,7 @@ pub const ALL: [Townsperson; 6] = [
         name: "Brother Edric",
         role: "Last of the abbey",
         sprite: ts::ELDER,
+        portrait: include_bytes!("../assets/portraits/edric.png"),
         wander: 0,
         keeps_fund: true,
         remarks: [
@@ -291,6 +295,7 @@ pub const ALL: [Townsperson; 6] = [
         name: "Captain Hask",
         role: "Retired watch captain",
         sprite: ts::GUARD,
+        portrait: include_bytes!("../assets/portraits/hask.png"),
         wander: 0,
         keeps_fund: false,
         remarks: [
@@ -367,6 +372,7 @@ pub const ALL: [Townsperson; 6] = [
         name: "Pell",
         role: "Farmer",
         sprite: ts::VILLAGER,
+        portrait: include_bytes!("../assets/portraits/pell.png"),
         wander: 1,
         keeps_fund: false,
         remarks: [
@@ -431,6 +437,7 @@ pub const ALL: [Townsperson; 6] = [
         name: "Wren",
         role: "Curious child",
         sprite: ts::CHILD,
+        portrait: include_bytes!("../assets/portraits/wren.png"),
         wander: 1,
         keeps_fund: false,
         remarks: [
@@ -504,6 +511,7 @@ pub const ALL: [Townsperson; 6] = [
         name: "Bram",
         role: "Keeper of The Hollow Mere",
         sprite: ts::KEEPER,
+        portrait: include_bytes!("../assets/portraits/bram.png"),
         wander: 0,
         keeps_fund: false,
         remarks: [
