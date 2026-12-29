@@ -1,10 +1,11 @@
-// Holds a framework to the contract, on the game itself: do runs repeat, does going back arrive where it should?
+// Tests the plumbing between a framework and the kit, on the game itself, and says nothing about whether the framework is the right one: do runs repeat, does going back arrive where it should?
 'use strict';
 const { Session } = require('./session.js');
 async function check(fw, { warps = Object.keys(fw.warps), seconds, tell = () => { } } = {}) {
   const out = [], put = (what, ok, saw = '') => { out.push({ what, ok, saw }); tell(`  ${ok ? 'pass' : 'FAIL'}  ${what}${saw ? `: ${saw}` : ''}`); };
   const roles = ['safety', 'pressure', 'choice', 'standing', 'info'], bad = Object.entries(fw.signals).filter(([, s]) => !roles.includes(s.role)).map(([k]) => k); put('every signal has a known role', !bad.length, bad.join(', '));
   const T = fw.tempo, off = ['look', 'keep'].filter(k => Math.abs(T[k] / T.tick - Math.round(T[k] / T.tick)) > 1e-6); put('samples and saves fall on whole ticks', T.tick > 0 && !off.length, off.join(', '));
+  const odd = require('./heuristics.js').unknown(fw); put('the heuristics it sets are ones the kit has', !odd.length, odd.join(', '));
   const bot = Object.keys(fw.bots)[0], span = seconds || fw.tempo.beat * 12;
   // where two tellings of one run first part
   const same = (a, b) => { for (const k of ['looks', 'events']) for (let i = 0; i < Math.max(a[k].length, b[k].length); i++) if (JSON.stringify(a[k][i]) !== JSON.stringify(b[k][i])) return `${k} part at ${(a[k][i] || b[k][i]).t} s: ${JSON.stringify(a[k][i])} and ${JSON.stringify(b[k][i])}`; return null; };

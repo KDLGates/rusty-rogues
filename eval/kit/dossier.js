@@ -1,11 +1,12 @@
 // Chooses which runs are worth an LLM's time and writes them up inside a token limit.
 'use strict';
+const { outcome } = require('./interest.js');
 const fs = require('fs');
 const avg = a => a.length ? a.reduce((x, y) => x + y, 0) / a.length : 0, med = a => { const s = [...a].sort((x, y) => x - y); return s[s.length >> 1]; };
 const n2 = v => typeof v === 'number' ? String(Math.round(v * 100) / 100) : String(v), pc = v => Math.round(v * 100) + '%';
 const words = s => Math.ceil(s.length / 3.2), PICTURE = (w, h) => Math.ceil(w * h / 750); // both on the high side, so that the limit holds
 
-// The runs that say most, and why. Never two for one reason, and never the same run twice.
+// A heuristic for which runs say most, and why. Never two for one reason, and never the same run twice.
 function pick(fw, runs, k = 4) {
   const out = [], left = () => runs.filter(r => !out.some(o => o.run === r)), take = (list, f, why) => { const best = list.map(r => [f(r), r]).filter(x => Number.isFinite(x[0])).sort((a, b) => b[0] - a[0] || (a[1].id < b[1].id ? -1 : 1))[0]; if (best && out.length < k) out.push({ run: best[1], why: why(best[1]) }); };
   if (!runs.length) return out;
@@ -21,13 +22,13 @@ function pick(fw, runs, k = 4) {
 function rows(fw, runs) {
   const by = {}; for (const r of runs) (by[`${r.bot} from ${name(r.recipe.warp)}`] ||= []).push(r);
   return Object.entries(by).map(([who, R]) => { const lost = R.filter(r => r.sum.warning !== null), extra = fw.metrics ? R.map(r => fw.metrics(r)) : [];
-    return { who, runs: R.length, won: pc(avg(R.map(r => +r.sum.win))), unfinished: R.filter(r => !r.sum.finished).length, seconds: Math.round(avg(R.map(r => r.sum.length))), dull: pc(avg(R.map(r => r.sum.dull))), 'longest dull': Math.round(avg(R.map(r => r.sum.longestDull))), 'close calls': n2(avg(R.map(r => r.sum.closeCalls))), swings: n2(avg(R.map(r => r.sum.swings))), 'warning s': lost.length ? Math.round(med(lost.map(r => r.sum.warning))) : '-', help: n2(avg(R.map(r => r.help))), ...Object.fromEntries(Object.keys(fw.signals).map(k => [k, n2(avg(R.map(r => r.sum.mean[k])))])), ...(extra.length ? Object.fromEntries(Object.keys(extra[0]).map(k => [k, n2(avg(extra.map(e => e[k])))])) : {}) }; });
+    return { who, runs: R.length, won: R.some(r => r.over && typeof r.over.win !== 'boolean') ? '–' : pc(avg(R.map(r => +r.sum.win))), unfinished: R.filter(r => !r.sum.finished).length, seconds: Math.round(avg(R.map(r => r.sum.length))), dull: pc(avg(R.map(r => r.sum.dull))), 'longest dull': Math.round(avg(R.map(r => r.sum.longestDull))), 'close calls': n2(avg(R.map(r => r.sum.closeCalls))), swings: n2(avg(R.map(r => r.sum.swings))), 'warning s': lost.length ? Math.round(med(lost.map(r => r.sum.warning))) : '-', help: n2(avg(R.map(r => r.help))), ...Object.fromEntries(Object.keys(fw.signals).map(k => [k, n2(avg(R.map(r => r.sum.mean[k])))])), ...(extra.length ? Object.fromEntries(Object.keys(extra[0]).map(k => [k, n2(avg(extra.map(e => e[k])))])) : {}) }; });
 }
 const name = w => typeof w === 'string' ? w : JSON.stringify(w);
 const table = R => { if (!R.length) return '(none)'; const K = Object.keys(R[0]); return [K.join(' | '), K.map(() => '---').join(' | '), ...R.map(r => K.map(k => r[k] ?? '').join(' | '))].join('\n'); };
 
 function story(fw, { run, why }, o) {
-  const S = Object.keys(fw.signals), out = [`### Run ${run.id}`, `Chosen as ${why}.`, `Bot: ${run.bot}. ${fw.bots[run.bot] ? fw.bots[run.bot].intent : ''} From ${name(run.recipe.warp)}, ${n2(run.start)} s to ${n2(run.end)} s. ${run.over ? (run.over.win ? 'Won' : 'Lost') + ': ' + run.over.why : 'Stopped at the time limit, unfinished'}.${run.help ? ` Helped ${run.help} times.` : ''}`];
+  const S = Object.keys(fw.signals), out = [`### Run ${run.id}`, `Chosen as ${why}.`, `Bot: ${run.bot}. ${fw.bots[run.bot] ? fw.bots[run.bot].intent : ''} From ${name(run.recipe.warp)}, ${n2(run.start)} s to ${n2(run.end)} s. ${run.over ? outcome(run.over).replace(/^./, c => c.toUpperCase()) + ': ' + run.over.why : 'Stopped at the time limit, unfinished'}.${run.help ? ` Helped ${run.help} times.` : ''}`];
   if (run.sum.dulls.length) out.push(`Quiet stretches: ${run.sum.dulls.map(d => `${Math.round(d.from)}-${Math.round(d.to)}`).join(', ')}`);
   out.push(`Moments: ${run.sum.moments.map(m => `${n2(m.t)} ${m.kind} (${m.text})`).join('; ') || 'none'}`, '', `second | ${S.join(' | ')} | what happened`);
   const beat = fw.tempo.beat * o.coarse, ev = run.events.filter(e => e.weight >= o.weight); let still = null;

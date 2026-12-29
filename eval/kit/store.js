@@ -7,7 +7,7 @@ const git = (root, ...a) => { try { return execFileSync('git', ['-C', root, ...a
 function build(fw) { if (fw.build) return fw.build(); const c = git(fw.root, 'rev-parse', '--short', 'HEAD') || 'unversioned', d = git(fw.root, 'diff', 'HEAD', '--', '.', ':!eval'); return d ? `${c}+${hash(d).slice(0, 5)}` : c; }
 // What the runs were measured with: the game's framework and the parts of the kit that turn play into numbers. When this changes, the
 // numbers may move though the game did not.
-function ruler(fw) { if (fw.ruler) return fw.ruler(); const f = path.join(fw.root, 'eval', 'framework.js'); return hash([f, ...['session.js', 'interest.js'].map(k => path.join(__dirname, k))].map(p => fs.existsSync(p) ? fs.readFileSync(p, 'utf8').replace(/\r/g, '') : '').join('\0')).slice(0, 6); }
+function ruler(fw) { if (fw.ruler) return fw.ruler(); const f = path.join(fw.root, 'eval', 'framework.js'); return hash([f, ...['session.js', 'interest.js', 'heuristics.js'].map(k => path.join(__dirname, k))].map(p => fs.existsSync(p) ? fs.readFileSync(p, 'utf8').replace(/\r/g, '') : '').join('\0')).slice(0, 6); }
 const dir = fw => path.join(fw.root, 'eval', 'runs');
 const file = (fw, batch) => path.join(dir(fw), batch, 'runs.jsonl');
 function write(fw, batch, runs) { const f = file(fw, batch); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, runs.map(r => JSON.stringify(r)).join('\n') + '\n'); return f; }
