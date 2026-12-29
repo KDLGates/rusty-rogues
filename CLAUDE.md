@@ -61,7 +61,8 @@ Interface text goes through `render::shadow_text` (`ui::text`): struck twice and
 reads on a small screen. Lay the HUD out in `ui::px(..)` / `ui::scale()` units, since Options > Text size (normal,
 large, huge; `--text N` for screenshots) scales it. Menus and dialogue
 lay out in their own pixels and `ui::in_menu` magnifies them; `menu.rs` and `talk.rs` must take `screen_width`,
-`screen_height`, `mouse_position` and `measure_text` from `ui`, not macroquad. The action bar (`abilities.rs`) has one slot per key-pressed
+`screen_height`, `mouse_position` and `measure_text` from `ui`, not macroquad. Menu text is `menu::READ`, the size
+dialogue is spoken at: make room by widening the panel or cutting words, not by setting type smaller. The action bar (`abilities.rs`) has one slot per key-pressed
 ability (potion, lamp flare), drawn from shapes, not tileset cells; a new ability is a `Slot` plus an icon function
 there. `SIGN_KEEP_OUT` in `game.rs` lists the HUD's footprint at the large size; update it if the HUD moves.
 
@@ -242,6 +243,12 @@ A chest is a prop whose `PropDef::opens` names what it becomes; `map::chest` sta
 `#[serde(skip)]`. A new field on a saved type needs `#[serde(default)]` or old saves are
 discarded on load, and a change that would load wrongly rather than fail needs `save::VERSION`
 bumped.
+
+## Settings
+
+`menu::Settings` is saved whole to `settings.json` beside the saves (`src/settings_file.rs`), one for the installation
+rather than one per profile, whenever it changes. A new option needs only its field and a default. Screenshots and
+batches don't read it, and a launch with a view flag (`scene::VIEW_FLAGS`) doesn't write it.
 
 ## Save profiles and starting acts
 
