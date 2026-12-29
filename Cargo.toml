@@ -27,6 +27,8 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 symphonia = { version = "0.6", default-features = false, features = ["mp3", "wav", "pcm", "ogg", "vorbis"] }
 gilrs = "0.11.2"
+# The mixer behind macroquad's audio, used directly by `music.rs` on a thread of its own. Keep to macroquad's version.
+quad-snd = "0.2"
 
 # Keep debug builds playable: optimize dependencies, lightly optimize our code.
 [profile.dev]

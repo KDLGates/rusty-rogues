@@ -1,0 +1,380 @@
+{
+ "town": [
+  {
+   "name": "a",
+   "seconds": 23.733,
+   "bars": 8,
+   "stems": [
+    "core",
+    "voice",
+    "bell"
+   ]
+  },
+  {
+   "name": "b",
+   "seconds": 23.733,
+   "bars": 8,
+   "stems": [
+    "core",
+    "voice",
+    "bell"
+   ]
+  },
+  {
+   "name": "c",
+   "seconds": 23.733,
+   "bars": 8,
+   "stems": [
+    "core",
+    "voice"
+   ]
+  },
+  {
+   "name": "d",
+   "seconds": 23.733,
+   "bars": 8,
+   "stems": [
+    "core",
+    "voice",
+    "bell"
+   ]
+  }
+ ],
+ "cellars": [
+  {
+   "name": "a",
+   "seconds": 24.906,
+   "bars": 6,
+   "stems": [
+    "core",
+    "voice",
+    "tread"
+   ]
+  },
+  {
+   "name": "b",
+   "seconds": 24.906,
+   "bars": 6,
+   "stems": [
+    "core",
+    "voice",
+    "tread"
+   ]
+  },
+  {
+   "name": "c",
+   "seconds": 24.906,
+   "bars": 6,
+   "stems": [
+    "core",
+    "voice",
+    "tread"
+   ]
+  }
+ ],
+ "halls": [
+  {
+   "name": "a",
+   "seconds": 23.403,
+   "bars": 5,
+   "stems": [
+    "core",
+    "voice",
+    "tread"
+   ]
+  },
+  {
+   "name": "b",
+   "seconds": 23.403,
+   "bars": 5,
+   "stems": [
+    "core",
+    "voice",
+    "tread"
+   ]
+  },
+  {
+   "name": "c",
+   "seconds": 23.403,
+   "bars": 5,
+   "stems": [
+    "core",
+    "voice",
+    "tread"
+   ]
+  }
+ ],
+ "bones": [
+  {
+   "name": "a",
+   "seconds": 18.182,
+   "bars": 4,
+   "stems": [
+    "core",
+    "voice",
+    "tread"
+   ]
+  },
+  {
+   "name": "b",
+   "seconds": 18.182,
+   "bars": 4,
+   "stems": [
+    "core",
+    "voice",
+    "tread"
+   ]
+  },
+  {
+   "name": "c",
+   "seconds": 18.182,
+   "bars": 4,
+   "stems": [
+    "core",
+    "voice",
+    "tread"
+   ]
+  }
+ ],
+ "caves": [
+  {
+   "name": "a",
+   "seconds": 20.031,
+   "bars": 4,
+   "stems": [
+    "core",
+    "voice",
+    "tread"
+   ]
+  },
+  {
+   "name": "b",
+   "seconds": 20.031,
+   "bars": 4,
+   "stems": [
+    "core",
+    "voice",
+    "tread"
+   ]
+  },
+  {
+   "name": "c",
+   "seconds": 20.031,
+   "bars": 4,
+   "stems": [
+    "core",
+    "voice",
+    "tread"
+   ]
+  }
+ ],
+ "deep_water": [
+  {
+   "name": "a",
+   "seconds": 19.416,
+   "bars": 4,
+   "stems": [
+    "core",
+    "voice",
+    "tread"
+   ]
+  },
+  {
+   "name": "b",
+   "seconds": 19.416,
+   "bars": 4,
+   "stems": [
+    "core",
+    "voice",
+    "tread"
+   ]
+  },
+  {
+   "name": "c",
+   "seconds": 19.416,
+   "bars": 4,
+   "stems": [
+    "core",
+    "voice",
+    "tread"
+   ]
+  }
+ ],
+ "hollows": [
+  {
+   "name": "a",
+   "seconds": 22.857,
+   "bars": 4,
+   "stems": [
+    "core",
+    "voice",
+    "tread"
+   ]
+  },
+  {
+   "name": "b",
+   "seconds": 22.857,
+   "bars": 4,
+   "stems": [
+    "core",
+    "voice",
+    "tread"
+   ]
+  },
+  {
+   "name": "c",
+   "seconds": 22.857,
+   "bars": 4,
+   "stems": [
+    "core",
+    "voice",
+    "tread"
+   ]
+  }
+ ],
+ "fight_stone": [
+  {
+   "name": "a",
+   "seconds": 8.571,
+   "bars": 4,
+   "stems": [
+    "core",
+    "brass"
+   ]
+  },
+  {
+   "name": "b",
+   "seconds": 8.571,
+   "bars": 4,
+   "stems": [
+    "core",
+    "brass"
+   ]
+  },
+  {
+   "name": "c",
+   "seconds": 8.571,
+   "bars": 4,
+   "stems": [
+    "core",
+    "brass"
+   ]
+  },
+  {
+   "name": "d",
+   "seconds": 8.571,
+   "bars": 4,
+   "stems": [
+    "core",
+    "brass"
+   ]
+  }
+ ],
+ "fight_deep": [
+  {
+   "name": "a",
+   "seconds": 9.6,
+   "bars": 4,
+   "stems": [
+    "core",
+    "brass"
+   ]
+  },
+  {
+   "name": "b",
+   "seconds": 9.6,
+   "bars": 4,
+   "stems": [
+    "core",
+    "brass"
+   ]
+  },
+  {
+   "name": "c",
+   "seconds": 9.6,
+   "bars": 4,
+   "stems": [
+    "core",
+    "brass"
+   ]
+  }
+ ],
+ "fight_warden": [
+  {
+   "name": "a",
+   "seconds": 10.909,
+   "bars": 4,
+   "stems": [
+    "core",
+    "brass"
+   ]
+  },
+  {
+   "name": "b",
+   "seconds": 10.909,
+   "bars": 4,
+   "stems": [
+    "core",
+    "brass"
+   ]
+  },
+  {
+   "name": "c",
+   "seconds": 10.909,
+   "bars": 4,
+   "stems": [
+    "core",
+    "brass"
+   ]
+  },
+  {
+   "name": "d",
+   "seconds": 10.909,
+   "bars": 4,
+   "stems": [
+    "core",
+    "brass"
+   ]
+  }
+ ],
+ "after_stone": [
+  {
+   "name": "a",
+   "seconds": 13.635,
+   "bars": 3,
+   "stems": [
+    "core"
+   ]
+  }
+ ],
+ "after_deep": [
+  {
+   "name": "a",
+   "seconds": 13.635,
+   "bars": 3,
+   "stems": [
+    "core"
+   ]
+  }
+ ],
+ "death": [
+  {
+   "name": "a",
+   "seconds": 13.277,
+   "bars": 2,
+   "stems": [
+    "core"
+   ]
+  }
+ ],
+ "heart": [
+  {
+   "name": "a",
+   "seconds": 1.034,
+   "bars": 1,
+   "stems": [
+    "core"
+   ]
+  }
+ ]
+}

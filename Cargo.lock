@@ -596,6 +596,7 @@ dependencies = [
  "gilrs",
  "glam",
  "macroquad",
+ "quad-snd",
  "serde",
  "serde_json",
  "symphonia",

@@ -42,7 +42,6 @@ mod slots;
 mod sound_file;
 mod sounds;
 mod start;
-mod synth;
 mod talk;
 mod tileset;
 mod townsfolk;
@@ -476,11 +475,10 @@ async fn window_main() {
             audio.play(sfx, gain, &settings);
         }
         audio.update(&game.ambience(), &settings, get_frame_time());
-        // A screenshot is silent, so it needn't wait for the music to be written.
         if auto_shot.is_none() {
             // The title screen has the town's music, whatever run lies beneath it.
             let mood = if menu.on_title() { conductor::Mood::title() } else { game.mood() };
-            music.update(&mood, settings.music_level(), get_frame_time()).await;
+            music.update(&mood, settings.music_level());
         }
 
         if let Some(left) = &mut kept

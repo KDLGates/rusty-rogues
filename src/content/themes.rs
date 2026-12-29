@@ -581,7 +581,7 @@ pub static THEMES: [ThemeDef; 7] = [
         },
         ambience: Ambience::DrownedCaves,
         score: Score::DeepWater,
-        water_layer: 0.5,
+        water_layer: 0.25,
         signs: Signs { fixed: None, first: Some(lore::HINT_DROWNED) },
         litter: None,
         cracks: None,

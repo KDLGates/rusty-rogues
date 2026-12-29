@@ -264,13 +264,18 @@ without restarting.
 
 ## Music
 
-The soundtrack is original and ships no audio files: the game plays it itself. Each kind of place has a
-score (tempo, mode and pools of short phrases, in `src/content/scores.rs`), and the music is put
-together from those pools as you play, so it never runs the same way twice. It follows the run: a slow
-tread when something is near, drums and a driving figure in a fight (answered on the next beat, brought
-in on the next bar), voices over the Warden, a heartbeat when you're badly hurt, and a long breath out
-when it's over. To hear it without playing, `MUSIC_OUT=music cargo test --release music_demo -- --ignored`
-writes a few scenes as WAV files.
+The soundtrack is original, and played on recordings of real instruments. Each kind of place has a piece in several
+sections (`assets/music/`), written in `tools/compose/pieces.py`. A piece plays through as written, then leaves the
+place to its own sounds for a while, then comes back in another order. It follows the run without stopping: each
+section is recorded in layers that start together, so a tread can come in when something is near, a line drop out when
+you're badly hurt (and your heart be heard), and the town's tune find its last note once the bell rings. A fight
+is answered at once with music of its own, and the Warden has its own; when it's over, the music breathes out on
+the next bar.
+
+To change it, edit the pieces and run `python tools/compose/compose.py` (or name a set, such as `town`, to record only
+that; it needs numpy and ffmpeg, and fetches the instruments the first time). To hear it as a run would play it, `MUSIC_OUT=music
+cargo test music_demo -- --ignored` writes a few scenes as raw audio (`ffplay -f f32le -ar 44100 -ch_layout stereo FILE`).
+[assets/music/CREDITS.md](assets/music/CREDITS.md) credits the recordings.
 
 ## Design
 
@@ -335,10 +340,10 @@ palette, ambience and signs) plus a place in `BANDS`; a new prop or room dressin
 | `src/sounds.rs` | Sound catalog: every effect and ambience loop, and its file name |
 | `src/audio.rs` | Loads and plays sounds, crossfades ambience |
 | `src/sound_file.rs` | Decodes WAV/MP3/Ogg and resamples, trims, levels and loops it for playback |
-| `src/content/scores.rs` | The soundtrack as data: each place's tempo, mode and phrases |
-| `src/conductor.rs` | Picks what the music does from how the run is going, on the beat |
-| `src/synth.rs` | The instruments, synthesized |
-| `src/music.rs` | Writes the phrases in the background and plays them |
+| `src/content/scores.rs` | Which music each place has, read from `assets/music/music.json` |
+| `src/conductor.rs` | Decides what the music does from how the run is going, on the bar |
+| `src/music.rs` | Plays the recordings, on a thread of its own |
+| `tools/compose/` | The soundtrack as written, and the program that records it |
 | `src/bin/dev/` | The development launcher (`rusty-rogues-dev`): window, and `launch.rs` for what it offers and the command line it builds |
 | `build.rs` | Windows-GNU link fix (see below) |
 

@@ -284,6 +284,8 @@ impl Ambience {
         match self {
             Ambience::Town | Ambience::Water => 0.5,
             Ambience::Candles => 0.4,
+            // Background: it runs under everything on its floors, and the music with it.
+            Ambience::DrownedCaves => 0.22,
             _ => 0.6,
         }
     }

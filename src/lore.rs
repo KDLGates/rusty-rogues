@@ -64,7 +64,10 @@ pub const NO_TRINKETS: &str =
     "You haven't come across any trinkets yet. Look in monster closets and behind cracked walls.";
 
 /// Shown at the end of How to Play. ElevenLabs' free plan requires this attribution.
-pub const CREDITS: &[&str] = &["Sound effects and ambience created with ElevenLabs (elevenlabs.io)."];
+pub const CREDITS: &[&str] = &[
+    "Sound effects and ambience created with ElevenLabs (elevenlabs.io).",
+    "Music played on recordings by Versilian Studios (VSCO 2 CE) and the FreePats project.",
+];
 
 /// (keys, action) pairs for the control legend.
 pub const CONTROLS: &[(&str, &str)] = &[

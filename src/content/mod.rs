@@ -14,7 +14,7 @@
 //! | `props` | `PropDef`: how each furnishing is drawn; `Dressing`: recipes for furnishing a room |
 //! | `haunts` | `HauntDef`: how an area is furnished as some creature's home, so its look hints at who lives there |
 //! | `duties` | `DutyDef`: the one thing to be done on a floor besides leaving it, and what it pays |
-//! | `scores` | `ScoreDef`: the soundtrack of each kind of place, as pools of phrases; a theme names its own |
+//! | `scores` | `ScoreDef`: which music each kind of place has (written in `tools/compose/`); a theme names its own |
 //! | `quest` | `Quest`: the boss and its hall, the relic it drops, the ending, and the `Milestone`s |
 //! | `hearsay` | `DECK`: what each villager says of the lamplighter's last trip, by `deeds::Fact` |
 //! | `town` | `Town`: Hollowmere's buildings, lanes, well, pond, and where townsfolk keep to |

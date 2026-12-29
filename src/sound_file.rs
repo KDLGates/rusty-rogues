@@ -75,6 +75,11 @@ pub fn prepare(bytes: &[u8], ext: &str, usage: Usage) -> Result<Vec<u8>, String>
     Ok(encode_wav(&pcm))
 }
 
+/// Decodes a piece of music as it is, at the backend's rate: its silences and loudness are part of it.
+pub fn music(bytes: &[u8], ext: &str) -> Result<Vec<u8>, String> {
+    Ok(encode_wav(&resample(downmix(decode(bytes, ext)?), RATE)))
+}
+
 fn decode(bytes: &[u8], ext: &str) -> Result<Pcm, String> {
     let err = |e: Error| e.to_string();
     let source = MediaSourceStream::new(Box::new(std::io::Cursor::new(bytes)), MediaSourceStreamOptions::default());
