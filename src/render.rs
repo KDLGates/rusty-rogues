@@ -1145,34 +1145,41 @@ fn draw_town_below(g: &Game, town: &Map, npcs: &[Npc], walkers: &[Walker], tiles
     let y0 = ((-pad.y - v.origin.y) / tpx).floor() as i32 - 1;
     let x1 = ((screen_width() + pad.x - v.origin.x) / tpx).ceil() as i32;
     let y1 = ((screen_height() + pad.y - v.origin.y) / tpx).ceil() as i32;
-    for y in y0..=y1 {
-        for x in x0..=x1 {
-            let p = ivec2(x, y);
+    // One texture at a time: every switch is another draw call, and there are thousands of tiles
+    // in view from up here. Ground first, then the shade on it, then the trees standing on it.
+    let tiles_below = || (y0..=y1).flat_map(move |y| (x0..=x1).map(move |x| ivec2(x, y)));
+    for p in tiles_below() {
+        let s = v.at(p.as_vec2());
+        if !town.in_bounds(p) {
+            let h = hash(p, 0xF0E5);
+            tiles.draw(ts::GRASS + (h % 2) as usize, s.x, s.y, v.zoom, moon, false);
+            continue;
+        }
+        let (base, overlay) = tile_sprites(g, town, p);
+        tiles.draw(base, s.x, s.y, v.zoom, moon, false);
+        if let Some(top) = overlay {
+            tiles.draw(top, s.x, s.y, v.zoom, moon, false);
+        }
+        if town.tile(p) == Tile::Wall {
+            draw_town_sign(town, p, s, v.zoom, moon, tiles);
+        }
+    }
+    for p in tiles_below() {
+        // (Beyond the map edge is forest, not wall, so cast no shade there.)
+        let inner = (1..town.w - 1).contains(&p.x) && (1..town.h - 1).contains(&p.y);
+        if inner && town.tile(p) != Tile::Wall {
+            draw_wall_shade(town, p, v.at(p.as_vec2()), &v);
+        }
+    }
+    for p in tiles_below().filter(|&p| !town.in_bounds(p)) {
+        // The forest all around, the trees out of line and thinning in a few clearings.
+        let h = hash(p, 0xF0E5);
+        if !h.is_multiple_of(5) {
             let s = v.at(p.as_vec2());
-            if !town.in_bounds(p) {
-                // The forest all around, the trees out of line and thinning in
-                // a few clearings.
-                let h = hash(p, 0xF0E5);
-                tiles.draw(ts::GRASS + (h % 2) as usize, s.x, s.y, v.zoom, moon, false);
-                if !h.is_multiple_of(5) {
-                    let nudge = |bits: u32| (((h >> bits) % 5) as f32 - 2.0) * v.zoom;
-                    let (x, y) = (s.x + nudge(8), s.y + nudge(12));
-                    let turned = (h >> 3).is_multiple_of(2);
-                    tiles.draw_figure(ts::TREE, x, y, v.zoom * 1.2, moon, turned, Pose::default());
-                }
-                continue;
-            }
-            let (base, overlay) = tile_sprites(g, town, p);
-            tiles.draw(base, s.x, s.y, v.zoom, moon, false);
-            if let Some(top) = overlay {
-                tiles.draw(top, s.x, s.y, v.zoom, moon, false);
-            }
-            if town.tile(p) == Tile::Wall {
-                draw_town_sign(town, p, s, v.zoom, moon, tiles);
-            } else if (1..town.w - 1).contains(&x) && (1..town.h - 1).contains(&y) {
-                // (Beyond the map edge is forest, not wall, so cast no shade there.)
-                draw_wall_shade(town, p, s, &v);
-            }
+            let nudge = |bits: u32| (((h >> bits) % 5) as f32 - 2.0) * v.zoom;
+            let (x, y) = (s.x + nudge(8), s.y + nudge(12));
+            let turned = (h >> 3).is_multiple_of(2);
+            tiles.draw_figure(ts::TREE, x, y, v.zoom * 1.2, moon, turned, Pose::default());
         }
     }
     let folk = npcs.iter().map(|n| (n.pos, n.draw, n.person().sprite, n.flip, n.stride));
