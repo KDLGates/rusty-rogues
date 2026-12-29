@@ -420,6 +420,12 @@ pub fn walk_frame(sprite: usize, frame: usize) -> usize {
     WALK.iter().position(|(cell, _)| *cell == sprite).map_or(sprite, |i| WALK_CELLS + 2 * i + frame % 2)
 }
 
+/// How many sprite pixels a figure rises off the ground mid-stride. The lamplighter springs with each step, as their
+/// walk frames are drawn to; everyone else keeps their feet down.
+pub fn stride_lift(sprite: usize, frame: Option<usize>) -> f32 {
+    if sprite == PLAYER && frame.is_some() { 1.0 } else { 0.0 }
+}
+
 /// A figure's cell for a standing pose (`frame` None) or a stride, wearing the weapon and
 /// armour tiers given. Only the lamplighter shows gear, so everyone else is just posed.
 pub fn geared(sprite: usize, weapon: u8, armor: u8, frame: Option<usize>) -> usize {
@@ -2189,10 +2195,32 @@ pub fn hi_palette(ch: char) -> Option<Color> {
 /// body). Between them the sprite itself stands in as the passing pose.
 #[rustfmt::skip]
 const WALK: [(usize, [&[&str]; 2]); 18] = [
+    // The lamplighter's strides are drawn from the face down. The lantern hangs a pixel lower on its chain, which
+    // holds it level while the figure rises (see `stride_lift`), and the scarf's tail and the cloak's hem trail.
     (PLAYER, [&[
+        ".kHhhqkppkHkn.d.",
+        ".kHhhqppPpHknmmm",
+        ".kHhhqppPpHknmLm",
+        "kAHHhhqqpHHknmlm",
+        "kaakaaaaaAkpnmLm",
+        "..kkHHaAHHjjnmmm",
+        "..khHHHaHHHkn...",
+        "..kNNNtNNNNkn...",
+        ".khHHHHHHHHkn...",
+        ".khhhhhhhhhkn...",
         "..kNNk..kNk.n...",
         "........kNNkn...",
     ], &[
+        ".kHhhqkppkHkn.d.",
+        ".kHhhqppPpHknmmm",
+        ".kHhhqppPpHknmLm",
+        ".kHHhhqqpHHknmlm",
+        "kAakaaaaaAkpnmLm",
+        ".kAkHHaAHHjjnmmm",
+        "..khHHHaHHHkn...",
+        "..kNNNtNNNNkn...",
+        "..khHHHHHHHkn...",
+        ".khhhhhhhhhkn...",
         "...kNk...kNNk...",
         "..kNNk......n...",
     ]]),
@@ -2625,6 +2653,21 @@ mod tests {
             let (weapon, armor) = if g.slot == crate::townsfolk::Slot::Weapon { (g.tier, 0) } else { (0, g.tier) };
             assert_ne!(geared(PLAYER, weapon, armor, None), PLAYER, "{} shows nowhere", g.name);
         }
+    }
+
+    #[test]
+    fn the_lantern_hangs_level_while_the_lamplighter_rises_in_their_stride() {
+        let standing = geared_rows(0, 0, 0);
+        for pose in [1, 2] {
+            let stride = geared_rows(0, 0, pose);
+            // Each row of the lantern is drawn as far down as the figure is lifted.
+            let drop = stride_lift(PLAYER, Some(pose - 1)) as usize;
+            for y in 4..=8 {
+                assert_eq!(stride[y + drop][13..], standing[y][13..], "pose {pose}, row {y}");
+            }
+        }
+        assert_eq!(stride_lift(PLAYER, None), 0.0);
+        assert_eq!(stride_lift(RAT, Some(0)), 0.0);
     }
 
     #[test]
