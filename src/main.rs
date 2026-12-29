@@ -163,6 +163,7 @@ async fn window_main() {
     }
 
     let mut tiles = tileset::Tileset::load();
+    let portraits = talk::Portraits::load();
     // `--batch <file>`: every scene in the file, played one after another in this window (see `batch`).
     if let Some(_file) = arg_value("--batch") {
         let code = batch::windowed(&scene::Args::from_env(), &tiles).await;
@@ -366,7 +367,7 @@ async fn window_main() {
         } else if game.talk.is_some() && bot.is_none() {
             // Conversations and the shop pause the game too.
             render::draw(&game, &tiles, &settings, &mut post, false);
-            ui::in_menu(|| talk::frame(&mut game, &tiles));
+            ui::in_menu(|| talk::frame(&mut game, &tiles, &portraits));
         } else {
             if is_key_pressed(KeyCode::Escape) || gamepad::pressed(gamepad::Button::Menu) {
                 // After death, Esc brings up the title screen over the ended run.

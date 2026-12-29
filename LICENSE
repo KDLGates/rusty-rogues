@@ -19,8 +19,9 @@ Rusty Rogues is licensed in two parts: one for the software and one for the crea
      player-facing text (for example, the text in src/lore.rs and
      src/townsfolk.rs);
    - the music, as written in src/content/scores.rs and as played;
-   - pixel art and palettes, including the sprite data in src/tileset.rs and the
-     tilesets the game generates from it;
+   - pixel art and palettes, including the sprite data in src/tileset.rs, the
+     tilesets the game generates from it, the portraits in assets/portraits/ and
+     the painting of them in tools/paint_portraits.py;
    - everything under resources/.
 
    You may share this content unchanged, with attribution, for non-commercial

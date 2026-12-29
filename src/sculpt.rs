@@ -122,12 +122,12 @@ pub const SCULPTS: [(usize, Sculpt); 36] = [
                 part((0, 2), (7, 10), Upright(0.9), 1.8),      // and the hand on it.
                 part((12, 12), ALL, Slab(-0.5, 0.5), 2.6),     // The staff,
                 part((11, 15), (0, 3), Slab(-0.5, 0.5), 2.6),  // its crook,
-                part((13, 15), (4, 8), Upright(1.0), 2.6),     // the lantern hung from it,
+                part((13, 15), (4, 9), Upright(1.0), 2.6),     // the lantern hung from it,
                 part((11, 11), (8, 10), Slab(-0.6, 1.2), 1.6), // the hand.
                 part((5, 8), (4, 7), Slab(-3.0, 2.4), 0.0),    // The face, back inside the hood.
                 part((1, 11), (0, 7), Upright(0.68), -0.5),    // The hood.
                 part((1, 10), (8, 8), Upright(0.8), 0.3),      // The scarf round the neck.
-                part((2, 10), (9, 13), Upright(0.78), -0.2),   // The cloak.
+                part((1, 10), (9, 13), Upright(0.78), -0.2),   // The cloak.
                 part((2, 10), (15, 15), FOOT, 0.3),
                 part((2, 10), (14, 14), Upright(1.0), 0.0),
             ],

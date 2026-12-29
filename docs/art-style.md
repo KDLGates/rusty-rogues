@@ -29,6 +29,7 @@ shadow; mist takes the rest. The camera looks down from a little to the south, f
 | To add | Do this |
 | --- | --- |
 | A creature or a townsperson | Draw the sprite, then add its row to `SCULPTS` in `src/sculpt.rs`; a test fails until it has one. Name regions small to large: held things, ears and limbs first, then the head, then the body. `Upright` turns a region like a pot, `Lying` is for bodies seen from the side, `Slab` for blades and boards; `Lump`s add what the front hides, such as far legs |
+| A townsperson's portrait | A 48x48 painting in `tools/paint_portraits.py`, which writes `assets/portraits/`; keep their sprite's colours and marks, light them from the upper right, and set them against their own place |
 | Something that hangs on a wall | The same, through `Form::Hanging`: a rod, a board or cloth in folds, not a picture. It casts its shadow by itself |
 | A door | Blocks of stone and planks in `src/door.rs`, drawn and lit with the walls; its faces are panels in `src/masonry.rs`. It stands no taller than a thin wall, and a shut one must show its wood from every side |
 | A tree or another landmark on open ground | The same, and a line in `landmark` in `src/render.rs`. Vary size, place and facing by the tile (`growth`) so no two in a row match; `Sculpt::rough` makes leaves of a ball |

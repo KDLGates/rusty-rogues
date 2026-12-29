@@ -51,6 +51,8 @@ numbers; those live in the code it names. `docs/art-style.md` holds the rules fo
   with it. After changing one, listen: `cargo test --release music_demo -- --ignored` writes scenes to `target/music`.
 - Adding a tileset cell means appending a constant and bumping `COUNT` in `tileset.rs`. Caches
   and custom sheets of the old size are then ignored and regenerated automatically.
+- A townsperson with a conversation has a portrait (`Townsperson::portrait`): paint it in `tools/paint_portraits.py`
+  and run that (needs Pillow) to write `assets/portraits/`; don't edit the PNGs by hand.
 - A new monster or townsperson needs a row in `SCULPTS` (`src/sculpt.rs`), which says what solid stands behind each region
   of its sprite; a test fails until it has one. `figure.rs` bakes the model. See `docs/art-style.md`.
 - Gear shows on the lamplighter: `tileset::geared` picks a pre-composed cell for each weapon and armour
