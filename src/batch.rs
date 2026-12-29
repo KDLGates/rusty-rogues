@@ -100,15 +100,16 @@ pub fn headless(args: &Args) -> i32 {
     finish(failed)
 }
 
-fn draw(scene: &mut Scene, tiles: &tileset::Tileset, post: &mut crate::post::Post) {
+fn draw(scene: &mut Scene, tiles: &tileset::Tileset, portraits: &talk::Portraits, post: &mut crate::post::Post) {
     render::draw(&scene.game, tiles, &scene.settings, post, false);
     if scene.game.talk.is_some() {
-        crate::ui::in_menu(|| talk::frame(&mut scene.game, tiles));
+        crate::ui::in_menu(|| talk::frame(&mut scene.game, tiles, portraits));
     }
 }
 
 /// Every scene in the one window that is already open.
 pub async fn windowed(args: &Args, tiles: &tileset::Tileset) -> i32 {
+    let portraits = talk::Portraits::load();
     use macroquad::prelude::{is_quit_requested, next_frame};
     let list = match scenes(args) {
         Ok(list) => list,
@@ -142,7 +143,7 @@ pub async fn windowed(args: &Args, tiles: &tileset::Tileset) -> i32 {
                 scene.step();
             }
             if let Some(dir) = &film {
-                draw(&mut scene, tiles, &mut post);
+                draw(&mut scene, tiles, &portraits, &mut post);
                 let _ = std::fs::create_dir_all(dir);
                 crate::save_screenshot(&format!("{dir}/f{:04}.png", scene.played));
                 println!("{:4}: {}", scene.played, scene.game.status());
@@ -151,9 +152,9 @@ pub async fn windowed(args: &Args, tiles: &tileset::Tileset) -> i32 {
         }
         if let Some(path) = &shot {
             // Two frames, so what settles over one (the lens, the smoke) has.
-            draw(&mut scene, tiles, &mut post);
+            draw(&mut scene, tiles, &portraits, &mut post);
             next_frame().await;
-            draw(&mut scene, tiles, &mut post);
+            draw(&mut scene, tiles, &portraits, &mut post);
             crate::save_screenshot(path);
             next_frame().await;
         }
