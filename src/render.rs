@@ -253,12 +253,13 @@ pub fn draw(g: &Game, tiles: &Tileset, settings: &Settings, post: &mut Post, tit
     draw_stair(g, tiles, &view, pal);
     draw_ground(g, tiles, &view, pal);
     draw_stair_kerbs(g, tiles, &view, pal, false);
-    draw_walls(g, tiles, &view, pal, false);
+    draw_walls(g, tiles, &view, pal, Walls::All);
     draw_remains(g, &view, pal);
     draw_well_puddles(g, &view);
     draw_pools(g, &view);
     draw_props(g, tiles, &view, pal);
     draw_landmarks(g, tiles, &view, pal);
+    draw_walls(g, tiles, &view, pal, Walls::OverProps);
     draw_items(g, tiles, &view);
     if settings.ambient {
         ambient::on_ground(g, &view);
@@ -276,7 +277,7 @@ pub fn draw(g: &Game, tiles: &Tileset, settings: &Settings, post: &mut Post, tit
     draw_slag_globs(g, &view);
     draw_props_in_front(g, tiles, &view, pal);
     draw_stair_kerbs(g, tiles, &view, pal, true);
-    draw_walls(g, tiles, &view, pal, true);
+    draw_walls(g, tiles, &view, pal, Walls::OverFigures);
     if settings.ambient {
         ambient::in_air(g, &view);
         draw_motes(g, &view, pal);
@@ -316,7 +317,11 @@ pub fn draw(g: &Game, tiles: &Tileset, settings: &Settings, post: &mut Post, tit
         });
     }
     // Words and bars stay sharp whatever the lens does.
-    draw_sign(g, &over);
+    if g.depth > 0 || g.in_belfry() {
+        draw_sign(g, &over);
+    } else if !titled {
+        draw_arrival(g);
+    }
     draw_name_tags(g, &over);
     draw_speech(g, &over);
     draw_health_bars(g, &over);
@@ -893,10 +898,19 @@ fn draw_door(g: &Game, p: IVec2, pal: &Palette, v: &View, pile: &mut Pile) {
     }
 }
 
+/// Which walls a call to `draw_walls` draws.
+#[derive(Clone, Copy, PartialEq)]
+enum Walls {
+    All,
+    /// Again, over the props: those leaning out across the floor beside them.
+    OverProps,
+    /// Again, over the figures: those with open ground behind them.
+    OverFigures,
+}
+
 /// The walls and the doors in them, back to front, as blocks of stone with a top and the sides that
-/// can be seen. `front` draws again only those with open ground behind them, over
-/// the figures and props standing there.
-fn draw_walls(g: &Game, tiles: &Tileset, v: &View, pal: &Palette, front: bool) {
+/// can be seen.
+fn draw_walls(g: &Game, tiles: &Tileset, v: &View, pal: &Palette, which: Walls) {
     let map = &g.map;
     let open = |q: IVec2| seen_on(map, q, |t| t != Tile::Wall);
     let (face, cap, trim) = if map.theme.is_cave() {
@@ -912,8 +926,27 @@ fn draw_walls(g: &Game, tiles: &Tileset, v: &View, pal: &Palette, front: bool) {
     let mut all: Vec<IVec2> =
         tiles_in_view(g, v).filter(|&p| matches!(map.tile(p), Tile::Wall | Tile::Door | Tile::OpenDoor)).collect();
     all.sort_by_key(|p| (p.y, -((v.at(p.as_vec2()).x + v.tpx * 0.5 - middle.x).abs() as i32)));
+    let front = which == Walls::OverFigures;
+    // Whether the wall at `q` looms out over open floor to one side of it.
+    let leans_over = |q: IVec2| {
+        if !map.in_bounds(q) || map.tile(q) != Tile::Wall {
+            return false;
+        }
+        let tall = wall_build(map, q, WALL_HEIGHT).1;
+        let lean = |x: i32| {
+            let foot = ivec2(x, q.y + 1).as_vec2();
+            raised(v, foot, tall).x - v.at(foot).x
+        };
+        (open(q + ivec2(1, 0)) && lean(q.x + 1) > 0.0) || (open(q - ivec2(1, 0)) && lean(q.x) < 0.0)
+    };
     for p in all {
-        if front && !open(p - ivec2(0, 1)) {
+        let skip = match which {
+            Walls::All => false,
+            // With the walls just south of one, whose tops reach up across it.
+            Walls::OverProps => !(0..=2).any(|k| leans_over(p - ivec2(0, k))),
+            Walls::OverFigures => !open(p - ivec2(0, 1)),
+        };
+        if skip {
             continue;
         }
         let (deep, tall) = wall_build(map, p, WALL_HEIGHT);
@@ -1692,6 +1725,32 @@ fn draw_sign(g: &Game, v: &View) {
             );
         }
         top += line_h(i);
+    }
+}
+
+/// How long the town's name stays up on arriving, and how long it takes to fade.
+const ARRIVAL_SECS: f32 = 7.0;
+const ARRIVAL_FADE: f32 = 1.0;
+
+/// The town's sign. Hollowmere is all lit ground with no dark to paint it into, so
+/// it stands at the top of the screen for a few seconds on arriving.
+fn draw_arrival(g: &Game) {
+    let t = g.time - g.level_start;
+    let fade = (t / 1.2).min((ARRIVAL_SECS - t) / ARRIVAL_FADE).clamp(0.0, 1.0);
+    // A banner or a notice has the top of the screen to itself.
+    let taken = g.banner.as_ref().is_some_and(|b| g.time - b.at < BANNER_SECS)
+        || g.toast.as_ref().is_some_and(|t| g.time - t.at < TOAST_SECS);
+    if fade <= 0.0 || taken {
+        return;
+    }
+    let mut top = screen_height() * 0.05;
+    for (i, line) in g.sign.lines.iter().enumerate() {
+        let size = ui::px(if i == 0 { 30.0 } else { 18.0 });
+        let x = ((screen_width() - ui::width(line, size)) / 2.0).round();
+        let color =
+            if i == 0 { Color::new(0.97, 0.82, 0.5, 0.95 * fade) } else { Color::new(0.88, 0.85, 0.8, 0.92 * fade) };
+        shadow_text(line, x, (top + size * 0.8).round(), size, color);
+        top += size * if i == 0 { SIGN_TITLE_LINE } else { SIGN_BODY_LINE };
     }
 }
 
