@@ -81,6 +81,8 @@ const KNOCKBACK_STAGGER: f32 = 0.25;
 /// How fast a knocked-back actor slides to its new tile, in tiles per second.
 /// A berserk caster brings the hall down in this many falls at least, one for every pillar left if that is more.
 const RAGE_FALLS: usize = 3;
+/// Pillars on its head that count as beating it that way: one more than it pulls down unbaited.
+const BAITED_PILLARS: i32 = 2;
 /// How long each fall is marked before it lands, and what it does to whoever is under it (a share of a normal blow).
 pub const RAGE_WARNING: f32 = 0.7;
 const RAGE_DAMAGE: (i32, i32) = (3, 2);
@@ -4869,7 +4871,7 @@ impl Game {
             return self.lay_low(t, restless);
         }
         // Beaten down on its feet with pillars to spare, it does not go quietly.
-        if self.actors[t].rage.is_some() || (self.actors[t].reeling <= 0.0 && self.mail_left(t)) {
+        if self.actors[t].rage.is_some() || (!self.baited(t) && self.pillars_left(t)) {
             return self.go_berserk(t);
         }
         self.actors[t].alive = false;
@@ -5732,8 +5734,13 @@ impl Game {
         (self.actors[i].reeling <= 0.0 && self.pillars_standing() > 0).then_some(mail)
     }
 
+    /// Whether monster `i` was beaten with its own pillars: it lies under one now, or enough have come down on it.
+    fn baited(&self, i: usize) -> bool {
+        self.actors[i].reeling > 0.0 || self.actors[i].crushed >= BAITED_PILLARS
+    }
+
     /// Whether monster `i` still has pillars to bring down with it.
-    fn mail_left(&self, i: usize) -> bool {
+    fn pillars_left(&self, i: usize) -> bool {
         self.topples(i).is_some() && self.pillars_standing() > 0
     }
 
@@ -9312,6 +9319,13 @@ mod tests {
         g.attack(0, w);
         assert!(!g.boss_alive());
         assert!(g.pillars_standing() > 0);
+
+        // Back on its feet after two pillars, the fight was still won with them.
+        let (mut g, w) = chain_duel(1);
+        g.actors[w].hp = 1;
+        g.actors[w].crushed = 2;
+        g.attack(0, w);
+        assert!(!g.boss_alive());
     }
 
     #[test]
