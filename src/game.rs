@@ -79,6 +79,13 @@ pub const LEVEL_UP_GLOW: f32 = 1.4;
 /// After being knocked back, a monster loses this long before it can act.
 const KNOCKBACK_STAGGER: f32 = 0.25;
 /// How fast a knocked-back actor slides to its new tile, in tiles per second.
+/// A berserk caster brings the hall down in this many falls at least, one for every pillar left if that is more.
+const RAGE_FALLS: usize = 3;
+/// Pillars on its head that count as beating it that way: one more than it pulls down unbaited.
+const BAITED_PILLARS: i32 = 2;
+/// How long each fall is marked before it lands, and what it does to whoever is under it (a share of a normal blow).
+pub const RAGE_WARNING: f32 = 0.7;
+const RAGE_DAMAGE: (i32, i32) = (3, 2);
 const KNOCKBACK_SPEED: f32 = 14.0;
 /// Knocked into a wall, or into another monster, a monster loses this much longer
 /// than the shove alone would cost it.
@@ -315,6 +322,17 @@ pub struct Oiled {
     pub marked: f32,
 }
 
+/// A caster with pillars, beaten down without them: it thrashes, and brings its hall down before it falls.
+#[derive(Clone, Default, Serialize, Deserialize)]
+pub struct Rage {
+    /// Falls still to come.
+    pub falls: u8,
+    /// Seconds until the next one lands.
+    pub timer: f32,
+    /// Where it lands: reddened until it does.
+    pub marks: Vec<IVec2>,
+}
+
 #[derive(Serialize, Deserialize)]
 pub struct Actor {
     pub kind: Kind,
@@ -373,6 +391,9 @@ pub struct Actor {
     /// Seconds it has fought with every pillar of its hall standing (see `Topple::patience`).
     #[serde(default)]
     pub patient: f32,
+    /// Its last thrashing, while that lasts (see `Rage`).
+    #[serde(default)]
+    pub rage: Option<Rage>,
     /// The opening has already been punished (see `PUNISH`); reset once it closes.
     #[serde(skip)]
     punished: bool,
@@ -474,6 +495,7 @@ impl Actor {
             reeling: 0.0,
             crushed: 0,
             patient: 0.0,
+            rage: None,
             punished: false,
             slowed: 0.0,
             oiled: Oiled::default(),
@@ -1906,6 +1928,7 @@ impl Game {
                 a.hp = a.max_hp - crush * a.crushed;
                 a.reeling = 0.0;
                 a.patient = 0.0;
+                a.rage = None;
                 a.alert = roused;
             }
             a.draw = a.pos.as_vec2();
@@ -4557,6 +4580,10 @@ impl Game {
 
     /// An attack dealing `num / den` of a normal blow's damage.
     fn attack_for(&mut self, a: usize, t: usize, (num, den): (i32, i32)) {
+        // It is past hurting: only the falling stone is left of the fight.
+        if self.actors[t].rage.is_some() {
+            return;
+        }
         let (mut lo, mut hi) = self.actors[a].atk;
         if a == 0 {
             let bonus = self.gear_bonus(Slot::Weapon);
@@ -4843,6 +4870,10 @@ impl Game {
         if let Some(restless) = &stats.traits.restless {
             return self.lay_low(t, restless);
         }
+        // Beaten down on its feet with pillars to spare, it does not go quietly.
+        if self.actors[t].rage.is_some() || (!self.baited(t) && self.pillars_left(t)) {
+            return self.go_berserk(t);
+        }
         self.actors[t].alive = false;
         self.pack_lost_one(t);
         self.finish_closet_fight(t);
@@ -5042,7 +5073,9 @@ impl Game {
         if let Some(at) = beside {
             self.arrive(at);
         }
+        // Struck as if it lay under a pillar, so it goes quietly.
         self.actors[w].hp = 1;
+        self.actors[w].reeling = 1.0;
         self.attack(0, w);
         self.actors.retain(|a| a.alive);
     }
@@ -5156,6 +5189,10 @@ impl Game {
                 break;
             }
             if !self.actors[i].alive {
+                continue;
+            }
+            if self.actors[i].rage.is_some() {
+                self.thrash(i, dt);
                 continue;
             }
             if let Some(hatch) = self.actors[i].kind.stats().traits.hatch {
@@ -5697,6 +5734,108 @@ impl Game {
         (self.actors[i].reeling <= 0.0 && self.pillars_standing() > 0).then_some(mail)
     }
 
+    /// Whether monster `i` was beaten with its own pillars: it lies under one now, or enough have come down on it.
+    fn baited(&self, i: usize) -> bool {
+        self.actors[i].reeling > 0.0 || self.actors[i].crushed >= BAITED_PILLARS
+    }
+
+    /// Whether monster `i` still has pillars to bring down with it.
+    fn pillars_left(&self, i: usize) -> bool {
+        self.topples(i).is_some() && self.pillars_standing() > 0
+    }
+
+    /// The pillars of the hall, nearest monster `i` first.
+    fn pillars_near(&self, i: usize) -> Vec<IVec2> {
+        let Some((min, size)) = self.map.hall else { return Vec::new() };
+        let from = self.actors[i].pos;
+        let mut all: Vec<IVec2> =
+            (0..size.y * size.x).map(|k| min + ivec2(k % size.x, k / size.x)).filter(|&p| self.pillar(p)).collect();
+        all.sort_by_key(|&p| (p - from).length_squared());
+        all
+    }
+
+    /// Monster `i` is beaten, but not by stone: it holds on at the last of its health and starts to thrash.
+    fn go_berserk(&mut self, i: usize) {
+        self.actors[i].hp = 1;
+        if self.actors[i].rage.is_some() {
+            return;
+        }
+        let falls = self.pillars_standing().max(RAGE_FALLS) as u8;
+        let a = &mut self.actors[i];
+        a.windup = 0.0;
+        a.chain = 0.0;
+        a.chain_path.clear();
+        a.cleave = 0.0;
+        a.cleave_arc.clear();
+        a.exposed = 0.0;
+        a.alert = true;
+        a.rage = Some(Rage { falls, timer: 0.0, marks: Vec::new() });
+        let at = a.draw;
+        let sound = a.kind.stats().traits.chain.map(|c| c.sound);
+        if let Some(sound) = sound {
+            self.sound_at(sound, self.actors[i].pos);
+        }
+        self.shake = self.shake.max(0.5);
+        self.float_text(at, lore::BERSERK, ORANGE);
+        self.log(lore::WARDEN_BERSERK, ORANGE);
+        self.mark_fall(i);
+    }
+
+    /// Aims the next fall: round a pillar while any stands, and always where the lamplighter is now.
+    fn mark_fall(&mut self, i: usize) {
+        let ppos = self.actors[0].pos;
+        let mut marks: Vec<IVec2> = DIRS8[..4].iter().map(|&d| ppos + d).chain([ppos]).collect();
+        if let Some(&p) = self.pillars_near(i).first() {
+            marks.extend(DIRS8.iter().map(|&d| p + d).chain([p]));
+        }
+        marks.retain(|&p| self.map.tile(p).walkable() || self.pillar(p));
+        if let Some(rage) = &mut self.actors[i].rage {
+            rage.timer = RAGE_WARNING;
+            rage.marks = marks;
+        }
+    }
+
+    /// A berserk caster's turn: the marked stone comes down when its warning runs out. After the last, it falls.
+    fn thrash(&mut self, i: usize, dt: f32) {
+        let pillar = self.pillars_near(i).first().copied();
+        let Some(rage) = &mut self.actors[i].rage else { return };
+        rage.timer -= dt;
+        if rage.timer > 0.0 {
+            return;
+        }
+        rage.falls = rage.falls.saturating_sub(1);
+        let (falls, marks) = (rage.falls, std::mem::take(&mut rage.marks));
+        if let Some(p) = pillar {
+            self.map.set(p, Tile::Floor);
+            self.refresh_view();
+        }
+        for &p in &marks {
+            self.burst(p.as_vec2(), GRAY, 6);
+        }
+        self.shake = self.shake.max(0.5);
+        self.sound_at(Sfx::WallBreak, pillar.unwrap_or(self.actors[i].pos));
+        self.actors[i].flash = FLASH_WHITE + FLASH_RED;
+        if marks.contains(&self.actors[0].pos) {
+            self.attack_for(i, 0, RAGE_DAMAGE);
+            if !self.dead {
+                self.log(lore::WARDEN_RUBBLE, RED);
+            }
+        }
+        if self.dead {
+            return;
+        }
+        if falls > 0 {
+            return self.mark_fall(i);
+        }
+        // The last of it: whatever pillars there were are down, and so is the caster.
+        for p in self.pillars_near(i) {
+            self.map.set(p, Tile::Floor);
+        }
+        self.actors[i].rage = None;
+        self.actors[i].hp = 0;
+        self.kill(i);
+    }
+
     /// Whether the lamplighter at `at` has a pillar between them and the caster `i`, so that a chain cast there now
     /// would bring it down.
     pub fn lures(&self, i: usize, at: IVec2) -> bool {
@@ -5769,6 +5908,8 @@ impl Game {
         self.float_text(at, format!("{crush}!"), GOLD);
         self.float_text(at - vec2(0.0, 0.4), lore::PILLAR_CRUSHES, GOLD);
         if hp <= 0 {
+            // Stone finished it: no thrashing, even if other pillars stand.
+            self.actors[i].reeling = topple.reel;
             self.kill(i);
         } else if self.pillars_standing() == 0 {
             self.log(lore::WARDEN_MAIL_SPLIT, GOLD);
@@ -9144,9 +9285,54 @@ mod tests {
     }
 
     #[test]
+    fn beaten_down_on_its_feet_the_warden_goes_berserk_first() {
+        for seed in 0..6 {
+            let (mut g, w) = chain_duel(seed);
+            g.actors[0].max_hp = 500;
+            g.actors[0].hp = 500;
+            g.actors[w].hp = 1;
+            g.attack(0, w);
+            assert!(g.boss_alive() && g.actors[w].rage.is_some(), "seed {seed}: not yet");
+            assert!(!g.milestones.contains(&QUEST.boss.slain));
+            g.attack(0, w);
+            assert!(g.boss_alive(), "seed {seed}: blows can't cut the thrashing short");
+            let marks = g.actors[w].rage.as_ref().unwrap().marks.clone();
+            assert!(marks.contains(&g.actors[0].pos), "seed {seed}: the first fall is aimed at you");
+            for _ in 0..(RAGE_WARNING / DT) as usize + 2 {
+                g.update(DT, &Input::default());
+            }
+            assert!(g.actors[0].hp < 500, "seed {seed}: standing under it hurts");
+            assert_eq!(g.pillars_standing(), 3, "seed {seed}: one pillar a fall");
+            for _ in 0..(4.0 * RAGE_WARNING / DT) as usize {
+                g.update(DT, &Input::default());
+            }
+            assert!(!g.boss_alive() && g.milestones.contains(&QUEST.boss.slain), "seed {seed}");
+            assert_eq!(g.pillars_standing(), 0);
+        }
+    }
+
+    #[test]
+    fn a_warden_felled_under_a_pillar_goes_quietly() {
+        let (mut g, w) = chain_duel(1);
+        g.actors[w].hp = 1;
+        g.actors[w].reeling = 1.0;
+        g.attack(0, w);
+        assert!(!g.boss_alive());
+        assert!(g.pillars_standing() > 0);
+
+        // Back on its feet after two pillars, the fight was still won with them.
+        let (mut g, w) = chain_duel(1);
+        g.actors[w].hp = 1;
+        g.actors[w].crushed = 2;
+        g.attack(0, w);
+        assert!(!g.boss_alive());
+    }
+
+    #[test]
     fn laying_the_warden_to_rest_sends_the_clapper_down_the_stair() {
         let (mut g, w) = warden_level(3);
         g.actors[w].hp = 1;
+        g.actors[w].reeling = 1.0;
         g.attack(0, w);
         assert!(!g.boss_alive());
         assert!(g.milestones.contains(&QUEST.boss.slain));
@@ -9176,6 +9362,7 @@ mod tests {
         let w = 1;
         let at = g.actors[w].pos;
         g.actors[w].hp = 1;
+        g.actors[w].reeling = 1.0;
         g.attack(0, w);
         assert!(g.fall.as_ref().is_some_and(|f| f.pos == at), "the Warden should fall where it stood");
         assert_eq!(g.banner.as_ref().map(|b| b.lines), Some(QUEST.boss.fallen));

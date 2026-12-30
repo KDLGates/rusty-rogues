@@ -739,6 +739,7 @@ fn warden_fight(seed: u64, dodge: bool, bait: bool) -> (bool, i32, f32) {
             (foe.windup > 0.0 && foe.windup < blow - REACTION && foe.pos + foe.windup_dir == at)
                 || (foe.chain > 0.0 && foe.chain < chain_w - REACTION && foe.chain_path.contains(&at))
                 || (foe.cleave > 0.0 && foe.cleave < cleave_w - REACTION && foe.cleave_arc.contains(&at))
+                || foe.rage.as_ref().is_some_and(|r| r.timer < RAGE_WARNING - REACTION && r.marks.contains(&at))
         };
         if hp < 0.35 && g.potions > 0 && g.drinking <= 0.0 && g.queasy <= 0.0 && (!dodge || foe.exposed > 1.0) {
             input.quaff = true;

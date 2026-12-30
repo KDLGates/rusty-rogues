@@ -425,6 +425,10 @@ pub const WARDEN_MAIL_SPLIT: &str = "The last pillar is down and the Warden's ma
 /// Floated over the Warden: a blow its mail shrugged off, and a pillar landing on it.
 pub const MAIL_TURNS: &str = "turned";
 pub const PILLAR_CRUSHES: &str = "Crushed!";
+pub const WARDEN_BERSERK: &str = "The Warden goes berserk and tears the hall down around you!";
+pub const WARDEN_RUBBLE: &str = "Falling stone catches you!";
+pub const BERSERK: &str = "Berserk!";
+pub const BERSERK_ADVICE: &str = "It is tearing the hall down. Get out from under the red stone.";
 /// Under the Warden's health bar, while any pillar of its hall stands.
 pub const PILLARS_ADVICE: &str = "Its mail turns blows. Bring the pillars down on it.";
 pub const WARDEN_NOT_ALONE: &str = "What you left undone waits beside the Warden.";
