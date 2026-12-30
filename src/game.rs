@@ -33,7 +33,7 @@ use macroquad::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, VecDeque};
 
-pub use crate::content::monsters::{Bit, FOV_RADIUS, Kind};
+pub use crate::content::monsters::{Bit, ChainSpec, FOV_RADIUS, Kind, Topple};
 use crate::content::monsters::{HatchSpec, LaySpec, LobSpec, ShockSpec, Spray};
 /// Sight radius in town, which is lit by lanterns and windows.
 const TOWN_LIGHT: i32 = 18;
@@ -364,6 +364,15 @@ pub struct Actor {
     /// Time left in which a hit knocks this monster back: the opening after
     /// its blow whiffs.
     pub(crate) exposed: f32,
+    /// Seconds left of lying open under a fallen pillar: its mail turns nothing while it does (see `Topple`).
+    #[serde(default)]
+    pub reeling: f32,
+    /// How many pillars have come down on it. What they did to it never heals.
+    #[serde(default)]
+    pub crushed: i32,
+    /// Seconds it has fought with every pillar of its hall standing (see `Topple::patience`).
+    #[serde(default)]
+    pub patient: f32,
     /// The opening has already been punished (see `PUNISH`); reset once it closes.
     #[serde(skip)]
     punished: bool,
@@ -462,6 +471,9 @@ impl Actor {
             windup: 0.0,
             windup_dir: IVec2::ZERO,
             exposed: 0.0,
+            reeling: 0.0,
+            crushed: 0,
+            patient: 0.0,
             punished: false,
             slowed: 0.0,
             oiled: Oiled::default(),
@@ -1890,7 +1902,10 @@ impl Game {
             }
             let a = &mut self.actors[i];
             if a.kind.stats().traits.sentinel {
-                a.hp = a.max_hp;
+                let crush = a.kind.stats().traits.chain.and_then(|c| c.topple).map_or(0, |t| a.max_hp / t.crush);
+                a.hp = a.max_hp - crush * a.crushed;
+                a.reeling = 0.0;
+                a.patient = 0.0;
                 a.alert = roused;
             }
             a.draw = a.pos.as_vec2();
@@ -4560,6 +4575,12 @@ impl Game {
         dmg = dmg * num / den;
         let block = if t == 0 { self.gear_bonus(Slot::Armor) } else { self.actors[t].kind.shell() };
         dmg = (dmg - block).max(1);
+        // Whole in its mail, a caster with pillars to lose shrugs most of a blow off.
+        let turned = (a == 0 && t != 0).then(|| self.mail(t)).flatten();
+        if let Some(mail) = turned {
+            dmg = (dmg / mail).max(1);
+            self.events.push(Event::Hint(Hint::Mail));
+        }
         // The whetstone sharpens blows both ways, rounding up.
         if (a == 0 || t == 0) && self.has_curio(CurioId::HeadsmansWhetstone) {
             let (num, den) = if a == 0 { WHETSTONE_GIVEN } else { WHETSTONE_TAKEN };
@@ -4577,7 +4598,7 @@ impl Game {
         match (t == 0, crit) {
             (true, _) => self.sound(Sfx::Hurt),
             (false, true) => self.sound_at(Sfx::Crit, self.actors[t].pos),
-            (false, false) if block > 0 => self.sound_at(Sfx::Deflect, self.actors[t].pos),
+            (false, false) if block > 0 || turned.is_some() => self.sound_at(Sfx::Deflect, self.actors[t].pos),
             (false, false) => self.sound_at(Sfx::Hit, self.actors[t].pos),
         }
 
@@ -4608,7 +4629,11 @@ impl Game {
             (false, true) => (format!("{dmg}!"), if punish { GOLD } else { ORANGE }),
             (false, false) => (dmg.to_string(), WHITE),
         };
+        let color = if turned.is_some() { GRAY } else { color };
         self.float_text(at, text, color);
+        if turned.is_some() {
+            self.float_text(at, lore::MAIL_TURNS, LIGHTGRAY);
+        }
         if punish {
             self.float_text(at, if unaware { lore::SLEEPER_STRUCK } else { lore::OPENING_STRUCK }, GOLD);
         }
@@ -5271,6 +5296,9 @@ impl Game {
             let close = alert && to_player.abs().max_element() <= 1 && self.map.can_step(pos, to_player);
             // A cleave doesn't wait on recovery: it can follow straight on from a blow
             // that lands, though not from one that whiffed and left an opening.
+            if alert && self.bring_one_down(i, dt) {
+                continue;
+            }
             let a = &self.actors[i];
             if close && a.kind.cleaves() && a.cleave_ready <= 0.0 && a.exposed <= 0.0 {
                 self.heave(i, to_player);
@@ -5291,7 +5319,7 @@ impl Game {
             }
 
             if alert {
-                if (sees || self.breaks_cover(i)) && self.actors[i].kind.casts_chain() && self.cast_chain(i) {
+                if (sees || self.topples(i).is_some()) && self.actors[i].kind.casts_chain() && self.cast_chain(i) {
                     continue;
                 }
                 if sees && let Some(lob) = self.actors[i].kind.stats().traits.lob {
@@ -5647,14 +5675,104 @@ impl Game {
     }
 
     /// A pillar of the boss's hall.
-    fn pillar(&self, p: IVec2) -> bool {
+    pub fn pillar(&self, p: IVec2) -> bool {
         self.map.in_hall(p) && self.map.tile(p) == Tile::Wall
     }
 
-    /// Whether monster `i` is hurt enough to put its chain through a pillar.
-    fn breaks_cover(&self, i: usize) -> bool {
+    /// How many pillars still stand in the boss's hall.
+    pub fn pillars_standing(&self) -> usize {
+        let Some((min, size)) = self.map.hall else { return 0 };
+        (0..size.y * size.x).filter(|&k| self.map.tile(min + ivec2(k % size.x, k / size.x)) == Tile::Wall).count()
+    }
+
+    /// What pillars do to monster `i`, if its chain brings them down.
+    fn topples(&self, i: usize) -> Option<Topple> {
+        self.actors[i].kind.stats().traits.chain.and_then(|c| c.topple)
+    }
+
+    /// What blows on monster `i` are divided by, while its mail is whole: it has pillars left to lose and isn't
+    /// reeling under one.
+    pub fn mail(&self, i: usize) -> Option<i32> {
+        let mail = self.topples(i)?.mail;
+        (self.actors[i].reeling <= 0.0 && self.pillars_standing() > 0).then_some(mail)
+    }
+
+    /// Whether the lamplighter at `at` has a pillar between them and the caster `i`, so that a chain cast there now
+    /// would bring it down.
+    pub fn lures(&self, i: usize, at: IVec2) -> bool {
+        let Some(spec) = self.actors[i].kind.stats().traits.chain.filter(|c| c.topple.is_some()) else { return false };
+        let from = self.actors[i].pos;
+        if !(2..=spec.reach).contains(&(at - from).abs().max_element()) {
+            return false;
+        }
+        let path = self.chain_path_through(from, at, spec.reach, true);
+        path.contains(&at) && path.iter().any(|&p| p != at && self.pillar(p))
+    }
+
+    /// A caster nobody has baited loses patience and casts at a pillar itself, so the fight shows what they are for.
+    /// Returns whether monster `i` has started that cast.
+    fn bring_one_down(&mut self, i: usize, dt: f32) -> bool {
+        let Some(spec) = self.actors[i].kind.stats().traits.chain else { return false };
+        let Some(topple) = spec.topple else { return false };
+        if self.actors[i].crushed > 0 {
+            return false;
+        }
+        self.actors[i].patient += dt;
         let a = &self.actors[i];
-        a.kind.stats().traits.chain.is_some_and(|c| c.breaks_pillars) && a.hp * 2 <= a.max_hp
+        if a.patient < topple.patience || a.chain_ready > 0.0 || a.cooldown > 0.0 || a.exposed > 0.0 {
+            return false;
+        }
+        let Some((min, size)) = self.map.hall else { return false };
+        let from = a.pos;
+        let path = (0..size.y * size.x)
+            .map(|k| min + ivec2(k % size.x, k / size.x))
+            .filter(|&p| self.pillar(p) && (p - from).abs().max_element() <= spec.reach)
+            .map(|p| (p, self.chain_path_through(from, p, spec.reach, true)))
+            .filter(|(p, path)| path.contains(p))
+            .min_by_key(|(p, _)| (*p - from).length_squared())
+            .map(|(_, path)| path);
+        let Some(path) = path else { return false };
+        self.swing_chain(i, &spec, path);
+        true
+    }
+
+    /// The pillar at `p` comes down on the chain's caster `i`. It lies open under it if the cast caught no one.
+    fn topple(&mut self, i: usize, p: IVec2, topple: Topple, missed: bool) {
+        self.map.set(p, Tile::Floor);
+        let at = self.actors[i].draw;
+        self.burst(p.as_vec2(), GRAY, 24);
+        self.burst(at, GRAY, 24);
+        self.shake = self.shake.max(0.6);
+        if self.hit_feel {
+            self.hitstop = self.hitstop.max(HITSTOP_KILL);
+        }
+        self.sound_at(Sfx::WallBreak, p);
+        self.noise(p, 10);
+        self.log(lore::WARDEN_BREAKS_PILLAR, ORANGE);
+        self.refresh_view();
+        let a = &mut self.actors[i];
+        let crush = a.max_hp / topple.crush;
+        a.hp -= crush;
+        a.crushed += 1;
+        a.flash = FLASH_WHITE + FLASH_RED;
+        a.alert = true;
+        if missed {
+            a.reeling = topple.reel;
+            a.cooldown = topple.reel;
+            a.exposed = topple.reel;
+            a.punished = false;
+            a.windup = 0.0;
+            a.cleave = 0.0;
+            a.cleave_arc.clear();
+        }
+        let hp = a.hp;
+        self.float_text(at, format!("{crush}!"), GOLD);
+        self.float_text(at - vec2(0.0, 0.4), lore::PILLAR_CRUSHES, GOLD);
+        if hp <= 0 {
+            self.kill(i);
+        } else if self.pillars_standing() == 0 {
+            self.log(lore::WARDEN_MAIL_SPLIT, GOLD);
+        }
     }
 
     /// [`Game::chain_path`], which `through` lets pass one pillar.
@@ -5694,20 +5812,27 @@ impl Game {
         if self.actors[i].chain_ready > 0.0 || !(2..=spec.reach).contains(&range) {
             return false;
         }
-        let path = self.chain_path_through(from, at, spec.reach, self.breaks_cover(i));
+        let path = self.chain_path_through(from, at, spec.reach, spec.topple.is_some());
         if !path.contains(&at) {
             return false;
         }
+        self.swing_chain(i, &spec, path);
+        true
+    }
+
+    /// Monster `i` swings its chain overhead, to lash along `path` when the swing ends.
+    fn swing_chain(&mut self, i: usize, spec: &ChainSpec, path: Vec<IVec2>) {
+        let from = self.actors[i].pos;
+        let aim = path.last().copied().unwrap_or(from);
         let a = &mut self.actors[i];
         a.chain = spec.windup;
         a.chain_path = path;
         a.chain_ready = spec.cooldown;
-        if at.x != from.x {
-            a.flip = at.x < from.x;
+        if aim.x != from.x {
+            a.flip = aim.x < from.x;
         }
         self.sound_at(spec.sound, from);
         self.events.push(Event::Hint(Hint::Chain));
-        true
     }
 
     /// A cast chain lashes out along its path. It strikes the player if they are
@@ -5717,13 +5842,13 @@ impl Game {
         let path = std::mem::take(&mut self.actors[i].chain_path);
         self.actors[i].chain = 0.0;
         let (from, ppos) = (self.actors[i].pos, self.actors[0].pos);
-        if let Some(&p) = path.iter().find(|&&p| self.pillar(p)) {
-            self.map.set(p, Tile::Floor);
-            self.burst(p.as_vec2(), GRAY, 18);
-            self.shake = self.shake.max(0.3);
-            self.noise(p, 10);
-            self.log(lore::WARDEN_BREAKS_PILLAR, ORANGE);
-            self.refresh_view();
+        let topple = self.topples(i);
+        let fallen = topple.and_then(|t| path.iter().find(|&&p| self.pillar(p)).map(|&p| (p, t)));
+        if let Some((p, t)) = fallen {
+            self.topple(i, p, t, !path.contains(&ppos));
+            if !self.actors[i].alive {
+                return;
+            }
         }
         // Iron links rattle out along the whole path either way.
         for &p in &path {
@@ -5734,6 +5859,10 @@ impl Game {
         let stats = self.actors[i].kind.stats();
         let Some(spec) = stats.traits.chain else { return };
         if !path.contains(&ppos) {
+            // Under a pillar it is already lying open.
+            if fallen.is_some() {
+                return;
+            }
             let a = &mut self.actors[i];
             a.cooldown = stats.attack_delay + WHIFF_RECOVERY;
             a.exposed = a.cooldown;
@@ -6067,6 +6196,7 @@ impl Game {
             a.squash *= (1.0 - dt * 9.0).max(0.0);
             a.flash = (a.flash - dt).max(0.0);
             a.exposed = (a.exposed - dt).max(0.0);
+            a.reeling = (a.reeling - dt).max(0.0);
             if a.exposed == 0.0 {
                 a.punished = false;
             }
@@ -8935,6 +9065,81 @@ mod tests {
             assert_eq!(g.actors[0].pos, p + d, "seed {seed}: a dodged cleave shouldn't throw you");
             assert!(g.actors[w].exposed > 0.0, "seed {seed}: a whiffed cleave leaves an opening");
             assert_eq!(g.actors[w].cleave, 0.0, "seed {seed}: no second cleave straight after a whiff");
+        }
+    }
+
+    #[test]
+    fn a_pillar_between_you_brings_it_down_on_the_warden() {
+        for seed in 0..6 {
+            let (mut g, w) = chain_duel(seed);
+            g.actors[w].chain = 0.0;
+            g.actors[w].chain_path.clear();
+            let spot = (0..g.map.tiles.len()).map(|i| g.map.pos(i)).find(|&q| g.map.open(q) && g.lures(w, q));
+            let p = spot.expect("somewhere behind a pillar");
+            g.actors[0].pos = p;
+            g.actors[w].chain_ready = 0.0;
+            g.actors[w].cooldown = 0.0;
+            g.update(DT, &Input::default());
+            let path = g.actors[w].chain_path.clone();
+            assert!(path.iter().any(|&q| g.pillar(q)), "seed {seed}: the cast goes through the pillar");
+            let d = DIRS8
+                .into_iter()
+                .find(|&d| g.map.can_step(p, d) && !path.contains(&(p + d)))
+                .expect("somewhere to step");
+            g.update(DT, &Input { dir: d, ..Default::default() });
+            for _ in 0..(warden_chain().windup / DT) as usize + 2 {
+                g.update(DT, &Input::default());
+            }
+            let a = &g.actors[w];
+            assert_eq!(g.pillars_standing(), 3, "seed {seed}");
+            assert_eq!(a.hp, a.max_hp - a.max_hp / 5, "seed {seed}: the pillar is what hurts it");
+            assert!(a.reeling > 0.0 && g.mail(w).is_none(), "seed {seed}: and leaves it open");
+        }
+    }
+
+    #[test]
+    fn the_warden_mail_turns_blows_while_pillars_stand() {
+        let (mut g, w) = chain_duel(2);
+        g.actors[0].atk = (30, 30);
+        g.rng = Rng::new(7);
+        let hit = |g: &mut Game| {
+            let hp = g.actors[w].hp;
+            g.attack(0, w);
+            let dealt = hp - g.actors[w].hp;
+            g.actors[w].hp = hp;
+            dealt
+        };
+        let turned = hit(&mut g);
+        g.actors[w].reeling = 1.0;
+        g.rng = Rng::new(7);
+        let open = hit(&mut g);
+        assert!(open >= turned * 2, "a reeling Warden takes the blow: {open} against {turned}");
+        g.actors[w].reeling = 0.0;
+        let (min, size) = g.map.hall.unwrap();
+        for k in 0..size.x * size.y {
+            g.map.set(min + ivec2(k % size.x, k / size.x), Tile::Floor);
+        }
+        assert!(g.mail(w).is_none(), "with no pillar left, the mail is split");
+    }
+
+    #[test]
+    fn an_unbaited_warden_brings_a_pillar_down_itself() {
+        for seed in 0..8 {
+            let (mut g, w) = warden_level(seed);
+            g.meet_boss();
+            g.actors.retain(|a| matches!(a.kind, Kind::Player | Kind::Warden));
+            let w = w.min(1);
+            g.actors[w].alert = true;
+            g.actors[0].max_hp = 5000;
+            g.actors[0].hp = 5000;
+            for _ in 0..(20.0 / DT) as usize {
+                g.update(DT, &Input::default());
+                if g.pillars_standing() < 4 {
+                    break;
+                }
+            }
+            assert!(g.pillars_standing() < 4, "seed {seed}: no pillar came down");
+            assert!(g.actors[w].hp < g.actors[w].max_hp);
         }
     }
 
