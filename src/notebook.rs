@@ -18,6 +18,8 @@ pub enum Hint {
     Opening,
     /// The Warden swings its chain overhead.
     Chain,
+    /// A blow is turned by the Warden's mail.
+    Mail,
     /// The lamplighter wades into shallow water.
     Water,
     /// The lamplighter heaves open a shut door.
@@ -30,8 +32,17 @@ pub enum Hint {
     Trinket,
 }
 
-pub const HINTS: [Hint; 8] =
-    [Hint::WindUp, Hint::Opening, Hint::Chain, Hint::Water, Hint::Door, Hint::Closet, Hint::Faint, Hint::Trinket];
+pub const HINTS: [Hint; 9] = [
+    Hint::WindUp,
+    Hint::Opening,
+    Hint::Chain,
+    Hint::Mail,
+    Hint::Water,
+    Hint::Door,
+    Hint::Closet,
+    Hint::Faint,
+    Hint::Trinket,
+];
 
 impl Hint {
     /// The name it is remembered by on disk; never change one.
@@ -40,6 +51,7 @@ impl Hint {
             Hint::WindUp => "wind_up",
             Hint::Opening => "opening",
             Hint::Chain => "chain",
+            Hint::Mail => "mail",
             Hint::Water => "water",
             Hint::Door => "door",
             Hint::Closet => "closet",

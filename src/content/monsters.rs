@@ -201,8 +201,22 @@ pub struct ChainSpec {
     pub catch: &'static str,
     /// Heard as the swing starts.
     pub sound: Sfx,
-    /// Badly hurt, the chain goes through a pillar and brings it down.
-    pub breaks_pillars: bool,
+    /// The chain goes through one of the hall's pillars, and brings it down on the caster.
+    pub topple: Option<Topple>,
+}
+
+/// A caster whose weakness is the pillars of its own hall. While any stands its mail turns blows, and only a falling
+/// pillar hurts it badly. Once the last is down, blows land whole.
+#[derive(Clone, Copy)]
+pub struct Topple {
+    /// A pillar takes 1 / `crush` of its full health.
+    pub crush: i32,
+    /// Blows do 1 / `mail` of their damage while it is on its feet.
+    pub mail: i32,
+    /// Seconds it lies open under a pillar, if the chain that brought it down caught no one.
+    pub reel: f32,
+    /// Seconds of fighting with every pillar standing before it brings one down itself.
+    pub patience: f32,
 }
 
 /// A cleave: up close it heaves its weapon back for `windup` seconds, then sweeps
@@ -850,7 +864,7 @@ pub static MONSTERS: [MonsterDef; 14] = [
                 first: 1.5,
                 catch: lore::WARDEN_CHAINED,
                 sound: Sfx::WardenChain,
-                breaks_pillars: true,
+                topple: Some(Topple { crush: 5, mail: 4, reel: 1.2, patience: 7.0 }),
             }),
             cleave: Some(CleaveSpec {
                 windup: 0.4,

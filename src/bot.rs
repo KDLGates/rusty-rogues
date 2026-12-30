@@ -246,9 +246,31 @@ impl Bot {
             let next = |d: &IVec2| g.map.can_step(p, *d) && g.occupant(p + *d).is_none_or(|i| g.actors[i].pos == at);
             DIRS8.into_iter().filter(next).min_by_key(|&d| ((p + d - at).length_squared(), d.x, d.y))
         });
+        // A foe whose own hall can be brought down on it: put a pillar between, and wait for the cast.
+        let lure = (1..g.actors.len())
+            .find(|&i| g.actors[i].alive && g.actors[i].alert && g.mail(i).is_some())
+            .filter(|_| adjacent.is_none_or(|j| g.mail(j).is_some()))
+            .and_then(|w| {
+                if g.lures(w, p) {
+                    return Some(IVec2::ZERO);
+                }
+                let from = g.map.distances(p);
+                let spot = (0..g.map.tiles.len())
+                    .map(|i| g.map.pos(i))
+                    .filter(|&q| g.map.tile(q).walkable())
+                    .filter(|&q| from[g.map.idx(q)] != i32::MAX && g.occupant(q).is_none() && g.lures(w, q))
+                    .min_by_key(|&q| from[g.map.idx(q)])?;
+                let to = g.map.distances(spot);
+                DIRS8
+                    .into_iter()
+                    .filter(|&d| g.map.can_step(p, d) && g.occupant(p + d).is_none() && !marked(p + d))
+                    .min_by_key(|&d| to[g.map.idx(p + d)])
+            });
         if let Some(d) = sidestep {
             input.dir = d;
         } else if let Some(d) = dodge {
+            input.dir = d;
+        } else if let Some(d) = lure {
             input.dir = d;
         } else if let Some(d) = to_caller {
             input.dir = d;

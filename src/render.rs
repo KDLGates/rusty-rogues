@@ -266,6 +266,7 @@ pub fn draw(g: &Game, tiles: &Tileset, settings: &Settings, post: &mut Post, tit
     }
     draw_townsfolk(g, tiles, &view);
     draw_chains(g, &view);
+    draw_reeling(g, &view);
     draw_cleaves(g, &view);
     draw_shocks(g, &view);
     draw_slag_landings(g, &view);
@@ -2479,6 +2480,17 @@ fn draw_chains(g: &Game, v: &View) {
             let c = Color::new(0.9, 0.2, 0.15, 0.22 + 0.25 * t + 0.1 * pulse);
             draw_rectangle(s.x + inset, s.y + inset, v.tpx - inset * 2.0, v.tpx - inset * 2.0, c);
         }
+        // A pillar on the line is going to come down: ringed in gold, shedding grit.
+        for p in a.chain_path.iter().filter(|&&p| g.pillar(p)) {
+            let s = v.at(p.as_vec2());
+            let gold = Color::new(1.0, 0.82, 0.3, 0.55 + 0.45 * pulse);
+            draw_rectangle_lines(s.x, s.y - v.tpx * 0.4, v.tpx, v.tpx * 1.4, v.zoom * 3.0, gold);
+            for n in 0..5 {
+                let fall = (g.time * 2.3 + n as f32 * 0.37).fract();
+                let at = s + vec2(v.tpx * (0.1 + 0.2 * n as f32), v.tpx * (fall * 1.2 - 0.5));
+                draw_rectangle(at.x, at.y, v.zoom * 1.5, v.zoom * 1.5, Color::new(0.75, 0.7, 0.62, 1.0 - fall));
+            }
+        }
         // Links circling overhead, faster as the cast nears.
         let head = v.at(a.draw + a.bump) + vec2(v.tpx * 0.5, -v.tpx * 0.75);
         let spin = g.time * (8.0 + 10.0 * t);
@@ -2487,6 +2499,20 @@ fn draw_chains(g: &Game, v: &View) {
             let r = v.tpx * 0.55;
             let at = head + vec2(angle.cos() * r, angle.sin() * r * 0.35);
             draw_rectangle(at.x, at.y, v.zoom * 1.5, v.zoom * 1.5, Color::new(0.62, 0.6, 0.58, 1.0));
+        }
+    }
+}
+
+/// Sparks wheeling over whatever is lying under a fallen pillar: the time to strike.
+fn draw_reeling(g: &Game, v: &View) {
+    for a in g.actors.iter().filter(|a| a.alive && a.reeling > 0.0 && g.map.is_visible(a.pos)) {
+        let head = v.at(a.draw + a.bump) + vec2(v.tpx * 0.5, -v.tpx * 0.55);
+        for n in 0..4 {
+            let angle = g.time * 5.0 + n as f32 * std::f32::consts::FRAC_PI_2;
+            let at = head + vec2(angle.cos() * v.tpx * 0.5, angle.sin() * v.tpx * 0.18);
+            let (w, c) = (v.zoom * 3.0, Color::new(1.0, 0.85, 0.35, 1.0));
+            draw_rectangle(at.x - w * 0.5, at.y, w, v.zoom, c);
+            draw_rectangle(at.x, at.y - w * 0.5 + v.zoom * 0.5, v.zoom, w, c);
         }
     }
 }
@@ -3173,7 +3199,10 @@ fn draw_toast(g: &Game) {
     let width = lines.iter().map(|l| ui::width(l, size)).fold(0.0, f32::max);
     let width = width.max(toast.title.map_or(0.0, |t| ui::width(t, ui::px(17.0))));
     let height = title_h + lines.len() as f32 * line_h + pad * 2.0 - 4.0;
-    let (x, y) = (((w - width) * 0.5 - pad).round(), 14.0);
+    // Under the boss bar and its advice, while they show.
+    let boss = g.actors.iter().any(|a| a.alive && a.alert && a.kind.stats().boss.is_some());
+    let top = if boss { 30.0 + ui::px(14.0) + ui::px(16.0) + ui::px(16.0) } else { 14.0 };
+    let (x, y) = (((w - width) * 0.5 - pad).round(), top);
     draw_rectangle(x, y, width + pad * 2.0, height, Color::new(0.04, 0.03, 0.06, 0.82 * fade));
     let gold = Color::new(0.93, 0.76, 0.45, fade);
     draw_rectangle_lines(x, y, width + pad * 2.0, height, 1.0, Color::new(0.93, 0.76, 0.45, 0.4 * fade));
@@ -3203,7 +3232,17 @@ fn draw_boss_bar(g: &Game) {
     };
     let width = 420.0_f32.min(screen_width() * 0.4);
     let x = (screen_width() - width) * 0.5;
-    bar(x, 30.0, width, ui::px(14.0), w.hp.max(0) as f32 / w.max_hp as f32, Color::from_rgba(170, 160, 190, 255));
+    // Its mail greys the bar; once the pillars are done with, or while it reels, it bleeds red.
+    let i = g.actors.iter().position(|a| std::ptr::eq(a, w)).unwrap_or(0);
+    let mailed = g.mail(i).is_some();
+    let fill = if mailed { Color::from_rgba(170, 160, 190, 255) } else { Color::from_rgba(200, 70, 60, 255) };
+    bar(x, 30.0, width, ui::px(14.0), w.hp.max(0) as f32 / w.max_hp as f32, fill);
+    if mailed {
+        let small = ui::px(16.0);
+        let line = lore::PILLARS_ADVICE;
+        let y = 30.0 + ui::px(14.0) + small + ui::px(4.0);
+        shadow_text(line, (screen_width() - ui::width(line, small)) * 0.5, y, small, LIGHTGRAY);
+    }
     let size = ui::px(24.0);
     shadow_text(title, (screen_width() - ui::width(title, size)) * 0.5, 24.0, size, Color::new(0.93, 0.76, 0.45, 1.0));
 }

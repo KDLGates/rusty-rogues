@@ -351,6 +351,7 @@ pub fn hint_text(hint: Hint) -> &'static str {
         Hint::WindUp => "Step aside when it draws back. A blow that finds no one leaves it open.",
         Hint::Opening => "A missed blow leaves it open. Strike now: the first blow in lands double.",
         Hint::Chain => "Step off the line before the chain lands, or it drags you to the Warden's feet.",
+        Hint::Mail => "Its mail turns your blows. Stand behind a pillar and let its chain pull the stone down on it.",
         Hint::Water => "Shallow water slows anyone who wades through it, foes as well as you.",
         Hint::Door => "A shut door takes a moment to heave open, and whatever hunts you will open it too.",
         Hint::Closet => {
@@ -419,7 +420,13 @@ pub const DUTY_SLUICE_TOLD: &str =
 pub const DUTY_SLUICE_HOW: &str = "Find each iron wheel, stand beside it and press Space to kneel and turn it. Each one \
     lowers the water on its half of the floor.";
 pub const DUTY_SLUICE_TURNED: &str = "The wheel groans round. Somewhere below, water starts to run.";
-pub const WARDEN_BREAKS_PILLAR: &str = "The chain goes through the pillar, and the pillar comes down.";
+pub const WARDEN_BREAKS_PILLAR: &str = "The chain drags a pillar down on the Warden.";
+pub const WARDEN_MAIL_SPLIT: &str = "The last pillar is down and the Warden's mail is split. Your blows bite now.";
+/// Floated over the Warden: a blow its mail shrugged off, and a pillar landing on it.
+pub const MAIL_TURNS: &str = "turned";
+pub const PILLAR_CRUSHES: &str = "Crushed!";
+/// Under the Warden's health bar, while any pillar of its hall stands.
+pub const PILLARS_ADVICE: &str = "Its mail turns blows. Bring the pillars down on it.";
 pub const WARDEN_NOT_ALONE: &str = "What you left undone waits beside the Warden.";
 pub const CLAPPER_LIFTED: &str =
     "You get both arms round the clapper. You can't fight like this. [Space] sets it down.";
@@ -480,7 +487,7 @@ pub const OBJECTIVE_DESCEND: [&str; 2] = [
 ];
 pub const OBJECTIVE_WARDEN: [&str; 2] = [
     "Lay the Warden to rest",
-    "It holds the stair down at depth 5, in the one wide hall of the Ossuary, and will not let you pass.",
+    "It keeps the stair at depth 5. Its mail turns blows: stand behind a pillar and let its chain fell it.",
 ];
 pub const OBJECTIVE_CLAPPER: [&str; 2] = [
     "Get the clapper to the old well",

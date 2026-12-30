@@ -693,14 +693,37 @@ fn trace_script() {
     }
 }
 
+/// The step toward standing with a pillar between the lamplighter and foe `w`, while its mail is whole.
+fn lure(g: &Game, w: usize, marked: &impl Fn(IVec2) -> bool) -> Option<IVec2> {
+    g.mail(w)?;
+    let p = g.actors[0].pos;
+    if g.lures(w, p) {
+        return Some(IVec2::ZERO);
+    }
+    let from = g.map.distances(p);
+    let spot = (0..g.map.tiles.len())
+        .map(|i| g.map.pos(i))
+        .filter(|&q| g.map.tile(q).walkable() && from[g.map.idx(q)] != i32::MAX && g.occupant(q).is_none())
+        .filter(|&q| g.lures(w, q))
+        .min_by_key(|&q| from[g.map.idx(q)])?;
+    let to = g.map.distances(spot);
+    DIRS8
+        .into_iter()
+        .filter(|&d| g.map.can_step(p, d) && g.occupant(p + d).is_none() && !marked(p + d))
+        .min_by_key(|&d| to[g.map.idx(p + d)])
+}
+
 /// How a level 4 lamplighter fares against the Warden alone (its hall emptied of guards), standing and trading blows
 /// against stepping out of each blow once it is seen winding up and striking into the opening it leaves. Returns, per
 /// seed, (won, damage taken, seconds).
-fn warden_fight(seed: u64, dodge: bool) -> (bool, i32, f32) {
+fn warden_fight(seed: u64, dodge: bool, bait: bool) -> (bool, i32, f32) {
     let mut g = Game::new(seed);
     g.start_at(checkpoint::by_name("warden").unwrap());
     g.meet_boss();
     g.actors.retain(|a| a.kind == Kind::Player || a.kind == QUEST.boss.monster);
+    for a in g.actors.iter_mut().skip(1) {
+        a.alert = true;
+    }
     let mut taken = 0;
     let (blow, chain_w, cleave_w) = (Kind::Warden.stats().windup, warden_chain().windup, warden_cleave().windup);
     let mut t = 0.0;
@@ -719,6 +742,8 @@ fn warden_fight(seed: u64, dodge: bool) -> (bool, i32, f32) {
         };
         if hp < 0.35 && g.potions > 0 && g.drinking <= 0.0 && g.queasy <= 0.0 && (!dodge || foe.exposed > 1.0) {
             input.quaff = true;
+        } else if let Some(d) = bait.then(|| lure(&g, w, &marked)).flatten().filter(|_| !marked(p)) {
+            input.dir = d;
         } else if dodge && marked(p) {
             input.dir = DIRS8
                 .into_iter()
@@ -741,8 +766,8 @@ fn warden_fight(seed: u64, dodge: bool) -> (bool, i32, f32) {
 #[test]
 #[ignore]
 fn warden_both_ways() {
-    for (label, dodge) in [("trading", false), ("dodging", true)] {
-        let runs: Vec<(bool, i32, f32)> = (0..32).map(|s| warden_fight(s, dodge)).collect();
+    for (label, dodge, bait) in [("trading", false, false), ("dodging", true, false), ("pillars", true, true)] {
+        let runs: Vec<(bool, i32, f32)> = (0..32).map(|s| warden_fight(s, dodge, bait)).collect();
         let won = runs.iter().filter(|r| r.0).count();
         let lost: f32 = runs.iter().map(|r| r.1 as f32).sum::<f32>() / 32.0;
         let secs: f32 = runs.iter().map(|r| r.2).sum::<f32>() / 32.0;
@@ -754,7 +779,7 @@ fn warden_both_ways() {
 /// the opening must cost far less: the opening is worth using.
 #[test]
 fn dodging_the_warden_beats_trading_blows_with_it() {
-    let mean = |dodge: bool| (0..16).map(|s| warden_fight(s, dodge).1 as f32).sum::<f32>() / 16.0;
+    let mean = |dodge: bool| (0..16).map(|s| warden_fight(s, dodge, false).1 as f32).sum::<f32>() / 16.0;
     let (trading, dodging) = (mean(false), mean(true));
     println!("damage taken from the Warden alone: trading {trading:.0}, dodging {dodging:.0}");
     assert!(trading >= 35.0, "trading blows should cost more than half a level 4 lamplighter's health ({trading:.0})");
