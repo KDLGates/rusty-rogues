@@ -8,6 +8,7 @@
 //! Headless like `game.rs`: nothing here may call macroquad input, window or drawing functions.
 
 use crate::content::duties;
+use crate::game::RAGE_WARNING;
 use crate::game::{Actor, Game, Input, ItemKind, Kind, Stock, Ware};
 use crate::map::DIRS8;
 use crate::townsfolk::{self, Slot};
@@ -207,13 +208,19 @@ impl Bot {
                     || (a.cleave > 0.0
                         && a.cleave < a.kind.stats().traits.cleave.map_or(0.0, |c| c.windup) - REACTION
                         && a.cleave_arc.contains(&at))
+                    || a.rage.as_ref().is_some_and(|r| r.timer < RAGE_WARNING - REACTION && r.marks.contains(&at))
                     || (a.shock > 0.0
                         && a.shock < a.kind.stats().traits.shock.map_or(0.0, |c| c.windup) - REACTION
                         && a.shock_area.contains(&at))
             })
         };
         let sidestep = marked(p)
-            .then(|| DIRS8.into_iter().find(|&d| g.map.can_step(p, d) && g.occupant(p + d).is_none() && !marked(p + d)))
+            .then(|| {
+                let open = |d: &IVec2| g.map.can_step(p, *d) && g.occupant(p + *d).is_none();
+                let clear = DIRS8.into_iter().filter(open).find(|&d| !marked(p + d));
+                // Deep in a wide patch, head for the side with clear ground beyond.
+                clear.or_else(|| DIRS8.into_iter().filter(open).find(|&d| !marked(p + d * 2)))
+            })
             .flatten();
         // A blow seen winding up at this tile, once there is time to react: step out of its way, to
         // somewhere no other blow is aimed, preferring the spot fewest foes can reach.

@@ -11,6 +11,7 @@ use crate::content::town::{BELFRY, TOWN};
 use crate::curio::CurioId;
 use crate::deeds::Gesture;
 use crate::door;
+use crate::game::RAGE_WARNING;
 use crate::game::{
     Actor, FALL_DROP, FALL_END, FALL_TOPPLE, FLARE_GLOW, FLASH_RED, Fall, GESTURE_SECS, GHOST_LIFE, Game, ItemKind,
     Npc, SIGN_BODY, SIGN_BODY_LINE, SIGN_TITLE, SIGN_TITLE_LINE, SPEECH_SECS, TEXT_LIFE, WELL_BURST, WELL_CLIMB,
@@ -267,6 +268,7 @@ pub fn draw(g: &Game, tiles: &Tileset, settings: &Settings, post: &mut Post, tit
     draw_townsfolk(g, tiles, &view);
     draw_chains(g, &view);
     draw_reeling(g, &view);
+    draw_rage(g, &view);
     draw_cleaves(g, &view);
     draw_shocks(g, &view);
     draw_slag_landings(g, &view);
@@ -2503,6 +2505,23 @@ fn draw_chains(g: &Game, v: &View) {
     }
 }
 
+/// The stone a berserk caster is about to bring down, reddening as it comes, with grit sifting over it.
+fn draw_rage(g: &Game, v: &View) {
+    for rage in g.actors.iter().filter(|a| a.alive).filter_map(|a| a.rage.as_ref()) {
+        let t = 1.0 - rage.timer / RAGE_WARNING;
+        let pulse = 0.5 + 0.5 * (g.time * 18.0).sin();
+        for (n, p) in rage.marks.iter().enumerate() {
+            let s = v.at(p.as_vec2());
+            let inset = v.tpx * 0.08;
+            let c = Color::new(0.95, 0.25, 0.1, 0.2 + 0.35 * t + 0.1 * pulse);
+            draw_rectangle(s.x + inset, s.y + inset, v.tpx - inset * 2.0, v.tpx - inset * 2.0, c);
+            let fall = (g.time * 2.3 + n as f32 * 0.37).fract();
+            let at = s + vec2(v.tpx * 0.5, v.tpx * (fall - 0.7));
+            draw_rectangle(at.x, at.y, v.zoom * 2.0, v.zoom * 2.0, Color::new(0.75, 0.7, 0.62, 1.0 - fall));
+        }
+    }
+}
+
 /// Sparks wheeling over whatever is lying under a fallen pillar: the time to strike.
 fn draw_reeling(g: &Game, v: &View) {
     for a in g.actors.iter().filter(|a| a.alive && a.reeling > 0.0 && g.map.is_visible(a.pos)) {
@@ -3237,9 +3256,10 @@ fn draw_boss_bar(g: &Game) {
     let mailed = g.mail(i).is_some();
     let fill = if mailed { Color::from_rgba(170, 160, 190, 255) } else { Color::from_rgba(200, 70, 60, 255) };
     bar(x, 30.0, width, ui::px(14.0), w.hp.max(0) as f32 / w.max_hp as f32, fill);
-    if mailed {
+    let raging = w.rage.is_some();
+    if mailed || raging {
         let small = ui::px(16.0);
-        let line = lore::PILLARS_ADVICE;
+        let line = if raging { lore::BERSERK_ADVICE } else { lore::PILLARS_ADVICE };
         let y = 30.0 + ui::px(14.0) + small + ui::px(4.0);
         shadow_text(line, (screen_width() - ui::width(line, small)) * 0.5, y, small, LIGHTGRAY);
     }
